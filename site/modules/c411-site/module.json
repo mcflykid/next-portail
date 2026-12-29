@@ -1,0 +1,9 @@
+{
+  "name": "C411",
+  "url": "https://local.invalid/",
+  "icon": "c411-site.svg",
+  "access": "web",
+  "order": 26,
+  "portrait": 26,
+  "short": 24
+}

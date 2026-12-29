@@ -1,0 +1,133 @@
+import {element, format} from './ui.js';
+
+function statusCard(label,value,warn,critical,stale) {
+  const color=value==null||stale?'#91a1b5':value>=critical?'#ff424e':value>=warn?'#ffa135':'#38d89e';
+  label.style.backgroundColor='color-mix(in srgb,'+color+' 21%,transparent)';
+}
+export function readingTime(label,stamp) {
+  if(stamp) {
+    const date=new Date(stamp*1000);
+    const reading=element(label,'time','Dernier relevé à ');
+    reading.dateTime=date.toISOString();
+    element(reading,'b',date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:(document.documentElement.dataset.zone||'Europe/Paris')}));
+  }
+}
+
+export function makeChart(id, {list, data}, period=30) {
+  function chart({points=[],thermal=false,field=1,value,title,critical,hint,note}) {
+    const unit=thermal?' °C':' %';
+    const row = element(list,'article');
+    row.className='chart';
+    row.dataset.metric=thermal?'temperature':id;
+    const label = element(row,'div');
+    element(label,'strong',value==null?'—':format(value)+unit);
+    element(label,'span',title);
+    statusCard(label,value,75,critical,data.stale?.system);
+    if(hint) element(row,'small',hint);
+    if(points.length<2 || points.at(-1)[0]<=points[0][0]) {
+      element(row,'p',thermal&&value==null?'Température indisponible':'La courbe apparaîtra au prochain relevé.');
+      return;
+    }
+    const canvas = element(row,'canvas');
+    canvas.width=960;
+    canvas.height=340;
+    canvas.setAttribute('aria-label',thermal?'Température du processeur en degrés Celsius':'Utilisation en pourcentage');
+    const ctx = canvas.getContext('2d');
+    const first = points[0][0], last = points.at(-1)[0];
+    const scale=thermal?326/Math.max(100,...points.map(p=>p[1])):3.26;
+    ctx.save();
+    ctx.strokeStyle='#ffffff38';ctx.lineWidth=2;ctx.setLineDash([9,9]);
+    ctx.fillStyle='#b8c5d6';ctx.font='27px system-ui';
+    for(const pct of [25,50,75]) {
+      const y=333-scale*pct;
+      ctx.fillText(pct+unit.trim(),4,y-8);
+      ctx.beginPath();ctx.moveTo(6,y);ctx.lineTo(954,y);ctx.stroke();
+    }
+    ctx.restore();
+    const gradient = ctx.createLinearGradient(0,0,0,340);
+    gradient.addColorStop(0,'#46e49d55');
+    gradient.addColorStop(1,'#46e49d00');
+    ctx.fillStyle=gradient;
+    const load=ctx.createLinearGradient(0,333,0,7);
+    for(const [level,color] of [[0,'#4ee7a4'],[.55,'#4ee7a4'],[.78,'#ffd084'],[.95,'#ff7777'],[1,'#ff7777']])
+      load.addColorStop(level,color);
+    ctx.strokeStyle=load;
+    ctx.lineWidth=5;
+    ctx.lineJoin='round';
+    ctx.lineCap='round';
+    // Les températures Beszel ont leur propre cadence, à la minute.
+    const maxGap=thermal?75:Math.max(75,period*1.5);
+    let start, previous;
+    for(const [i,p] of points.entries()) {
+      const px = 6+948*(p[0]-first)/(last-first);
+      const py = 333-scale*p[field];
+      if(!previous) {
+        ctx.beginPath();
+        start=px;
+        ctx.moveTo(px,py);
+      } else {
+        ctx.quadraticCurveTo(previous.px,previous.py,(px+previous.px)/2,(py+previous.py)/2);
+      }
+      if(!points[i+1] || points[i+1][0]-p[0]>maxGap) {
+        ctx.lineTo(px,py);
+        ctx.stroke();
+        ctx.lineTo(px,340);
+        ctx.lineTo(start,340);
+        ctx.fill();
+        previous=null;
+      } else previous={px,py};
+    }
+    const footer=element(row,'footer');
+    const time=t=>new Date(t*1000).toLocaleTimeString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris'),hour:'2-digit',minute:'2-digit',second:last-first<180?'2-digit':undefined});
+    element(footer,'span',time(first));
+    if(last-first>=180) element(footer,'span',time((first+last)/2));
+    element(footer,'span',time(last));
+    const values=points.map(p=>p[field]);
+    const average=values.reduce((sum,n)=>sum+n,0)/values.length;
+    const stats=element(row,'div');
+    stats.className='stats';
+    for(const [name,n] of [['Moyenne',average],['Maximum',Math.max(...values)]]) {
+      const cell=element(stats,'span',name);
+      element(cell,'b',format(Math.round(n*10)/10)+unit);
+    }
+    const cursor=element(row,'output');
+    cursor.className='reading';
+    canvas.tabIndex=0;
+    canvas.setAttribute('role','slider');
+    canvas.setAttribute('aria-valuemin','0');
+    canvas.setAttribute('aria-valuemax',String(points.length-1));
+    const bitmap=ctx.getImageData(0,0,960,340);
+    let index=points.length-1;
+    function inspect(i,selected=true) {
+      const next=Math.max(0,Math.min(points.length-1,i));
+      if(next===index && selected===canvas.hasAttribute('data-selected') && cursor.textContent) return;
+      index=next;
+      const [stamp]=points[index];
+      if(selected)canvas.dataset.selected=stamp;
+      else delete canvas.dataset.selected;
+      const text=new Date(stamp*1000).toLocaleTimeString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris')})+' · '+format(values[index])+unit;
+      canvas.setAttribute('aria-valuenow',String(index));
+      canvas.setAttribute('aria-valuetext',text);
+      cursor.textContent=text;
+      ctx.putImageData(bitmap,0,0);
+      const x=6+948*(stamp-first)/(last-first);
+      ctx.save();ctx.strokeStyle='#e3f7ff99';ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,340);ctx.stroke();
+      ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x,333-scale*values[index],8,0,2*Math.PI);ctx.fill();ctx.restore();
+    }
+    canvas.restorePoint=t=>inspect(points.reduce((best,p,i)=>Math.abs(p[0]-t)<Math.abs(points[best][0]-t)?i:best,0));
+    canvas.onpointermove=canvas.onpointerdown=event=>{
+      const box=canvas.getBoundingClientRect();
+      const t=first+((event.clientX-box.left)*960/box.width-6)*(last-first)/948;
+      canvas.restorePoint(t);
+    };
+    canvas.onkeydown=event=>{
+      const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:points.length-1}[event.key];
+      if(next!=null){event.preventDefault();inspect(next)}
+    };
+    canvas.onpointerleave=event=>{if(event.pointerType==='mouse')inspect(points.length-1,false)};
+    inspect(index,false);
+    if(note) element(row,'small',note);
+  }
+  return chart;
+}

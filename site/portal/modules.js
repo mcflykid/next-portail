@@ -1,0 +1,127 @@
+import {readPortal,loadStyle,retryAssets} from './cache.js';
+// Seuls les composants visuels publiés par le cœur sont chargés ici.
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
+function validDial(id, dial) {
+  if (!Array.isArray(dial) || dial.length !== 4 || dial[0] !== id) return false;
+  const [, label, color, shape] = dial;
+  if (typeof label !== 'string' || /[<>&]/.test(label) || !/^#[a-f0-9]{6}$/i.test(color)) return false;
+  if (typeof shape !== 'string' || !shape || shape.length > 8192) return false;
+  const svg = new DOMParser().parseFromString('<svg>' + shape + '</svg>', 'application/xml');
+  return svg.documentElement.localName === 'svg' && [...svg.documentElement.childNodes].every(node =>
+    ['path','circle','rect','ellipse'].includes(node.nodeName) && !node.childNodes.length &&
+    [...node.attributes].every(a => /^(d|x|y|width|height|rx|ry|cx|cy|r|stroke-width|fill)$/.test(a.name) &&
+      /^[a-z0-9., +#-]+$/i.test(a.value))) && !/[&!?:]/.test(shape);
+}
+
+function decode(line) {
+  const [id, encoded] = line.split(' ');
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !encoded || encoded.length > 32768) return;
+  const m = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
+  if (m.dial && !validDial(id, m.dial)) return;
+  if (m.url) {
+    const url = new URL(m.url);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+        !['lan','server','web'].includes(m.access) || typeof m.name !== 'string' || !m.name.trim() ||
+        !/^[a-z0-9_-]+\.(png|svg)$/i.test(m.icon)) return;
+  } else if (!m.dial) return;
+  return { ...m, id };
+}
+
+async function readCatalog() {
+  const {value:text} = await readPortal('/portal/modules.txt', {cache:'no-store',text:true});
+  if (!text.startsWith('catalog-v1\n')) throw Error('Catalogue indisponible');
+  return 'catalog-v1\n' + text.trim().split('\n').slice(1).sort().join('\n');
+}
+
+const initial = await readCatalog().catch(() => '');
+const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
+  try { return decode(line) || []; } catch { return []; }
+});
+
+// Un composant défectueux ne doit pas masquer le lien de son application.
+export const modules=catalog;
+export const widgets=new Map();
+const missing=new Map(), pending=new Set(), retired=new Set(), styles=new Map(), attempts=new Map();
+let mounted,unmounted;
+export function watchWidgets(ready,removed) { mounted=ready; unmounted=removed }
+
+async function load(id,url,retry=false,scheduled=false) {
+  if(pending.has(id) || retired.has(id)) return;
+  if(retry) {
+    const count=attempts.get(id) || 0;
+    if(count>=2 && !scheduled) return;
+    attempts.set(id,count+1);
+  }
+  pending.add(id);
+  let timer;
+  try {
+    const widget=await Promise.race([
+      import(retry ? url+'&retry='+attempts.get(id) : url),
+      new Promise((resolve,reject)=>{ timer=setTimeout(()=>reject(Error('Délai dépassé')),5000) })
+    ]);
+    if(retired.has(id)) return;
+    attempts.delete(id);
+    widgets.set(id,widget);
+    missing.delete(id);
+  } catch {
+    if(!retired.has(id)) missing.set(id,url);
+    console.warn('Composant indisponible',id);
+    return;
+  } finally {
+    clearTimeout(timer);
+    pending.delete(id);
+  }
+  mounted?.(id);
+}
+
+const imports=Promise.all(catalog.map(({id,assets,revision})=>{
+  const base='/modules/'+id+'/';
+  const suffix='?v='+encodeURIComponent(revision || '');
+  if(assets?.includes('style.css')) {
+    styles.set(id,loadStyle(base+'style.css'+suffix));
+  }
+  if(assets?.includes('widget.js')) return load(id,base+'widget.js'+suffix);
+}));
+// Le délai borne seulement l'attente de la grille, jamais les imports en cours.
+let timer;
+await Promise.race([imports,new Promise(resolve=>{timer=setTimeout(resolve,1200)})]);
+clearTimeout(timer);
+
+let checking=false,changed=false;
+function applyCatalog() {
+  if(changed && !document.hidden && !document.querySelector('dialog[open]')) location.reload();
+}
+async function checkModules(scheduled=false) {
+  if(checking || document.hidden) return;
+  checking=true;
+  try {
+    const next=await readCatalog();
+    changed=initial!==next || retired.size>0;
+    const active=new Set(next.split('\n').slice(1).map(line=>line.split(' ')[0]));
+    retryAssets(active,scheduled);
+    if(changed) {
+      // Arrêter immédiatement les collectes, différer seulement la nouvelle grille.
+      for(const {id} of catalog) {
+        if(active.has(id) || retired.has(id)) continue;
+        retired.add(id);
+        styles.get(id)?.remove();
+        styles.delete(id);
+        missing.delete(id);
+        attempts.delete(id);
+        const widget=widgets.get(id);
+        unmounted?.(id);
+        widgets.delete(id);
+        try { widget?.suspend?.() } catch { console.warn('Arrêt incomplet',id) }
+      }
+      applyCatalog();
+    } else {
+      for(const [id,url] of missing) void load(id,url,true,scheduled);
+    }
+  } catch { /* Conserver la grille en cas d’indisponibilité temporaire. */ }
+  finally { checking=false }
+}
+window.addEventListener('online',()=>checkModules());
+setInterval(()=>checkModules(true),initial ? 30000 : 5000);
+document.addEventListener('visibilitychange',()=>checkModules());
+document.addEventListener('close',applyCatalog,true);

@@ -1,0 +1,924 @@
+use crate::{
+    Context, Result,
+    catalog::{Catalog, Plan, Task},
+    files::Output,
+    modules::export,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+struct Job {
+    task: Task,
+    due: Instant,
+    last_start: Option<(Instant, i64)>,
+    generation: Arc<AtomicBool>,
+    good: Option<(i64, Value)>,
+    needs_prepare: bool,
+    restored: bool,
+    error: Option<(i64, &'static str)>,
+}
+fn next_due(key: &str, start: (Instant, i64), now: i64, interval: u64, failed: bool) -> Instant {
+    let delay = if failed {
+        interval.min(60)
+    } else {
+        export::delay(key, start.1, now, interval)
+    };
+    start.0 + Duration::from_secs(delay)
+}
+struct Worker {
+    handle: JoinHandle<(i64, Result<Value>)>,
+    generation: Arc<AtomicBool>,
+    start: Instant,
+    started_at: i64,
+}
+
+// Réveiller l'ordonnanceur même si le connecteur se termine par une panique.
+struct Completion(Sender<&'static str>, &'static str);
+impl Drop for Completion {
+    fn drop(&mut self) {
+        let _ = self.0.send(self.1);
+    }
+}
+
+pub struct Engine {
+    ctx: Context,
+    catalog: Catalog,
+    out: Output,
+    jobs: BTreeMap<&'static str, Job>,
+    workers: BTreeMap<&'static str, Worker>,
+    notify: Sender<&'static str>,
+    finished: Receiver<&'static str>,
+    previous: Value,
+    assets: export::Assets,
+    dirty: bool,
+}
+
+impl Engine {
+    pub fn install(&mut self, site: &Path) -> Result<()> {
+        crate::files::directory(&self.out.root.join("icons"))?;
+        for folder in ["icons", "portal"] {
+            if !site
+                .join(folder)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+            {
+                return Err("site");
+            }
+        }
+        for file in [
+            "index.html",
+            "icons/next.svg",
+            "icons/vpn-map.svg",
+            "portal/cache.js",
+            "portal/catalog.js",
+            "portal/core.js",
+            "portal/details.js",
+            "portal/grain.svg",
+            "portal/grid.css",
+            "portal/grid.js",
+            "portal/indicators.js",
+            "portal/layout.js",
+            "portal/media.js",
+            "portal/modules.js",
+            "portal/panels.css",
+            "portal/ui.js",
+        ] {
+            let mut data = crate::files::read(&site.join(file), 4 * 1024 * 1024)?;
+            if file == "index.html" {
+                data = String::from_utf8(data)
+                    .map_err(|_| "invalid")?
+                    .replace(
+                        "data-zone=\"Europe/Paris\"",
+                        &format!("data-zone=\"{}\"", crate::config::timezone().name()),
+                    )
+                    .into_bytes();
+            }
+            self.out.write(file, &data)?;
+        }
+        Ok(())
+    }
+    pub fn open(mut ctx: Context, dir: &Path) -> Result<Self> {
+        let mut out = Output::open(dir, ctx.simulated())?;
+        out.remove(".progress")?;
+        let (notify, finished) = mpsc::channel();
+        ctx.output = dir.to_path_buf();
+        let previous = ctx
+            .previous("cadrans.json")
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        Ok(Self {
+            ctx,
+            out,
+            catalog: Catalog::default(),
+            jobs: BTreeMap::new(),
+            workers: BTreeMap::new(),
+            notify,
+            finished,
+            previous,
+            assets: export::Assets::default(),
+            dirty: true,
+        })
+    }
+    pub fn scan(&mut self, root: &Path) -> Result<()> {
+        let old = self.ctx.active.clone();
+        let plan = self.catalog.scan(root, &mut self.ctx, &mut self.out)?;
+        if old != self.ctx.active {
+            self.dirty = true;
+        }
+        self.configure(plan, old.as_deref());
+        if old.is_none() {
+            for (&key, job) in &mut self.jobs {
+                job.good = self.assets.restore(&self.ctx, key, &self.previous);
+                job.restored = job.good.is_some();
+            }
+        }
+        Ok(())
+    }
+    fn configure(&mut self, plan: Plan, old: Option<&std::collections::BTreeSet<String>>) {
+        self.jobs.retain(|key, job| {
+            let keep = plan
+                .get(key)
+                .is_some_and(|t| !t.owners.is_disjoint(&job.task.owners));
+            let changed = old.is_some_and(|ids| export::affected(key, ids, &self.ctx))
+                || plan
+                    .get(key)
+                    .is_some_and(|task| task.owners != job.task.owners);
+            if changed || !keep {
+                self.assets.prune(key, &self.ctx, keep);
+            }
+            if keep && changed {
+                job.generation.store(false, Ordering::Release);
+                export::release(&self.ctx, key, &plan);
+                job.generation = Arc::new(AtomicBool::new(true));
+                if let Some((_, fields)) = job.good.as_mut()
+                    && !export::retain_fields(key, &self.ctx, fields)
+                {
+                    job.good = None;
+                    job.needs_prepare = false;
+                }
+                // Une projection encore complète garde son échéance et sa fraîcheur.
+                if job.good.is_none()
+                    || plan
+                        .get(key)
+                        .is_some_and(|task| !task.owners.is_subset(&job.task.owners))
+                    || !old.is_some_and(|ids| export::projection_only(key, ids, &self.ctx))
+                {
+                    job.last_start = None;
+                    job.due = Instant::now();
+                    job.error = None;
+                    job.restored = job.good.is_some();
+                }
+                self.dirty = true;
+            }
+            if !keep {
+                job.generation.store(false, Ordering::Release);
+                export::release(&self.ctx, key, &plan);
+                self.dirty = true;
+            }
+            keep
+        });
+        if let Some(old) = old {
+            export::release_posters(&self.ctx, old);
+        }
+        for (key, task) in plan {
+            if let Some(job) = self.jobs.get_mut(key) {
+                if job.task.interval != task.interval
+                    && let Some(start) = job.last_start
+                {
+                    job.due = next_due(
+                        key,
+                        start,
+                        self.ctx.now(),
+                        task.interval,
+                        job.error.is_some(),
+                    );
+                }
+                job.task = task;
+            } else {
+                self.jobs.insert(
+                    key,
+                    Job {
+                        task,
+                        due: Instant::now(),
+                        last_start: None,
+                        generation: Arc::new(AtomicBool::new(true)),
+                        good: None,
+                        needs_prepare: false,
+                        restored: false,
+                        error: None,
+                    },
+                );
+                self.dirty = true;
+            }
+        }
+    }
+    pub fn poll(&mut self) -> Result<()> {
+        self.tick(Instant::now(), None)
+    }
+    fn tick(&mut self, cutoff: Instant, first: Option<&'static str>) -> Result<()> {
+        for key in first.into_iter().chain(self.finished.try_iter()) {
+            let w = self.workers.remove(key).ok_or("worker")?;
+            let (stamp, result) = w
+                .handle
+                .join()
+                .unwrap_or_else(|_| (self.ctx.now(), Err("invalid")));
+            let Some(job) = self.jobs.get_mut(key) else {
+                continue;
+            };
+            if !Arc::ptr_eq(&job.generation, &w.generation) {
+                continue;
+            }
+            let start = (w.start, w.started_at);
+            job.last_start = Some(start);
+            let now = self.ctx.now();
+            let mut invalidated: &[&str] = &[];
+            let resuming = job.restored && job.error.is_none();
+            match result {
+                Ok(mut value) if value.is_object() => {
+                    if export::delay(key, w.started_at, now, job.task.interval) == 0 {
+                        // Le résultat appartient à la veille. Reprendre sans le publier.
+                        job.due = Instant::now();
+                        continue;
+                    }
+                    // L'enrichissement peut durer plusieurs secondes après la mesure.
+                    let observed_at = value
+                        .as_object_mut()
+                        .and_then(|fields| fields.remove("_observed_at"))
+                        .and_then(|at| at.as_i64())
+                        .filter(|at| (w.started_at..=stamp).contains(at))
+                        .unwrap_or(stamp);
+                    let gap = job.restored
+                        || job.error.is_some()
+                        || job
+                            .good
+                            .as_ref()
+                            .is_some_and(|(at, _)| stamp - *at > job.task.interval as i64 + 60);
+                    invalidated =
+                        export::invalidated_by(key, job.good.as_ref().map(|(_, v)| v), &value, gap);
+                    job.needs_prepare = true;
+                    job.error = None;
+                    job.restored = false;
+                    job.good = Some((observed_at, value));
+                }
+                failure => {
+                    job.error = Some((
+                        stamp,
+                        match failure.err() {
+                            Some(
+                                s @ ("http" | "connection" | "timeout" | "catalog" | "unavailable"),
+                            ) => s,
+                            Some("auth") => "http",
+                            _ => "invalid",
+                        },
+                    ));
+                }
+            };
+            job.due = next_due(key, start, now, job.task.interval, job.error.is_some())
+                .max(Instant::now() + Duration::from_millis(250));
+            for &source in invalidated {
+                if let Some(dependent) = self.jobs.get_mut(source) {
+                    if resuming {
+                        // Au démarrage, seule la valeur héritée est antérieure à la coupure.
+                        // La première collecte locale peut avoir déjà terminé ou être en vol.
+                        if dependent.last_start.is_some() && !dependent.restored {
+                            continue;
+                        }
+                        if self.workers.contains_key(source) {
+                            dependent.good = None;
+                            continue;
+                        }
+                    }
+                    dependent.generation.store(false, Ordering::Release);
+                    dependent.generation = Arc::new(AtomicBool::new(true));
+                    dependent.good = None;
+                    // Une requête annulée reste soumise à la cadence de sa source.
+                    if let Some(worker) = self.workers.get(source) {
+                        dependent.due = worker.start + Duration::from_secs(dependent.task.interval);
+                        dependent.last_start = Some((worker.start, worker.started_at));
+                    }
+                }
+            }
+            self.dirty = true;
+        }
+        let mut due: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|(k, job)| job.due <= cutoff && !self.workers.contains_key(*k))
+            .collect();
+        due.sort_by_key(|(_, job)| job.due);
+        for (&key, job) in due
+            .into_iter()
+            .take(6usize.saturating_sub(self.workers.len()))
+        {
+            let mut ctx = self.ctx.budget(60);
+            ctx.alive = Some(job.generation.clone());
+            let reader = job.task.read;
+            let start = Instant::now();
+            let started_at = ctx.now();
+            let notify = self.notify.clone();
+            let handle = thread::Builder::new()
+                .name(key.into())
+                .spawn(move || {
+                    let _completion = Completion(notify, key);
+                    let value = reader(&ctx, key);
+                    (ctx.now(), value)
+                })
+                .map_err(|_| "worker")?;
+            self.workers.insert(
+                key,
+                Worker {
+                    handle,
+                    generation: job.generation.clone(),
+                    start,
+                    started_at,
+                },
+            );
+        }
+        Ok(())
+    }
+    pub fn publish(&mut self) -> Result<&Value> {
+        let now = self.ctx.now();
+        let mut data =
+            json!({"timestamp":now,"failures":{},"observed":{},"stale":{},"versions":{}});
+        for (&key, job) in &mut self.jobs {
+            let error = job.error.or_else(|| {
+                let at = job.good.as_ref()?.0 + job.task.interval as i64 + 60;
+                (now > at).then_some((at, "timeout"))
+            });
+            if let Some((at, reason)) = error {
+                data["failures"][key] = json!({"source":key,"reason":reason,"at":at})
+            }
+            let Some((stamp, fields)) = &mut job.good else {
+                continue;
+            };
+            if *stamp > now || now - *stamp >= 3600 {
+                // Une fiche supprimée ne peut plus être référencée après retour de l’horloge.
+                job.good = None;
+                job.needs_prepare = false;
+                job.error = error.or(Some((now, "unavailable")));
+                continue;
+            }
+            // Conserver l'ancienne fiche pendant tout le délai de regroupement.
+            if job.needs_prepare {
+                export::prepare(&mut self.assets, &mut self.out, key, fields)?;
+                job.needs_prepare = false;
+            } else if !export::intact(&mut self.out, key, fields) {
+                job.good = None;
+                job.restored = false;
+                job.error = Some((now, "invalid"));
+                data["failures"][key] = json!({"source":key,"at":now,"reason":"invalid"});
+                if error.is_none() {
+                    job.due = Instant::now();
+                }
+                continue;
+            }
+            let section = if error.is_some() || job.restored {
+                "stale"
+            } else {
+                "observed"
+            };
+            data[section][key] = json!(*stamp);
+            for (field, v) in fields.as_object().ok_or("invalid")? {
+                if field == "_revision" {
+                    data["versions"][key] = v.clone();
+                    continue;
+                }
+                if field.starts_with('_')
+                    || matches!(
+                        field.as_str(),
+                        "observed" | "failures" | "versions" | "timestamp" | "stale" | "incidents"
+                    )
+                {
+                    continue;
+                }
+                data[section][field] = json!(*stamp);
+                data[field] = v.clone();
+            }
+        }
+        let active = |k: &str| self.jobs.contains_key(k);
+        export::finish(
+            &mut self.assets,
+            &self.ctx,
+            &mut self.out,
+            &mut data,
+            &self.previous,
+            active,
+        )?;
+        self.out
+            .write("cadrans.json", data.to_string().as_bytes())?;
+        self.previous = data;
+        self.dirty = false;
+        Ok(&self.previous)
+    }
+    pub fn once(&mut self, modules: &Path) -> Result<&Value> {
+        self.scan(modules)?;
+        let cutoff = Instant::now();
+        self.tick(cutoff, None)?;
+        while !self.workers.is_empty() {
+            let key = self.finished.recv().map_err(|_| "worker")?;
+            self.tick(cutoff, Some(key))?;
+        }
+        self.publish()
+    }
+    // Une tentative terminée, même en erreur HTTP, renouvelle son échéance.
+    // Six lecteurs, dix-sept sources et un budget individuel de 60 secondes.
+    fn progressing(&self, now: Instant) -> bool {
+        let grace = Duration::from_secs(75);
+        let waves = (self.jobs.len() as u32).div_ceil(6).max(1);
+        self.workers
+            .values()
+            .all(|w| now.saturating_duration_since(w.start) < grace)
+            && self
+                .jobs
+                .values()
+                .all(|j| now.saturating_duration_since(j.due) < grace * waves)
+    }
+
+    pub fn run(&mut self, modules: &Path) -> Result<()> {
+        let start = Instant::now();
+        let mut scan = start;
+        let mut last = None::<Instant>;
+        let mut completed = None;
+        loop {
+            let now = Instant::now();
+            if now >= scan {
+                self.scan(modules)?;
+                scan = now + Duration::from_secs(2)
+            }
+            self.tick(Instant::now(), completed)?;
+            let ready = last.map_or(
+                self.workers.is_empty() || start.elapsed().as_secs() >= 3,
+                |at| {
+                    // Grouper les réponses rapides sans attendre les sources lentes.
+                    at.elapsed().as_secs() >= if self.dirty { 1 } else { 30 }
+                        && self
+                            .workers
+                            .values()
+                            .all(|w| w.start.elapsed() >= Duration::from_millis(50))
+                },
+            );
+            if ready {
+                self.publish()?;
+                // Seule une publication terminée prouve la progression du moteur.
+                let status = if self.progressing(Instant::now()) {
+                    "ready"
+                } else {
+                    "blocked"
+                };
+                self.out.write(
+                    ".progress",
+                    format!(
+                        "{} {status} {} {}",
+                        std::process::id(),
+                        chrono::Utc::now().timestamp(),
+                        std::env::var("PORTAL_RUN").unwrap_or_default()
+                    )
+                    .as_bytes(),
+                )?;
+                last = Some(now)
+            }
+            completed = self.finished.recv_timeout(Duration::from_millis(200)).ok();
+        }
+    }
+}
+
+#[test]
+fn removal_keeps_unaffected_groups_while_plex_is_down() {
+    for (app, group) in [
+        ("deemix", "Albums"),
+        ("radarr", "Films"),
+        ("sonarr", "Séries"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let p = root.path();
+        for name in ["additions", "radarr", "sonarr", "deemix", "bookorbit"] {
+            std::fs::create_dir(p.join(name)).unwrap();
+            std::fs::write(
+                p.join(name).join("module.json"),
+                if name == "additions" {
+                    r#"{"sources":["additions","bookorbit"]}"#
+                } else {
+                    "{}"
+                },
+            )
+            .unwrap();
+        }
+        let mut engine = Engine::open(Context::mock(200, |_, _| Err("http")), out.path()).unwrap();
+        engine.scan(p).unwrap();
+        for (key, groups) in [
+            ("additions", json!({"Films":[{}],"Albums":[],"Séries":[{}]})),
+            ("bookorbit", json!({"Livres":[]})),
+        ] {
+            let job = engine.jobs.get_mut(key).unwrap();
+            job.good = Some((
+                100,
+                json!({(key):{"day":"1970-01-01","groups":groups,"counts":{}}}),
+            ));
+            job.needs_prepare = true;
+        }
+        engine.publish().unwrap();
+        let generation = engine.jobs["additions"].generation.clone();
+        std::fs::rename(p.join(app), p.join("_off")).unwrap();
+        engine.scan(p).unwrap();
+        assert!(!generation.load(Ordering::Acquire));
+        for phase in 0..3 {
+            if phase == 2 {
+                std::fs::rename(p.join("_off"), p.join(app)).unwrap();
+            }
+            let d = if phase == 0 {
+                engine.publish()
+            } else {
+                engine.once(p)
+            }
+            .unwrap();
+            assert!(d["galleryStatus"].get(group).is_none());
+            assert_eq!(d["galleryStatus"].as_object().unwrap().len(), 3);
+            assert!(
+                d["galleryStatus"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .all(|v| v["at"] == 100)
+            );
+            let sheet: Value =
+                serde_json::from_slice(&std::fs::read(out.path().join("nouveautes.json")).unwrap())
+                    .unwrap();
+            assert!(sheet.get(group).is_none());
+            assert_eq!(sheet.as_object().unwrap().len(), 3);
+        }
+    }
+}
+
+#[test]
+fn reconnect_discards_old_session_and_location() {
+    check_reconnect("unhealthy", false, false);
+}
+#[test]
+fn reconnect_after_monitor_gap() {
+    check_reconnect("missing", true, false);
+    check_reconnect("healthy", true, false);
+    check_reconnect("healthy", false, true);
+}
+#[cfg(test)]
+fn check_reconnect(state: &str, failed: bool, restored: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = root.path().join("airvpn");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("module.json"),
+        r#"{"sources":["services","location","airvpn"]}"#,
+    )
+    .unwrap();
+    let ctx = Context::mock(100, |_, _| {
+        Ok(br#"[{"Names":["/gluetun"],"State":"running","Status":"Up (healthy)"}]"#.to_vec())
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    engine.scan(root.path()).unwrap();
+    let mut generations = Vec::new();
+    for key in ["airvpn", "location"] {
+        let job = engine.jobs.get_mut(key).unwrap();
+        job.due = Instant::now() + Duration::from_secs(30);
+        job.good = Some((90, json!({(key):{"matched":true}})));
+        generations.push(job.generation.clone());
+    }
+    let services = engine.jobs.get_mut("services").unwrap();
+    services.good = (state != "missing").then_some((95, json!({"vpn":state})));
+    services.error = failed.then_some((97, "timeout"));
+    services.restored = restored;
+    let d = engine.once(root.path()).unwrap();
+    assert_eq!(d["vpn"], "healthy");
+    assert!(d["airvpn"].is_null() && d["location"].is_null());
+    assert!(generations.iter().all(|g| !g.load(Ordering::Acquire)));
+}
+#[test]
+fn prepared_sheets_wait_for_index_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = root.path().join("plex");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+    let ctx = Context::mock(100, |_, _| {
+        Ok(br#"<MediaContainer><Video type="movie" title="Test"/></MediaContainer>"#.to_vec())
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    engine.scan(root.path()).unwrap();
+    let path = out.path().join("details-plex.json");
+    std::fs::write(&path, b"[]").unwrap();
+    engine.poll().unwrap();
+    let key = engine
+        .finished
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
+    engine.tick(Instant::now(), Some(key)).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+    let revision = engine.publish().unwrap()["versions"]["plex"].clone();
+    assert!(revision.is_string());
+    assert_ne!(std::fs::read(&path).unwrap(), b"[]");
+    assert_eq!(engine.publish().unwrap()["versions"]["plex"], revision);
+    let initial = engine.ctx.clone();
+    engine.ctx = Context::mock(4000, |_, _| Err("timeout"));
+    assert!(engine.publish().unwrap()["versions"]["plex"].is_null());
+    assert!(!path.exists());
+    engine.ctx = initial;
+    assert!(engine.publish().unwrap()["versions"]["plex"].is_null());
+}
+
+#[test]
+fn invalid_details_are_not_advertised_even_after_restart() {
+    for mode in ["missing", "same-size", "replacement"] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let dir = root.path().join("plex");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+        let ctx = Context::mock(100, |_, _| {
+            Ok(br#"<MediaContainer><Video type="movie" title="Test"/></MediaContainer>"#.to_vec())
+        });
+        let mut engine = Engine::open(ctx.clone(), out.path()).unwrap();
+        let version = engine.once(root.path()).unwrap()["versions"]["plex"].clone();
+        assert!(version.is_string());
+        drop(engine);
+        let mut engine = Engine::open(ctx, out.path()).unwrap();
+        engine.scan(root.path()).unwrap();
+        assert_eq!(engine.publish().unwrap()["versions"]["plex"], version);
+        let file = out.path().join("details-plex.json");
+        let bytes = std::fs::read(&file).unwrap();
+        match mode {
+            "missing" => std::fs::remove_file(&file).unwrap(),
+            "replacement" => {
+                let tmp = out.path().join("replacement");
+                std::fs::write(&tmp, b"[]").unwrap();
+                std::fs::rename(tmp, &file).unwrap();
+            }
+            _ => std::fs::write(&file, vec![b' '; bytes.len()]).unwrap(),
+        }
+        let d = engine.publish().unwrap();
+        assert!(d["versions"]["plex"].is_null() && d["plex"].is_null());
+        assert_eq!(
+            engine.once(root.path()).unwrap()["versions"]["plex"],
+            version
+        );
+    }
+}
+
+#[test]
+fn interval_change_keeps_retry_and_midnight_deadlines() {
+    let start = Instant::now();
+    let before = chrono::DateTime::parse_from_rfc3339("2026-12-29T23:59:45+01:00")
+        .unwrap()
+        .timestamp();
+    for interval in [300, 1800] {
+        assert_eq!(
+            next_due("plex", (start, before), before + 2, interval, true),
+            start + Duration::from_secs(60)
+        );
+        assert_eq!(
+            next_due("releases", (start, before), before + 2, interval, false),
+            start + Duration::from_secs(15)
+        );
+        assert_eq!(
+            next_due("plex", (start, before), before + 2, interval, false),
+            start + Duration::from_secs(interval)
+        );
+    }
+}
+
+#[test]
+fn restored_monitor_preserves_new_generation_readings() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = root.path().join("airvpn");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("module.json"),
+        r#"{"sources":["services","airvpn","location"]}"#,
+    )
+    .unwrap();
+    let ctx = Context::mock(100, |_, _| {
+        Ok(br#"[{"Names":["/gluetun"],"State":"running","Status":"Up (healthy)"}]"#.to_vec())
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    engine.scan(root.path()).unwrap();
+    let monitor = engine.jobs.get_mut("services").unwrap();
+    monitor.restored = true;
+    monitor.good = Some((90, json!({"vpn":"healthy"})));
+    for key in ["airvpn", "location"] {
+        let job = engine.jobs.get_mut(key).unwrap();
+        job.due = Instant::now() + Duration::from_secs(30);
+        job.good = Some((100, json!({(key):{"matched":true}})));
+        job.last_start = Some((Instant::now(), 100));
+    }
+    let d = engine.once(root.path()).unwrap();
+    assert_eq!(d["vpn"], "healthy");
+    assert_eq!(d["observed"]["airvpn"], 100);
+    assert_eq!(d["observed"]["location"], 100);
+}
+
+#[test]
+fn weather_integrity_survives_restart_and_outage() {
+    for mode in ["missing", "corrupt", "same-size", "replacement"] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let dir = root.path().join("weather");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), r#"{"sources":["weather"]}"#).unwrap();
+        let ctx = Context::mock(100, |_, _| Err("offline"));
+        let open = || {
+            let mut e = Engine::open(ctx.clone(), out.path()).unwrap();
+            e.scan(root.path()).unwrap();
+            e
+        };
+        let mut engine = open();
+        let file = out.path().join("meteo.json");
+        engine.publish().unwrap();
+        assert!(!file.exists());
+        let job = engine.jobs.get_mut("weather").unwrap();
+        job.good = Some((
+            100,
+            json!({"weather":{"updated":100,"temp":12,"hours":vec![1;24]}}),
+        ));
+        job.needs_prepare = true;
+        assert!(!file.exists());
+        engine.publish().unwrap();
+        assert!(file.is_file());
+        drop(engine);
+        let mut restarted = open();
+        assert_eq!(restarted.publish().unwrap()["stale"]["weather"], 100);
+        let file = out.path().join("meteo.json");
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\"temp\":12", "\"temp\":13");
+        match mode {
+            "missing" => std::fs::remove_file(&file).unwrap(),
+            "replacement" => {
+                let tmp = out.path().join("replacement");
+                std::fs::write(&tmp, text).unwrap();
+                std::fs::rename(tmp, &file).unwrap();
+            }
+            "corrupt" => std::fs::write(&file, b"{").unwrap(),
+            _ => std::fs::write(&file, text).unwrap(),
+        }
+        assert!(
+            export::Assets::default()
+                .restore(&restarted.ctx, "weather", &restarted.previous)
+                .is_none(),
+            "{mode}"
+        );
+        let d = restarted.publish().unwrap();
+        assert_eq!(d["failures"]["weather"]["reason"], "invalid");
+        assert!(d["stale"]["weather"].is_null());
+        assert!(!file.exists());
+    }
+}
+
+#[test]
+fn startup_discards_previous_progress_only_after_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join(".progress");
+    let engine = Engine::open(Context::offline(), dir.path()).unwrap();
+    std::fs::write(&marker, format!("{} ready 100", std::process::id())).unwrap();
+    assert!(Engine::open(Context::offline(), dir.path()).is_err());
+    assert!(marker.exists());
+    drop(engine);
+    let _next = Engine::open(Context::offline(), dir.path()).unwrap();
+    assert!(!marker.exists());
+}
+
+#[test]
+fn health_tracks_attempts_not_external_success() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = root.path().join("weather");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("module.json"), r#"{"sources":["weather"]}"#).unwrap();
+    let mut engine = Engine::open(Context::mock(100, |_, _| Err("timeout")), out.path()).unwrap();
+    engine.once(root.path()).unwrap();
+    assert!(engine.jobs["weather"].error.is_some());
+    let due = engine.jobs["weather"].due;
+    assert!(engine.progressing(due));
+    assert!(!engine.progressing(due + Duration::from_secs(76)));
+}
+
+#[test]
+fn shared_source_owner_removal_filters_samples_and_pending_tasks() {
+    for (key, a, b, field, keep) in [
+        ("volumes", "storage", "raid", "storage", "raid"),
+        ("services", "airvpn", "dockhand", "vpn", "maintenance"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(Context::offline(), out.path()).unwrap();
+        let set = |name: &str, sources: Value| {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("module.json"),
+                json!({"sources":sources}).to_string(),
+            )
+            .unwrap();
+        };
+        set(a, json!([key]));
+        set(b, json!([key]));
+        engine.scan(root.path()).unwrap();
+        let job = engine.jobs.get_mut(key).unwrap();
+        let generation = job.generation.clone();
+        job.good = Some((1, json!({(field):1,(keep):2})));
+        set(a, json!([]));
+        engine.scan(root.path()).unwrap();
+        assert!(!generation.load(Ordering::Acquire));
+        assert_eq!(engine.jobs[key].good.as_ref().unwrap().1, json!({(keep):2}));
+        set(a, json!([key]));
+        engine.scan(root.path()).unwrap();
+        assert!(
+            engine.jobs[key]
+                .good
+                .as_ref()
+                .unwrap()
+                .1
+                .get(field)
+                .is_none()
+        );
+        assert!(engine.jobs[key].restored);
+    }
+}
+
+#[test]
+fn shared_intervals_follow_manifest_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let mut engine = Engine::open(Context::mock(1, |_, _| Err("offline")), out.path()).unwrap();
+    for (name, key, seconds) in [
+        ("cpu", "system", 5),
+        ("ram", "system", 30),
+        ("plex", "plex", 1),
+    ] {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("module.json"),
+            json!({"sources":[key],"refreshSeconds":seconds}).to_string(),
+        )
+        .unwrap();
+    }
+    for (name, system, plex) in [
+        ("cpu", Some(5), Some(5)),
+        ("plex", Some(30), Some(5)),
+        ("ram", Some(30), None),
+    ] {
+        engine.scan(root.path()).unwrap();
+        assert_eq!(engine.jobs.get("system").map(|j| j.task.interval), system);
+        assert_eq!(engine.jobs.get("plex").map(|j| j.task.interval), plex);
+        std::fs::rename(root.path().join(name), root.path().join(format!(".{name}"))).unwrap();
+    }
+    engine.scan(root.path()).unwrap();
+    assert!(engine.jobs.is_empty());
+    assert_eq!(
+        export::delay("additions", 1_800_000_000, 1_800_086_400, 300),
+        0
+    );
+}
+
+#[test]
+fn unavailable_optional_history_and_filtered_location() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for (id, sources) in [
+        ("additions", vec!["additions"]),
+        ("sonarr", vec![]),
+        ("airvpn", vec!["location", "services"]),
+    ] {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("module.json"),
+            json!({"sources":sources}).to_string(),
+        )
+        .unwrap();
+    }
+    let ctx = Context::mock(180000, |service, path| {
+        match (service,path){
+        ("gluetun","/v1/publicip/ip")=>Ok(br#"{"country":"France","city":"Test","ip":"excluded","other":"excluded"}"#.to_vec()),
+        ("docker",_)=>Ok(br#"[{"Names":["/gluetun"],"State":"running","Status":"Up (healthy)"}]"#.to_vec()),
+        ("plex","/library/sections")=>Ok(br#"<MediaContainer><Directory type="show" key="2"/></MediaContainer>"#.to_vec()),
+        ("plex",p) if p.contains("Start=0&")=>Ok(br#"<MediaContainer totalSize="2"><Video type="episode" grandparentRatingKey="8" addedAt="1"/></MediaContainer>"#.to_vec()),
+        _=>Err("timeout"),
+    }
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    let d = engine.once(root.path()).unwrap();
+    assert_eq!(d["additions"]["limitedGroups"], json!(["Séries"]));
+    assert_eq!(d["location"], json!({"country":"France","city":"Test"}));
+    assert!(!d.to_string().contains("excluded"));
+}

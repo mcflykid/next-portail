@@ -1,0 +1,9 @@
+{
+  "name": "GitHub",
+  "url": "https://local.invalid/",
+  "icon": "github.svg",
+  "access": "web",
+  "order": 18,
+  "portrait": 16,
+  "short": 17
+}

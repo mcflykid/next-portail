@@ -1,0 +1,531 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {createHash} = require('node:crypto');
+const playwright = require('playwright');
+const root = path.resolve(process.argv[2]);
+assert.equal(fs.readFileSync(path.join(root, '.next-portal-rust'), 'utf8'), 'isolated');
+
+const groups = {
+  radarr: ['Films'], sonarr: ['Séries'], bookorbit: ['Comics', 'Livres', 'Mangas'], deemix: ['Albums']
+};
+
+async function check(name) {
+  const browser = await playwright[name].launch();
+  try {
+    const page = await browser.newPage({timezoneId:'UTC', reducedMotion: 'reduce', serviceWorkers: 'block'});
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.name));
+    if(name==='webkit') await page.addInitScript(()=>{
+      for(const key of ['any','timeout']) Object.defineProperty(AbortSignal,key,{value:undefined});
+      Object.defineProperty(AbortSignal.prototype,'throwIfAborted',{value:undefined});
+    });
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const file = path.resolve(root, url.pathname.slice(1) || 'index.html');
+      if (url.origin !== 'https://mock.test' || !file.startsWith(root + path.sep) || !fs.existsSync(file)) {
+        return route.abort();
+      }
+      return route.fulfill({path:file});
+    });
+    await page.goto('https://mock.test/');
+    const q = s => page.locator(s);
+    for (const width of [1440,390,320]) {
+      if(width===390) await q('nav [data-key=cpu]').focus();
+      await page.setViewportSize({width,height:width===1440?910:width===390?844:568});
+      await page.waitForFunction(n => document.querySelectorAll('nav>div').length===n, width>500?7:9);
+      if(width===390) assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'cpu');
+      await q('nav.ready').waitFor();
+      assert.equal(await q('nav .bubble').count(),30);
+      assert.equal(await q('nav .orbit').count(),30);
+      assert.equal(await q('nav [aria-haspopup]').count(),19);
+      assert.equal(await q('nav [data-key=alerts],nav [data-key=additions]').count(),0);
+      assert(await q('nav .orbit svg').evaluateAll(nodes => nodes.every(node =>
+        node.getAttribute('stroke-width')==='2.55' && Math.abs(+node.firstElementChild.getAttribute('r')+1.275-49.95)<1e-10)));
+      assert(await q('nav .bubble').evaluateAll(nodes => nodes.every(node =>
+        getComputedStyle(node).backgroundColor==='rgb(0, 0, 0)')));
+      for (const dial of await q('nav [aria-haspopup]').all()) {
+        const id = await dial.getAttribute('data-key');
+        await dial.click();
+        await q('dialog[open]').waitFor();
+        await page.mouse.move(1,1);
+        if (groups[id]) {
+          await q('dialog .slide').first().waitFor();
+          assert.deepEqual(await q('dialog article').evaluateAll(nodes =>
+            nodes.map(e => e.getAttribute('aria-label'))),groups[id]);
+          assert.equal(await q('dialog .open-app').innerText(),'Ouvrir');
+          assert.equal(await q('dialog .readings time').count(),1);
+          await q('dialog article footer button:last-child').first().click();
+          assert.match(await q('dialog .slide').first().innerText(),/Horizon 1/);
+        }
+        if (id==='plex') await q('dialog').getByText('Horizon',{exact:true}).first().waitFor();
+        assert.doesNotMatch(await q('dialog').innerText(),/impossible|Détails indisponibles/i,id);
+        assert(await q('dialog section').evaluate(e => e.scrollWidth<=e.clientWidth+1),id);
+        const close = q('dialog header button[aria-label=Fermer]');
+        assert.equal(await close.count(),1);
+        assert(await close.evaluate(b => {
+          const r=b.getBoundingClientRect();
+          return r.width===36 && r.height===36 && document.elementFromPoint(r.x+18,r.y+18)===b;
+        }),id);
+        await close.click();
+        await q('dialog[open]').waitFor({state:'hidden'});
+      }
+      console.log(name,width,'30 cadrans, 19 fenêtres');
+    }
+    await page.setViewportSize({width:320,height:350});
+    await page.mouse.move(160,160);
+    await page.mouse.wheel(0,200);
+    await page.waitForFunction(()=>document.querySelector('main').scrollTop>0);
+    await page.setViewportSize({width:1440,height:910});
+    // Deux séries courtes avec récupération des objets inaccessibles sur Chromium.
+    const cdp=name==='chromium'?await page.context().newCDPSession(page):null;
+    if(cdp) await cdp.send('Performance.enable');
+    for(let batch=0;batch<3;batch++) {
+      for(const id of ['plex','weather','cpu','bookorbit','tautulli','airvpn']) {
+        await q('nav [data-key='+id+']').click();
+        await q('dialog[open]').waitFor();
+        if(id==='plex') await q('.player').waitFor();
+        if(id==='bookorbit') await q('.slide').first().waitFor();
+        await page.keyboard.press('Escape');
+        await q('dialog[open]').waitFor({state:'hidden'});
+        assert.equal(await q('dialog section canvas,dialog .player,dialog .slide').count(),0);
+      }
+      if(cdp) {
+        await cdp.send('HeapProfiler.collectGarbage');
+        const {metrics}=await cdp.send('Performance.getMetrics');
+        console.log('Chromium',batch+1,Object.fromEntries(metrics.filter(m=>
+          ['Nodes','JSHeapUsedSize','JSEventListeners'].includes(m.name)).map(m=>[m.name,m.value])));
+      }
+    }
+    if(cdp) await cdp.detach();
+    // Changement de période pendant la navigation au clavier dans l'historique.
+    assert(await page.evaluate(async()=>{
+      const {detailView}=await import('/modules/tautulli/widget.js');
+      const {element}=await import('/portal/ui.js');
+      const content=document.createElement('section');
+      document.body.append(content);
+      const render=x=>{
+        const list=document.createDocumentFragment();
+        detailView({list,x,element,content});
+        content.replaceChildren(list);
+      };
+      render({'2026-01-01':2,'2026-01-02':1});
+      const active=()=>content.querySelector('button[tabindex="0"]');
+      active().focus();
+      active().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp'}));
+      const moved=active()===document.activeElement && active().dataset.date==='2026-01-01';
+      render({'2027-01-01':1});
+      await Promise.resolve();
+      const retained=active()===document.activeElement && active()?.dataset.date==='2027-01-01';
+      content.remove();
+      return moved && retained;
+    }));
+    assert(await page.evaluate(async()=>{
+      const {validWeather}=await import('/modules/weather/widget.js');
+      const {detailView}=await import('/modules/freebox-delta/widget.js');
+      const {element,format}=await import('/portal/ui.js');
+      const list=document.createElement('div');
+      detailView({list,x:{history:[[10,0,1],[20,1,1]],online:true,fiber:true,down:1,up:1},
+        data:{stale:{freebox:20}},element,format,line:()=>{}});
+      return !/Fibre connectée|Maintenant/.test(list.textContent) && list.textContent.includes('État relevé') &&
+        !validWeather({updated:5000,time:1000},5000) && validWeather({updated:5000,time:4800},5000);
+    }));
+    assert(await page.evaluate(async()=>{
+      const {reading}=await import('/modules/releases/widget.js');
+      const {detailView}=await import('/modules/c411/widget.js');
+      const {element,format}=await import('/portal/ui.js');
+      const {makeChart}=await import('/portal/media.js');
+      const d={timestamp:82800,observed:{releases:82799},releases:{count:1}};
+      const list=document.createElement('section');
+      detailView({list,x:[{eta:120,speed:5}],rate:v=>v+' B/s',element,format,line:()=>{},data:{stale:{downloads:10}}});
+      if(reading({d})[0]!=null || list.textContent.includes('min restantes')) return false;
+      d.timestamp--;
+      if(reading({d})[0]!==1) return false;
+      const proto=CanvasRenderingContext2D.prototype, draw=proto.quadraticCurveTo;
+      let lines=0;
+      try {
+        proto.quadraticCurveTo=function(...args){lines++;return draw.apply(this,args)};
+        for(const dt of [30,60,120,300]) makeChart('cpu',{list,data:{}},dt)({
+          points:[[1,10],[1+dt,12],[1+5*dt,13]],title:'CPU',value:10,critical:95});
+        return lines===4;
+      } finally { proto.quadraticCurveTo=draw }
+    }));
+    await page.setViewportSize({width:390,height:650});
+    await q('nav [data-key=bookorbit]').click();
+    await q('dialog .gallery-picker').waitFor();
+    assert.deepEqual(await page.evaluate(async()=>{
+      const gallery=await import('/modules/additions/widget.js');
+      const preview=gallery.cards('Séries');
+      preview({items:{'Séries':[{title:'Test',stamp:100}]},data:{timestamp:100,additions:{limitedGroups:['Séries'],counts:{'Séries':0}}}});
+      const partial=document.querySelector('dialog h3 small').textContent;
+      const cards=gallery.cards('Livres','Comics');
+      const sample={title:'Test',stamp:100};
+      const items={Livres:[{...sample,ref:'a',year:1990},{...sample,ref:'b',year:1991}],Comics:[]};
+      const draw=()=>cards({items,data:{timestamp:100}});
+      draw();
+      await Promise.resolve();
+      document.querySelector('dialog article footer button:last-child').click();
+      document.querySelector('dialog .gallery-picker button').focus();
+      draw();
+      await Promise.resolve();
+      const result=[document.querySelector('dialog .slide').textContent.includes('1991'),
+        document.activeElement===document.querySelector('dialog .gallery-picker button'),partial];
+      const mixed={timestamp:4000,consultedAt:4000,galleryStatus:{
+        Livres:{at:200,expired:true},Comics:{at:3990,stale:false}
+      }};
+      cards({items:{...items,Comics:[sample]},data:mixed,line:()=>{}});
+      result.push(cards.sample(mixed).at,
+        document.querySelector('dialog article[aria-label=Livres] p')?.textContent,
+        document.querySelector('dialog article[aria-label=Comics] .slide strong')?.textContent);
+      gallery.onClose();
+      return result;
+    }),[true,true,'0 auj. · Aperçu partiel',3990,'Relevé expiré','Test']);
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+
+    await page.setViewportSize({width:1440,height:910});
+    const night=Date.UTC(2026,0,15,22)/1000;
+    await page.route('**/meteo.json',route=>route.fulfill({json:{day:true,code:0,
+      sun:{'2026-01-15':[night-15*3600,night-5*3600]},updated:night,time:night,temp:10,feels:9,high:12,low:4,hours:Array.from({length:12},()=>({time:night}))}}));
+    assert.deepEqual(await page.evaluate(async night=>{
+      const weather=await import('/modules/weather/widget.js?test=night');
+      const {detailView}=await import('/modules/freebox-delta/widget.js');
+      const {element,format}=await import('/portal/ui.js');
+      const {readingTime}=await import('/portal/media.js');
+      const list=document.createElement('div'),now=Date.now;
+      try{
+        Date.now=()=>night*1000;
+        await weather.refresh(()=>{},900,{synced:true,now:()=>Date.now()});
+        weather.forecast(list,()=>{});
+      }finally{Date.now=now}
+      const states=[list.querySelector('.weather-now p')?.textContent];
+      for(const date of ['2026-03-29T00:55Z','2026-03-29T01:05Z','2026-10-25T01:05Z']){
+        const stamp=Date.parse(date)/1000,foot=document.createElement('div');
+        list.replaceChildren();
+        detailView({list,x:{history:[],down:0,up:0},data:{stale:{freebox:stamp}},element,format,line:()=>{}});
+        readingTime(foot,stamp);
+        states.push(list.textContent.includes(foot.querySelector('b').textContent));
+      }
+      return states;
+    },night),['Nuit claire',true,true,true]);
+    await page.unroute('**/meteo.json');
+    const probe=await page.evaluate(async night=>{
+      const gallery=await import('/modules/additions/widget.js');
+      const releases=await import('/modules/releases/widget.js');
+      const seerr=await import('/modules/seerr/widget.js');
+      const data={timestamp:night+3590,consultedAt:night+3610,
+        observed:{releases:night+3590},releases:{count:5},galleryStatus:{
+          Films:{at:night+3580,stale:false},Livres:{at:night,stale:true}
+        }};
+      const link=document.createElement('a');
+      link.innerHTML='<span class="face"></span>';
+      seerr.iconView({link,data:{requests:{count:3},stale:{requests:night}}});
+      const weather=await import('/modules/weather/widget.js?test=expires');
+      const save=Date.now;
+      let changes=0,calls=0;
+      const original=window.fetch;
+      try {
+        Date.now=()=>night*1000;
+        window.fetch=async()=>new Response(JSON.stringify({updated:night,time:++calls===1?night-3500:night,
+          code:0,temp:10,hours:Array.from({length:12},()=>({time:night}))}));
+        const reference={synced:true,now:()=>Date.now()};
+        await weather.refresh(()=>changes++,900,reference);
+        Date.now=()=>(night+101)*1000;
+        await weather.refresh(()=>changes++,900,reference);
+      } finally {weather.suspend();Date.now=save;window.fetch=original}
+      return [gallery.cards('Films').sample?.(data).at??null,
+        gallery.cards('Livres').sample?.(data).expired??null,
+        releases.reading({d:data})[0],link.querySelector('b')===null,calls];
+    },night);
+    // L'index peut rester en attente pendant toute la fenêtre de renouvellement.
+    assert.deepEqual(await page.evaluate(async night=>{
+      const w=await import('/modules/weather/widget.js?test=alarm');
+      const original=[window.fetch,window.setTimeout,window.clearTimeout];
+      let time=night*1000,calls=0;
+      const timers=new Map();
+      try {
+        window.setTimeout=(fn,ms)=>{const id={};timers.set(id,{fn,ms});return id};
+        window.clearTimeout=id=>timers.delete(id);
+        window.fetch=async()=>new Response(JSON.stringify({updated:night,time:++calls===1?night-3590:night,
+          code:0,temp:10,hours:Array.from({length:12},()=>({time:night}))}));
+        const clock={synced:true,now:()=>time};
+        await w.refresh(()=>{},900,clock);
+        await w.refresh(()=>{},900,clock);
+        const [id,alarm]=[...timers][0]??[];
+        if(!alarm)return [];
+        timers.delete(id);
+        time+=alarm.ms;
+        await alarm.fn();
+        const active=timers.size;
+        w.suspend();
+        return [alarm.ms,calls,active,timers.size];
+      } finally {
+        w.suspend();
+        [window.fetch,window.setTimeout,window.clearTimeout]=original;
+      }
+    },night),[5000,2,1,0]);
+    // Une mesure proche de sa limite doit être relue avant l’expiration.
+    assert.deepEqual(await page.evaluate(async night=>{
+      const widget=await import('/modules/weather/widget.js?test=early');
+      const {referenceClock}=await import('/portal/cache.js');
+      let mono=0,calls=0;
+      const clock=referenceClock(()=>mono,()=>0);
+      clock.sync(new Date(night*1000).toUTCString());
+      const original=window.fetch;
+      window.fetch=async()=>new Response(JSON.stringify({updated:night,time:++calls===1?night-3590:night,
+        code:0,temp:10,hours:Array.from({length:12},()=>({time:night}))}));
+      const result=[];
+      try {
+        for(mono of [0,1000,5000,6000]) {
+          await widget.refresh(()=>{},900,clock);
+          result.push(calls);
+        }
+      } finally {widget.suspend();window.fetch=original}
+      return result;
+    },night),[1,1,2,2]);
+    assert.deepEqual(await page.evaluate(async night=>{
+      const w=await import('/modules/weather/widget.js?test=pending');
+      const clock={synced:true,now:()=>night*1000};
+      let calls=0,updates=0;
+      const original=window.fetch;
+      try {
+        window.fetch=async(_,options)=>{
+          if(++calls===1) return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+          return new Response(JSON.stringify({updated:night,code:0,temp:10,hours:Array.from({length:12},()=>({time:night}))}));
+        };
+        const pending=w.refresh(()=>updates++,900,clock);
+        w.suspend();
+        await w.refresh(()=>updates++,900,clock);
+        await pending;
+        return [calls,updates];
+      } finally {window.fetch=original}
+    },night),[2,1]);
+    let restored=0;
+    const countRefresh=r=>{if(r.url().endsWith('/cadrans.json')) restored++};
+    page.on('request',countRefresh);
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    page.off('request',countRefresh);
+    console.log(name,'galeries, minuit, demandes, météo, reprise',...probe,restored);
+    assert.deepEqual([...probe,restored],[night+3580,true,null,true,2,1]);
+    // Deux spectateurs du même film, puis une inversion de l'ordre des sessions.
+    const snapshot=JSON.parse(fs.readFileSync(path.join(root,'cadrans.json')));
+    const [movie]=JSON.parse(fs.readFileSync(path.join(root,'details-plex.json')));
+    const sessions=['a','b'].map(streamRef=>({...movie,streamRef,title:'Horizon '.repeat(24)}));
+    let attempts=0;
+    await page.route('**/details-plex.json?*',route=>route.fulfill({json:++attempts<=2?[]:sessions}));
+    await page.route('**/cadrans.json',route=>{
+      snapshot.timestamp=snapshot.observed.plex=Math.floor(Date.now()/1000);
+      snapshot.versions.plex=createHash('sha256').update(JSON.stringify(sessions)).digest('hex').slice(0,20);
+      return route.fulfill({json:snapshot});
+    });
+    await q('nav [data-key=plex]').click();
+    await q('dialog .player').waitFor();
+    const refresh=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await refresh();
+    await page.waitForFunction(()=>document.querySelector('.player')?.stream.streamRef==='a');
+    assert.equal(attempts,3);
+    assert(await q('.player').evaluate(node=>{
+      const end=node.querySelector('footer span:nth-child(2)');
+      const progress=node.querySelector('[role=progressbar]');
+      const remaining=Number(progress.getAttribute('aria-valuemax'))-Number(progress.getAttribute('aria-valuenow'));
+      const label=delta=>'Fin à '+new Date(Date.now()+remaining*1000+delta).toLocaleTimeString('fr-FR',{
+        hour:'2-digit',minute:'2-digit',timeZone:'Europe/Paris'});
+      return [label(0),label(-1000)].includes(end?.textContent);
+    }),'Heure de fin à Paris');
+    assert.deepEqual(await q('.player').evaluate(node=>{
+      const stream={...node.stream,position:0,duration:500};
+      const read=(age,seconds)=>{
+        node.syncProgress(stream,performance.now()-age*1000,[],seconds);
+        return [+node.querySelector('[role=progressbar]').getAttribute('aria-valuenow'),
+          node.querySelector('footer span:nth-child(2)').hidden];
+      };
+      const values=[read(90,120),read(200,120),read(6,5)];
+      node.syncProgress(node.stream,performance.now(),[],5);
+      return values;
+    }),[[90,false],[180,true],[6,false]]);
+    const stage=await q('.plex-stage').elementHandle();
+    const title=await q('.player strong').elementHandle();
+    assert(await title.evaluate(node=>{
+      node.scrollLeft=40;
+      return node.scrollLeft>0 && node.dispatchEvent(new WheelEvent('wheel',
+        {bubbles:true,deltaX:64,cancelable:true}));
+    }));
+    snapshot.plex[0].position+=1;
+    await refresh();
+    await page.waitForFunction(n=>document.querySelector('.player')?.stream.position===n,snapshot.plex[0].position);
+    assert(await title.evaluate(node=>node===document.querySelector('.player strong') && node.scrollLeft>0));
+    const swipe=time=>stage.evaluate((node,t)=>{
+      const event=new WheelEvent('wheel',{deltaX:20,cancelable:true});
+      Object.defineProperty(event,'timeStamp',{value:t});
+      node.dispatchEvent(event);
+    },time);
+    await swipe(10);
+    sessions.reverse();
+    snapshot.plex.reverse();
+    await refresh();
+    await page.waitForFunction(()=>document.querySelector('.player')?.index===1);
+    assert.equal(await q('.player').evaluate(p=>p.stream.streamRef),'a');
+    assert.equal(await q('.player').evaluate(p=>p.stream.position),snapshot.plex[1].position);
+    assert(await stage.evaluate(node=>node===document.querySelector('.plex-stage')));
+    await swipe(45);
+    assert.equal(await q('.player').evaluate(p=>p.stream.streamRef),'b');
+    await page.evaluate(()=>{
+      const dialog=document.querySelector('dialog');
+      dialog.querySelector('header button').click();
+      dialog.getAnimations().forEach(a=>a.cancel());
+    });
+    await q('dialog[open]').waitFor({state:'hidden'});
+    await q('nav [data-key=plex]').click();
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    // Un import bloqué ne doit ni bloquer la grille ni empêcher une reprise.
+    let releaseClock;
+    const gate=new Promise(resolve=>{releaseClock=resolve});
+    let clockLoads=0;
+    await page.route('**/modules/clock/widget.js*',async route=>{
+      if(++clockLoads===1) await gate;
+      return route.fallback();
+    });
+    let styleLoads=0;
+    await page.route('**/modules/plex/style.css*',route=>++styleLoads===1?route.abort():route.fallback());
+    await page.route('**/modules/additions/widget.js*',route=>route.abort());
+    await page.reload({waitUntil:'commit'});
+    await q('nav.ready').waitFor();
+    assert.equal(await q('nav .bubble').count(),29);
+    for(const id of Object.keys(groups)) {
+      const link=q('nav a').filter({hasText:new RegExp('^'+id+'$','i')});
+      assert.equal(await link.count(),1);
+      assert(await link.getAttribute('href'));
+      assert.equal(await link.getAttribute('aria-haspopup'),null);
+    }
+    await page.waitForTimeout(5100);
+    await refresh();
+    await q('nav [data-key=clock] text').first().waitFor();
+    assert.equal(await q('nav .bubble').count(),30);
+    assert.equal(clockLoads,2);
+    const mountedClock=await q('nav [data-key=clock]').elementHandle();
+    releaseClock();
+    await page.waitForTimeout(100);
+    assert(await mountedClock.evaluate(node=>node.isConnected));
+    assert(await page.evaluate(()=>{
+      const face=document.querySelector('[data-key=clock] text');
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      face.textContent='--';
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      return face.textContent!=='--';
+    }));
+    // Une coupure sur la dépendance commune doit permettre la reprise des quatre vues.
+    await page.unroute('**/modules/additions/widget.js*');
+    await refresh();
+    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]').length===19);
+    await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('/plex/style.css') && s.href.includes('retry=')));
+    assert.equal(styleLoads,2);
+    // La date de mesure de la fiche en cours survit à un échec de la suivante.
+    await q('nav [data-key=plex]').click();
+    await q('dialog .player').waitFor();
+    const before=Math.floor(Date.now()/1000);
+    snapshot.timestamp=before;
+    snapshot.observed.plex=before-3550;
+    snapshot.plex[0].position+=3;
+    await page.route('**/cadrans.json',route=>route.fulfill({json:snapshot}));
+    await refresh();
+    await page.waitForFunction(n=>document.querySelector('.player')?.stream.position===n,snapshot.plex[0].position);
+    snapshot.versions.plex='e'.repeat(20);
+    const skewed=t=>page.evaluate(t=>{Date.now=()=>t*1000},t);
+    await skewed(before+7200);
+    let serverTime=before;
+    await page.route('**/cadrans.json',route=>route.fulfill({json:snapshot,headers:{Date:new Date(serverTime*1000).toUTCString()}}));
+    snapshot.observed.plex=before;
+    await page.route('**/details-plex.json?*',route=>route.fulfill({status:503}));
+    await refresh();
+    await q('.freshness').filter({hasText:'nouvel essai automatique'}).waitFor();
+    assert.equal(await q('.player').count(),1);
+    serverTime=before+55;
+    await skewed(before+55);
+    await refresh();
+    await q('dialog').getByText(/Chargement impossible/).waitFor();
+    assert.equal(await q('.player').count(),0);
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    // Un changement de l’heure de la machine hors ligne ne rajeunit ni ne supprime la galerie.
+    snapshot.timestamp=serverTime;
+    snapshot.observed.additions=serverTime-2;
+    snapshot.stale.additions=serverTime-3601;
+    snapshot.galleryStatus={Films:{at:serverTime-2,stale:false},Livres:{at:serverTime-3601,stale:true}};
+    await refresh();
+    await q('nav [data-key=radarr]').click();
+    await q('dialog .slide').first().waitFor();
+    assert.equal(await q('.freshness').innerText(),'');
+    await page.route('**/cadrans.json',route=>route.fulfill({status:503}));
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    await skewed(serverTime+7200);
+    await refresh();
+    await q('.freshness').filter({hasText:'Relevé ancien'}).waitFor();
+    assert.equal(await q('dialog .slide').count(),1);
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    await q('nav [data-key=bookorbit]').click();
+    await q('dialog section').getByText('Relevé expiré').waitFor();
+    assert.equal(await q('dialog .slide').count(),0);
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    // La veille reste visible uniquement tant que le jour de consultation correspond.
+    let stamp=Date.parse('2026-03-28T22:59:58Z')/1000;
+    const agenda=[['2026-03-28','Film','Veille fictive',null]];
+    snapshot.versions.releases=createHash('sha256').update(JSON.stringify(agenda)).digest('hex').slice(0,20);
+    snapshot.releases={count:1};
+    snapshot.observed.releases=stamp;
+    await page.route('**/cadrans.json',route=>route.fulfill({json:{...snapshot,timestamp:stamp},headers:{Date:new Date(stamp*1000).toUTCString()}}));
+    await page.route('**/details-releases.json?*',route=>stamp===snapshot.observed.releases ?
+      route.fulfill({json:agenda}):route.fulfill({status:503}));
+    await refresh();
+    await q('nav [data-key=releases]').click();
+    await q('dialog').getByText('Veille fictive').waitFor();
+    stamp+=5;
+    snapshot.versions.releases='d'.repeat(20);
+    await refresh();
+    await q('dialog').getByText(/Chargement impossible|en attente d’actualisation/).waitFor();
+    assert.equal(await q('dialog .week').count(),0);
+    assert.equal(await q('dialog').getByText('Veille fictive').count(),0);
+    // Le navigateur reste connecté pendant les trois erreurs HTTP.
+    await page.unroute('**/modules/plex/style.css*');
+    await page.unroute('**/cadrans.json');
+    await page.clock.install();
+    let logos=0;
+    await page.route(/\/modules\/seerr\/[^/]+\.(svg|png)$/,route=>
+      ++logos===1 ? route.fulfill({status:503}) : route.fallback());
+    const recoveries=new Map();
+    for(const asset of ['plex/style.css','clock/widget.js','additions/widget.js']) {
+      await page.route('**/modules/'+asset+'*',route=>{
+        const count=(recoveries.get(asset)??0)+1;
+        recoveries.set(asset,count);
+        return count<=3 ? route.fulfill({status:503}) : route.fallback();
+      });
+    }
+    await page.reload();
+    await q('nav.ready').waitFor();
+    // Les deux premières reprises CSS restent courtes.
+    await page.clock.fastForward(300);
+    await page.clock.fastForward(1500);
+    for(let i=0;i<3;i++) {
+      await page.clock.fastForward(30000);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    await q('nav [data-key=clock] text').first().waitFor();
+    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]').length===19);
+    await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('/plex/style.css')));
+    assert.equal(await q('link[href*="/plex/style.css"]').count(),1);
+    assert.deepEqual([...recoveries.values()],[4,4,4]);
+    await page.waitForFunction(()=>document.querySelector('img[src*="/modules/seerr/"]')?.naturalWidth>0);
+    assert.equal(logos,2);
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+}
+
+(async () => {for(const name of ['webkit','chromium']) await check(name)})().catch(err=>{
+  console.error(err.name,err.message.split('\n')[0].slice(0,120),err.stack?.match(/browser\.cjs:\d+/)?.[0]);
+  process.exitCode=1;
+});

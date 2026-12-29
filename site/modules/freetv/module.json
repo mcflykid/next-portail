@@ -1,0 +1,9 @@
+{
+  "name": "Free TV",
+  "url": "https://local.invalid/",
+  "icon": "freetv.svg",
+  "access": "web",
+  "order": 12,
+  "portrait": 7,
+  "short": 8
+}

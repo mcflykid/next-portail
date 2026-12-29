@@ -1,0 +1,151 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+#[test]
+fn local_http_contract() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let modules = dir.join("modules");
+    for id in ["additions", "bookorbit", "c411", "plex"] {
+        let file = modules.join(id);
+        fs::create_dir_all(&file).unwrap();
+        let source = match id {
+            "additions" => "bookorbit",
+            "c411" => "downloads",
+            "plex" => "plex",
+            _ => "none",
+        };
+        fs::write(
+            file.join("module.json"),
+            serde_json::json!({"sources":[source]}).to_string(),
+        )
+        .unwrap();
+    }
+    for folder in ["icons", "portal"] {
+        fs::create_dir(dir.join(folder)).unwrap()
+    }
+    for name in [
+        "index.html",
+        "icons/next.svg",
+        "icons/vpn-map.svg",
+        "portal/cache.js",
+        "portal/catalog.js",
+        "portal/core.js",
+        "portal/details.js",
+        "portal/grain.svg",
+        "portal/grid.css",
+        "portal/grid.js",
+        "portal/indicators.js",
+        "portal/layout.js",
+        "portal/media.js",
+        "portal/modules.js",
+        "portal/panels.css",
+        "portal/ui.js",
+    ] {
+        fs::write(dir.join(name), []).unwrap()
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut calls = Vec::new();
+        while calls.len() < 4 && start.elapsed() < Duration::from_secs(8) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut header).unwrap() > 0 && header.len() < 8192);
+            }
+            let header = header.to_lowercase();
+            assert!(header.lines().any(|line| line == "connection: close"));
+            let path = header
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap();
+            let body = match path {
+                "/api/v2/torrents/info" => {
+                    assert!(
+                        header.starts_with("get ")
+                            && header.contains("authorization: bearer test\r\n")
+                    );
+                    r#"[{"state":"queuedDL"}]"#
+                }
+                "/status/sessions" => {
+                    assert!(header.contains("x-plex-token: test\r\n"));
+                    "<MediaContainer/>"
+                }
+                "/api/v1/libraries" => {
+                    assert!(header.contains("x-api-key: test\r\n"));
+                    r#"[{"id":7,"name":"Comics","bookCount":0}]"#
+                }
+                "/api/v1/libraries/7/books" => {
+                    assert!(header.starts_with("post ") && header.contains("x-api-key: test\r\n"));
+                    let size: usize = header
+                        .lines()
+                        .find_map(|s| s.strip_prefix("content-length: "))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    let mut raw = vec![0; size];
+                    reader.read_exact(&mut raw).unwrap();
+                    let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+                    assert_eq!(data["pagination"]["page"], 0);
+                    assert_eq!(data["pagination"]["size"], 50);
+                    assert_eq!(data["sort"][0]["field"], "addedAt");
+                    r#"{"page":0,"size":50,"total":0,"items":[]}"#
+                }
+                _ => panic!("Requête inattendue"),
+            };
+            calls.push(path.to_string());
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            // Même sans confirmation du serveur, ne jamais recycler cette connexion.
+            assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+        }
+        calls.sort();
+        calls.dedup();
+        assert_eq!(calls.len(), 4);
+    });
+    let out = dir.join("result");
+    let result = Command::new(env!("CARGO_BIN_EXE_next-portal"))
+        .env_clear()
+        .env("PORTAL_MODULES", "plex,c411,bookorbit,additions")
+        .env("NEXT_PLEX_URL", &url)
+        .env("NEXT_SEEDBOX_URL", &url)
+        .env("NEXT_BOOKORBIT_URL", &url)
+        .env("PLEX_API", "test")
+        .env("SEEDBOX_API", "test")
+        .env("BOOKORBIT_API", "test")
+        .arg("--network")
+        .arg(dir)
+        .arg(&out)
+        .arg("--once")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(result.status.success());
+    let d: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("cadrans.json")).unwrap()).unwrap();
+    assert_eq!(d["waiting"], 1);
+    assert_eq!(d["additions"]["counts"]["Comics"], 0);
+}

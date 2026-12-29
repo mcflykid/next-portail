@@ -1,0 +1,19 @@
+{
+  "name": "Seedbox",
+  "url": "https://local.invalid/",
+  "icon": "c411.svg",
+  "access": "server",
+  "order": 24,
+  "portrait": 24,
+  "short": 22,
+  "refreshSeconds": 5,
+  "sources": [
+    "downloads"
+  ],
+  "requires": {
+    "downloads": [
+      "NEXT_SEEDBOX_URL",
+      "SEEDBOX_API"
+    ]
+  }
+}

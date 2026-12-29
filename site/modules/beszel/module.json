@@ -1,0 +1,9 @@
+{
+  "name": "Beszel",
+  "url": "https://local.invalid/",
+  "icon": "beszel.svg",
+  "access": "lan",
+  "order": 1,
+  "short": 1,
+  "portrait": 1
+}

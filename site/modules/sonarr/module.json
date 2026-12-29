@@ -1,0 +1,9 @@
+{
+  "name": "Sonarr",
+  "url": "https://local.invalid/",
+  "icon": "sonarr.svg",
+  "access": "server",
+  "order": 21,
+  "portrait": 22,
+  "short": 20
+}

@@ -1,0 +1,22 @@
+{
+  "name": "Freebox Delta",
+  "url": "https://local.invalid/",
+  "icon": "freebox-delta.svg",
+  "access": "lan",
+  "order": 6,
+  "portrait": 4,
+  "short": 2,
+  "refreshSeconds": 15,
+  "sources": [
+    "freebox"
+  ],
+  "requires": {
+    "freebox": [
+      "FREEBOX_HOST_API",
+      "FREEBOX_PORT_API",
+      "FREEBOX_TOKEN_API",
+      "FREEBOX_ID_API",
+      "FREEBOX_CA_API"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "dial": [
+    "cpu",
+    "CPU",
+    "#55d4ff",
+    "<rect x=\"8\" y=\"12\" width=\"48\" height=\"40\" rx=\"9\"/><path d=\"M14 34h10l5-12 7 21 5-9h9\"/>"
+  ],
+  "refreshSeconds": 5,
+  "sources": [
+    "system"
+  ],
+  "requires": {
+    "system": [
+      "NEXT_BESZEL_URL",
+      "BESZEL_USERNAME",
+      "BESZEL_PASSWORD"
+    ]
+  }
+}

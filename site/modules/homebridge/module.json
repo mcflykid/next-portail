@@ -1,0 +1,9 @@
+{
+  "name": "Homebridge",
+  "url": "https://local.invalid/",
+  "icon": "homebridge.svg",
+  "access": "lan",
+  "order": 7,
+  "portrait": 8,
+  "short": 9
+}

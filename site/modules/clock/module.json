@@ -1,0 +1,9 @@
+{
+  "dial": [
+    "clock",
+    "Horloge",
+    "#ffffff",
+    "<circle cx=\"32\" cy=\"32\" r=\"30\"/>"
+  ],
+  "sources": []
+}

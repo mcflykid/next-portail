@@ -1,0 +1,9 @@
+{
+  "name": "Deemix",
+  "url": "https://local.invalid/",
+  "icon": "deemix.png",
+  "access": "server",
+  "order": 27,
+  "portrait": 27,
+  "short": 27
+}

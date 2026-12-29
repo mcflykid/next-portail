@@ -1,0 +1,9 @@
+{
+  "name": "Agregarr",
+  "url": "https://local.invalid/",
+  "icon": "agregarr.svg",
+  "access": "server",
+  "order": 15,
+  "portrait": 14,
+  "short": 12
+}

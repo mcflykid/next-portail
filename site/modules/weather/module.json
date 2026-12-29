@@ -1,0 +1,17 @@
+{
+  "dial": [
+    "weather",
+    "Météo",
+    "#93dbff",
+    "<path d=\"M18 42a11 11 0 0 1-1-22 16 16 0 0 1 31 2 10 10 0 0 1-1 20Z\"/>"
+  ],
+  "refreshSeconds": 900,
+  "sources": [
+    "weather"
+  ],
+  "requires": {
+    "weather": [
+      "METEO_URL"
+    ]
+  }
+}

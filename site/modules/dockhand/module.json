@@ -1,0 +1,22 @@
+{
+  "name": "Dockhand",
+  "url": "https://local.invalid/",
+  "icon": "dockhand.svg",
+  "access": "lan",
+  "order": 0,
+  "short": 0,
+  "portrait": 0,
+  "sources": [
+    "services",
+    "docker_updates"
+  ],
+  "refreshSeconds": 30,
+  "requires": {
+    "services": [
+      "NEXT_DOCKER_URL"
+    ],
+    "docker_updates": [
+      "NEXT_DOCKHAND_URL"
+    ]
+  }
+}

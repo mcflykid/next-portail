@@ -1,0 +1,19 @@
+{
+  "name": "Seerr",
+  "url": "https://local.invalid/",
+  "icon": "seerr.svg",
+  "access": "server",
+  "order": 10,
+  "portrait": 11,
+  "short": 14,
+  "refreshSeconds": 60,
+  "sources": [
+    "requests"
+  ],
+  "requires": {
+    "requests": [
+      "NEXT_SEERR_URL",
+      "SEERR_API"
+    ]
+  }
+}

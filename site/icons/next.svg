@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="36" viewBox="0 0 44 36" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Next Portail</title>
+  <defs>
+    <linearGradient id="portal" x1="5" y1="5" x2="37" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#48B6C2"/>
+      <stop offset="1" stop-color="#176773"/>
+    </linearGradient>
+    <linearGradient id="ember" x1="17" y1="9" x2="31" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC46A"/>
+      <stop offset="1" stop-color="#F18A38"/>
+    </linearGradient>
+  </defs>
+  <path d="M18.5 4.5H16A13.5 13.5 0 0 0 16 31.5h2.5" stroke="url(#portal)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M25.5 4.5H28A13.5 13.5 0 0 1 28 31.5h-2.5" stroke="url(#portal)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M18.5 9.5H17A8.5 8.5 0 0 0 17 26.5h1.5M25.5 9.5H27A8.5 8.5 0 0 1 27 26.5h-1.5" stroke="#9AD4D5" stroke-opacity=".72" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M18 25V11l9 14V11" stroke="url(#ember)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

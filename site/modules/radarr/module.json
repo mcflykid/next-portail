@@ -1,0 +1,9 @@
+{
+  "name": "Radarr",
+  "url": "https://local.invalid/",
+  "icon": "radarr.svg",
+  "access": "server",
+  "order": 20,
+  "portrait": 21,
+  "short": 19
+}

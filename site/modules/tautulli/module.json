@@ -1,0 +1,19 @@
+{
+  "name": "Tautulli",
+  "url": "https://local.invalid/",
+  "icon": "tautulli.svg",
+  "access": "server",
+  "order": 8,
+  "portrait": 9,
+  "short": 11,
+  "refreshSeconds": 900,
+  "sources": [
+    "tautulli"
+  ],
+  "requires": {
+    "tautulli": [
+      "NEXT_TAUTULLI_URL",
+      "TAUTULLI_API"
+    ]
+  }
+}

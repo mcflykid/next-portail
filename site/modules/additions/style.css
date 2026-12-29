@@ -1,0 +1,107 @@
+/* Cadres adaptés aux formats de couverture. */
+[data-view=additions] .slide {
+  display:grid;grid-template-columns:min(40%,116px) minmax(0,1fr);
+  gap:18px;margin:8px 0;min-height:144px;align-items:center;
+}
+.slide .poster {
+  position:relative;aspect-ratio:3/4;display:grid;place-items:center;
+  filter:drop-shadow(0 3px 4px #0003);
+}
+.slide .poster:has(.cover:not([hidden])) {
+  border-radius:8px; background:#ffffff0c; border:1px solid #ffffff20;
+}
+.slide .cover,.slide .poster:has(.cover:not([hidden]))::after {
+  position:absolute;left:var(--left);top:var(--top);width:var(--width);height:var(--height);
+  transform-origin:top left;transform:skewY(-4.173deg);border-radius:1px;
+}
+.slide .cover {object-fit:cover}
+.slide .poster:has(.cover:not([hidden]))::after {
+  content:"";pointer-events:none;
+  background:linear-gradient(90deg,#0003,#fff3 2%,transparent 6%,transparent 98%,#0002),
+    linear-gradient(126deg,#ffffff26,transparent 43%,#0001);
+  box-shadow:inset 1px 0 #ffffff45,inset 0 1px #ffffff30,inset -1px 0 #0002;
+}
+article[aria-label="Films"] .poster {
+  --frame:0%;--left:15.017%;--top:18.906%;--width:76.130%;--height:76.052%;
+}
+article[aria-label="Séries"] .poster {
+  --frame:20%;--left:22.414%;--top:11.088%;--width:71.372%;--height:85.805%;
+}
+article[aria-label="Albums"] .poster {
+  --frame:40%;--left:3.833%;--top:24.841%;--width:68.351%;--height:55.866%;
+}
+article[aria-label="Comics"] .poster {
+  --frame:60%;--left:13.423%;--top:7.967%;--width:75.337%;--height:88.738%;
+}
+article[aria-label="Livres"] .poster {
+  --frame:80%;--left:18.214%;--top:9.934%;--width:74.770%;--height:87.040%;
+}
+article[aria-label="Mangas"] .poster {
+  --frame:100%;--left:19.131%;--top:10.686%;--width:72.127%;--height:85.188%;
+}
+
+article:is([aria-label="Films"],[aria-label="Albums"]) .poster:has(.cover:not([hidden]))::after {
+  background:linear-gradient(116deg,#ffffff08 9%,#ffffff38 21%,#fff1 28%,transparent 32%,#fff1 34%,transparent 42%),
+    linear-gradient(90deg,#0004,#fff3 2%,transparent 5%,transparent 98%,#0002);
+}
+article:is([aria-label="Livres"],[aria-label="Comics"]) .poster:has(.cover:not([hidden]))::after {
+  background:linear-gradient(90deg,#0005,#ffffff47 2%,#0004 5%,#fff2 7%,transparent 11%,transparent 98%,#0003);
+}
+
+/* La couverture suit la face latérale du modèle Blender. */
+.slide .manga-spine + .cover {object-fit:fill}
+.slide .manga-spine {
+  position:absolute;top:10%;left:7.1%;width:12.3%;height:86.6%;
+  transform-origin:top right;transform:skewY(18.55deg);border-radius:1px 0 0 1px;
+}
+dialog[data-view=additions] article {padding:16px 18px;border:1px solid #ffffff14;border-radius:18px;background:#ffffff09;min-width:0}
+[data-view=additions] article+article {margin-top:12px}
+[data-view=additions] article div {margin:0}
+[data-view=additions] :is(article>div:first-child,footer) {display:flex;align-items:center;gap:6px;color:#b1c2d4;font-size:12px}
+[data-view=additions] h3 {margin:0 auto 0 0}
+[data-view=additions] h3 {color:#fafbfc;font-size:16px}
+[data-view=additions] footer {justify-content:center}
+[data-view=additions] footer button {width:34px;height:34px;font-size:21px}
+[data-view=additions] footer button:nth-of-type(2) {font-size:13px}
+[data-view=additions] footer button:hover {background:#ffffff28}
+.slide strong {font-size:15px;line-height:1.22;color:white}
+.slide > div:last-child {min-width:0}
+:is(.slide :is(strong,p,time)) {display:block;white-space:nowrap;overflow:hidden}
+:is(.slide :is(strong,p,time)) span {display:block;width:max-content}
+@media(prefers-reduced-motion:reduce){:is(.slide :is(strong,p,time)) {overflow-x:auto;scrollbar-width:none}}
+.slide p,.slide time {margin:6px 0 0}
+.slide time {font-size:12px;color:#adbed1}
+[data-view=additions] h3 small {font-size:11px;font-weight:550;margin-left:9px}
+[data-view=additions] footer:empty {display:none}
+.gallery-picker:not([hidden]) {display:flex;gap:4px;margin-bottom:10px}
+.gallery-picker button {flex:1;height:34px;font:600 13px system-ui;border-radius:17px;background:transparent}
+.gallery-picker button[aria-pressed=true] {background:#ffffff1a}
+[data-view=additions] .gallery-picker ~ article {margin-top:0}
+@media(min-height:741px) {
+  dialog[data-view=additions] .gallery-picker ~ article {display:grid;grid-template-columns:1fr auto;align-items:center;padding:9px 14px;margin-top:8px}
+  dialog[data-view=additions] .gallery-picker + article {margin-top:0}
+  .gallery-picker ~ article > div:first-child span {white-space:nowrap}
+  @media(max-width:420px) {
+    .gallery-picker ~ article h3 small {display:block;margin-left:0;white-space:nowrap}
+    .gallery-picker ~ article footer {gap:3px}
+  }
+  .gallery-picker ~ article > div:first-child {margin-right:10px}
+  .gallery-picker ~ article footer {grid-area:1/2}
+  [data-view=additions] .gallery-picker ~ article .slide {grid-column:1/-1;min-height:0;grid-template-columns:clamp(72px,calc(20svh - 77px),112px) minmax(0,1fr)}
+  .gallery-picker ~ article > p {grid-column:1/-1}
+}
+@media(max-height:500px) {
+  dialog[data-view=additions] .gallery-picker ~ article {padding:6px 10px}
+  [data-view=additions] .gallery-picker ~ article .slide {min-height:0;grid-template-columns:60px minmax(0,1fr)}
+  .gallery-picker ~ article .slide :is(p,time) {margin:1px 0}
+  dialog[open][data-view=additions]:has(.gallery-picker) :is(header,section,.readings) {padding-block:5px}
+}
+[data-view=additions] .slide strong {font-size:18px;font-weight:600;letter-spacing:-.025em}
+@media(max-width:480px) {
+  [data-view=additions] .slide {gap:10px;min-height:120px}
+  dialog[data-view=additions] article {padding:14px}
+  [data-view=additions] .slide time {font-size:11px}
+}
+@media(max-width:360px) {
+  [data-view=additions] article .slide {grid-template-columns:30% minmax(0,1fr)}
+}

@@ -1,0 +1,104 @@
+use crate::{Context, Result};
+use serde_json::{Value, json};
+use std::env;
+
+pub fn timezone() -> chrono_tz::Tz {
+    env::var("TZ")
+        .ok()
+        .and_then(|zone| zone.parse().ok())
+        .unwrap_or(chrono_tz::Europe::Paris)
+}
+
+fn selected(id: &str) -> bool {
+    env::var("PORTAL_MODULES")
+        .unwrap_or_else(|_| "clock".into())
+        .split(',')
+        .any(|s| s.trim() == id)
+}
+
+fn http(value: &str, query: bool) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+            && (query || url.query().is_none())
+    })
+}
+
+pub fn ready(ctx: &Context, key: &str) -> bool {
+    ctx.simulated()
+        || ctx.env(key).is_ok_and(|v| {
+            if key.ends_with("_URL") {
+                http(&v, key == "METEO_URL")
+            } else if key.ends_with("_PORT_API") {
+                v.parse::<u16>().is_ok_and(|p| p > 0)
+            } else if key.ends_with("_HOST_API") {
+                url::Host::parse(&v).is_ok()
+            } else {
+                true
+            }
+        })
+}
+
+pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
+    if ctx.simulated() {
+        return Ok(());
+    }
+    if !selected(id)
+        && !spec["usedBy"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|v| v.as_str().is_some_and(selected)))
+    {
+        return Err("disabled");
+    }
+    let suffix = id.to_ascii_uppercase().replace('-', "_");
+    if spec["url"].is_string() {
+        let key = format!("NEXT_LINK_{suffix}");
+        if let Ok(url) = ctx.env(&key)
+            && http(&url, false)
+        {
+            spec["url"] = json!(url);
+        } else {
+            return Err("link");
+        }
+    }
+    if let Ok(value) = ctx.env(&format!("NEXT_REFRESH_{suffix}")) {
+        let seconds = value
+            .parse::<u64>()
+            .ok()
+            .filter(|v| (1..=1800).contains(v))
+            .ok_or("refresh")?;
+        spec["refreshSeconds"] = json!(seconds);
+    }
+    if let Some(req) = spec.get("requires").cloned()
+        && let Some(sources) = spec["sources"].as_array_mut()
+    {
+        sources.retain(|source| {
+            req[source.as_str().unwrap_or_default()]
+                .as_array()
+                .is_some_and(|keys| {
+                    keys.iter()
+                        .all(|v| v.as_str().is_some_and(|key| ready(ctx, key)))
+                })
+        });
+        if sources.is_empty() && !spec["url"].is_string() && !spec["usedBy"].is_array() {
+            return Err("unconfigured");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_private_values_in_links() {
+    assert!(http("https://example.org/app/", false));
+    for url in [
+        "file:///etc/hosts",
+        "https://user:test@example.org/",
+        "https://example.org/?test=1",
+        "https://example.org/#fragment",
+    ] {
+        assert!(!http(url, false));
+    }
+}

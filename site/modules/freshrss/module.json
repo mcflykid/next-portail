@@ -1,0 +1,9 @@
+{
+  "name": "FreshRSS",
+  "url": "https://local.invalid/",
+  "icon": "freshrss.svg",
+  "access": "server",
+  "order": 16,
+  "portrait": 19,
+  "short": 21
+}

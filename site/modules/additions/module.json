@@ -1,0 +1,23 @@
+{
+  "refreshSeconds": 300,
+  "sources": [
+    "additions",
+    "bookorbit"
+  ],
+  "requires": {
+    "additions": [
+      "NEXT_PLEX_URL",
+      "PLEX_API"
+    ],
+    "bookorbit": [
+      "NEXT_BOOKORBIT_URL",
+      "BOOKORBIT_API"
+    ]
+  },
+  "usedBy": [
+    "bookorbit",
+    "radarr",
+    "sonarr",
+    "deemix"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Posterizarr",
+  "url": "https://local.invalid/",
+  "icon": "posterizarr.png",
+  "access": "server",
+  "order": 19,
+  "portrait": 18,
+  "short": 18
+}

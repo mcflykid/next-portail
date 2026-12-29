@@ -1,0 +1,123 @@
+use crate::Result;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+pub fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let meta = path.symlink_metadata().map_err(|_| "missing")?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err("invalid");
+    }
+    fs::read(path).map_err(|_| "read")
+}
+pub fn directory(path: &Path) -> Result<()> {
+    if !path.exists() {
+        fs::create_dir(path).map_err(|_| "directory")?
+    }
+    if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("directory");
+    }
+    Ok(())
+}
+type Identity = (u64, i64, i64);
+pub fn identity(m: &fs::Metadata) -> Identity {
+    (m.ino(), m.ctime(), m.ctime_nsec())
+}
+pub struct Output {
+    pub root: PathBuf,
+    hashes: HashMap<PathBuf, ([u8; 32], Identity)>,
+    _lock: fs::File,
+}
+impl Output {
+    pub fn open(root: &Path, simulated: bool) -> Result<Self> {
+        directory(root)?;
+        let marker = root.join(".next-portal-rust");
+        let mode = if simulated { "isolated" } else { "network" };
+        if fs::read_dir(root)
+            .map_err(|_| "directory")?
+            .next()
+            .is_none()
+        {
+            fs::File::create_new(&marker)
+                .and_then(|mut f| f.write_all(mode.as_bytes()))
+                .map_err(|_| "marker")?;
+        }
+        if read(&marker, 16)? != mode.as_bytes() {
+            return Err("foreign output");
+        }
+        let lock = fs::File::open(marker).map_err(|_| "lock")?;
+        lock.try_lock().map_err(|_| "busy")?;
+        for name in ["modules", "portal"] {
+            directory(&root.join(name))?
+        }
+        Ok(Self {
+            root: root.to_owned(),
+            hashes: HashMap::new(),
+            _lock: lock,
+        })
+    }
+    pub fn unchanged(&self, path: &Path) -> bool {
+        self.hashes.get(path).is_some_and(|(_, id)| {
+            path.symlink_metadata()
+                .is_ok_and(|m| m.is_file() && identity(&m) == *id)
+        })
+    }
+    pub fn write(&mut self, name: &str, bytes: &[u8]) -> Result<String> {
+        let path = self.root.join(name);
+        let hash: [u8; 32] = Sha256::digest(bytes).into();
+        let revision = hash[..10].iter().map(|b| format!("{b:02x}")).collect();
+        if let Ok(meta) = path.symlink_metadata() {
+            if !meta.is_file() {
+                return Err("unsafe target");
+            }
+            if meta.len() == bytes.len() as u64
+                && (self.hashes.get(&path) == Some(&(hash, identity(&meta)))
+                    || (!self.hashes.contains_key(&path)
+                        && fs::read(&path).is_ok_and(|v| v == bytes)))
+            {
+                self.hashes.insert(path, (hash, identity(&meta)));
+                return Ok(revision);
+            }
+        }
+        let tmp = path.with_extension("tmp");
+        if tmp.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            fs::remove_file(&tmp).map_err(|_| "temporary")?
+        }
+        let mut file = fs::File::create_new(&tmp).map_err(|_| "temporary")?;
+        file.write_all(bytes)
+            .and_then(|_| fs::rename(tmp, &path))
+            .map_err(|_| "write")?;
+        let meta = path.symlink_metadata().map_err(|_| "write")?;
+        self.hashes.insert(path, (hash, identity(&meta)));
+        Ok(revision)
+    }
+    pub fn remove(&mut self, name: &str) -> Result<()> {
+        let p = self.root.join(name);
+        self.hashes.remove(&p);
+        if p.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            fs::remove_file(p).map_err(|_| "remove")?
+        }
+        Ok(())
+    }
+}
+#[test]
+fn separate_outputs() {
+    let t = tempfile::tempdir().unwrap();
+    let mut out = Output::open(t.path(), true).unwrap();
+    assert!(Output::open(t.path(), true).is_err());
+    assert_eq!(
+        out.write("test.json", b"[]").unwrap(),
+        "4f53cda18c2baa0c0354"
+    );
+    fs::write(t.path().join("test.json"), b"{}").unwrap();
+    out.write("test.json", b"[]").unwrap();
+    assert_eq!(fs::read(t.path().join("test.json")).unwrap(), b"[]");
+    drop(out);
+    assert!(Output::open(t.path(), false).is_err());
+    assert!(Output::open(t.path(), true).is_ok());
+}

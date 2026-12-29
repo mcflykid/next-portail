@@ -1,0 +1,218 @@
+use crate::{Result, cache::Cache};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    io::Read,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+type Handler = dyn Fn(&str, &str) -> Result<Vec<u8>> + Send + Sync;
+#[derive(Clone)]
+pub struct Context {
+    pub(crate) alive: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) active: Option<Arc<BTreeSet<String>>>,
+    pub(crate) owners: Option<Arc<BTreeSet<(&'static str, &'static str)>>>,
+    pub(crate) output: PathBuf,
+    pub(crate) blocks: Option<PathBuf>,
+    pub(crate) cache: Arc<Cache>,
+    pub(crate) samples: Arc<Mutex<()>>,
+    pub(crate) thermal: Arc<Mutex<()>>,
+    pub(crate) agent: ureq::Agent,
+    http: ureq::Agent,
+    mock: Option<Arc<Handler>>,
+    clock: Option<i64>,
+    until: Option<std::time::Instant>,
+}
+impl Context {
+    pub fn budget(&self, seconds: u64) -> Self {
+        let mut ctx = self.clone();
+        let limit = std::time::Instant::now() + Duration::from_secs(seconds.min(3600));
+        ctx.until = Some(self.until.map_or(limit, |end| end.min(limit)));
+        ctx
+    }
+    pub fn realtime(mut self) -> Self {
+        self.clock = None;
+        self
+    }
+    pub fn mock(
+        now: i64,
+        handler: impl Fn(&str, &str) -> Result<Vec<u8>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            alive: None,
+            active: None,
+            owners: None,
+            output: PathBuf::new(),
+            blocks: None,
+            cache: Arc::default(),
+            samples: Arc::default(),
+            thermal: Arc::default(),
+            agent: Self::builder().build(),
+            http: Self::builder().max_idle_connections(0).build(),
+            mock: Some(Arc::new(handler)),
+            clock: Some(now),
+            until: None,
+        }
+    }
+    pub fn offline() -> Self {
+        let mut ctx = Self::mock(0, |_, _| Err("unavailable"));
+        ctx.clock = None;
+        ctx
+    }
+    pub fn network() -> Self {
+        let mut ctx = Self::offline();
+        ctx.mock = None;
+        if std::env::var("PORTAL_MD").as_deref() == Ok("1") {
+            ctx.blocks = Some("/sys/block".into());
+        }
+        ctx
+    }
+    pub fn simulated(&self) -> bool {
+        self.mock.is_some()
+    }
+    pub fn env(&self, key: &str) -> Result<String> {
+        if self.simulated() {
+            return Ok("test".into());
+        }
+        if let Ok(path) = std::env::var(format!("{key}_FILE"))
+            && !path.is_empty()
+        {
+            let path = std::path::Path::new(&path);
+            if path.parent() != Some(std::path::Path::new("/run/secrets")) {
+                return Err("invalid");
+            }
+            let data = crate::files::read(path, 65536)?;
+            let secret = std::str::from_utf8(&data)
+                .map_err(|_| "invalid")?
+                .trim_end_matches(['\r', '\n']);
+            if secret.is_empty() {
+                return Err("unavailable");
+            }
+            return Ok(secret.into());
+        }
+        std::env::var(key)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .ok_or("unavailable")
+    }
+    pub fn enabled(&self, id: &str) -> bool {
+        self.active.as_ref().is_none_or(|a| a.contains(id))
+    }
+    pub fn owns(&self, source: &'static str, id: &'static str) -> bool {
+        self.owners
+            .as_ref()
+            .map_or_else(|| self.enabled(id), |pairs| pairs.contains(&(source, id)))
+    }
+    pub fn now(&self) -> i64 {
+        self.clock.unwrap_or_else(|| chrono::Utc::now().timestamp())
+    }
+    pub fn previous(&self, name: &str) -> Option<Value> {
+        if self.output.as_os_str().is_empty() || name.contains('/') || !name.ends_with(".json") {
+            return None;
+        }
+        let p = self.output.join(name);
+        let meta = p.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
+            return None;
+        }
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    }
+    pub fn cache_get(&self, key: &str) -> Option<Value> {
+        self.cache.get(key)
+    }
+    pub fn cache_put(&self, key: &str, value: Value, ttl_secs: u64) {
+        self.cache.put(key, value, ttl_secs, self.alive.as_deref())
+    }
+    pub(crate) fn builder() -> ureq::AgentBuilder {
+        ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(Duration::from_secs(8))
+            .user_agent("NextPortal/1.0")
+    }
+    pub(crate) fn request(
+        &self,
+        agent: &ureq::Agent,
+        service: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, &str)>,
+    ) -> Result<Vec<u8>> {
+        if self
+            .alive
+            .as_ref()
+            .is_some_and(|v| !v.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err("unavailable");
+        }
+        if !path.starts_with('/')
+            || path.starts_with("//")
+            || path.contains(['\\', '\n', '\r', '#'])
+            || path.split('/').any(|p| p == "..")
+        {
+            return Err("invalid");
+        }
+        let mut remaining = Duration::from_secs(8);
+        if let Some(until) = self.until {
+            remaining = remaining.min(until.saturating_duration_since(std::time::Instant::now()));
+            if remaining.is_zero() {
+                return Err("timeout");
+            }
+        }
+        if let Some(handler) = &self.mock {
+            return handler(service, path);
+        }
+        let addr = self.address(service, path)?;
+        let url = url::Url::parse(&addr).map_err(|_| "invalid")?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("invalid");
+        }
+        // En HTTP interne, éviter l’attente entre en-têtes et petit corps
+        // (Nagle et ACK différé). Conserver les connexions TLS réutilisables.
+        let short = url.scheme() == "http";
+        let agent = if short { &self.http } else { agent };
+        let mut req = agent
+            .request(if body.is_some() { "POST" } else { "GET" }, url.as_str())
+            .timeout(remaining);
+        for (k, v) in headers {
+            req = req.set(k, v)
+        }
+        if short {
+            req = req.set("Connection", "close");
+        }
+        let response = match body {
+            Some((kind, data)) => req.set("Content-Type", kind).send_string(data),
+            None => req.call(),
+        }
+        .map_err(|e| match e {
+            ureq::Error::Status(401 | 403, _) => "auth",
+            ureq::Error::Status(_, _) => "http",
+            _ if self
+                .until
+                .is_some_and(|end| std::time::Instant::now() >= end) =>
+            {
+                "timeout"
+            }
+            _ => "connection",
+        })?;
+        if !matches!(response.status(), 200 | 201) {
+            return Err("http");
+        }
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 32 * 1024 * 1024;
+        response
+            .into_reader()
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "connection")?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("invalid");
+        }
+        Ok(bytes)
+    }
+}

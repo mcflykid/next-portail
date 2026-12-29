@@ -1,0 +1,351 @@
+import { modules, widgets, watchWidgets } from './modules.js';
+import {readPortal,readSheet,reconcileSheets,suspendSheets,portalClock} from './cache.js';
+import {readingTime} from './media.js';
+import {definitions, links, services} from './catalog.js';
+import {panel,content,fit,motion} from './ui.js';
+import {initGrid} from './grid.js';
+import {renderDials} from './indicators.js';
+import {renderDetail,stopTicker} from './details.js';
+
+let data={},poll,pending,offline=false,suspended=false;
+let currentSheet,sheetRequest,lastGood,sheetRetry;
+const serverNow=portalClock.now;
+const retryDelays=[250,1200];
+const freshness=document.createElement('span');
+freshness.className='freshness';
+panel.querySelector('h2').after(freshness);
+const readings=document.createElement('footer');
+readings.className='readings';
+panel.append(readings);
+// Le module choisit le relevé standard, un contenu libre ou un pied vide.
+function updateFooter(id) {
+  readings.replaceChildren();
+  const widget=widgets.get(id);
+  const key=widget?.readingSource ?? widget?.detailKey ?? id;
+  const sample=widget?.detailView?.sample?.(data);
+  if(sample?.expired || (sample && sample.at==null)) {
+    freshness.textContent=sample.expired?'Relevé expiré':'';
+    return;
+  }
+  const stale=sample ? (sample.stale ? sample.at : null) : data.stale?.[key];
+  const stamp=sample?.at ?? stale ?? data.observed?.[key] ?? data.timestamp;
+  freshness.textContent=stale?'Relevé ancien':'';
+  if(data[key]==null) return;
+  try {
+    if(widget?.showReading) readingTime(readings,stamp);
+    widget?.footerView?.({footer:readings, data, stamp, stale, freshness, readingTime});
+  } catch {
+    readings.replaceChildren();
+    console.warn('Pied de fenêtre indisponible',id);
+  }
+}
+function detail(id) {
+  const key=widgets.get(id)?.readingSource ?? widgets.get(id)?.detailKey ?? id;
+  const observed=(data.observed?.[key] ?? data.timestamp)*1000;
+  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail);
+}
+async function display(moduleId) {
+  const widget=widgets.get(moduleId);
+  const id=widget?.detailKey ?? moduleId;
+  const sample=widget?.detailView?.sample?.(data);
+  const version=sample?.expired ? null : data.versions?.[id];
+  // Une fiche de la veille ne doit rester ni visible ni réutilisable en cas d'échec.
+  if(widget?.sheetDay && currentSheet && currentSheet.day!==widget.sheetDay(data)) {
+    currentSheet=null;
+    stopTicker();
+    readings.replaceChildren();
+    content.textContent='Chargement…';
+  }
+  const loaded=currentSheet?.id===id && currentSheet.version===version;
+  if(sheetRequest?.id===id && sheetRequest.version===version) return;
+  sheetRequest=null;
+  const sampledAt=()=>1000*(sample?.at ?? data.stale?.[id] ?? data.observed?.[id] ?? data.timestamp);
+  if(loaded) currentSheet.sampledAt=sampledAt();
+  if(loaded || !version) updateFooter(moduleId);
+  if(loaded && widget?.reuseSheet?.(data,currentSheet)) return;
+  if(!version) {
+    currentSheet=null;
+    return detail(moduleId);
+  }
+  if(!loaded) {
+    // Fermer la fenêtre détache la vue, sans annuler une lecture partagée.
+    const request={id,version};
+    sheetRequest=request;
+    if(currentSheet){
+      stopTicker();
+      freshness.textContent='Ancienne fiche · actualisation en cours';
+    } else {
+      readings.replaceChildren();
+      freshness.textContent='';
+      panel.dataset.view=id;
+      panel.querySelector('small').textContent='';
+      content.textContent='Chargement…';
+    }
+    const filename=widget?.sheetName ?? 'details-'+id;
+    try {
+      const count=data[id]?.length;
+      const validate=widget?.mergeItems ? items=>Array.isArray(items) && items.length===count &&
+        items.every(item=>item && typeof item==='object' && widget.validateItem?.(item)!==false) : undefined;
+      const sheet=await readSheet(id,version,filename,validate);
+      if(sheetRequest!==request || closing || selected?.dataset.key!==moduleId) return;
+      currentSheet={...sheet,sampledAt:sampledAt()};
+      sheetRetry=null;
+      updateFooter(moduleId);
+    } catch(error) {
+      if(sheetRequest===request && !closing) {
+        // Une lecture peut chevaucher la publication. Borner les relances par fiche.
+        const attempt=sheetRetry?.id===id && sheetRetry.version===version ? sheetRetry.attempt : 0;
+        if(error.name==='RevisionMismatch' && attempt<retryDelays.length && !offline) {
+          const retry=sheetRetry={id,version,attempt:attempt+1};
+          setTimeout(()=>{
+            if(!closing && !document.hidden && selected?.dataset.key===moduleId &&
+               sheetRetry===retry && data.versions?.[id]===version && !pending) refresh();
+          },retryDelays[attempt]);
+          return;
+        }
+        readings.replaceChildren();
+        if(currentSheet?.id===id && Math.abs(serverNow()-currentSheet.sampledAt)<3600000) {
+          stopTicker();
+          freshness.textContent='Ancienne fiche · nouvel essai automatique';
+          return;
+        }
+        currentSheet=null;
+        widget?.onError?.();
+        stopTicker();
+        panel.querySelector('small').textContent='';
+        content.textContent='Chargement impossible. Nouvel essai au prochain relevé.';
+      }
+      return;
+    } finally {
+      if(sheetRequest===request) sheetRequest=null;
+    }
+  }
+  if(widget?.sheetDay) currentSheet.day=widget.sheetDay(data);
+  detail(moduleId);
+}
+let selected, closing = false;
+function transition(reverse) {
+  const box = selected.firstElementChild.getBoundingClientRect();
+  const x = box.left + box.width/2 - innerWidth/2;
+  const y = box.top + box.height/2 - innerHeight/2;
+  panel.classList.toggle('closing', reverse);
+  return panel.animate([
+    {transform:'translate('+x+'px,'+y+'px) scale(.16)', opacity:0},
+    {transform:'none',opacity:1}
+  ], {duration:motion.matches ? reverse ? 200 : 240 : 0,
+    easing:reverse?'cubic-bezier(.5,0,.8,.5)':'cubic-bezier(.21,.89,.34,1.14)',
+    direction:reverse?'reverse':'normal'}).finished;
+}
+async function dismiss() {
+  if (closing || !panel.open) return;
+  closing = true;
+  sheetRetry=null;
+  sheetRequest=null;
+  currentSheet=null;
+  stopTicker();
+  const trigger=selected;
+  try {
+    try { widgets.get(trigger.dataset.key)?.onClose?.() }
+    catch { console.warn('Nettoyage du module interrompu') }
+    await transition(true);
+  } catch {
+    // L'annulation de l'animation ne doit jamais bloquer la fermeture.
+  } finally {
+    closing=false;
+    selected=null;
+    fit.disconnect();
+    panel.close();
+    content.replaceChildren();
+    panel.classList.remove('closing');
+    trigger?.focus({preventScroll:true});
+  }
+  syncCenter(data);
+}
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') document.body.classList.remove('pointer-open');
+});
+panel.querySelector('button').onclick = dismiss;
+panel.oncancel = event => {event.preventDefault(); dismiss()};
+panel.onclick = event => {if(event.target === panel) dismiss()};
+
+function makeDial([id,name,,shape]) {
+  const passive=widgets.get(id)?.passive;
+  const button = document.createElement(passive?'span':'button');
+  button.innerHTML = '<span class="bubble"><span class="dial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg><b></b></span></span><span class="caption">'+name+'</span>';
+  if(!widgets.has(id) && modules.find(m=>m.id===id)?.assets?.includes('widget.js')) {
+    button.dataset.key=id;
+    button.hidden=true;
+  } else if(passive) {
+    button.dataset.key=id;
+    button.setAttribute('role','img');
+    button.setAttribute('aria-label',name);
+  } else bindPanel(button,id,name);
+  return button;
+}
+const dials = definitions.map(makeDial);
+function bindPanel(button,id,name) {
+  button.dataset.key=id;
+  button.setAttribute('aria-haspopup','dialog');
+  button.onclick = event => {
+    if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    document.body.classList.toggle('pointer-open', event.detail > 0);
+    selected = button;
+    rest();
+    const heading=panel.querySelector('h2');
+    heading.textContent=name;
+    const link=links[services.findIndex(m=>m.id===id)];
+    try {
+      const widget=widgets.get(id);
+      if(link && widget?.openLabel) {
+        const open=link.cloneNode(false);
+        open.removeAttribute('data-key');
+        open.removeAttribute('aria-haspopup');
+        open.className='open-app';
+        open.textContent='Ouvrir';
+        open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
+        heading.append(open);
+      }
+      widget?.headerView?.({heading,link});
+    } catch {
+      heading.textContent=name;
+    }
+    panel.style.setProperty('--hi',button.style.getPropertyValue('--hi') || '#ffbf63');
+    panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
+    display(id);
+    button.focus({preventScroll:true});
+    panel.showModal();
+    content.scrollTop = 0;
+    transition(false).catch(()=>{});
+  };
+}
+services.forEach(({id,name,dial},i)=>{
+  if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
+});
+const { rest, syncCenter, replaceDial } = initGrid(dials);
+function render(d) {
+  data=renderDials(d,dials,selected);
+  reconcileSheets(data.versions);
+  if (!selected) syncCenter(data);
+  if (selected && !widgets.get(selected.dataset.key)?.refresh && !closing && !document.hidden) display(selected.dataset.key);
+}
+// La panne du navigateur ne doit jamais renouveler un relevé déjà ancien.
+function validSamples(source,now,offline=false) {
+  const d={...source,consultedAt:now/1000,offline,stale:{...source.stale},versions:{...source.versions}};
+  function check(key,related=[]) {
+    if(d[key]==null)return;
+    const stamp=d.stale[key]??d.observed?.[key]??d.timestamp;
+    if(!Number.isFinite(stamp) || Math.abs(now-stamp*1000)>=3600000) {
+      for(const field of [key,...related])delete d[field];
+      delete d.versions[key];
+      delete d.stale[key];
+    } else if(offline) d.stale[key]=stamp;
+  }
+  for(const [id,widget] of widgets) {
+    if(widget.refresh || widget.detailView?.sample?.(d))continue;
+    check(widget.readingSource ?? widget.detailKey ?? id,widget.related);
+    for(const key of widget.secondarySources ?? []) check(key);
+  }
+  return d;
+}
+function fallback(now) {
+  offline=true;
+  if(!lastGood || Math.abs(now-lastGood.timestamp*1000)>=3600000) return render({});
+  render(validSamples(lastGood,now,true));
+}
+// Un seul flux pour tous les cadrans visibles, avec la cadence du plus rapide.
+const live = modules.filter(m => !widgets.get(m.id)?.refresh && Number.isInteger(m.refreshSeconds));
+const period = 1000 * Math.min(30, ...live.map(m => Math.max(5,
+  Number.isInteger(m.refreshSeconds) ? m.refreshSeconds : 30)));
+async function refresh() {
+  clearTimeout(poll);
+  if(document.hidden || suspended) return;
+  for(const {id,refreshSeconds} of modules) {
+    const widget=widgets.get(id);
+    if(!widget?.refresh) continue;
+    try {
+      const update=()=>{if(widgets.get(id)===widget && selected?.dataset.key===id && !closing) detail(id)};
+      Promise.resolve(widget.refresh(update,refreshSeconds,portalClock,()=>lastGood)).catch(()=>console.warn('Actualisation indisponible',id));
+    } catch {console.warn('Actualisation indisponible',id)}
+  }
+  pending?.abort();
+  const controller = new AbortController();
+  pending=controller;
+  try {
+    const {value:d,date,age}=await readPortal('cadrans.json',{signal:controller.signal,cache:'no-store'});
+    if(controller.signal.aborted || document.hidden || suspended) return;
+    portalClock.sync(date,age);
+    const now=serverNow();
+    if(Math.abs(now/1000-d.timestamp)<90) {
+      offline=false;
+      render(validSamples(d,now));
+      lastGood=d;
+      for(const widget of widgets.values()) widget.onIndex?.(d);
+    } else {
+      if(!lastGood && Number.isFinite(d.timestamp))lastGood=d;
+      fallback(now);
+    }
+  } catch {
+    if(!controller.signal.aborted) fallback(serverNow());
+  } finally {
+    if(pending===controller) {
+      pending=null;
+      if(!document.hidden && !suspended) poll=setTimeout(refresh,period);
+    }
+  }
+}
+render({});
+watchWidgets(id=>{
+  try {
+    const index=definitions.findIndex(([key])=>key===id);
+    const service=services.findIndex(m=>m.id===id);
+    const widget=widgets.get(id);
+    if(index>=0) replaceDial(index,makeDial(definitions[index]));
+    else if(service>=0 && widget.detailView) bindPanel(links[service],id,services[service].name);
+    widget.initialize?.();
+    if(!document.hidden) {
+      if(data.timestamp) data=validSamples(data,serverNow(),offline);
+      renderDials(data,dials,selected);
+      if(!selected) syncCenter(data);
+    }
+  } catch { console.warn('Activation du module interrompue',id) }
+},id=>{
+  if(selected?.dataset.key===id) void dismiss();
+  const dial=dials.find(button=>button.dataset.key===id);
+  if(dial) dial.hidden=true;
+});
+for(const [id,widget] of widgets) {
+  try {widget.initialize?.()} catch {console.warn('Initialisation indisponible',id)}
+}
+// Laisser les styles et les premières mesures se stabiliser avant le fondu.
+const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
+  link.sheet || new Promise(resolve=>{
+    link.addEventListener('load',resolve,{once:true});
+    link.addEventListener('error',resolve,{once:true});
+  }));
+const grid=document.querySelector('nav');
+grid.classList.add('loading');
+const initial=[refresh(),...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
+Promise.race([Promise.allSettled(initial),new Promise(resolve=>setTimeout(resolve,1200))])
+  .then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>grid.classList.replace('loading','ready'))));
+function syncVisibility(hidden=document.hidden) {
+  if(hidden && suspended) return;
+  suspended=hidden;
+  if(hidden) suspendSheets();
+  clearTimeout(poll);
+  stopTicker();
+  pending?.abort();
+  sheetRequest=null;
+  for(const [id,widget] of widgets) {
+    try {
+      if(hidden) widget.suspend?.();
+      else widget.resume?.();
+    } catch { console.warn('Changement de visibilité interrompu',id) }
+  }
+  if(!hidden) refresh();
+}
+document.addEventListener('visibilitychange',()=>syncVisibility());
+window.addEventListener('pagehide',()=>syncVisibility(true));
+window.addEventListener('pageshow',event=>{
+  if(event.persisted && !document.hidden && (!pending || pending.signal.aborted)) syncVisibility();
+});

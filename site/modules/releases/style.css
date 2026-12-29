@@ -1,0 +1,30 @@
+dialog[data-view=releases] {--coral:#ff706c;--type:#70beff}
+[data-view=releases] .series {--type:#c59afa}
+[data-view=releases] :is(header small,h3)::first-letter {text-transform:uppercase}
+[data-view=releases] .week {display:grid;grid-template-columns:repeat(7,1fr);padding-block:5px 10px;border-bottom:1px solid #ffffff20}
+.week button {display:grid;justify-items:center;gap:4px;width:100%;height:auto;padding:6px 0;border-radius:14px;background:none;font:inherit}
+.week button:is(:hover,[aria-pressed=true]):enabled {background:#ffffff12}
+.week button[aria-pressed=true] {box-shadow:inset 0 0 0 1px #ffffff42}
+.week button:disabled {color:#96a2b2;cursor:default}
+.week button span:first-child {font-size:11px;text-transform:uppercase;font-weight:600}
+.week button b {display:grid;place-items:center;width:32px;height:32px;font-size:18px;border-radius:50%}
+.week [aria-current] b {background:#ec4744;color:white}
+.week span:last-child {display:flex;gap:4px;height:5px}
+.week i {width:5px;border-radius:50%;background:var(--type)}
+[data-view=releases] h3 {font-size:14px;margin:15px 0 6px;color:#cdd5df}
+[data-view=releases] h3.today {color:var(--coral)}
+[data-view=releases] article {position:relative;display:grid;align-content:center;min-height:62px;padding:7px 8px 7px 14px;gap:3px}
+[data-view=releases] article::before {content:"";position:absolute;inset:9px auto 9px 0;width:4px;border-radius:5px;background:var(--type)}
+[data-view=releases] article div {margin:0;color:var(--type)}
+[data-view=releases] article:has(.release-cover) {padding-left:58px}
+[data-view=releases] .release-cover {position:absolute;left:15px;top:50%;transform:translateY(-50%);width:32px;height:48px;object-fit:cover;border-radius:5px}
+@media(min-width:620px){
+  [data-view=releases] article {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:18px}
+}
+@media(max-width:440px){
+  dialog[data-view=releases] section {padding-inline:13px}
+  .week button b {width:28px;height:28px;font-size:16px}
+}
+:is([data-view=releases] strong) {display:block;white-space:nowrap;overflow:hidden}
+:is([data-view=releases] strong) span {display:block;width:max-content}
+@media(prefers-reduced-motion:reduce){:is([data-view=releases] strong) {overflow-x:auto;scrollbar-width:none}}

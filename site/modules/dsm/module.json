@@ -1,0 +1,21 @@
+{
+  "name": "DSM",
+  "url": "https://local.invalid/",
+  "icon": "dsm.svg",
+  "access": "web",
+  "order": 17,
+  "portrait": 12,
+  "short": 16,
+  "refreshSeconds": 30,
+  "sources": [
+    "dsm"
+  ],
+  "requires": {
+    "dsm": [
+      "DSM_HOST_API",
+      "DSM_PORT_API",
+      "DSM_USER_API",
+      "DSM_PASSWORD_API"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "AirVPN",
+  "url": "https://local.invalid/",
+  "icon": "airvpn.svg",
+  "access": "web",
+  "order": 23,
+  "portrait": 23,
+  "short": 26,
+  "refreshSeconds": 10,
+  "sources": [
+    "services",
+    "location",
+    "airvpn"
+  ],
+  "requires": {
+    "services": [
+      "NEXT_DOCKER_URL"
+    ],
+    "location": [
+      "NEXT_GLUETUN_URL",
+      "GLUETUN_API"
+    ],
+    "airvpn": [
+      "AIRVPN_API",
+      "AIRVPN_DEVICE_API"
+    ]
+  }
+}

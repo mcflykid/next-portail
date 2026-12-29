@@ -1,0 +1,9 @@
+{
+  "name": "Prowlarr",
+  "url": "https://local.invalid/",
+  "icon": "prowlarr.svg",
+  "access": "server",
+  "order": 25,
+  "portrait": 25,
+  "short": 23
+}

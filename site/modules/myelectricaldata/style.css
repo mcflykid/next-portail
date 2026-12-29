@@ -1,0 +1,71 @@
+dialog[data-view=myelectricaldata] {--muted:#b8c5d5;--line:#ffffff13;background:radial-gradient(ellipse at 0 0,#e99c3221,transparent 43%),linear-gradient(148deg,#1b2634,#0d1623 85%)}
+.energy-value,.energy-group,.energy-metric {display:flex;align-items:center}
+.energy-icon {display:grid;place-items:center;background:#ffbf621c;color:#ffbf62;flex:none}
+.energy-card{border:1px solid var(--line);padding:16px 18px 14px;border-radius:18px;background:linear-gradient(140deg,#ffffff09,#ffffff02),#172230}
+.energy-dates,.energy-sub,.energy-metric span{color:var(--muted);font-size:12px}
+.energy-dates{font-size:13px;font-weight:500;color:#e3eaf1}
+.energy-value{gap:8px;margin:2px 0}
+.energy-total{font-size:36px;letter-spacing:-.045em;line-height:1.26;font-weight:700}
+.energy-unit{font-size:16px;color:#cbd6e3;font-weight:550}
+.energy-change{margin-left:auto;background:#46deae18;color:#7ce6c1;font-weight:650;border-radius:10px;font-size:13px;padding:5px 9px}
+.energy-change.energy-up{color:#ffafa2;background:#f887721e}
+.energy-plot{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));position:relative;margin:16px -3px 0;isolation:isolate;touch-action:pan-y}
+.energy-plot:before{content:"";position:absolute;inset:20px 3px 24px;z-index:-1;background:repeating-linear-gradient(to top,#ffffff12 0 1px,transparent 1px 33.333%)}
+dialog .energy-bar{--h:108px;width:100%;background:none;font:inherit;color:inherit;padding:0;display:grid;position:relative;grid-template-rows:1fr 24px;height:calc(var(--h) + 44px);justify-items:center;align-items:end;border-radius:6px;min-width:0}
+.energy-bar i{display:block;width:min(61%,38px);height:var(--height);background:linear-gradient(var(--top),var(--base));border-radius:6px 6px 2px 2px;box-shadow:inset 0 1px #ffedc54d;transform-origin:bottom}
+.energy-bar b{position:absolute;bottom:calc(29px + var(--height));font-size:12px;font-weight:550}
+.energy-bar span{font-size:12px;color:#bdc9d6;white-space:nowrap;line-height:16px}
+.energy-low{--top:#83e5bb;--base:#278b79}
+.energy-mid{--top:#ffcf80;--base:#c78639}
+.energy-high{--top:#ff9d8c;--base:#c45451}
+.energy-bar[aria-pressed=true] i{outline:2px solid #fff;outline-offset:2px;box-shadow:0 0 14px color-mix(in srgb,var(--top) 38%,transparent)}
+.energy-legend{display:flex;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:11px;margin-top:14px}
+.energy-legend span{display:flex;align-items:center;gap:5px}
+.energy-legend span:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--top)}
+@media(max-width:375px){.energy-legend{font-size:10px;gap:8px}}
+.energy-bar[aria-pressed=true] :is(span,b){color:var(--top);font-weight:700}
+.energy-group{margin-top:12px;gap:10px}
+.energy-metric{min-width:0;flex:1;background:#ffffff09;box-shadow:inset 0 0 0 1px #ffffff08;border-radius:15px;padding:13px 14px;gap:10px}
+.energy-metric span,.energy-metric strong{display:block;white-space:nowrap}
+.energy-metric strong{margin-top:3px;font-size:18px;letter-spacing:-.025em}
+.energy-icon{width:32px;height:32px;border-radius:11px}
+.energy-icon svg{width:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.energy-metric:last-child .energy-icon{color:#9fc8f5;background:#84bfff14}
+@media(max-width:465px) {
+  .energy-card {padding:13px 11px}
+  dialog .energy-bar {--h:91px}
+  .energy-total {font-size:30px}
+  .energy-unit {font-size:14px}
+  .energy-change {font-size:12px}
+  .energy-bar b,.energy-bar span,.energy-metric span,.energy-sub {font-size:11px}
+  .energy-metric {padding:11px 9px}
+  .energy-metric strong {font-size:16px}
+  .energy-group {gap:8px}
+  .energy-icon {display:none}
+}
+@media(max-width:356px) {
+  .energy-metric span {font-size:10px}
+}
+@media(max-height:520px) {
+  dialog .energy-bar {--h:48px}
+  .energy-card,.energy-metric {padding-block:6px}
+  .energy-legend,.energy-group,.energy-plot {margin-top:5px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .energy-bar i {animation:energy-rise .46s cubic-bezier(.22,.85,.3,1) var(--delay) both;transition:box-shadow .16s}
+  .energy-bar b {animation:energy-in .24s ease-out calc(var(--delay) + .25s) both}
+  @keyframes energy-rise {from{transform:scaleY(0)}}
+  @keyframes energy-in {from{opacity:0;transform:translateY(4px)}}
+}
+.energy-card.refreshed .energy-bar :is(i,b) {animation:none}
+
+nav [data-key=myelectricaldata] .face img {border-radius:0}
+nav [data-key=myelectricaldata] .caption {font-size:min(1em,calc(var(--step)*.111));letter-spacing:-.04em;padding:0;white-space:nowrap}
+@media(max-width:600px) and (orientation:portrait) {
+  nav [data-key=myelectricaldata] .caption {font-size:clamp(8px,2.4vw,11px);white-space:normal;overflow-wrap:anywhere;line-height:1.04}
+}
+
+dialog[open] .energy-bar i{box-shadow:none;filter:saturate(.8)}
+dialog[open] .energy-card{background:#ffffff09}
+dialog[open] .energy-card{padding:19px}
+@media(max-width:560px){dialog[open] .energy-card{padding:12px}}

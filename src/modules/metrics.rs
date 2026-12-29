@@ -1,0 +1,284 @@
+use crate::{Context, Result, number, rows, string};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub fn records(ctx: &Context, table: &str, query: &str) -> Result<Vec<Value>> {
+    let mut payload = ctx.api(
+        "beszel",
+        &format!("/api/collections/{table}/records?{query}"),
+    )?;
+    payload["items"]
+        .as_array_mut()
+        .map(std::mem::take)
+        .ok_or("invalid")
+}
+pub fn parse(v: &Value) -> Result<Value> {
+    match v.as_str() {
+        Some(s) => serde_json::from_str(s).map_err(|_| "invalid"),
+        None => Ok(v.clone()),
+    }
+}
+fn temperature(stats: &Value) -> Option<f64> {
+    stats["t"]["coretemp_package_id_0"]
+        .as_f64()
+        .filter(|n| *n > 0. && *n < 130.)
+}
+pub fn current(ctx: &Context) -> Result<Value> {
+    let _guard = ctx.samples.lock().map_err(|_| "unavailable")?;
+    if let Some(v) = ctx.cache_get("system_sample") {
+        return Ok(v);
+    }
+    // Une panne doit être mutualisée au même titre que le relevé, sans le remplacer.
+    if let Some(reason) = ctx.cache_get("system_sample:failure") {
+        return Err(match reason.as_str() {
+            Some("timeout") => "timeout",
+            Some("connection") => "connection",
+            Some("auth") => "auth",
+            Some("http") => "http",
+            Some("invalid") => "invalid",
+            _ => "unavailable",
+        });
+    }
+    let result = fetch_current(ctx);
+    if let Err(reason) = result {
+        ctx.cache_put("system_sample:failure", json!(reason), 2);
+    }
+    result
+}
+fn fetch_current(ctx: &Context) -> Result<Value> {
+    let mut systems = records(ctx, "systems", "perPage=100")?;
+    if !ctx.simulated()
+        && let Ok(id) = ctx.env("BESZEL_SYSTEM_ID")
+    {
+        systems.retain(|v| v["id"] == id);
+    }
+    let [system] = systems.as_slice() else {
+        return Err("invalid");
+    };
+    if system["status"] != "up" {
+        return Err("unavailable");
+    }
+    let id = string(&system["id"])?;
+    if !id
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    {
+        return Err("invalid");
+    }
+    let query = format!("filter=system%3D%22{id}%22");
+    let stats_query = format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=");
+    let latest = records(ctx, "system_stats", &format!("{stats_query}1"))?
+        .into_iter()
+        .next()
+        .ok_or("invalid")?;
+    // Une réponse HTTP récente peut contenir un échantillon d'une minute figé.
+    let created = chrono::DateTime::parse_from_rfc3339(string(&latest["created"])?)
+        .map_err(|_| "invalid")?
+        .timestamp();
+    if !(-30..=180).contains(&ctx.now().saturating_sub(created)) {
+        return Err("unavailable");
+    }
+    let stats = parse(&latest["stats"])?;
+    let info = parse(&system["info"])?;
+    let total = number(&stats["m"])?;
+    let used = number(&stats["mu"])?;
+    let mut data = json!({"cpu":number(&info["cpu"])?.round_ties_even() as i64,"ram":number(&info["mp"])?.round_ties_even() as i64,
+    "total":total,"used":used,"free":(total-used).max(0.)});
+    if let Some(t) = temperature(&stats) {
+        data["temp"] = json!(t.round_ties_even() as i64)
+    }
+    let result = json!({"system":data,"query":query,"stats":stats,"created":created});
+    ctx.cache_put("system_sample", result.clone(), 2);
+    Ok(result)
+}
+
+pub fn sample(ctx: &Context) -> Result<Value> {
+    // L'historique thermique est facultatif et indépendant du relevé de stockage.
+    let _guard = ctx.thermal.lock().map_err(|_| "unavailable")?;
+    let mut result = current(ctx)?;
+    let created = result["created"].as_i64().ok_or("invalid")?;
+    let query = string(&result["query"])?;
+    let key = format!("system_sample:history:{query}:{created}");
+    if let Some(points) = ctx.cache_get(&key) {
+        result["system"]["temperatures"] = points;
+        return Ok(result);
+    }
+    let now = ctx.now();
+    let mut points = BTreeMap::new();
+    if let Some(prior) = ctx.previous("cadrans.json")
+        && let Ok(old) = rows(&prior["system"]["temperatures"])
+    {
+        for row in old {
+            if let (Some(t), Some(v)) = (row[0].as_i64(), row[1].as_f64())
+                && v > 0.
+                && v < 130.
+                && (now - 14400..=now).contains(&t)
+            {
+                points.insert(t, v);
+            }
+        }
+    }
+    let history = if points.keys().next_back().is_none_or(|t| *t < created - 75) {
+        records(
+            ctx,
+            "system_stats",
+            &format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=240&fields=created,stats.t.coretemp_package_id_0"),
+        )
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for row in history {
+        if let Some(time) = row["created"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            && (now - 14400..=now).contains(&time.timestamp())
+            && let Ok(v) = parse(&row["stats"])
+            && let Some(temp) = temperature(&v)
+        {
+            points.insert(time.timestamp(), (temp * 10.).round() / 10.);
+        }
+    }
+    if created <= now
+        && let Some(temp) = temperature(&result["stats"])
+    {
+        points.insert(created, (temp * 10.).round() / 10.);
+    }
+    let series = json!(points.into_iter().collect::<Vec<_>>());
+    ctx.cache_put(&key, series.clone(), 2);
+    result["system"]["temperatures"] = series;
+    Ok(result)
+}
+#[test]
+fn volumes_do_not_wait_for_thermal_history() {
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+    let (started, waiting) = mpsc::channel();
+    let (resume, stop) = mpsc::channel();
+    let stop = Mutex::new(stop);
+    let mut ctx = Context::mock(1, move |_, path| {
+        let data = if path.contains("auth-with") {
+            json!({"token":"test"})
+        } else if path.contains("systems/") {
+            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+        } else if path.contains("perPage=240") {
+            started.send(()).unwrap();
+            stop.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap();
+            return Err("timeout");
+        } else {
+            json!({"items":[{"created":"1970-01-01T00:00:01Z","stats":{"m":16,"mu":6,"efs":{"RAID6":{"du":3,"d":16}}}}]})
+        };
+        Ok(data.to_string().into_bytes())
+    });
+    ctx.active = Some(std::sync::Arc::new(
+        ["storage".to_string(), "cpu".to_string()].into(),
+    ));
+    std::thread::scope(|s| {
+        let system = s.spawn(|| sample(&ctx));
+        waiting.recv_timeout(Duration::from_secs(1)).unwrap();
+        let (done, storage) = mpsc::channel();
+        let shared = &ctx;
+        s.spawn(move || {
+            let _ = done.send(super::volumes::read(shared));
+        });
+        let v = storage.recv_timeout(Duration::from_secs(1));
+        resume.send(()).unwrap();
+        assert_eq!(v.unwrap().unwrap()["storage"]["data"]["free"], 13.0);
+        assert_eq!(system.join().unwrap().unwrap()["system"]["cpu"], 25);
+    });
+}
+
+#[test]
+fn shared_sample() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let ctx = Context::mock(1, move |_, path| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        let d = if path.contains("auth-with") {
+            json!({"token":"test"})
+        } else if path.contains("systems/") {
+            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+        } else {
+            json!({"items":[{"stats":{"m":16,"mu":6,"t":{"coretemp_package_id_0":36}},"created":"1970-01-01T00:00:01Z"}]})
+        };
+        Ok(d.to_string().into_bytes())
+    });
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| assert_eq!(sample(&ctx).unwrap()["system"]["temp"], 36));
+        }
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn stale_sample_is_not_published_as_live() {
+    let ctx = Context::mock(4000, |_, path| {
+        let data = if path.contains("auth-with") {
+            json!({"token":"test"})
+        } else if path.contains("systems/") {
+            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+        } else {
+            json!({"items":[{"created":"1970-01-01T00:00:01Z","stats":{"m":16,"mu":6}}]})
+        };
+        Ok(data.to_string().into_bytes())
+    });
+    assert_eq!(sample(&ctx), Err("unavailable"));
+    assert!(ctx.cache_get("system_sample").is_none());
+}
+
+#[test]
+fn shared_failure_does_not_repeat_network_deadline() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let ctx = Context::mock(100, move |_, path| {
+        if path.contains("auth-with") {
+            return Ok(br#"{"token":"test"}"#.to_vec());
+        }
+        count.fetch_add(1, Ordering::Relaxed);
+        Err("timeout")
+    });
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(current(&ctx).is_err()));
+        s.spawn(|| assert!(current(&ctx).is_err()));
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(ctx.cache_get("system_sample").is_none());
+}
+#[test]
+fn thermal_history_matches_chart_gaps() {
+    for gap in [5, 15, 30, 60, 75, 76, 119, 120, 121, 300, 900, 1800] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Context::mock(4000, |_, path| {
+            if path.contains("auth-with") {
+                return Ok(br#"{"token":"test"}"#.to_vec());
+            }
+            assert!(path.contains("perPage=240"));
+            Ok(br#"{"items":[{"created":"1970-01-01T01:05:40Z","stats":{"t":{"coretemp_package_id_0":35}}}]}"#.to_vec())
+        });
+        ctx.output = dir.path().to_owned();
+        std::fs::write(
+            dir.path().join("cadrans.json"),
+            json!({"system":{"temperatures":[[4000-gap,30]]}}).to_string(),
+        )
+        .unwrap();
+        ctx.cache_put("system_sample",json!({"created":4000,"query":"test","system":{},"stats":{"t":{"coretemp_package_id_0":36}}}),2);
+        let sample = sample(&ctx).unwrap();
+        assert_eq!(
+            sample["system"]["temperatures"].as_array().unwrap().len(),
+            if gap > 75 { 3 } else { 2 },
+            "intervalle {gap}"
+        );
+    }
+}

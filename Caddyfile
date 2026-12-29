@@ -1,0 +1,29 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	log {
+		level ERROR
+		output stderr
+	}
+}
+
+:8080 {
+	root * /out
+	header {
+		-Server
+		Cache-Control "no-store"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	}
+	@portal {
+		method GET HEAD
+		path_regexp public ^/(index\.html|cadrans\.json|meteo\.json|nouveautes\.json|details-[a-z0-9_-]+\.json|portal/[a-z0-9_-]+\.(js|css|svg|txt)|icons/[a-z0-9_-]+\.svg|modules/[a-z0-9-]+/[a-z0-9_-]+\.(png|svg|js|css|json))?$
+	}
+	handle @portal {
+		encode gzip
+		file_server
+	}
+	respond 404
+}

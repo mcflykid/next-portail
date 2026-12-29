@@ -1,0 +1,19 @@
+{
+  "dial": [
+    "storage",
+    "Stockage",
+    "#64dec9",
+    "<circle cx=\"32\" cy=\"32\" r=\"20\"/><circle cx=\"32\" cy=\"32\" r=\"5\"/><path d=\"M37 28l10-9m-29 9a15 15 0 0 1 10-10\"/>"
+  ],
+  "refreshSeconds": 30,
+  "sources": [
+    "volumes"
+  ],
+  "requires": {
+    "volumes": [
+      "NEXT_BESZEL_URL",
+      "BESZEL_USERNAME",
+      "BESZEL_PASSWORD"
+    ]
+  }
+}

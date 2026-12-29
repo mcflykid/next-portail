@@ -1,0 +1,119 @@
+.player {display:flex;align-items:center;gap:14px;position:relative;isolation:isolate;border:0;border-radius:16px;overflow:hidden}
+:is(.player) :is(.cover,i) {width:23%;border-radius:10px;box-shadow:0 6px 20px #0006;flex:none}
+:is(.player) i {display:grid;place-items:center;aspect-ratio:1;background:#162337;color:var(--hi);font:24px system-ui}
+:is(.player) > div {flex:1;min-width:0;margin:0;color:white}
+:is(.player) p {margin:4px 0 0;color:#e3e5ec}
+.player {height:230px;padding:20px;background:#1e2839}
+.plex-backdrop {position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.plex-backdrop .art {width:100%;height:100%;object-fit:cover;object-position:center 36%}
+.plex-backdrop.soft .art {filter:blur(17px);scale:1.18}
+.plex-backdrop::after {content:"";position:absolute;inset:0;background:linear-gradient(180deg,#070c1666,#070c1699 45%,#080d17ed),linear-gradient(110deg,transparent,#080c1577)}
+.plex-carousel > :first-child {overflow:hidden;border-radius:16px;touch-action:pan-y pinch-zoom;overscroll-behavior-x:contain}
+@media(prefers-reduced-motion:reduce) {
+  .plex-carousel > .plex-stage {touch-action:auto}
+}
+.plex-controls {display:flex;align-items:center;justify-content:center;margin-top:8px}
+.plex-controls button {flex:none;color:white}
+.plex-controls button:hover {background:#ffffff28}
+.plex-controls button[aria-current] {width:24px;min-width:0;flex:0 1 24px;padding:0;background:none;display:grid;place-items:center}
+.plex-controls button[aria-current]::before {content:"";width:6px;height:6px;border-radius:50%;background:#ffffff85}
+.plex-controls button[aria-current=true]::before {background:var(--hi);transform:scale(1.5)}
+.plex-controls button:first-child {margin-right:8px}
+.plex-controls button:last-child {margin-left:8px}
+.player.music :is(.cover,i) {width:29%;aspect-ratio:1;object-fit:cover}
+.player div div {display:flex;gap:5px;flex-wrap:wrap;margin:0 0 10px}
+.player div div span {font-size:11px;padding:3px 7px;border-radius:7px;background:#ffffff30;color:white}
+.player strong {font-size:20px;letter-spacing:-.03em;line-height:1.12}
+.player footer {display:flex;justify-content:space-between;font-size:11px;color:#eee}
+@media(max-width:440px) {
+  .player {padding:13px;gap:10px}
+  .player strong {font-size:17px}
+  .player div div span {font-size:10px;padding:2px 4px}
+}
+nav img[src$="plex.svg"] {opacity: 0}
+nav span:has(> img[src$="plex.svg"])::before {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  background: linear-gradient(135deg,#e99600,#ffce38);
+  mask: url(./plex.svg) center / contain no-repeat;
+}
+dialog[data-view=plex] {
+  --accent:var(--plex-color,#ffbf63);
+  background:linear-gradient(150deg,#121a27c9,#0d1622f7 85%),var(--accent);
+}
+.plex-stage {border-radius:16px;overflow:hidden}
+.plex-stage .cover {box-shadow:0 6px 21px #0007,0 3px 24px color-mix(in srgb,var(--accent) 42%,transparent);object-fit:cover;aspect-ratio:2/3}
+.plex-stage .player.music .cover {aspect-ratio:1}
+.player .plex-state {display:flex;align-items:center;color:var(--accent);font:700 10px system-ui;letter-spacing:.1em;text-transform:uppercase}
+.plex-state b {height:13px;display:flex;align-items:end;gap:2px}
+.plex-state em {width:2px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.35);transform-origin:bottom}
+.plex-state em:nth-child(2) {transform:scaleY(.9);animation-delay:-.43s}
+.plex-state em:nth-child(3) {transform:scaleY(.6);animation-delay:-.21s}
+.plex-state em:nth-child(4) {animation-delay:-.58s}
+.plex-stage :is(strong,p) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.plex-stage p+p {font-size:12px;color:#cdd3e0;-webkit-line-clamp:1}
+.plex-progress {height:4px;margin:17px 4px 8px;border-radius:8px;background:#ffffff36}
+.plex-progress b {height:100%;display:block;border-radius:inherit;background:var(--accent);position:relative}
+.plex-progress b::after {content:"";position:absolute;right:-4px;top:-2px;width:8px;height:8px;background:var(--accent);border-radius:50%;box-shadow:0 0 9px var(--accent)}
+/* Les vidéos occupent toute la carte. La musique conserve sa pochette. */
+.plex-stage .cinema {align-items:end;padding:20px}
+.cinema :is(.cover,i) {display:none}
+.plex-stage .cinema.with-poster {align-items:center}
+.cinema.with-poster .cover:not([hidden]) {display:block;width:25%;aspect-ratio:2/3;object-fit:contain;background:#0a1019}
+@media(max-width:440px) {
+  .plex-stage .cinema.with-poster {gap:10px}
+  .cinema.with-poster .plex-progress {margin-top:14px}
+  .cinema.with-poster footer span:nth-child(2):not(:last-child) {order:1;width:100%;margin-top:4px}
+}
+.player .plex-specs {justify-content:start;gap:5px;margin:0 0 12px}
+.player .plex-specs span {background:#12141dc2;border:1px solid #ffffff24;border-radius:8px;color:white;font:500 11px system-ui}
+.cinema strong {font-size:clamp(18px,4vw,22px);text-shadow:0 1px 5px #0008}
+.cinema p {font-size:14px}
+.cinema .plex-progress {margin-top:14px}
+.player .plex-state {margin:12px 0 0;color:#e5e7ee;font-size:10px}
+.player .plex-state b {color:var(--accent)}
+@media(max-width:440px) {
+  .plex-stage .cinema {padding:14px}
+  .player .plex-specs span {font-size:10px}
+}
+@keyframes plex-level {from {transform:scaleY(.2)} to {transform:scaleY(1)}}
+@media(prefers-reduced-motion:no-preference) {
+  dialog[data-view=plex] {transition:background-color .45s}
+  .plex-progress b {transition:width 1s linear}
+  .plex-state .playing em {animation-name:plex-level;animation-duration:.46s;animation-iteration-count:infinite;animation-direction:alternate}
+}
+@media(max-width:460px) {
+  .plex-stage .player footer {font-size:10px;flex-wrap:wrap}
+}
+@media(max-height:500px) {
+  .plex-stage .player {height:202px;padding:9px}
+  .plex-stage .player :is(.cover,i) {width:17%}
+}
+
+.plex-stage .player > div {max-height:100%;overflow:auto;scrollbar-width:thin}
+.plex-stage .player :is(.plex-state,.plex-specs) {line-height:1.15}
+.plex-stage .player .plex-specs {margin-bottom:8px;gap:4px}
+.plex-stage .player .plex-specs span {padding:3px 5px}
+@media(max-width:500px) {
+  .plex-stage .player {height:246px;padding:12px}
+  .plex-stage .player .plex-specs span {padding:2px 4px;font-size:10px}
+  .plex-stage .player .plex-state {margin-top:8px}
+}
+
+.plex-stage .player strong {display:block;white-space:nowrap;overflow:auto;scrollbar-width:none}
+@media(prefers-reduced-motion:no-preference) {
+  .plex-stage .player strong {overflow:hidden;white-space:nowrap}
+  .plex-stage .player strong span {display:block;width:max-content}
+}
+
+nav button[data-key=plex]:not(.stale) .dial {--hi:#bd91ff}
+nav button[data-key=plex]:not(.stale) .dial svg {color:#ffc64b}
+
+dialog[open] .music .cover{aspect-ratio:1}
+dialog[open][data-view=plex] header{border:0}
+dialog[open] .player{background:transparent;padding-inline:0}
+dialog[open] .player strong{font-size:21px;font-weight:620}
+dialog[open] .plex-controls{margin-top:16px}
+nav [data-key=plex] .orbit{color:#ba96ff}
+dialog[open] .player .cover{box-shadow:none}

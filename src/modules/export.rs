@@ -1,0 +1,890 @@
+use crate::{Context, Result, date, files::Output, rows};
+use chrono::TimeZone;
+use serde_json::{Value, json};
+
+fn calendar_scope(ctx: &Context) -> Value {
+    json!([ctx.enabled("radarr"), ctx.enabled("sonarr")])
+}
+
+pub fn invalidated_by(
+    key: &str,
+    old: Option<&Value>,
+    new: &Value,
+    gap: bool,
+) -> &'static [&'static str] {
+    if key == "services"
+        && new["vpn"] == "healthy"
+        && (gap || old.is_some_and(|s| s["vpn"].is_string() && s["vpn"] != "healthy"))
+    {
+        &["airvpn", "location"]
+    } else {
+        &[]
+    }
+}
+pub fn affected(key: &str, old: &std::collections::BTreeSet<String>, ctx: &Context) -> bool {
+    let dependencies: &[&str] = match key {
+        "additions" => &["radarr", "sonarr", "deemix"],
+        "releases" | "requests" => &["radarr", "sonarr"],
+        "volumes" => &["raid", "storage"],
+        "services" => &["dockhand", "airvpn"],
+        _ => &[],
+    };
+    dependencies
+        .iter()
+        .any(|&id| old.contains(id) != ctx.enabled(id))
+}
+pub fn projection_only(key: &str, old: &std::collections::BTreeSet<String>, ctx: &Context) -> bool {
+    let ids = match key {
+        "services" => ["dockhand", "airvpn"],
+        "volumes" => ["raid", "storage"],
+        _ => return false,
+    };
+    ids.iter().all(|id| !ctx.enabled(id) || old.contains(*id))
+}
+pub fn release_posters(ctx: &Context, old: &std::collections::BTreeSet<String>) {
+    // Invalider après l'arrêt des lecteurs, même si les galeries ont été retirées avant eux.
+    for app in ["radarr", "sonarr"] {
+        if old.contains(app) && !ctx.enabled(app) {
+            ctx.cache.invalidate(&format!("media_poster:{app}:"));
+        }
+    }
+}
+
+#[test]
+fn poster_retirement_only_clears_the_removed_app() {
+    let mut ctx = Context::mock(0, |_, _| Err("unavailable"));
+    let old = ["radarr".to_owned(), "sonarr".to_owned()].into();
+    ctx.active = Some(std::sync::Arc::new(["sonarr".to_owned()].into()));
+    ctx.cache_put("media_poster:radarr:1", json!("a"), 600);
+    ctx.cache_put("media_poster:sonarr:1", json!("b"), 600);
+    release_posters(&ctx, &old);
+    assert!(ctx.cache_get("media_poster:radarr:1").is_none());
+    assert_eq!(ctx.cache_get("media_poster:sonarr:1"), Some(json!("b")));
+}
+
+pub fn release(ctx: &Context, key: &str, plan: &crate::catalog::Plan) {
+    let prefixes: &[&str] = match key {
+        "system" | "volumes" if !plan.contains_key("system") && !plan.contains_key("volumes") => {
+            &["system_sample", "beszel_token"]
+        }
+        "requests" => &["seerr_"],
+        "bookorbit" => &["bookorbit_"],
+        "dsm" => &["dsm_"],
+        "plex" | "additions" if !plan.contains_key("plex") && !plan.contains_key("additions") => {
+            &["media_plex:"]
+        }
+        _ => &[],
+    };
+    if key == "additions" {
+        for (app, kind) in [
+            ("radarr", "movie"),
+            ("sonarr", "show"),
+            ("deemix", "artist"),
+        ] {
+            if !ctx.enabled(app) || !plan.contains_key(key) {
+                ctx.cache.invalidate(&format!("plex_sections:{kind}"));
+            }
+        }
+    }
+    for prefix in prefixes {
+        ctx.cache.invalidate(prefix)
+    }
+}
+fn depends_on_catalog(key: &str) -> bool {
+    matches!(key, "additions" | "bookorbit" | "releases")
+}
+pub fn delay(key: &str, start: i64, now: i64, interval: u64) -> u64 {
+    if depends_on_catalog(key)
+        && let Ok(today) = date(start)
+        && let Some(midnight) = today.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0))
+        && let Some(next) = crate::config::timezone()
+            .from_local_datetime(&midnight)
+            .single()
+    {
+        if now >= next.timestamp() {
+            return 0;
+        }
+        return interval.min((next.timestamp() - start).max(1) as u64);
+    }
+    interval
+}
+
+#[test]
+fn schedule_from_start_and_retry_after_paris_midnight() {
+    let midnight = crate::config::timezone()
+        .with_ymd_and_hms(2026, 12, 30, 0, 0, 0)
+        .unwrap()
+        .timestamp();
+    for key in ["additions", "bookorbit", "releases"] {
+        assert_eq!(delay(key, midnight - 20, midnight - 15, 300), 20);
+        assert_eq!(delay(key, midnight - 5, midnight, 300), 0);
+    }
+    assert_eq!(delay("plex", midnight - 1, midnight, 5), 5);
+}
+
+#[derive(Default)]
+pub struct Assets {
+    groups: serde_json::Map<String, Value>,
+    revision: Option<String>,
+}
+fn gallery_owner(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "Films" => Some(("additions", "radarr")),
+        "Séries" => Some(("additions", "sonarr")),
+        "Albums" => Some(("additions", "deemix")),
+        "Comics" | "Livres" | "Mangas" => Some(("bookorbit", "bookorbit")),
+        _ => None,
+    }
+}
+
+// Un changement de génération annule la collecte sans effacer les autres propriétaires.
+pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
+    match key {
+        "additions" => {
+            let keep = |s: &str| {
+                gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
+            };
+            for field in ["groups", "counts", "sections"] {
+                if let Some(map) = fields[key][field].as_object_mut() {
+                    map.retain(|name, _| keep(name));
+                }
+            }
+            for field in ["failedGroups", "limitedGroups"] {
+                if let Some(list) = fields[key][field].as_array_mut() {
+                    list.retain(|v| v.as_str().is_some_and(keep));
+                }
+            }
+            fields[key]["groups"]
+                .as_object()
+                .is_some_and(|g| !g.is_empty())
+        }
+        "services" => {
+            if let Some(map) = fields.as_object_mut() {
+                map.retain(|name, _| {
+                    ctx.owns(
+                        "services",
+                        if name == "vpn" { "airvpn" } else { "dockhand" },
+                    )
+                });
+                return !map.is_empty();
+            }
+            false
+        }
+        "volumes" => {
+            if let Some(map) = fields.as_object_mut() {
+                map.retain(|name, _| {
+                    ctx.owns(
+                        "volumes",
+                        if name == "storage" { "storage" } else { "raid" },
+                    )
+                });
+                return !map.is_empty();
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+impl Assets {
+    pub fn prune(&mut self, key: &str, ctx: &Context, active: bool) {
+        let size = self.groups.len();
+        self.groups.retain(|name, _| {
+            gallery_owner(name)
+                .is_some_and(|(source, id)| source != key || (active && ctx.enabled(id)))
+        });
+        if size != self.groups.len() {
+            self.revision = None;
+        }
+    }
+    fn split(&mut self, key: &str, v: &mut Value) {
+        if matches!(key, "additions" | "bookorbit")
+            && let Some(groups) = v[key]["groups"].as_object_mut()
+        {
+            let mut failed = Vec::new();
+            for (name, items) in groups {
+                if items.is_null() {
+                    failed.push(name.clone());
+                    self.groups.entry(name.clone()).or_insert(Value::Null);
+                } else {
+                    self.groups.insert(name.clone(), items.take());
+                }
+            }
+            if !failed.is_empty() {
+                v[key]["failedGroups"] = json!(failed);
+            }
+            self.revision = None;
+        }
+    }
+    // La fiche est commune, mais chaque catégorie a sa propre durée de vie.
+    fn gallery_status(&mut self, data: &mut Value, old: &Value, now: i64) {
+        for key in ["additions", "bookorbit"] {
+            let Some(names) = data[key]["groups"]
+                .as_object()
+                .map(|g| g.keys().cloned().collect::<Vec<_>>())
+            else {
+                continue;
+            };
+            let source_stamp = data["stale"][key]
+                .as_i64()
+                .or_else(|| data["observed"][key].as_i64());
+            for name in names {
+                let failed = data[key]["failedGroups"]
+                    .as_array()
+                    .is_some_and(|v| v.contains(&json!(name)));
+                let stale = failed || data["stale"][key].is_number();
+                let previous = &old["galleryStatus"][&name];
+                let stamp = if failed
+                    || (stale
+                        && previous.is_object()
+                        && old["gallerySamples"][key].as_i64() == source_stamp)
+                {
+                    previous["at"].as_i64().or_else(|| {
+                        // Première publication après mise à niveau de l’ancien index.
+                        if old.get("galleryStatus").is_none()
+                            && self.groups.get(&name).is_some_and(Value::is_array)
+                        {
+                            old["gallerySamples"][key].as_i64()
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    source_stamp
+                };
+                let expired = stamp.is_some_and(|t| t > now || now - t >= 3600);
+                if failed && data["failures"][key].is_null() {
+                    data["failures"][key] =
+                        json!({"source":key,"at":source_stamp,"reason":"partial"});
+                }
+                if expired || stamp.is_none() {
+                    if self.groups.get(&name).is_some_and(Value::is_array) {
+                        self.groups.insert(name.clone(), Value::Null);
+                        self.revision = None;
+                    }
+                    if let Some(counts) = data[key]["counts"].as_object_mut() {
+                        counts.remove(&name);
+                    }
+                } else if failed
+                    && old["additions"]["day"] == data[key]["day"]
+                    && self.groups.get(&name).is_some_and(Value::is_array)
+                {
+                    data[key]["counts"][&name] = old["additions"]["counts"][&name].clone();
+                    if old["additions"]["limitedGroups"]
+                        .as_array()
+                        .is_some_and(|v| v.contains(&json!(name)))
+                    {
+                        let mut limited = data[key]["limitedGroups"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        limited.push(json!(name));
+                        data[key]["limitedGroups"] = json!(limited);
+                    }
+                }
+                data["galleryStatus"][&name] = json!({"at":stamp,"stale":stale,"expired":expired});
+                // Au redémarrage, détecter une réduction sans enregistrer les clés privées.
+                if key == "additions"
+                    && let Some(n) = data[key]["sections"][&name]
+                        .as_u64()
+                        .or_else(|| previous["sections"].as_u64())
+                {
+                    data["galleryStatus"][&name]["sections"] = json!(n);
+                }
+            }
+        }
+    }
+    fn version(&mut self, out: &mut Output, keys: &Value) -> Result<String> {
+        let before = self.groups.len();
+        self.groups.retain(|name, _| keys.get(name).is_some());
+        if self.groups.len() != before {
+            self.revision = None
+        }
+        if let Some(ref revision) = self.revision
+            && out.unchanged(&out.root.join("nouveautes.json"))
+        {
+            return Ok(revision.clone());
+        }
+        let bytes = serde_json::to_vec(&self.groups).map_err(|_| "invalid")?;
+        let revision = out.write("nouveautes.json", &bytes)?;
+        self.revision = Some(revision.clone());
+        Ok(revision)
+    }
+    pub fn restore(&mut self, ctx: &Context, key: &str, old: &Value) -> Option<(i64, Value)> {
+        // Une fiche valide peut encore contenir les sorties ou les affiches
+        // d'une application retirée pendant l'arrêt du collecteur.
+        if matches!(key, "releases" | "requests")
+            && old["catalogScopes"][key] != calendar_scope(ctx)
+        {
+            return None;
+        }
+        let stamp = if matches!(key, "additions" | "bookorbit") && old["gallerySamples"].is_object()
+        {
+            old["gallerySamples"][key].as_i64()?
+        } else {
+            old["stale"][key]
+                .as_i64()
+                .or_else(|| old["observed"][key].as_i64())?
+        };
+        if !(ctx.now() - 3600..=ctx.now()).contains(&stamp) {
+            return None;
+        }
+        let mut v = json!({});
+        let checked = |name: &str, version: &str| -> Option<Value> {
+            use sha2::{Digest, Sha256};
+            let bytes = crate::files::read(&ctx.output.join(name), 64 * 1024 * 1024).ok()?;
+            if &format!("{:x}", Sha256::digest(&bytes))[..20] != version {
+                return None;
+            }
+            serde_json::from_slice(&bytes).ok()
+        };
+        match key {
+            "additions" | "bookorbit" => {
+                let gallery = checked("nouveautes.json", old["versions"]["additions"].as_str()?)?;
+                let mut groups = json!({});
+                let mut counts = json!({});
+                for (name, value) in gallery.as_object()? {
+                    if gallery_owner(name)
+                        .is_some_and(|(source, id)| source == key && ctx.enabled(id))
+                        && (value.is_array() || value.is_null())
+                    {
+                        groups[name] = value.clone();
+                        if let Some(n) = old["additions"]["counts"][name].as_u64() {
+                            counts[name] = json!(n)
+                        }
+                    }
+                }
+                if !groups.as_object()?.values().any(Value::is_array) {
+                    return None;
+                }
+                v[key] = json!({"groups":groups,"counts":counts,"day":old["additions"]["day"],"libraryCount":old["library_count"]});
+                if key == "additions" {
+                    let limited = old["additions"]["limitedGroups"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter(|name| groups[*name].is_array())
+                        .collect::<Vec<_>>();
+                    v[key]["partial"] = json!(
+                        !limited.is_empty() || groups.as_object()?.values().any(Value::is_null)
+                    );
+                    v[key]["limitedGroups"] = json!(limited);
+                }
+                self.split(key, &mut v);
+            }
+            "weather" => {
+                let version = old["weatherRevision"].as_str()?;
+                let w = checked("meteo.json", version)?;
+                v["_revision"] = json!(version);
+                if w["hours"].as_array()?.len() != 24
+                    || !(ctx.now() - 3600..=ctx.now()).contains(&w["updated"].as_i64()?)
+                {
+                    return None;
+                }
+            }
+            _ => {
+                let fields: &[&str] = match key {
+                    "services" => &["vpn", "maintenance"],
+                    "volumes" => &["raid", "storage", "operation", "disks"],
+                    "downloads" => &["downloads", "uploads", "waiting"],
+                    "plex" => &["plex", "playback"],
+                    _ => &[key],
+                };
+                for &field in fields {
+                    if let Some(value) = old.get(field) {
+                        v[field] = value.clone()
+                    }
+                }
+                if v.as_object()?.is_empty()
+                    || (matches!(key, "volumes" | "services") && !retain_fields(key, ctx, &mut v))
+                {
+                    return None;
+                }
+                if let Some(version) = old["versions"][key].as_str() {
+                    checked(&format!("details-{key}.json"), version)?.as_array()?;
+                    v["_revision"] = json!(version);
+                }
+            }
+        }
+        Some((stamp, v))
+    }
+}
+pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
+    use sha2::{Digest, Sha256};
+    let Some(revision) = v["_revision"].as_str() else {
+        return true;
+    };
+    let name = if key == "weather" {
+        "meteo.json".to_owned()
+    } else {
+        format!("details-{key}.json")
+    };
+    let path = out.root.join(&name);
+    if out.unchanged(&path) {
+        return true;
+    }
+    // À la reprise ou après remplacement, rétablir l’identité uniquement sur empreinte conforme.
+    let Ok(bytes) = crate::files::read(&path, 64 * 1024 * 1024) else {
+        return false;
+    };
+    &format!("{:x}", Sha256::digest(&bytes))[..20] == revision && out.write(&name, &bytes).is_ok()
+}
+pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) -> Result<()> {
+    assets.split(key, v);
+    let details = match key {
+        "weather" => {
+            let revision = out.write("meteo.json", v["weather"].to_string().as_bytes())?;
+            *v = json!({"_revision":revision});
+            return Ok(());
+        }
+        "requests" => {
+            let entries = v[key][1].take();
+            v[key] = json!({"count":v[key][0]});
+            entries
+        }
+        "releases" => {
+            let entries = v[key].take();
+            v[key] = json!({"count":rows(&entries)?.len()});
+            entries
+        }
+        "downloads" | "plex" => {
+            let live: &[&str] = if key == "plex" {
+                &["position", "paused"]
+            } else {
+                &["percent", "speed", "eta", "left", "stalled", "size"]
+            };
+            let mut details = vec![];
+            for item in v[key].as_array_mut().ok_or("invalid")? {
+                let mut d = item.take();
+                *item = json!({});
+                for &field in live {
+                    if let Some(value) = d.as_object_mut().ok_or("invalid")?.remove(field) {
+                        item[field] = value
+                    }
+                }
+                details.push(d);
+            }
+            Value::Array(details)
+        }
+        _ => return Ok(()),
+    };
+    let revision = out.write(
+        &format!("details-{key}.json"),
+        details.to_string().as_bytes(),
+    )?;
+    if !rows(&details)?.is_empty() {
+        v["_revision"] = json!(revision)
+    }
+    Ok(())
+}
+fn points(
+    old: &Value,
+    stamp: i64,
+    window: i64,
+    max: usize,
+    bucket: i64,
+    a: &Value,
+    b: &Value,
+) -> Value {
+    let mut points: Vec<_> = old
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|v| {
+            v.as_array()
+                .is_some_and(|p| p.len() == 3 && p.iter().all(Value::is_number))
+                && v[0]
+                    .as_i64()
+                    .is_some_and(|t| t >= stamp - window && t / bucket < stamp / bucket)
+        })
+        .take(max - 1)
+        .cloned()
+        .collect();
+    points.reverse();
+    points.push(json!([stamp, a, b]));
+    Value::Array(points)
+}
+fn hide(data: &mut Value, fields: &[&str]) {
+    for &field in fields {
+        data.as_object_mut().unwrap().remove(field);
+        for group in ["stale", "observed", "versions"] {
+            data[group].as_object_mut().unwrap().remove(field);
+        }
+    }
+}
+pub fn finish(
+    assets: &mut Assets,
+    ctx: &Context,
+    out: &mut Output,
+    data: &mut Value,
+    old: &Value,
+    active: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let now = crate::int(&data["timestamp"])?;
+    for key in ["releases", "requests", "additions", "bookorbit"] {
+        if active(key) {
+            data["catalogScopes"][key] = if matches!(key, "releases" | "requests") {
+                calendar_scope(ctx)
+            } else {
+                json!([
+                    ctx.enabled("radarr"),
+                    ctx.enabled("sonarr"),
+                    ctx.enabled("deemix"),
+                    ctx.enabled("bookorbit")
+                ])
+            };
+        }
+    }
+    if !ctx.owns("services", "airvpn") {
+        hide(data, &["vpn"])
+    }
+    if !ctx.owns("services", "dockhand") {
+        hide(data, &["maintenance"])
+    }
+    if !ctx.owns("volumes", "raid") {
+        hide(data, &["disks", "raid", "operation"])
+    }
+    if !ctx.owns("volumes", "storage") {
+        hide(data, &["storage"])
+    }
+    if let Some(t) = data["observed"]["system"].as_i64() {
+        data["system"]["history"] = points(
+            &old["system"]["history"],
+            t,
+            14400,
+            480,
+            30,
+            &data["system"]["cpu"],
+            &data["system"]["ram"],
+        );
+    } else if data["system"].is_object() {
+        data["system"]["history"] = old["system"]["history"].clone()
+    }
+    if let Some(t) = data["observed"]["downloads"].as_i64() {
+        let sum = rows(&data["downloads"])?
+            .iter()
+            .filter_map(|v| v["speed"].as_u64())
+            .fold(0u64, u64::saturating_add);
+        data["speeds"] = points(
+            &old["speeds"],
+            t,
+            1800,
+            60,
+            30,
+            &json!(sum),
+            &data["outgoing"],
+        );
+    } else if !data["downloads"].is_null() {
+        data["speeds"] = old["speeds"].clone()
+    }
+    hide(data, &["outgoing"]);
+    if let Some(t) = data["observed"]["freebox"].as_i64() {
+        data["freebox"]["history"] = points(
+            &old["freebox"]["history"],
+            t,
+            900,
+            61,
+            1,
+            &data["freebox"]["down"],
+            &data["freebox"]["up"],
+        );
+    } else if data["freebox"].is_object() {
+        data["freebox"]["history"] = old["freebox"]["history"].clone()
+    }
+    for key in ["requests", "releases", "downloads", "plex"] {
+        if data[key].is_null() {
+            out.remove(&format!("details-{key}.json"))?
+        }
+    }
+    // Le navigateur réserve versions aux fiches et à la galerie.
+    if let Some(revision) = data["versions"]
+        .as_object_mut()
+        .and_then(|m| m.remove("weather"))
+    {
+        data["weatherRevision"] = revision;
+    }
+    if data["observed"]["weather"].is_null() && data["stale"]["weather"].is_null() {
+        out.remove("meteo.json")?
+    }
+    if active("weather") && data["maintenance"].is_object() {
+        data["maintenance"]["weather_failed"] = json!(
+            data["failures"]["weather"].is_object()
+                && data["observed"]["weather"].is_null()
+                && data["stale"]["weather"].is_null()
+        );
+    }
+    assets.gallery_status(data, old, now);
+    // Les incidents dépendent des relevés individuels, avant la fusion des galeries.
+    super::incidents::update(
+        data,
+        old,
+        now,
+        |kind| match kind {
+            "raid" | "smart" => ctx.owns("volumes", "raid") && active("volumes"),
+            "vpn" => ctx.owns("services", "airvpn") && active("services"),
+            "services" => ctx.owns("services", "dockhand") && active("services"),
+            "weather" => {
+                ctx.owns("services", "dockhand") && active("services") && active("weather")
+            }
+            _ => false,
+        },
+        &active,
+    );
+    let has_gallery = data["additions"].is_object() || data["bookorbit"].is_object();
+    if has_gallery {
+        for key in ["additions", "bookorbit"] {
+            if !active(key) {
+                data[key] = json!({"day":date(now)?.to_string(),"counts":{},"groups":{}});
+            }
+        }
+    }
+    for &(id, finish) in super::FINISHERS {
+        if ctx.enabled(id)
+            && let Some(plugin) = super::PLUGINS.iter().find(|p| p.id == id)
+            && plugin.sources.iter().any(|&(key, _)| !data[key].is_null())
+        {
+            finish(data, now);
+        }
+    }
+    if has_gallery {
+        let sources = ["additions", "bookorbit"];
+        // Conserver les dates natives avant de produire le relevé commun.
+        for key in sources {
+            data["gallerySamples"][key] = json!(
+                data["observed"][key]
+                    .as_i64()
+                    .or_else(|| data["stale"][key].as_i64())
+            );
+        }
+        let stamp = sources
+            .iter()
+            .filter_map(|&key| {
+                data["observed"][key]
+                    .as_i64()
+                    .or_else(|| data["stale"][key].as_i64())
+            })
+            .min();
+        let stale = sources.iter().any(|&key| !data["stale"][key].is_null());
+        if stale {
+            data["additions"]["partial"] = json!(true);
+            data["additions"]["today"] = Value::Null;
+        }
+        if let Some(other) = data[if stale { "observed" } else { "stale" }].as_object_mut() {
+            other.remove("additions");
+        }
+        data[if stale { "stale" } else { "observed" }]["additions"] = json!(stamp);
+        let gallery = data["additions"]
+            .as_object_mut()
+            .and_then(|m| m.remove("_gallery"))
+            .ok_or("invalid")?;
+        data["versions"]["additions"] = json!(assets.version(out, &gallery)?);
+    } else {
+        *assets = Assets::default();
+        out.remove("nouveautes.json")?
+    }
+    Ok(())
+}
+
+#[test]
+fn cached_gallery_repairs_alteration() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let mut assets = Assets::default();
+    let keys = json!({"Films":[]});
+    assets.split("additions", &mut json!({"additions":{"groups":keys}}));
+    let version = assets.version(&mut out, &keys).unwrap();
+    let file = dir.path().join("nouveautes.json");
+    std::fs::write(&file, b"{\"Films\":{}}").unwrap();
+    assert_eq!(assets.version(&mut out, &keys).unwrap(), version);
+    assert_eq!(std::fs::read(&file).unwrap(), keys.to_string().as_bytes());
+}
+
+#[test]
+fn pending_weather_is_not_a_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let ctx = Context::mock(10, |_, _| Err("unavailable"));
+    for failed in [false, true] {
+        let mut d = json!({"timestamp":10,"observed":{"services":10},"maintenance":{"problems":0},"stale":{},"versions":{},"failures":{}});
+        if failed {
+            d["failures"]["weather"] = json!({"at":10,"reason":"timeout"});
+        }
+        finish(
+            &mut Assets::default(),
+            &ctx,
+            &mut out,
+            &mut d,
+            &json!({}),
+            |k| matches!(k, "weather" | "services"),
+        )
+        .unwrap();
+        assert_eq!(
+            d["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "weather"),
+            failed
+        );
+    }
+}
+#[test]
+fn separate_gallery_freshness_on_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let mut ctx = Context::mock(3675, |_, _| Err("unavailable"));
+    ctx.output = tmp.path().into();
+    let mut d = json!({"timestamp":3675,"observed":{"additions":3670},"stale":{"bookorbit":100},"versions":{},
+ "additions":{"day":"1970-01-01","groups":{"Films":[],"Séries":[{}],"Albums":null},"limitedGroups":["Séries"],"partial":true,"counts":{"Films":0,"Séries":0}},
+ "bookorbit":{"day":"1970-01-01","groups":{"Livres":[]},"counts":{"Livres":0}}});
+    let mut assets = Assets::default();
+    for key in ["additions", "bookorbit"] {
+        assets.split(key, &mut d);
+    }
+    finish(&mut assets, &ctx, &mut out, &mut d, &json!({}), |k| {
+        matches!(k, "additions" | "bookorbit")
+    })
+    .unwrap();
+    assert!(d["observed"]["additions"].is_null());
+    assert_eq!(d["stale"]["additions"], 100);
+    let mut restart = Context::mock(3710, |_, _| Err("unavailable"));
+    restart.output = tmp.path().into();
+    assert_eq!(
+        Assets::default()
+            .restore(&restart, "additions", &d)
+            .map(|p| p.0),
+        Some(3670)
+    );
+    let (_, v) = Assets::default()
+        .restore(&restart, "additions", &d)
+        .unwrap();
+    assert_eq!(v["additions"]["limitedGroups"], json!(["Séries"]));
+    assert_eq!(v["additions"]["partial"], true);
+    assert!(v["additions"]["groups"].get("Albums").is_some());
+    assert!(
+        Assets::default()
+            .restore(&restart, "bookorbit", &d)
+            .is_none()
+    );
+}
+#[test]
+fn books_do_not_resolve_a_pending_plex_gallery_incident() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let ctx = Context::mock(30, |_, _| Err("unavailable"));
+    let old = json!({"incidents":[{"kind":"api_additions","start":10,"end":null}]});
+    let mut d = json!({"timestamp":30,"bookorbit":{"day":"1970-01-01","groups":{},"counts":{}},
+      "observed":{"bookorbit":30},"stale":{},"versions":{}});
+    finish(&mut Assets::default(), &ctx, &mut out, &mut d, &old, |k| {
+        matches!(k, "bookorbit" | "additions")
+    })
+    .unwrap();
+    assert_eq!(d["observed"]["additions"], 30);
+    assert_eq!(d["incidents"][0]["kind"], "api_additions");
+    assert!(d["incidents"][0]["end"].is_null());
+}
+
+#[test]
+fn gallery_failure_keeps_only_valid_siblings_and_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let mut assets = Assets::default();
+    let mut ctx = Context::mock(120, |_, _| Err("unavailable"));
+    ctx.output = dir.path().into();
+    let mut old = json!({});
+    for (now, ok) in [
+        (100, true),
+        (120, false),
+        (125, false),
+        (3701, false),
+        (3710, true),
+    ] {
+        let series = if ok {
+            json!([{"title":"Test"}])
+        } else {
+            Value::Null
+        };
+        let mut d = json!({"timestamp":now,"observed":{"additions":now},"stale":{},"versions":{},"failures":{},
+            "additions":{"day":"1970-01-01","groups":{"Films":[],"Séries":series},"counts":{"Films":0},"partial":!ok}});
+        if ok {
+            d["additions"]["counts"]["Séries"] = json!(1)
+        }
+        assets.split("additions", &mut d);
+        finish(&mut assets, &ctx, &mut out, &mut d, &old, |k| {
+            k == "additions"
+        })
+        .unwrap();
+        assert_eq!(assets.groups["Films"], json!([]));
+        assert_eq!(assets.groups["Séries"].is_array(), now != 3701);
+        assert_eq!(d["failures"]["additions"].is_object(), !ok);
+        assert_eq!(d["galleryStatus"]["Films"]["at"], now);
+        assert_eq!(
+            d["galleryStatus"]["Séries"]["at"],
+            if ok { now } else { 100 }
+        );
+        assert_eq!(d["galleryStatus"]["Séries"]["stale"], !ok);
+        if now == 120 {
+            assets = Assets::default();
+            assets.restore(&ctx, "additions", &d).unwrap();
+        }
+        old = d;
+    }
+}
+
+#[test]
+fn upgrade_preserves_gallery_across_paris_midnight() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let mut ctx = Context::mock(82805, |_, _| Err("unavailable"));
+    ctx.output = dir.path().into();
+    let rev = out.write("nouveautes.json", br#"{"Films":[{}]}"#).unwrap();
+    let old = json!({"versions":{"additions":rev},"gallerySamples":{"additions":82790},
+        "additions":{"day":"1970-01-01","counts":{"Films":1}}});
+    for partial in [true, false] {
+        let mut assets = Assets::default();
+        let (_, mut d) = assets.restore(&ctx, "additions", &old).unwrap();
+        if partial {
+            d = json!({"additions":{"day":"1970-01-02","groups":{"Films":null,"Albums":[]},"partial":true,"counts":{"Albums":0}}});
+            assets.split("additions", &mut d);
+            d["observed"] = json!({"additions":82805});
+        } else {
+            d["stale"] = json!({"additions":82790});
+        }
+        for field in ["stale", "observed", "versions", "failures"] {
+            if d[field].is_null() {
+                d[field] = json!({});
+            }
+        }
+        d["timestamp"] = json!(82805);
+        finish(&mut assets, &ctx, &mut out, &mut d, &old, |k| {
+            k == "additions"
+        })
+        .unwrap();
+        assert_eq!(d["galleryStatus"]["Films"]["at"], 82790);
+        assert!(d["additions"]["counts"]["Films"].is_null());
+        assert_eq!(assets.groups.get("Films"), Some(&json!([{}])));
+        out.write("nouveautes.json", br#"{"Films":[{}]}"#).unwrap();
+    }
+}
+
+#[test]
+fn restored_shared_fields_cannot_reappear_on_reentry() {
+    let old = json!({"observed":{"volumes":90,"services":90},"storage":{"free":1},"raid":"healthy","operation":1,"disks":[],"vpn":"healthy","maintenance":{"total":1}});
+    for (key, owner, kept, omitted) in [
+        ("volumes", "raid", "raid", "storage"),
+        ("volumes", "storage", "storage", "disks"),
+        ("services", "airvpn", "vpn", "maintenance"),
+        ("services", "dockhand", "maintenance", "vpn"),
+    ] {
+        let mut ctx = Context::mock(100, |_, _| Err("offline"));
+        ctx.active = Some(std::sync::Arc::new([owner.to_owned()].into()));
+        let (_, mut fields) = Assets::default().restore(&ctx, key, &old).unwrap();
+        assert_eq!(fields[kept], old[kept]);
+        assert!(fields.get(omitted).is_none());
+        ctx.active = None;
+        assert!(retain_fields(key, &ctx, &mut fields));
+        assert!(fields.get(omitted).is_none());
+    }
+}

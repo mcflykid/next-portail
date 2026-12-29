@@ -1,0 +1,9 @@
+{
+  "name": "BookOrbit",
+  "url": "https://local.invalid/",
+  "icon": "bookorbit.svg",
+  "access": "server",
+  "order": 11,
+  "portrait": 15,
+  "short": 15
+}

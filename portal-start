@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+binary=/usr/local/bin/next-portal
+case "${1:---network}" in
+    --health)
+        set -f
+        set -- $(cat /out/.progress)
+        set +f
+        [ "$#" = 4 ] && [ "$2" = ready ] && [ "$4" = "$(cat /tmp/portal-run)" ] || exit 1
+        [ "$(readlink "/proc/$1/exe")" = "$binary" ] || exit 1
+        count=0
+        for exe in /proc/[0-9]*/exe; do
+            if [ "$(readlink "$exe" 2>/dev/null)" = "$binary" ]; then
+                count=$((count + 1))
+            fi
+        done
+        [ "$count" = 1 ] || exit 1
+        age=$(( $(date +%s) - $3 ))
+        [ "$age" -ge 0 ] && [ "$age" -le 75 ] || exit 1
+        for page in / /cadrans.json /portal/modules.txt; do
+            env -i PATH="$PATH" wget -T 1 -q -O /dev/null "http://127.0.0.1:8080$page" || exit 1
+        done
+        exit 0
+        ;;
+    --network|--demo) mode=${1:---network} ;;
+    *) exit 2 ;;
+esac
+[ "$#" -le 1 ] || exit 2
+stop() {
+    trap '' TERM INT
+    kill -TERM "$server" "$collector" 2>/dev/null || true
+    wait "$server" || true
+    wait "$collector" || true
+}
+umask 077
+export PORTAL_RUN
+read -r PORTAL_RUN < /proc/sys/kernel/random/uuid
+printf '%s' "$PORTAL_RUN" > /tmp/portal-run
+"$binary" "$mode" /site /out &
+collector=$!
+trap 'kill -TERM "$collector" 2>/dev/null || true; wait "$collector" || true; exit 0' TERM INT
+attempt=0
+while ! grep -qs "^$collector ready [0-9][0-9]* $PORTAL_RUN$" /out/.progress; do
+    if ! kill -0 "$collector" 2>/dev/null || [ "$attempt" -ge 20 ]; then
+        kill -TERM "$collector" 2>/dev/null || true
+        wait "$collector" || true
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
+env -i PATH="$PATH" HOME=/tmp XDG_DATA_HOME=/tmp XDG_CONFIG_HOME=/tmp \
+    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile &
+server=$!
+trap 'stop; exit 0' TERM INT
+# Sous ash, attendre explicitement la disparition de l’un des deux enfants.
+while kill -0 "$collector" 2>/dev/null && kill -0 "$server" 2>/dev/null; do
+    sleep 1 &
+    wait "$!" || true
+done
+stop
+exit 1
