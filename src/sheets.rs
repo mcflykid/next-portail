@@ -30,16 +30,62 @@ fn opaque(item: &Value, view: &mut Value, key: &str, len: usize) {
     }
 }
 
-fn illustration(value: &Value) -> Value {
-    if let Some(s) = value.as_str().filter(|s| s.len() <= 240_000)
-        && let Ok(data) = STANDARD.decode(s)
-        && (data.starts_with(&[0xff, 0xd8, 0xff])
-            || data.starts_with(b"\x89PNG\r\n\x1a\n")
-            || (data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP")))
-    {
-        return value.clone();
+// Une signature de fichier ne garantit pas l’absence de commentaire, de GPS,
+// d’aperçu EXIF ou de données après la fin de l’image. À la publication comme
+// à la reprise, seul le rendu des pixels franchit cette frontière.
+fn pixels(source: &[u8]) -> Option<Vec<u8>> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+    use std::io::Cursor;
+    let format = image::guess_format(source).ok()?;
+    if !matches!(
+        format,
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
+    ) {
+        return None;
     }
-    Value::Null
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    let mut reader = ImageReader::with_format(Cursor::new(source), format);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    if decoder.total_bytes() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let orientation = decoder.orientation().ok();
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    for side in [1024, 512, 256] {
+        if image.width().max(image.height()) > side {
+            image = image.thumbnail(side, side);
+        }
+        let mut target = Vec::new();
+        if image.color().has_alpha() {
+            image
+                .write_to(&mut Cursor::new(&mut target), ImageFormat::Png)
+                .ok()?;
+        } else {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut target, 92)
+                .encode_image(&image)
+                .ok()?;
+        }
+        if target.len() <= 180_000 {
+            return Some(target);
+        }
+    }
+    None
+}
+
+fn illustration(value: &Value) -> Value {
+    value
+        .as_str()
+        .filter(|s| s.len() <= 240_000)
+        .and_then(|text| STANDARD.decode(text).ok())
+        .and_then(|source| pixels(&source))
+        .map_or(Value::Null, |bytes| Value::String(STANDARD.encode(bytes)))
 }
 
 fn weather(source: &Value) -> Value {
@@ -248,6 +294,71 @@ mod tests {
             json!([["2026-03-04", "Film", "Réserve", null]])
         );
         assert!(project(&ctx, "private", &json!({"service":"no"})).is_err());
+    }
+
+    #[test]
+    fn remove_jpeg_metadata_and_trailing_data_from_live_and_restored_images() {
+        let jpeg = include_bytes!("demo-art/501.jpg");
+        let mut tainted = jpeg[..2].to_vec();
+        for marker in [0xe1, 0xed, 0xfe] {
+            tainted.extend([0xff, marker]);
+            tainted.extend(((HIDDEN.len() + 2) as u16).to_be_bytes());
+            tainted.extend(HIDDEN.as_bytes());
+        }
+        tainted.extend(&jpeg[2..]);
+        tainted.extend(HIDDEN.as_bytes());
+        let img = STANDARD.encode(tainted);
+        let mut source = json!([{"title":"Affiche","cover":img,"art":img}]);
+        let ctx = Context::offline();
+        for _ in 0..2 {
+            let frame = project(&ctx, "plex", &source).unwrap();
+            for key in ["cover", "art"] {
+                let bytes = STANDARD.decode(frame[0][key].as_str().unwrap()).unwrap();
+                assert!(
+                    !bytes
+                        .windows(HIDDEN.len())
+                        .any(|bytes| bytes == HIDDEN.as_bytes())
+                );
+            }
+            source = serde_json::from_slice(&serde_json::to_vec(&source).unwrap()).unwrap();
+        }
+        for truncated in [
+            &jpeg[..12],
+            b"RIFFaaaaWEBP".as_slice(),
+            b"\x89PNG\r\n\x1a\n".as_slice(),
+        ] {
+            assert_eq!(
+                illustration(&json!(STANDARD.encode(truncated))),
+                Value::Null
+            );
+        }
+    }
+
+    #[test]
+    fn lossless_covers_keep_transparency_without_copying_metadata_or_large_frames() {
+        use image::{DynamicImage, ImageFormat};
+        use std::io::Cursor;
+        for format in [ImageFormat::Png, ImageFormat::WebP] {
+            for width in [24, 2049] {
+                let mut encoded = Cursor::new(Vec::new());
+                let img = DynamicImage::new_rgba8(width, 20);
+                img.write_to(&mut encoded, format).unwrap();
+                encoded.get_mut().extend(HIDDEN.as_bytes());
+                let result = pixels(encoded.get_ref());
+                if width == 2049 {
+                    assert!(result.is_none());
+                } else {
+                    let bytes = result.unwrap();
+                    assert!(
+                        !bytes
+                            .windows(HIDDEN.len())
+                            .any(|bytes| bytes == HIDDEN.as_bytes())
+                    );
+                    let output = image::load_from_memory(&bytes).unwrap();
+                    assert_eq!(output.to_rgba8(), img.to_rgba8());
+                }
+            }
+        }
     }
 
     #[test]
