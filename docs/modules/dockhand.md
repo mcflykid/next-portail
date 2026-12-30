@@ -1,0 +1,59 @@
+# Dockhand
+
+[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+
+Voyez combien de conteneurs fonctionnent et combien de mises à jour Dockhand signale dans ses environnements.
+
+![Fenêtre de démonstration de Dockhand](../previews/dockhand.png)
+
+## Sur la grille
+
+Le compteur des mises à jour remplace le logo quand le relevé récent est positif. Il passe au rouge dès cinq. La fenêtre distingue le relevé du relais et le cumul de Dockhand. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+
+La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
+
+## Accès et données
+
+Dans `.env`, `NEXT_DOCKER_URL` désigne exclusivement le [relais de lecture](../guide.md#relais-docker). `NEXT_DOCKHAND_URL` permet la lecture de `/api/dashboard/stats` sans en-tête d’authentification ajouté par le portail. Limitez l’accès à cette route depuis le collecteur.
+
+L’inventaire passe toutes les 30 s, au minimum toutes les 5 s. Avec [AirVPN](airvpn.md), la période commune tombe par défaut à 10 s. Les mises à jour sont interrogées au mieux toutes les 900 s, même si `collectes.dockhand` demande moins. La variable initiale est `NEXT_REFRESH_DOCKHAND`.
+
+Le nombre de conteneurs opérationnels correspond aux conteneurs en cours d’exécution, déduction faite des états de santé négatifs. Un inventaire vide ou incertain masque le ratio. Le cumul de plusieurs environnements reste un nombre, sans division par le total du relais. Une source manquante peut laisser l’autre disponible. Toute action reste dans Dockhand.
+
+Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_DOCKHAND` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `dockhand`.
+
+<details>
+<summary>Exemple complet de config.yaml avec Dockhand</summary>
+
+Pour une installation existante, [reportez les lignes utiles](../guide.md#modifier-la-configuration) dans votre fichier. Les liens et les valeurs de cet exemple sont fictifs.
+
+```yaml
+version: 1
+apparence:
+  titre: "Mon portail"
+  theme: auto
+  fond: "#101522"
+  accent: "#93dbff"
+  flou_px: 12
+  espacement_px: 8
+  animations: true
+categories:
+  - {id: accueil, nom: Accueil, ordre: 1}
+modules:
+  - {id: clock, categorie: accueil}
+  - {id: weather, categorie: accueil}
+  - {id: dockhand, categorie: accueil, taille: M, lien: "https://dockhand.example.invalid/"}
+raccourcis: []
+collectes: {dockhand: 30}
+alertes:
+  seuils: []
+  confirmation_s: 120
+  retablissement_s: 120
+  regroupement_s: 300
+  silence_s: 3600
+  plages_silencieuses: []
+  canaux: []
+...
+```
+
+</details>

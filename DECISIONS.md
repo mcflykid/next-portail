@@ -53,3 +53,9 @@ Les canaux et le classement facultatif enregistrent leurs réservations dans le 
 Un montant explicitement renvoyé est lu sur ses chiffres JSON avec `serde_json::value::RawValue`. Arrondir par excès la fraction du millionième de dollar lors de chaque règlement. Un nombre flottant intermédiaire faisait franchir de faux seuils. Les mesures de consommation arrivent par journée civile complète. Pour ces seules valeurs, SQLite utilise la date et l’heure du calendrier local sur une échelle régulière. Les dates restituées retrouvent le fuseau du compteur. Cette distinction préserve les changements d’heure et la limite de conservation.
 
 Les deux images de base Caddy ont cinq couches épinglées chacune. Un changement de leur empreinte, du nombre de couches du portail ou de la liste des ressources impose une revue de l’inventaire. Contrôler l’intégralité des couches y compris les fichiers ensuite remplacés. Vérifier séparément la construction, le manifeste de plateforme et les métadonnées de l’index.
+
+## 2026-12-30 · Présenter les choix et les installations
+
+Le [comparatif de conception](docs/benchmark.md) distingue les acquis de la version 0.1.0 des adaptations retenues pour les fenêtres, les relevés, les alertes et la documentation. Les fiches s’ouvrent depuis le dépôt. La grille se limite aux cadrans actifs. Elle reste consultable anonymement, y compris pour le bilan public. Le port de l’installation neuve écoute par défaut sur la machine hôte.
+
+Les captures proviennent de WebKit sur une projection de démonstration isolée dont les ressources, rubriques et données synthétiques ont été vérifiées. Des titres identiques dans des galeries différentes montrent qu’un ouvrage ne change pas de rubrique par son titre. Les heures et dates proviennent du jeu produit. Deux captures du même jeu sur la même installation ont fourni les mêmes 33 fichiers. Un nouveau relevé aura ses propres dates.

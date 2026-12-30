@@ -1,90 +1,65 @@
 [English](README.md) · **Français**
 
-![Next Portail](docs/banner.svg)
+# Next Portail
 
-[![Verification](https://github.com/mcflykid/next-portail/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/mcflykid/next-portail/actions/workflows/check.yml) [![GHCR](https://img.shields.io/badge/GHCR-next--portail-285967)](https://github.com/mcflykid/next-portail/pkgs/container/next-portail) [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-42586b)](LICENSE) [![Release](https://img.shields.io/github/v/release/mcflykid/next-portail)](https://github.com/mcflykid/next-portail/releases)
+L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. Next Portail rassemble vos services autour d’une horloge. Touchez un cadran pour consulter le détail et gardez vos raccourcis à portée de main.
 
-# Votre serveur en un coup d’œil
+[Essayer en local](#installation) · [31 modules](#modules) · [Guide](docs/guide.md) · [Versions](https://github.com/mcflykid/next-portail/releases) · [Image Docker](https://github.com/mcflykid/next-portail/pkgs/container/next-portail)
 
-Next Portail réunit les raccourcis et les mesures de vos services dans une page légère. Le cadran central donne l’heure. Les autres ouvrent un service ou sa fenêtre de détail, en conservant la grille à portée de clic.
+![Grille de Next Portail en mode démonstration, avec des relevés et des services fictifs](docs/dashboard.png)
 
-**Première version expérimentale.** L’interface est en français. La consultation est ouverte à toute personne qui peut atteindre le portail. Réservez son accès à un réseau ou un proxy de confiance.
+| Prévisions de la journée | Derniers ouvrages | État des services |
+| --- | --- | --- |
+| ![Météo sur téléphone](docs/weather.png) | ![Quatre bibliothèques de démonstration](docs/previews/bookorbit.png) | ![Bilan public de démonstration](docs/previews/alerts.png) |
 
-[Installation](#installation) · [Modules](#modules) · [Guide technique](docs/guide.md) · [Sécurité](SECURITY.md)
-
-![Portail avec des données de démonstration](docs/dashboard.png)
+**Une image, un conteneur.** Rust collecte et filtre les données. Caddy sert le portail en français. La consultation est anonyme et chaque visiteur voit les mêmes informations. Par défaut, seul l’hôte y accède. Pour un portail public, choisissez les informations à partager avant de configurer le proxy HTTPS.
 
 ## Installation
 
-Prévoyez Docker Engine sous Linux, Compose v2 et un navigateur récent. Choisissez une plateforme vérifiée dans la [release](https://github.com/mcflykid/next-portail/releases) et conservez les fichiers ensemble. Aucun compte GitHub ni compilation locale ne sont nécessaires une fois le paquet public.
+Avec Docker Engine sous Linux et Compose v2, choisissez une [version publiée](https://github.com/mcflykid/next-portail/releases) compatible avec votre architecture et `PORTAL_APPDATA_DIR`. L’image 0.1.0 utilise un autre stockage. Prenez l’image et les deux fichiers de la même version.
+
+1. Dans un dossier neuf, enregistrez [compose.yaml](compose.yaml) et le [modèle de variables](.env.example) sous les noms `compose.yaml` et `.env`.
+2. Pour une démonstration sans clés ni appels aux services, remplacez ces deux lignes dans `.env`.
+
+```dotenv
+PORTAL_MODE=--demo
+PORTAL_APPDATA_DIR=../appdata/next-portail-demo
+```
+
+3. Créez un dossier de données **neuf** appartenant à `1000:1000` en mode `0700`. Exécutez `install` avec les droits nécessaires, puis démarrez le portail.
 
 ```sh
-mkdir next-portail && cd next-portail
-curl -fSLO https://raw.githubusercontent.com/mcflykid/next-portail/v0.1.0/compose.yaml
-curl -fSLO https://raw.githubusercontent.com/mcflykid/next-portail/v0.1.0/.env.example
-umask 077
-cp .env.example .env
+chmod 600 .env
+install -d -o 1000 -g 1000 -m 0700 ../appdata/next-portail-demo
 docker compose config --quiet
+docker compose pull
 docker compose up -d
 docker compose ps
 ```
 
-Ouvrez [le portail local](http://127.0.0.1:8080). La configuration minimale affiche uniquement l’horloge. Pour explorer toutes les fonctions avec des données fictives, modifiez ces deux lignes dans `.env` puis relancez `docker compose up -d`.
+Ouvrez [le portail local](http://127.0.0.1:8080). La démo présente 30 icônes avec des données fictives. Ajoutez [Alertes](docs/modules/alerts.md) au fichier `config.yaml` généré pour consulter le bilan. Les destinations des raccourcis sont fictives elles aussi.
 
-```dotenv
-PORTAL_MODE=--demo
-PORTAL_VOLUME=next-portail-demo
-```
-
-Pour revenir aux API, rétablissez `--network` et le volume d’origine. Un volume initialisé en démonstration est refusé en mode réel.
+Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
 ## Modules
 
-Les entrées de `PORTAL_MODULES` activent les modules. Les liens `NEXT_LINK_*` sont publics. Les adresses de collecte et les secrets restent côté serveur. Un exemple avec un raccourci et l’horloge
+Chaque fiche propose un aperçu, les droits à prévoir et un exemple de configuration complet.
 
-```dotenv
-PORTAL_MODULES=clock,github
-NEXT_LINK_GITHUB='https://example.org/'
-TZ=Europe/Paris
-```
-
-| Fonction | Intégrations |
+| Usage | Fiches |
 | --- | --- |
-| Système | Beszel · CPU · RAM · RAID · Stockage · DSM · Dockhand |
-| Réseau et maison | Freebox Delta · AirVPN · Gluetun · MyElectricalData · Open-Meteo |
-| Bibliothèques | Plex · Tautulli · Seerr · Radarr · Sonarr · BookOrbit · Deemix |
-| Transferts et raccourcis | Seedbox · C411 · Agregarr · Cloudflare · Free TV · FreshRSS · GitHub · Homebridge · Posterizarr · Prowlarr |
+| Au quotidien | [Horloge](docs/modules/clock.md) · [Météo](docs/modules/weather.md) · [Alertes](docs/modules/alerts.md) |
+| Serveur | [CPU](docs/modules/cpu.md) · [RAM](docs/modules/ram.md) · [Stockage](docs/modules/storage.md) · [RAID](docs/modules/raid.md) · [DSM](docs/modules/dsm.md) · [Beszel](docs/modules/beszel.md) · [Dockhand](docs/modules/dockhand.md) |
+| Réseau et maison | [Freebox Delta](docs/modules/freebox-delta.md) · [AirVPN](docs/modules/airvpn.md) · [Cloudflare](docs/modules/cloudflare.md) · [Homebridge](docs/modules/homebridge.md) · [MyElectricalData](docs/modules/myelectricaldata.md) |
+| Bibliothèques | [Plex](docs/modules/plex.md) · [Tautulli](docs/modules/tautulli.md) · [Seerr](docs/modules/seerr.md) · [Sorties](docs/modules/releases.md) · [Radarr](docs/modules/radarr.md) · [Sonarr](docs/modules/sonarr.md) · [Deemix](docs/modules/deemix.md) · [BookOrbit](docs/modules/bookorbit.md) |
+| Transferts et outils | [Seedbox](docs/modules/c411.md) · [C411](docs/modules/c411-site.md) · [Agregarr](docs/modules/agregarr.md) · [Prowlarr](docs/modules/prowlarr.md) · [Posterizarr](docs/modules/posterizarr.md) |
+| Services web | [Free TV](docs/modules/freetv.md) · [FreshRSS](docs/modules/freshrss.md) · [GitHub](docs/modules/github.md) |
 
-[Chaque variable](.env.example) · [Dépendances et limites par service](docs/guide.md)
+Les pages se parcourent à la main. Le clic droit ou l’appui long affiche les actions disponibles. Depuis la fenêtre d’une application, **Ouvrir** rejoint son interface. Les galeries de films, séries et albums utilisent les bibliothèques Plex. BookOrbit limite les lectures aux rubriques autorisées.
 
-<img src="docs/weather.png" width="510" alt="Prévisions fictives">
+[Personnaliser la grille](docs/guide.md#personnaliser-la-grille) · [Exemple YAML](config.example.yaml) · [Variables](.env.example) · [Alertes et budgets](docs/alertes.md)
 
-## Architecture
+## Mise à jour
 
-```mermaid
-flowchart LR
-  A[APIs] --> R
-  subgraph next-portail
-    R[Rust] --> V[Cache + JSON]
-    V --> C[Caddy]
-  end
-  C --> B[Web UI]
-```
+Sauvegardez la pile, l’image et les données à l’arrêt. Suivez la [procédure de mise à jour ou de migration](docs/guide.md#mise-à-jour) avant tout changement de version. Gardez une [copie restaurable](docs/restauration.md), particulièrement pour le passage depuis 0.1.0.
 
-Le [Compose complet](compose.yaml) utilise une image unique, un moteur Rust et Caddy. Extrait du service
-
-```yaml
-services:
-  next-portail:
-    image: ghcr.io/mcflykid/next-portail:0.1.0
-    ports:
-      - "127.0.0.1:8080:8080"
-```
-
-## Exploitation et dépannage
-
-- Le portail ne fournit pas d’authentification. Terminez HTTPS sur votre proxy pour les accès distants. Utilisez des comptes en lecture seule.
-- Une icône manque ? Vérifiez le nom du module et son lien public. Un relevé manque ? Vérifiez ses paramètres d’API. Une source n’a jamais besoin du socket Docker brut.
-- Avant une mise à jour, sauvegardez le volume, le Compose et le fichier privé. Choisissez une version précise puis lancez `docker compose pull && docker compose up -d`. En cas de problème, restaurez les fichiers, l’image et le volume précédents. Consultez le [guide](docs/guide.md).
-
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md) · [Icons](ICONS.md)
+[Historique](CHANGELOG.md) · [Contribuer](CONTRIBUTING.md) · [Vérifications](https://github.com/mcflykid/next-portail/actions/workflows/check.yml) · [Sécurité](SECURITY.md) · [Apache 2.0](LICENSE) · [Crédits](THIRD_PARTY.md) · [Icônes](ICONS.md)

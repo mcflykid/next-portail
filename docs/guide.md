@@ -1,66 +1,164 @@
 # Exploiter Next Portail
 
-[Accueil](../README.fr.md) · [Compose complet](../compose.yaml) · [Variables](../.env.example)
+[Accueil](../README.fr.md) · [Modules](../README.fr.md#modules) · [Compose](../compose.yaml) · [Variables](../.env.example) · [Sauvegarde et restauration](restauration.md)
+
+## Première installation
+
+Prévoyez Docker Engine sous Linux, Compose v2 et un navigateur récent. Utilisez les fichiers et l’image d’une [même publication](https://github.com/mcflykid/next-portail/releases) compatible avec votre architecture et `PORTAL_APPDATA_DIR`. Si vous avez déjà la version 0.1.0, commencez par la [migration](restauration.md#migrer-depuis-010).
+
+1. Dans un dossier de pile dédié, conservez uniquement `compose.yaml` et le [modèle de variables](../.env.example) enregistré sous `.env`.
+2. Choisissez `PORTAL_MODE=--network` et `PORTAL_APPDATA_DIR=../appdata/next-portail`. Pour [essayer la démo](../README.fr.md#installation), réservez un autre dossier à `--demo`. Les deux modes refusent les données de l’autre. Avant de changer de mode, arrêtez la pile avec `docker compose stop`.
+3. Depuis le dossier de pile, créez un répertoire de données neuf et privé. Utilisez les droits nécessaires pour attribuer l’UID et le GID 1000. Si vous changez le chemin, adaptez les commandes.
+
+```sh
+chmod 600 .env
+install -d -o 1000 -g 1000 -m 0700 ../appdata/next-portail
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+Attendez l’état sain, puis ouvrez [le portail sur la machine hôte](http://127.0.0.1:8080). Sans API, vous voyez l’heure et le cadran météo sans prévision. Rust et Caddy partagent un conteneur. Aucun agent, outil de compilation ou serveur de base de données à ajouter.
+
+| Emplacement | Rôle |
+| --- | --- |
+| `compose.yaml` et `.env` | Image, port, mode, fuseau, adresses d’API, droits et secrets |
+| `/appdata/config.yaml` | Réglages privés de la grille, des collectes et des alertes, modifiables à chaud |
+| `/appdata/portail.sqlite3` | Dernière configuration valide, relevés, historique et fiches conservés par le collecteur |
+| `/out` | Travail temporaire en mémoire. Seule la sélection publique sous `/out/current` est servie |
+
+Le dossier indiqué par `PORTAL_APPDATA_DIR` est monté sur `/appdata`. Compose ne le crée pas. Le lanceur refuse les permissions trop ouvertes et les anciens montages persistants sur `/out`. Gardez un dossier par mode, compte et périmètre d’accès. Un seul collecteur peut l’utiliser.
 
 ## Limites d’accès
 
-Le bind par défaut est local, sur le port 8080. Placez un proxy HTTPS authentifié devant le portail avant d’ouvrir l’accès à distance. Le navigateur a besoin d’un contexte sécurisé pour vérifier les empreintes des fiches. Transmettez la racine du site, les en-têtes de date et les chemins sans préfixe. Ne mettez pas les réponses du portail en cache côté proxy. Aucun service tiers ne transite par le Caddy intégré.
+Le portail ne demande pas de compte. **Tous les visiteurs lisent les mêmes informations**, y compris les liens, mesures, titres, demandes, illustrations et lieux approximatifs de sortie VPN que vous activez. Vérifiez vos droits de diffusion et les données affichées avant d’élargir l’accès.
 
-Tous les visiteurs peuvent lire les mesures, les lieux de sortie VPN, titres, demandes et illustrations des modules actifs. Utilisez des médias que vous avez le droit de diffuser. Les adresses de navigation sont publiques, même lorsque le libellé indique un service local. Les valeurs de `NEXT_LINK_*` ne doivent contenir ni identifiant, ni secret, y compris dans le chemin. Les valeurs de `NEXT_*_URL` sont des bases d’API accessibles au conteneur. Un hôte local à l’intérieur du conteneur désigne le conteneur lui-même.
-
-## Activer les modules
-
-Dans `.env`, donnez à `PORTAL_MODULES` une liste séparée par des virgules. Conservez `clock` pour voir l’heure. Les raccourcis ont besoin de `NEXT_LINK_` suivi de l’identifiant en majuscules avec des soulignements à la place des tirets. Exemple pour `freebox-delta` avec `NEXT_LINK_FREEBOX_DELTA`. Les autres cadrans sans lien sont `cpu,ram,raid,storage,weather,releases`. Les modules retirés ne demandent plus de collecte. Les sources communes continuent pour les consommateurs encore actifs.
-
-| Identifiants | Configuration côté serveur |
-| --- | --- |
-| cpu, ram, raid, storage | `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD`. Indiquez `BESZEL_SYSTEM_ID` si plusieurs machines sont visibles et `BESZEL_VOLUME` pour choisir le volume supplémentaire. Les mesures de système de fichiers concernent les montages vus par le conteneur. |
-| dockhand | Statistiques via `NEXT_DOCKHAND_URL` et décompte via `NEXT_DOCKER_URL`, une passerelle restreinte à la consultation de la liste des conteneurs. N’exposez jamais Docker directement. |
-| airvpn | `NEXT_DOCKER_URL` fournit l’état de santé de `GLUETUN_CONTAINER`. `NEXT_GLUETUN_URL` et `GLUETUN_API` donnent la sortie. `AIRVPN_API` et `AIRVPN_DEVICE_API` fournissent les mesures du compte. Une session seule ne valide pas le tunnel. |
-| dsm | Hôte, port HTTPS, compte et mot de passe de lecture seule dans `DSM_*_API`. Certificat valide requis. |
-| freebox-delta | Variables `FREEBOX_*_API`. Appairez le client au préalable. Configurez l’hôte et le port TLS, l’identifiant d’application, le jeton et le certificat PEM de l’autorité encodé en base64. |
-| myelectricaldata | Base de l’API `NEXT_MYELECTRICALDATA_URL`. Accès restreint à la source. Une semaine complète et la précédente sont nécessaires. |
-| c411 | Seedbox avec API compatible de transferts, `NEXT_SEEDBOX_URL` et `SEEDBOX_API` comme jeton Bearer. |
-| plex, tautulli, seerr | Renseignez la paire `NEXT_PLEX_URL` et `PLEX_API` ou l’équivalent Tautulli ou Seerr. Radarr et Sonarr fournissent les affiches des demandes lorsqu’ils sont actifs. |
-| radarr, sonarr, deemix | Ajouts de films, séries et albums via les bibliothèques de Plex. Définissez la paire Plex même si son propre raccourci est absent. Aucun proxy Deemix intégré. |
-| releases | Sélectionnez également radarr ou sonarr, son lien, son URL d’API et sa clé, par exemple `NEXT_RADARR_URL` et `RADARR_API`. |
-| bookorbit | `NEXT_BOOKORBIT_URL` et `BOOKORBIT_API` pour les livres, comics et mangas. |
-| weather | URL complète `METEO_URL` pour l’API compatible [Open-Meteo](https://open-meteo.com/en/docs). Demandez current avec temperature_2m, apparent_temperature, weather_code, is_day. Demandez hourly avec temperature_2m, weather_code, precipitation_probability, is_day et daily avec temperature_2m_min, temperature_2m_max, sunrise, sunset. Utilisez timeformat=unixtime, forecast_days=3, past_days=1 et le même fuseau que TZ. `WEATHER_DAYS` peut contenir un dictionnaire JSON de libellés publics autorisés, par exemple `{"01-01":"Nouvel an"}`. Respectez les conditions de la source météo choisie. |
-| agregarr, beszel, c411-site, cloudflare, freetv, freshrss, github, homebridge, posterizarr, prowlarr | Raccourcis sans collecte, lien public uniquement. |
-
-Les variables `NEXT_REFRESH_*` fixent la période en secondes, dans la limite de 1 à 1800 et du minimum de chaque connecteur. Deux consommateurs d’une même source partagent la période la plus courte autorisée. Les galeries partagent `NEXT_REFRESH_ADDITIONS`. Le serveur expose les dernières observations et distingue les fiches périmées des données indisponibles. L’activation de la démonstration est explicite et exige un volume différent.
+Par défaut, `PORTAL_BIND=127.0.0.1` et `PORTAL_PORT=8080` limitent la consultation à l’hôte. Pour consulter la grille depuis une autre machine, utilisez un proxy HTTPS. Si le portail est public, gardez son accès anonyme et activez seulement ce que vous souhaitez publier. Pour une instance réservée à vos proches, limitez les accès au niveau du réseau ou du proxy. Servez-le à la racine, sans préfixe, sans cache intermédiaire, en préservant les en-têtes de date. La vérification des fiches dans le navigateur requiert un contexte sécurisé. Chaque application conserve sa propre authentification.
 
 ## Secrets
 
-Protégez `.env` avec des permissions 0600. Les apostrophes de Compose conservent notamment les caractères dollar et dièse. Échappez une apostrophe dans cette valeur avec une barre oblique inverse. Ne partagez jamais le résultat complet de `docker compose config`. Pour éviter de placer un jeton dans l’environnement, utilisez un fichier lisible par l’UID 1000 et un fichier `compose.override.yaml` local. Supprimez la valeur du jeton de `.env`.
+Gardez `.env` en mode `0600`. Les apostrophes de Compose conservent notamment les caractères dollar et dièse. Échappez une apostrophe dans cette valeur avec une barre oblique inverse. Ne partagez jamais le rendu de `docker compose config`, des journaux bruts ou des copies de données privées.
 
-```yaml
-services:
-  next-portail:
-    environment:
-      PLEX_API_FILE: /run/secrets/plex
-    secrets: [plex]
-secrets:
-  plex:
-    file: ./secrets/plex
+Une URL de collecte doit être joignable **depuis le conteneur**. Sa boucle locale désigne le conteneur lui-même. Privilégiez HTTPS et des comptes dédiés aux seules lectures documentées. Si une clé accorde plus de droits que nécessaire, restreignez aussi les routes accessibles depuis le collecteur. N’ajoutez aucun secret au YAML ou au lien d’un cadran.
+
+Après modification de `.env`, validez puis recréez le conteneur avec `docker compose config --quiet && docker compose up -d --force-recreate`. Le dossier privé reste en place.
+
+## Activer les modules
+
+Au **premier démarrage en mode réseau**, le collecteur crée le YAML à partir du [modèle](../config.example.yaml). `PORTAL_MODULES` sélectionne les modules, `NEXT_LINK_*` fournit les liens publics obligatoires des applications et `NEXT_REFRESH_*` initialise les périodes en secondes. Les cadrans natifs `clock` et `weather` sont toujours présents. Par exemple, pour préparer le premier démarrage avec GitHub, remplacez les valeurs correspondantes dans `.env`.
+
+```dotenv
+PORTAL_MODULES=clock,github
+NEXT_LINK_GITHUB='https://code.example.invalid/'
+TZ=Europe/Paris
 ```
 
-Le suffixe `_FILE` est prioritaire pour les paramètres d’intégration lus par Rust. Le fichier doit être ordinaire, dans /run/secrets, de 64 Kio au plus. Les fins de ligne terminales sont supprimées. Après une modification, utilisez `docker compose config --quiet && docker compose up -d --force-recreate`.
+Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les variables de connexion restent actives dans `.env`. Chaque [fiche](../README.fr.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
 
-## État, sauvegarde et retour arrière
+## Modifier la configuration
 
-L’image contient l’interface et les connecteurs. Le volume monté sur /out conserve les fiches et le catalogue projeté. Utilisez un volume distinct par installation, mode et changement de périmètre de confiance. Montez un répertoire vide inscriptible par 1000:1000 si vous remplacez le volume. Ne partagez jamais un volume entre deux moteurs. L’état applicatif ne contient pas les données sources complètes.
+Conservez une sauvegarde privée. Préparez une copie `config.next.yaml` dans le même dossier que `config.yaml`, en mode `0600` et lisible par `1000:1000`. Modifiez la copie puis, depuis le dossier de pile, lancez le validateur de l’image en cours.
 
-1. Relevez l’empreinte de l’image, conservez cette image et copiez le Compose et les fichiers privés dans un espace protégé.
-2. Arrêtez le portail avec `docker compose stop`. Créez une sauvegarde cohérente du volume avec votre outil de sauvegarde, vérifiez-en la lecture puis conservez l’original.
-3. Définissez `PORTAL_VERSION` sur la version vérifiée, éventuellement suivie de `@sha256` et de son empreinte. Lancez `docker compose config --quiet && docker compose pull && docker compose up -d`.
-4. Vérifiez `docker compose ps`, `docker compose exec -T next-portail portal-start --health` et les heures de relevé des modules actifs. La santé du processus ne garantit pas la disponibilité de chaque fournisseur.
-5. Pour revenir en arrière, arrêtez la nouvelle version, rétablissez les fichiers précédents et restaurez le volume sous un nom distinct. Renseignez ce nom dans `PORTAL_VOLUME`, puis exécutez `docker compose up -d --pull never` avec l’image précédente conservée. Ne supprimez pas les volumes.
+```sh
+docker compose exec -T next-portail next-portal --check-config /appdata/config.next.yaml &&
+  mv ../appdata/next-portail/config.next.yaml ../appdata/next-portail/config.yaml
+```
 
-## Diagnostic matériel
+La commande `mv` s’exécute sur l’hôte, avec les droits du propriétaire du dossier. Adaptez **les deux chemins** en démo ou avec un autre emplacement. Le validateur vérifie le document complet, sans interroger les API.
 
-Par défaut, aucun disque ni socket n’est monté. `PORTAL_MD=1` permet au module RAID de lire les métadonnées Linux déjà visibles dans /sys/block. Cela ne lance aucune commande SMART. Une grappe synchronisée peut contenir un disque défaillant. Si Beszel ne fournit pas de mesure individuelle, l’état reste inconnu. Aucun numéro de série n’est requis pour l’affichage. N’activez ni conteneur privilégié ni accès brut aux disques.
+- Utilisez un fichier ordinaire en UTF-8 de 128 Kio au plus, un seul document de version 1 et une ligne finale contenant uniquement `...`.
+- Évitez les clés inconnues, doublons, ancres et alias. Conservez les deux modules natifs et les catégories référencées.
+- Le collecteur relit le fichier toutes les 2 s. La grille vérifie normalement les changements toutes les 30 s tant que la page est visible. Fermez la fenêtre en cours pour voir la nouvelle disposition.
+- Un document invalide reste intact. Le dernier réglage valide s’applique, même après redémarrage. Sans version valide au premier lancement, le démarrage échoue. Consultez le diagnostic local pour le champ et la ligne disponibles, corrigez puis validez à nouveau.
+
+## Personnaliser la grille
+
+Cet exemple complet ajoute le bilan local, le raccourci GitHub et une adresse d’aide fictive. Pour préserver vos choix, reportez uniquement les entrées utiles dans votre copie.
+
+```yaml
+version: 1
+apparence:
+  titre: "Chez nous"
+  theme: auto
+  fond: "#101522"
+  accent: "#93dbff"
+  flou_px: 12
+  espacement_px: 8
+  animations: true
+categories:
+  - {id: accueil, nom: Accueil, ordre: 1}
+  - {id: outils, nom: Outils, ordre: 2}
+modules:
+  - {id: clock, categorie: accueil}
+  - {id: weather, categorie: accueil, taille: M}
+  - {id: alerts, categorie: accueil, taille: L}
+  - {id: github, categorie: outils, ordre: 1, portrait: 2, compact: 2, couleur: "#fdbb65", lien: "https://code.example.invalid/"}
+raccourcis:
+  - {id: aide, nom: Aide, categorie: outils, ordre: 2, portrait: 1, compact: 1, url: "https://aide.example.invalid/"}
+collectes: {weather: 900}
+alertes:
+  seuils: []
+  confirmation_s: 120
+  retablissement_s: 120
+  regroupement_s: 300
+  silence_s: 3600
+  plages_silencieuses: []
+  canaux: []
+...
+```
+
+- `theme` accepte `auto`, `clair` ou `sombre`. Écrivez les couleurs entre guillemets au format `"#RRGGBB"`. Le flou et l’espacement vont de 0 à 64 px. La réduction des animations de l’appareil garde la priorité.
+- Les identifiants utilisent des minuscules non accentuées, des chiffres et des tirets, sans tiret initial. Gardez un identifiant unique par module ou raccourci. Les liens HTTP(S) sont publics, sans identifiant de connexion, jeton, requête ni fragment. Limitez chaque segment du chemin à 32 caractères simples.
+- Utilisez des ordres positifs distincts pour les catégories et, dans chaque catégorie, pour chaque format. `portrait` et `compact` reprennent `ordre` quand ils sont omis. Sans rang explicite, un module garde son emplacement usuel.
+- Retirer une entrée de `modules` arrête ses collectes propres. Les sources communes restent actives pour leurs autres utilisateurs. Un raccourci indépendant affiche des initiales et n’interroge aucun service.
+
+## Fenêtres et gestes
+
+Les pages restent en place jusqu’à votre prochaine action. Utilisez les boutons, les flèches gauche et droite, le pavé tactile ou un balayage horizontal à zoom normal. La page choisie est mémorisée dans le navigateur. Pincez la grille, utilisez la molette ou pressez `+` et `-` pour régler le zoom de 75 à 200 %. Hors fenêtre, `0` ou Échap le réinitialise.
+
+Un clic droit, un appui long ou Maj + F10 sur une icône donne accès aux actions disponibles. **Actualiser la vue** relit les données publiques sans forcer une collecte privée. **Informations** donne notamment les dates connues. Sur une application liée, les clics modifiés conservent le comportement du lien. [Plex](modules/plex.md) change de comportement pendant une lecture.
+
+Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Échap pour retrouver le focus. `taille` règle uniquement sa largeur cible, limitée par l’écran. `S` vise 430 px, `M` 590 px, `L` 760 px et `XL` 960 px. Les icônes gardent leur taille.
+
+## Galeries
+
+[Radarr](modules/radarr.md), [Sonarr](modules/sonarr.md) et [Deemix](modules/deemix.md) lisent les ajouts de Plex. [BookOrbit](modules/bookorbit.md) a sa propre source et quatre rubriques à autoriser. `additions` règle la période commune dans `collectes` et ne figure jamais dans `modules`.
+
+À partir de deux éléments, les commandes précédent, pause ou reprise et suivant complètent les flèches et le balayage. Le défilement s’interrompt au survol, en interaction et en arrière-plan. Il est désactivé en mouvement réduit. Une pause manuelle persiste pendant les actualisations de la fenêtre. La sélection est conservée tant que l’élément existe. Une réouverture revient au plus récent. La couverture ne s’agrandit pas au clic.
+
+## Fraîcheur des relevés
+
+| État | Comment le lire |
+| --- | --- |
+| À jour | Une mesure récente est disponible. |
+| Relevé ancien | La dernière valeur reste datée après une erreur, une restauration ou un retard. |
+| Données partielles | Certaines sources ou rubriques ont répondu, d’autres manquent. |
+| Données indisponibles | La lecture n’a pas donné de mesure exploitable. Cela ne prouve pas une panne du service. |
+| En attente | La première réponse n’est pas encore arrivée. |
+| Non configuré | Il manque une source active, une autorisation ou un réglage. |
+
+Une dernière tentative peut être plus récente que le dernier succès. Les raccourcis seuls ne donnent aucune mesure de disponibilité. Les périodes acceptées vont de 1 à 1 800 s. Chaque connecteur impose un minimum. Une source partagée suit la période applicable la plus courte. Après un échec, le délai de nouvelle tentative est plafonné à 60 s. Les calendriers et galeries tiennent aussi compte de minuit.
+
+Le navigateur relit normalement l’index toutes les 5 à 30 s au premier plan. Une donnée courante en retard de plus d’une période et 60 s devient ancienne. Les relevés ordinaires expirent au bout d’une heure. [Météo](modules/weather.md), [Sorties](modules/releases.md) et [Alertes](modules/alerts.md) ont aussi leurs propres règles. En cas de chargement impossible, vérifiez l’horloge, HTTPS et l’absence de cache intermédiaire.
+
+## Historique
+
+SQLite conserve un point par jour UTC et par grandeur pendant 366 jours. Les courbes courtes restent distinctes. Les variations de charge, mémoire, température, espace libre, débits et consommation quotidienne comparent la mesure aux points datés à 7, 30 ou 365 jours, à douze heures près. Sans point suffisamment proche, l’écart reste absent.
+
+## Relais Docker
+
+Seuls [AirVPN](modules/airvpn.md) et [Dockhand](modules/dockhand.md) utilisent l’inventaire. Si vous disposez d’un relais privé nommé `proxy-portail`, joignable depuis le conteneur, autorisez uniquement `GET /containers/json?all=1`. `NEXT_DOCKER_URL` accepte ce nom exact en HTTP(S), avec un port éventuel, sans chemin ni requête. Sinon, laissez la variable vide. Le reste du portail fonctionne sans relais.
+
+Ne montez ni socket Docker ni périphérique brut. Pour le [RAID](modules/raid.md), `PORTAL_MD=1` autorise seulement les métadonnées Linux déjà visibles. Une synchronisation réussie ne suffit pas à confirmer la santé SMART.
+
+## Mise à jour
+
+1. Relevez les références de la version actuelle. Arrêtez la pile, conservez son image, sauvegardez ses fichiers et ses données, puis vérifiez la [restauration sur une copie](restauration.md).
+2. Comparez le nouveau Compose et son modèle de variables avec votre pile privée. Conservez les protections, le mode et le dossier de données. `PORTAL_VERSION=latest` suit la version stable. Pour reproduire une version précise, utilisez son numéro sans `v` suivi de `@sha256:` et de l’empreinte de l’index publié.
+3. Après validation sur copie, lancez `docker compose config --quiet && docker compose pull && docker compose up -d`. Vérifiez `docker compose ps` puis `docker compose exec -T next-portail portal-start --health`, l’accès au portail et les heures de relevé des modules. La sonde de santé confirme le fonctionnement du portail indépendamment des API.
+4. Si le résultat est incertain, établissez la version réellement en service avant toute nouvelle action. Protégez les données récentes avant un [retour arrière](restauration.md#retour-arrière).
 
 ## Ajouter une intégration
 
-Un dossier `site/modules/<id>` déclare dans `module.json` le cadran ou le lien, les fichiers de présentation, la fréquence et les sources. Les règles `requires` ne sont pas projetées. Un module technique peut déclarer ses consommateurs avec `usedBy`. Le registre est construit à partir des fichiers `src/modules/<id>/connector.rs`. Fournissez les fonctions `active`, `read` et la constante `SOURCES`. Vérifiez les règles de projection des données dans `src/modules/export.rs`, les exemples et les tests avant tout ajout. L’ajout de code Rust exige une nouvelle image. Un réglage ordinaire exige seulement de recréer le conteneur.
+Le [registre technique](../build.rs) associe les manifestes `site/modules/<id>/module.json` aux connecteurs Rust de `src/modules/<id>/connector.rs`. Les règles `requires` restent privées et `usedBy` identifie les consommateurs d’un module commun. Les connecteurs déclarent `SOURCES`, `active` et `read`. Vérifiez la [projection publique](../src/public.rs), les exemples et les [tests](../TESTS.md) avant de distribuer une nouvelle image. Aucune compilation sur le serveur de production. Le [comparatif de conception](benchmark.md) détaille les choix de grille, d’historique, de notifications et de distribution.
