@@ -7,8 +7,10 @@ export const allowEmpty=true;
 function state(data) {
   if(data.stale?.vpn!=null) return ['Inconnu','#aab9cf','Relevé ancien'];
   if(data.vpn==null) return ['Indisponible','#aab9cf','État indisponible'];
+  if(data.vpn==='absent') return ['Absent','#aab9cf','Gluetun absent de l’inventaire'];
   if(data.vpn==='healthy') return ['Actif','#73e8bf','Connexion protégée'];
   if(data.vpn==='starting') return ['Démarrage','#ffcf65','Connexion en cours'];
+  if(data.vpn==='stopped') return ['Arrêté','#ff9292','Tunnel arrêté'];
   if(data.vpn==='unhealthy') return ['Erreur','#ff9292','Protection non confirmée'];
   return ['Inconnu','#aab9cf','Santé du tunnel inconnue'];
 }

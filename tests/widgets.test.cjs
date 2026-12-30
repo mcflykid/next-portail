@@ -32,7 +32,7 @@ test('F09 les mises à jour Dockhand restent indépendantes du total du relais',
 
 test('Dockhand écarte les sources invalides ou anciennes indépendamment', async () => {
   const widget = await import('../site/modules/dockhand/widget.js');
-  for (const x of [{...maintenance, running:'9'}, {...maintenance, running:11},
+  for (const x of [{...maintenance, running:null}, {...maintenance, running:'9'}, {...maintenance, running:11},
       {...maintenance, unhealthy:-1}, {...maintenance, unhealthy:undefined}]) {
     assert.ok(dockhandRows(widget, {maintenance:x})[0].percent == null);
   }
@@ -72,9 +72,10 @@ function tunnelRows(widget, data) {
 test('AirVPN ne déduit jamais la santé du tunnel de la seule session du compte', async () => {
   const widget = await import('../site/modules/airvpn/widget.js');
   for (const [vpn, expected, stale] of [
-    [undefined, 'Indisponible'], ['unknown', 'Inconnu'], ['unexpected', 'Inconnu'],
+    [undefined, 'Indisponible'], ['absent', 'Absent'], ['unknown', 'Inconnu'], ['unexpected', 'Inconnu'],
     ['healthy', 'Inconnu', {vpn:0}], ['starting', 'Démarrage'],
-    ['unhealthy', 'Erreur'], ['healthy', 'Actif'],
+    ['unhealthy', 'Erreur'], ['stopped', 'Arrêté'], ['healthy', 'Actif'],
+    ['absent', 'Inconnu', {vpn:100}], ['stopped', 'Inconnu', {vpn:100}],
   ]) {
     const data = {vpn, stale, timestamp:120, location:{country:'France'},
       airvpn:{matched:true, since:60, days:5, download:2, upload:1, received:20, sent:10}};
