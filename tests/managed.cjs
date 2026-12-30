@@ -33,6 +33,10 @@ if(alerts) allowed.push('alerts');
 assert.deepEqual(Object.keys(data).sort(),allowed.sort());
 const past=stamp=>Number.isSafeInteger(stamp)&&stamp>0&&stamp<=data.timestamp;
 assert(past(data.timestamp));
+const services=['freebox-delta','airvpn','raid','raid','dockhand','plex','c411','seerr','releases',
+  'bookorbit','tautulli','weather','radarr','sonarr','deemix'];
+const resources=['storage','storage','storage','cpu','cpu','ram','dsm','dsm','myelectricaldata'];
+assert.deepEqual(Object.keys(data.status).sort(),[...new Set([...services,...resources])].sort());
 for(const status of Object.values(data.status)) {
   assert.deepEqual(Object.keys(status).sort(),['attempt','lastSuccess','state']);
   assert.equal(status.state,'fresh');
@@ -129,13 +133,23 @@ if(alerts) {
   assert.match(report.summary,/demandes/);
   assert.deepEqual(Object.keys(report).sort(),
     ['incidents','level','recoveries','resources','summary','title','updatedAt','validUntil','verified']);
-  for(const key of ['incidents','resources','verified','recoveries']){
-    assert(Array.isArray(report[key]));
-    for(const entry of report[key]){
+  assert.deepEqual(report.incidents,[]);
+  assert.deepEqual(report.recoveries,[]);
+  for(const [key,modules] of [['resources',resources],['verified',services]]){
+    const entries=report[key];
+    assert(Array.isArray(entries));
+    assert.deepEqual(entries.map(row=>row.module).sort(),modules.slice().sort());
+    assert.equal(new Set(entries.map(row=>row.module+'/'+row.title)).size,modules.length);
+    for(const entry of entries){
       assert.deepEqual(Object.keys(entry).sort(),['advice','at','level','module','since','text','title']);
+      assert.equal(typeof entry.module,'string');
       assert(Object.hasOwn(data.status,entry.module));
       assert.equal(entry.level,'ok');
       assert(past(entry.at));
+      const observed=entry.module==='cpu'&&entry.title==='Température'
+        ?data.system.temperatures.at(-1)[0]:data.status[entry.module].lastSuccess;
+      assert.equal(entry.at,observed);
+      assert(entry.at>=data.timestamp-180);
       assert.equal(entry.since,null);
       assert.equal(entry.advice,null);
       for(const field of ['title','text']) {
@@ -144,7 +158,6 @@ if(alerts) {
       }
     }
   }
-  assert(report.verified.length>4 && report.resources.length>3);
   assert(!JSON.stringify(report).includes('private-sentinel-test'));
 } else assert(!Object.hasOwn(data,'alerts'));
 fs.mkdirSync(destination,{mode:0o700});

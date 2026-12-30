@@ -65,6 +65,8 @@ try {
     ['faits',data=>{data.facts=[];}],
     ['ajout',data=>{data.unlisted=true;}],
     ['tentative-future',data=>{data.status.weather.attempt=data.timestamp+30;}],
+    ['statut-inconnu',data=>{data.status.inconnue=data.status.cpu;}],
+    ['statut-retire',data=>{delete data.status.dockhand;}],
   ];
   if(alerts) extra.push(
     ['texte',data=>{data.alerts.verified[0].text={raw:'privé'};}],
@@ -74,6 +76,15 @@ try {
     ['demarrage',data=>{data.alerts.resources[0].since=data.timestamp+3;}],
     ['peremption',data=>{data.alerts.validUntil=data.timestamp+999;}],
     ['synthese',data=>{data.alerts.summary=['Plex','demandes'];}],
+    ['nom-tableau',data=>{const row=data.alerts.verified[0];row.module=[row.module];}],
+    ['double',data=>data.alerts.verified.push(data.alerts.verified[0])],
+    ['statut-cite',data=>{
+      data.status.inconnue=data.status.cpu;
+      data.alerts.verified.push({...data.alerts.verified[0],module:'inconnue'});
+    }],
+    ['rubrique',data=>data.alerts.incidents.push(data.alerts.verified[0])],
+    ['oubli',data=>{data.alerts.verified=data.alerts.verified.filter(e=>e.module!=='dockhand');}],
+    ['date-obsolete',data=>{data.alerts.verified[0].at=1;}],
   );
   for(const [name,mutate] of extra) {
     run(name,dir=>{
