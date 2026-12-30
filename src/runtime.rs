@@ -494,6 +494,14 @@ fn report_input<'a>(
     // configurées. La preuve reste dans cette copie privée du rapport.
     let now = public["timestamp"].as_i64().unwrap_or_default();
     for (id, dial, default) in [("airvpn", "vpn", 10), ("dockhand", "maintenance", 30)] {
+        // Les compléments seuls ne peuvent pas confirmer la santé du
+        // service. Ne pas ouvrir un incident impossible à réexaminer.
+        if !ctx.owns("services", id) {
+            if public["status"][id].is_object() {
+                input.to_mut()["_coverageProof"][id] = Value::Bool(false);
+            }
+            continue;
+        }
         let Some(state @ ("fresh" | "partial")) = public["status"][id]["state"].as_str() else {
             continue;
         };
@@ -510,9 +518,16 @@ fn report_input<'a>(
         // compléments ont des cadences bien plus lentes que le cadran.
         let mut service = 0;
         let mut deadline = i64::MAX;
+        let mut failed = 0;
         for &(source, minimum) in plugin.sources {
             if !ctx.owns(source, id) {
                 continue;
+            }
+            if let Some(at) = frame["failures"][source]["at"]
+                .as_i64()
+                .filter(|t| (1..=now).contains(t))
+            {
+                failed = failed.max(at);
             }
             let period = u64::from(interval).clamp(minimum, 1800) as i64;
             let expiry = frame["observed"][source]
@@ -528,6 +543,9 @@ fn report_input<'a>(
                 service = expiry;
             }
             deadline = deadline.min(expiry);
+        }
+        if failed > 0 {
+            input.to_mut()["_coverageGap"][id] = json!(failed);
         }
         let deadline = deadline.min(service);
         let fresh = deadline > now;
@@ -795,7 +813,7 @@ mod tests {
         assert_eq!(public["status"][id].as_object().unwrap().len(), 3);
         let input = report_input(ctx, frame, &public, Value::Null);
         let report = crate::report::build(&input, ctx.settings.as_ref().unwrap(), prior);
-        assert!(!report.to_string().contains("_coverageProof"));
+        assert!(!report.to_string().contains("_coverage"));
         report
     }
 
@@ -819,6 +837,59 @@ mod tests {
                 "airvpn":1090,"location":extra,"docker_updates":extra},
             "vpn":"healthy", "airvpn":{"days":30}, "location":{"country":"Test"},
             "maintenance":{"total":1,"running":1,"unhealthy":0}, "docker_updates":0})
+    }
+
+    #[test]
+    fn enrichments_on_their_own_cannot_open_an_unverifiable_dial_episode() {
+        for (id, source) in [
+            ("airvpn", "location"),
+            ("airvpn", "airvpn"),
+            ("dockhand", "docker_updates"),
+        ] {
+            let ctx = service_context(id, &[source]);
+            let key = format!("collect_{id}");
+            for mut report in [
+                Value::Null,
+                service_outage(&service_context(id, &["services"]), id),
+            ] {
+                for at in [1000, 1030, 1060, 1090, 1120, 1150] {
+                    let mut frame = json!({"timestamp":at});
+                    let state = if at < 1090 {
+                        frame["failures"][source] = json!({"at":at});
+                        "unavailable"
+                    } else {
+                        frame["observed"][source] = json!(at);
+                        frame[source] = services(at, at)[source].clone();
+                        "partial"
+                    };
+                    report = service_report(&ctx, id, &frame, state, &report);
+                    assert_eq!(report["events"], json!([]), "{source} à {at}");
+                    assert!(report["memory"][&key].is_null(), "{source} à {at}");
+                    assert_eq!(report["report"]["level"], "unknown");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recovering_an_enrichment_cannot_backdate_a_dial_to_before_its_failure() {
+        for (id, extra) in [("airvpn", "location"), ("dockhand", "docker_updates")] {
+            let ctx = service_context(id, &["services", extra]);
+            let mut report = service_outage(&ctx, id);
+            let mut failed = services(1090, 1100);
+            failed["observed"][extra] = Value::Null;
+            failed["failures"][extra] = json!({"at":1100});
+            report = service_report(&ctx, id, &failed, "partial", &report);
+            let state = if id == "airvpn" { "partial" } else { "fresh" };
+            for at in [1090, 1120, 1150, 1180] {
+                report = service_report(&ctx, id, &services(at, 1119), state, &report);
+                if at < 1180 {
+                    assert_eq!(report["events"], json!([]), "{id} {at}");
+                }
+            }
+            assert_eq!(report["events"][0]["kind"], "recovery");
+            assert_eq!(report["events"][0]["at"], 1180);
+        }
     }
 
     #[test]

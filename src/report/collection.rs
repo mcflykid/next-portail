@@ -452,6 +452,9 @@ pub(super) fn update(
         settings.alertes.retablissement_s,
     ];
     for source @ (key, id, label) in sources() {
+        if public["_coverageProof"][id] == false {
+            continue;
+        }
         let single = [(id, "")];
         let members: &[_] = match id {
             "galleries" => &GALLERIES,
@@ -464,6 +467,15 @@ pub(super) fn update(
             continue;
         }
         let mut state = Episode::restore(&previous["memory"][key], policy, observed.enabled, now);
+        // Après la perte avérée d’un complément, un ancien cadran remis
+        // en présence de ce complément ne constitue pas un nouveau relevé.
+        if state.active == Warning
+            && let Some(at) = public["_coverageGap"][id]
+                .as_i64()
+                .filter(|t| (1..=now).contains(t))
+        {
+            state.attempt = state.attempt.max(at);
+        }
         let transition = if state.attempt > now {
             // Conserver seulement la dette de vérification. Ni le retour
             // ni le périmètre d’un échec ne peuvent précéder sa tentative.
