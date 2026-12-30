@@ -45,6 +45,7 @@ dialog .energy-bar{--h:108px;width:100%;background:none;font:inherit;color:inher
 }
 @media(max-width:356px) {
   .energy-metric span {font-size:10px}
+  .energy-bar .energy-wide {font-size:10px;letter-spacing:-.025em}
 }
 @media(max-height:520px) {
   dialog .energy-bar {--h:48px}

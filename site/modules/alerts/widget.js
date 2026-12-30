@@ -29,11 +29,18 @@ function valid(data) {
   for(const key of ['incidents','recoveries','verified','resources']) {
     if(!Array.isArray(x[key])) return false;
     for(const entry of x[key]) {
-      if(!entry || !Object.hasOwn(colors,entry.level) || (entry.level==='ok')===(key==='incidents') ||
+      if(!entry || typeof entry.level!=='string' || !Object.hasOwn(colors,entry.level) ||
+        (entry.level==='ok')===(key==='incidents') || typeof entry.module!=='string' ||
         !Object.hasOwn(data.status??{},entry.module) || !phrase(entry.title) || !phrase(entry.text) ||
         (entry.advice!=null && !phrase(entry.advice)) ||
         (entry.at==null ? entry.level!=='unknown' : !stamp(entry.at) || entry.at>x.updatedAt) ||
-        (entry.since!=null && (!stamp(entry.since) || entry.since>entry.at))) return false;
+        (entry.since!=null && (!stamp(entry.since) ||
+          entry.since>(entry.level==='unknown'?x.updatedAt:entry.at)))) return false;
+      // Une lacune peut dater le dernier succès et le début de l’interruption
+      // séparément. Seuls les constats actuels engagent la fraîcheur du bilan.
+      if(entry.level!=='unknown' && key!=='recoveries' &&
+        (!['fresh','partial'].includes(data.status[entry.module]?.state) ||
+          x.validUntil-entry.at>1800+61)) return false;
     }
   }
   const priority=['critical','warning','unknown'].find(level=>x.incidents.some(r=>r.level===level));
@@ -141,9 +148,10 @@ function reader(root,signal) {
   return {refresh:check,stop};
 }
 
-// Le consentement local ne confère aucun droit au serveur. Mémoriser seulement
-// les deux dates déjà traitées, jamais les textes, les modules ou une identité.
+// Les deux dates traitées et le compteur de retraits restent locaux.
+// Ne conserver ni texte, ni nom de module, ni identité.
 const preference='portail.alertes';
+const revocation=preference+'.retrait';
 let opening;
 function subscription() {
   try {
@@ -203,16 +211,25 @@ function notifications(root,signal) {
     if(!event.isTrusted || signal.aborted || requesting) return;
     note.textContent='';
     try {
-      if(button.getAttribute('aria-pressed')==='true') {
-        localStorage.removeItem(preference);
-        return;
-      }
+      const disable=button.getAttribute('aria-pressed')==='true';
+      const before=localStorage.getItem(revocation);
       requesting=true;
       refresh();
-      const result=Notification.permission==='granted'?'granted':await Notification.requestPermission();
-      if(result!=='granted' || signal.aborted || document.hidden) return;
-      const at=Math.floor(now());
-      localStorage.setItem(preference,JSON.stringify({critical:at,recovery:at}));
+      // La permission doit partir du geste, sans garder le verrou pendant
+      // l’invite. Un autre onglet peut encore retirer son accord entre-temps.
+      if(!disable && Notification.permission!=='granted' &&
+        await Notification.requestPermission()!=='granted') return;
+      await navigator.locks.request(preference,()=>{
+        const current=localStorage.getItem(revocation);
+        if(disable) {
+          localStorage.removeItem(preference);
+          localStorage.setItem(revocation,String((Number(current)||0)+1));
+        } else if(before===current && !signal.aborted && !document.hidden &&
+          Notification.permission==='granted' && !subscription()) {
+          const at=Math.floor(now());
+          localStorage.setItem(preference,JSON.stringify({critical:at,recovery:at}));
+        }
+      });
     } catch {failure()}
     finally {requesting=false;refresh()}
   };
@@ -231,8 +248,11 @@ function sections(report) {
 function timeline(key,row) {
   const values=[];
   if(row.since) values.push(['Depuis le',row.since]);
-  if(row.at && row.at!==row.since)
-    values.push([key==='recoveries'?'Rétabli le':key==='unknown'?'Dernier relevé le':'Relevé le',row.at]);
+  if(row.at && row.at!==row.since) {
+    // Une tentative de collecte peut être plus récente que le dernier succès.
+    const missing=row.since && row.at>row.since?'Vérifié le':'Dernier relevé le';
+    values.push([key==='recoveries'?'Rétabli le':key==='unknown'?missing:'Relevé le',row.at]);
+  }
   return values;
 }
 

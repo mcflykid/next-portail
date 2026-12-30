@@ -16,18 +16,26 @@ export function readingTime(label,stamp) {
 // Une date par mesure, y compris quand la courbe courte manque ou que la
 // température suit une cadence différente. Ne pas interpoler les jours absents.
 let dateOnly,dateTime,signed;
+// Comparer les jours civils du portail, jamais ceux du navigateur ni
+// une durée fixe de 24 h autour d’un changement d’heure.
+export function readingDay(t) {
+  if(!Number.isSafeInteger(t) || t<=0 || t>8640000000000) return null;
+  const timeZone=document.documentElement.dataset.zone || 'Europe/Paris';
+  dateOnly??=new Intl.DateTimeFormat('fr-FR',{timeZone,day:'2-digit',month:'2-digit',year:'numeric'});
+  const parts=Object.fromEntries(dateOnly.formatToParts(t*1000).map(p=>[p.type,p.value]));
+  return [parts.year,parts.month,parts.day].join('-');
+}
 export function comparisons(parent,data,source,{metric,label,value,unit,factor=1,max=Infinity,at,day}) {
   const record=data.comparisons?.[metric];
   if(!record || !Number.isSafeInteger(data.timestamp) || !Number.isFinite(value) || value<0 || value>max) return;
   const observed=data.observed?.[source];
   const valid=t=>Number.isSafeInteger(t) && t>0 && t<=data.timestamp && t<=8640000000000;
   if(!valid(observed) || !valid(record.at)) return;
-  const timeZone=document.documentElement.dataset.zone || 'Europe/Paris';
   if(day!=null) {
-    dateOnly??=new Intl.DateTimeFormat('fr-FR',{timeZone,dateStyle:'short'});
-    if(dateOnly.format(record.at*1000)!==day.split('-').reverse().join('/')) return;
+    if(day!==readingDay(record.at) || day>=readingDay(observed)) return;
   } else {
     if(record.at!==(at ?? observed)) return;
+    const timeZone=document.documentElement.dataset.zone || 'Europe/Paris';
     dateTime??=new Intl.DateTimeFormat('fr-FR',{timeZone,day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
   }
   const date=(node,t)=>{

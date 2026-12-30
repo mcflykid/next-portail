@@ -562,6 +562,106 @@ async function notifications(browser) {
   },{reduced:true});
 }
 
+async function permissionRevoked(browser) {
+  await visit(browser,'desktop',async(page,state)=>{
+    await ready(page);
+    await page.locator(dial).click();
+    await page.evaluate(()=>{mock.hold=true});
+    const button=page.locator(notify);
+    await button.click();
+    assert.equal(await page.evaluate(()=>mock.calls),1);
+    const twin=await page.context().newPage();
+    twin.setDefaultTimeout(4500);
+    try {
+      await ready(twin);
+      await twin.locator(dial).click();
+      await twin.locator(notify).click();
+      await twin.locator(notify+'[aria-pressed=true]').waitFor();
+      await twin.locator(notify).click();
+      await twin.locator(notify+'[aria-pressed=false]').waitFor();
+      const active=()=>page.evaluate(()=>localStorage.getItem('portail.alertes')!==null);
+      assert(!await active());
+      await page.evaluate(()=>mock.release());
+      await page.locator(notify+':enabled').waitFor();
+      assert(!await active(),'Le retrait dans le second onglet annule la demande en attente');
+      assert.equal(await button.getAttribute('aria-pressed'),'false');
+      install(state,{...sample(10),notice:{kind:'critical',at:start+10}});
+      await Promise.all([refresh(page),refresh(twin)]);
+      await page.evaluate(()=>navigator.locks.request('portail.alertes',()=>{}));
+      for(const tab of [page,twin]) assert.equal(await tab.evaluate(()=>mock.messages.length),0);
+      await button.click();
+      await page.locator(notify+'[aria-pressed=true]').waitFor();
+      assert(await active(),'Une nouvelle activation explicite reste possible');
+    } finally {await twin.close()}
+  },{mock:true,reduced:true});
+}
+
+async function observations(browser) {
+  await visit(browser,'desktop',async(page,state)=>{
+    await ready(page);
+    await page.evaluate(()=>mock.french());
+    await page.locator(dial).click();
+    const button=page.locator(listen);
+    const links=page.locator(panel+' [data-group=verified] button');
+    const clean=async()=>{
+      await level(page,'ok');
+      assert.equal(await links.count(),15);
+      assert(await button.isVisible());
+    };
+    await clean();
+    await button.click();
+    for(const [name,alter] of [
+      ['observation ancienne',d=>d.alerts.verified.find(r=>r.module==='airvpn').at=start-86400],
+      ['ressource ancienne',d=>d.alerts.resources[0].at=start-1861],
+      ['module en tableau',d=>d.alerts.verified.find(r=>r.module==='dockhand').module=['dockhand']],
+      ['niveau en tableau',d=>{d.alerts=sample();d.alerts.incidents[1].level=['unknown']}],
+      ['source absente du registre',d=>d.status['unlisted-source']=d.status.cpu],
+      ['source retirée',d=>delete d.status.dockhand],
+      ['collecte périmée',d=>d.status.airvpn={state:'stale',attempt:start,lastSuccess:start-86400}],
+      ['incident ancien',d=>{
+        d.alerts=sample();
+        d.alerts.incidents[0].at=start-86400;
+        d.alerts.incidents[0].since=start-86500;
+      }]
+    ]) {
+      state.data=structuredClone(index);
+      alter(state.data);
+      await refresh(page);
+      assert.equal(await page.locator(dial).getAttribute('data-level'),'unknown',name);
+      assert.equal(await page.locator(panel+' article').count(),0,name);
+      assert(!await button.isVisible(),name);
+      assert.equal(await page.evaluate(()=>mock.cancels),1,name);
+    }
+    // Deux observations d’un même ensemble peuvent avoir des couvertures différentes.
+    // Une lacune ne périme ni une autre mesure actuelle ni le récit d’un ancien retour.
+    state.data=structuredClone(index);
+    const report=state.data.alerts=sample();
+    state.data.status.raid.state='partial';
+    state.data.status.radarr.state='unavailable';
+    report.incidents[0].since=start-172800;
+    report.incidents[1].at=start-86400;
+    report.incidents[1].since=start-3600;
+    report.recoveries[0].at=start-7200;
+    await refresh(page);
+    await level(page,'critical');
+    assert.equal(await links.count(),1);
+    assert.equal(await page.locator(panel+' [data-group=unknown] article').count(),2);
+    // Certaines dates signalent une tentative sans dernier relevé réussi.
+    const dated=page.locator(panel+' [data-group=unknown] article').first();
+    assert.match(await dated.textContent(),/Dernier relevé le/);
+    report.incidents[1].at=start-60;
+    state.data.status.radarr.attempt=start-60;
+    await refresh(page);
+    assert.match(await dated.textContent(),/Vérifié le/);
+    assert.doesNotMatch(await dated.textContent(),/Dernier relevé le/);
+    assert.equal(await page.locator(panel+' [data-group=recoveries] time').count(),1);
+    assert(await button.isVisible());
+    state.data=structuredClone(index);
+    await refresh(page);
+    await clean();
+  },{mock:true,reduced:true});
+}
+
 async function delayed(browser) {
   await visit(browser,'desktop',async(page,state)=>{
     await ready(page);
@@ -635,7 +735,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
+      for(const check of [observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

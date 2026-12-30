@@ -73,9 +73,72 @@ async function exercise(browser,engine,viewport) {
     const png=await page.screenshot({path:path.join(demo.destination,[engine,viewport,name].join('-')+'.png')});
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],viewports[viewport]);
   }
+  async function electricity() {
+    const energy=state.myelectricaldata;
+    const sum=energy.days.reduce((a,b)=>a+b,0);
+    async function layout() {
+      assert(await q('dialog section').evaluate(s=>{
+        const bars=[...s.querySelectorAll('.energy-bar b')].map(n=>n.getBoundingClientRect());
+        return bars.length===7 && bars.every((r,i)=>!i || r.left-bars[i-1].right>=2) && s.scrollWidth<=s.clientWidth+1;
+      }),'Débordement ou libellés des relevés superposés');
+    }
+    for(const [delta,change,subtitle] of [
+      [1,'↗ < 1 %','1 Wh de plus'],[-1,'↘ < 1 %','1 Wh de moins'],[0,'0 %','Même consommation']
+    ]) {
+      energy.previous=sum-delta;
+      await refresh();
+      assert.equal(await q('.energy-change').textContent(),change);
+      assert((await q('.energy-sub').textContent()).startsWith(subtitle));
+      await layout();
+      if(viewport==='compact' && delta===1) await capture('hausse-1-wh');
+    }
+    energy.previous=1;
+    await refresh();
+    assert.equal(await q('.energy-change').textContent(),'↗ > 999 %');
+    await layout();
+    energy.days=[8700,12700,45800,91300,100000,112200,123400];
+    energy.previous=energy.days.reduce((a,b)=>a+b,0)+1;
+    await refresh();
+    await layout();
+    if(viewport==='compact') await capture('releves-larges');
+    energy.days=[1,1,1,1,1,1,1];
+    energy.previous=0;
+    await refresh();
+    assert.equal(await q('.energy-change').count(),0);
+    assert.equal(await q('.energy-total').textContent(),'0,007');
+    assert.equal(await q('.energy-bar b').first().textContent(),'0,001');
+    await layout();
+    if(viewport==='compact') await capture('faibles-releves');
+    energy.days[0]=.1;
+    await refresh();
+    assert.equal(await tables.count(),0,'Les relevés sont des Wh entiers');
+    energy.days[0]=1;
+    // À Paris, les journées du changement d’heure se terminent à 22 h
+    // ou 23 h UTC. Un index plus récent ne valide pas le relevé précédent.
+    for(const [date,hour] of [['2026-03-29',22],['2026-10-25',23]]) {
+      const midnight=Date.parse(date+'T'+hour+':00:00Z')/1000;
+      const at=midnight-12*3600;
+      energy.end=date;
+      state.timestamp=midnight+10;
+      state.comparisons.energy={at,week:{at:at-7*day,delta:0}};
+      for(const offset of [-1,0]) {
+        state.observed.myelectricaldata=midnight+offset;
+        await refresh();
+        assert.equal(await tables.count(),offset<0?0:1,date+' collecte à minuit '+offset);
+        assert.equal(await q('.energy-card').count(),offset<0?0:1);
+        assert.equal(await page.evaluate(async data=>{
+          const {comparisons}=await import('/portal/media.js');
+          const list=document.createDocumentFragment();
+          comparisons(list,data,'myelectricaldata',{metric:'energy',day:data.myelectricaldata.end,
+            label:'Consommation du',unit:'kWh',value:data.myelectricaldata.days[6],factor:1/1000});
+          return list.childElementCount;
+        },state),offset<0?0:1);
+      }
+    }
+  }
   try {
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.route(origin+'/cadrans.json',r=>r.fulfill({json:state,headers:{Date:new Date(index.timestamp*1000).toUTCString()}}));
+    await page.route(origin+'/cadrans.json',r=>r.fulfill({json:state,headers:{Date:new Date(state.timestamp*1000).toUTCString()}}));
     await page.goto(origin+'/');
     await q('nav.ready').waitFor();
     for(const [id,metrics] of Object.entries(ids)) {
@@ -167,6 +230,9 @@ async function exercise(browser,engine,viewport) {
         await refresh();
         assert.equal(await tables.count(),0);
         assert.match(await q('dialog section').textContent(),/incomplète/);
+        assert(await q('dialog').evaluate(n=>n.contains(document.activeElement)),'Focus perdu avec la semaine');
+        Object.assign(state,fixture());
+        await electricity();
       }
       if(id==='cpu') {
         Object.assign(state,fixture());
