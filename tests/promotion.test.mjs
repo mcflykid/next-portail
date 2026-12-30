@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, readFileSync, rmSync, symlinkSync} from 'node:fs';
+import {copyFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -156,7 +156,13 @@ function fixture() {
     tags.set(next.platforms[arch], manifest('new-' + arch));
   }
   const mock = {writes, tags, reads:[]};
-  mock.client = registry('synthetic', async (url, options) => {
+  mock.client = registry('synthetic', transport(mock));
+  return mock;
+}
+
+function transport(mock) {
+  const {writes, tags} = mock;
+  return async (url, options) => {
     const ref = new URL(url).pathname.split('/').pop();
     if (options.method === 'PUT') {
       assert.equal(options.headers['Content-Type'], JSON.parse(options.body).mediaType);
@@ -174,8 +180,7 @@ function fixture() {
       'content-type':ref === mock.wrongType ? 'application/json' : JSON.parse(body).mediaType,
       'docker-content-digest':ref === mock.corrupt ? hash('other') : hash(body)
     }});
-  });
-  return mock;
+  };
 }
 
 test('promeut exactement les deux images contrôlées, latest en dernier', async () => {
@@ -565,10 +570,28 @@ test('vérifie l’empreinte des octets reçus du registre', async () => {
   assert.deepEqual(f.writes, []);
 });
 
-function runCli(mode, env={}, input='', args=[]) {
+const cli = fileURLToPath(new URL('../scripts/promotion.mjs', import.meta.url));
+
+function runCli(mode, env={}, input='', args=[], script=cli) {
   const mock = `
   import fs from 'node:fs';
+  import assert from 'node:assert/strict';
+  import {createHash} from 'node:crypto';
   import {syncBuiltinESMExports} from 'node:module';
+  const hash = ${hash};
+  let publish;
+  if (process.env.TAGS) {
+    const writes = [];
+    publish = (${transport})({
+      writes, reads:[], tags:new Map(JSON.parse(process.env.TAGS)),
+      onRead(ref) {
+        if (ref === process.env.CANDIDATE && (process.env.FAILURE === 'before' || writes.includes('latest'))) {
+          fs.writeSync(3,'lecture interrompue\\n');
+          throw Error('private-sentinel-test');
+        }
+      }
+    });
+  }
   const read = fs.readFileSync;
   fs.readFileSync = (file, ...args) => {
     if (file === 'synthetic.meta') return process.env.META;
@@ -582,8 +605,13 @@ function runCli(mode, env={}, input='', args=[]) {
   };
   syncBuiltinESMExports();
   globalThis.fetch = async (url, options) => {
-    if (process.argv[2] === 'local' || options.method === 'PUT') process.exit(44);
+    if (process.argv[2] === 'local' || (!publish && options.method === 'PUT')) process.exit(44);
     if (url.startsWith('https://ghcr.io/token?')) return Response.json({token:'synthetic'});
+    if (publish) {
+      // Tracer chaque tentative indépendamment des sorties de la commande.
+      if (options.method === 'PUT') fs.writeSync(3,new URL(url).pathname.split('/').pop()+'\\n');
+      return publish(url,options);
+    }
     if (process.env.STAGING && [process.env.STAGING, process.env.DIGEST].some(ref => url.endsWith('/' + ref))) {
       return new Response(process.env.BODY, {headers:{'docker-content-digest':process.env.DIGEST,
         'content-type':JSON.parse(process.env.BODY).mediaType}});
@@ -592,9 +620,9 @@ function runCli(mode, env={}, input='', args=[]) {
   }`;
   return spawnSync(process.execPath, [
     '--import', 'data:text/javascript,' + encodeURIComponent(mock),
-    fileURLToPath(new URL('../scripts/promotion.mjs', import.meta.url)), mode, ...args
+    script, mode, ...args
   ], {
-    encoding:'utf8', input,
+    encoding:'utf8', input, stdio:['pipe','pipe','pipe','pipe'],
     env:mode === 'local' ? env : {IMAGE:image, VERSION:'99999.0.0', GITHUB_SHA:next.revision,
       GITHUB_ACTOR:'synthetic', TOKEN:'synthetic', GITHUB_OUTPUT:'synthetic-output', ...env}
   });
@@ -642,6 +670,31 @@ test('chaque job natif ne transmet que sa propre empreinte à la publication', (
     assert(workflow.includes(arch.toUpperCase() + ': ${{ needs.native.outputs.' + arch + ' }}'));
   }
 });
+
+for (const [failure,diagnostic] of [
+  ['before','Erreur de registre ou de métadonnées.'],
+  ['after','Publication non vérifiée après latest. Contrôler le registre avant toute reprise.']
+]) {
+  const step = failure === 'before' ? 'avant toute écriture' : 'après latest';
+  test('la CLI signale une erreur de lecture '+step+' sans divulgation ni nouvel envoi', t=>{
+    const dir = mkdtempSync(join(tmpdir(),'promotion-test-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    const script = join(dir,'promotion.mjs');
+    copyFileSync(cli,script);
+    writeFileSync(join(dir,'previous-release.json'),JSON.stringify(previous));
+    writeFileSync(join(dir,'release-source.mjs'),'export async function verifyRelease() { return true; }');
+    const result = runCli('publish',{
+      INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate,
+      VERSION:next.version, AMD64:next.platforms.amd64, ARM64:next.platforms.arm64,
+      TAGS:JSON.stringify([...fixture().tags]), FAILURE:failure, GITHUB_STEP_SUMMARY:'synthetic-output'
+    },'',[],script);
+    assert.equal(result.status,1);
+    assert.equal(result.stdout,'');
+    const writes = failure === 'before' ? [] : [revision+'-amd64',revision+'-arm64',revision,next.version,'latest'];
+    assert.deepEqual(result.output[3].trim().split('\n'),[...writes,'lecture interrompue']);
+    assert.equal(result.stderr,diagnostic+'\n');
+  });
+}
 
 test('le processus de publication échoue sans écriture sur un registre inaccessible', () => {
   const result = runCli('publish', {INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate});

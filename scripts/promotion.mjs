@@ -255,7 +255,7 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     await aliases(false);
     requireValid((await client.read('latest')).digest === index.digest, 'Tag latest modifié');
   } catch {
-    throw Error('Publication non vérifiée après latest. Contrôler le registre avant toute reprise.');
+    throw new PromotionError('Publication non vérifiée après latest. Contrôler le registre avant toute reprise.');
   }
   return index.digest;
 }
