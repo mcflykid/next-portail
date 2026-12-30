@@ -1,6 +1,6 @@
 import { modules, widgets } from './modules.js';
 import { panel, content, element, format, rate, picture, clock } from './ui.js';
-import {makeChart} from './media.js';
+import {makeChart,comparisons} from './media.js';
 
 let ticker;
 export function stopTicker() { clearInterval(ticker) }
@@ -8,7 +8,8 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
   const widget=widgets.get(moduleId);
   const id=widget?.detailKey ?? moduleId;
   const list=document.createDocumentFragment();
-  let x=data[widget?.readingSource ?? id];
+  const source=widget?.readingSource ?? id;
+  let x=data[source];
   const items=currentSheet?.items;
   if(widget?.itemList) x=items ?? (x && !Array.isArray(x)?[]:x);
   if(items && widget?.mergeItems) x=x.map((live,i)=>({...items[i],...live}));
@@ -58,6 +59,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
         const result = widget.detailView({ ...view, id, x, items, view, detail, highlight,
           signal:session?.signal,openDetail:session?.openDetail,canOpenDetail:session?.canOpenDetail,
           chart: makeChart(id, view, refreshSeconds),
+          compare: (parent,options)=>comparisons(parent,data,source,options),
           element, format, rate, picture, clock, panel, content });
         retained=result===true;
       } catch {

@@ -7,14 +7,16 @@ const kwh=wh=>(wh/1000).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumF
 const dates=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
 const dayName=(d,options)=>d.toLocaleDateString('fr-FR',{timeZone:'UTC',...options}).replace(/^./,c=>c.toUpperCase());
 
-export function detailView({x,list,content,element,line}) {
+export function detailView({x,list,content,element,line,compare}) {
   const {end,days,previous}=x;
-  if(days?.length!==7) return line('Semaine incomplète');
+  const endTime=typeof end==='string'?Date.parse(end):NaN;
+  if(!Array.isArray(days) || days.length!==7 || days.some(v=>!Number.isFinite(v) || v<0) ||
+     !Number.isFinite(endTime) || new Date(endTime).toISOString().slice(0,10)!==end)
+    return line('Semaine incomplète');
   const prior=content.querySelector('.energy-card');
   const focused=prior?.querySelector('button:focus');
-  const week=days.map((_,i)=>new Date(Date.parse(end)+(i-6)*86400000));
+  const week=days.map((_,i)=>new Date(endTime+(i-6)*86400000));
   const sum=days.reduce((a,b)=>a+b,0),mean=sum/7,peak=Math.max(1,...days);
-  const diff=sum-previous;
   function add(parent,tag,style,text) {
     const node=element(parent,tag,text);
     node.className='energy-'+style;
@@ -26,11 +28,14 @@ export function detailView({x,list,content,element,line}) {
   const value=add(card,'div','value');
   const total=add(value,'strong','total',kwh(sum));
   add(value,'span','unit','kWh');
-  if(previous>0) {
-    const change=add(value,'span','change',(diff>0?'↗ ':diff<0?'↘ ':'')+Math.round(Math.abs(diff)/previous*100)+' %');
-    if(diff>0) change.classList.add('energy-up');
+  if(Number.isFinite(previous) && previous>=0) {
+    const diff=sum-previous;
+    if(previous>0) {
+      const change=add(value,'span','change',(diff>0?'↗ ':diff<0?'↘ ':'')+Math.round(Math.abs(diff)/previous*100)+' %');
+      if(diff>0) change.classList.add('energy-up');
+    }
+    add(card,'div','sub',diff?kwh(Math.abs(diff))+' kWh de '+(diff>0?'plus':'moins')+' que les 7 jours précédents':'Même consommation que les 7 jours précédents');
   }
-  add(card,'div','sub',diff?kwh(Math.abs(diff))+' kWh de '+(diff>0?'plus':'moins')+' que les 7 jours précédents':'Même consommation que les 7 jours précédents');
   const plot=add(card,'div','plot');
   const legend=add(card,'div','legend');
   const levels={low:'Faible',mid:'Moyenne',high:'Élevée'};
@@ -48,6 +53,7 @@ export function detailView({x,list,content,element,line}) {
   const average=metric('M4 20V10m5 10V4m5 16v-7m5 7V7M3 11h18');
   element(average,'span','Moyenne par jour');
   element(average,'strong',kwh(mean)+' kWh');
+  compare(list,{metric:'energy',label:'Consommation du',value:days[6],day:end,unit:'kWh',factor:1/1000});
   let active;
   function select(index,focus=false) {
     const cell=plot.children[index];

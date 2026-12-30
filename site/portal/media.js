@@ -13,6 +13,52 @@ export function readingTime(label,stamp) {
   }
 }
 
+// Une date par mesure, y compris quand la courbe courte manque ou que la
+// température suit une cadence différente. Ne pas interpoler les jours absents.
+let dateOnly,dateTime,signed;
+export function comparisons(parent,data,source,{metric,label,value,unit,factor=1,max=Infinity,at,day}) {
+  const record=data.comparisons?.[metric];
+  if(!record || !Number.isSafeInteger(data.timestamp) || !Number.isFinite(value) || value<0 || value>max) return;
+  const observed=data.observed?.[source];
+  const valid=t=>Number.isSafeInteger(t) && t>0 && t<=data.timestamp && t<=8640000000000;
+  if(!valid(observed) || !valid(record.at)) return;
+  const timeZone=document.documentElement.dataset.zone || 'Europe/Paris';
+  if(day!=null) {
+    dateOnly??=new Intl.DateTimeFormat('fr-FR',{timeZone,dateStyle:'short'});
+    if(dateOnly.format(record.at*1000)!==day.split('-').reverse().join('/')) return;
+  } else {
+    if(record.at!==(at ?? observed)) return;
+    dateTime??=new Intl.DateTimeFormat('fr-FR',{timeZone,day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
+  }
+  const date=(node,t)=>{
+    const time=element(node,'time',(day==null?dateTime:dateOnly).format(t*1000));
+    time.dateTime=new Date(t*1000).toISOString();
+  };
+  let table;
+  for(const [key,days] of [['week',7],['month',30],['year',365]]) {
+    const sample=record[key];
+    if(!valid(sample?.at) || Math.abs(record.at-sample.at-days*86400)>43200) continue;
+    const delta=sample.delta;
+    if(!Number.isFinite(delta)) continue;
+    const previous=value-delta,scaled=delta*factor;
+    if(!Number.isFinite(previous) || previous<0 || previous>max || !Number.isFinite(scaled) || (scaled===0 && delta!==0)) continue;
+    if(!table) {
+      table=element(parent,'table');
+      table.className='comparisons';
+      table.dataset.comparison=metric;
+      const caption=element(table,'caption',label+' ');
+      date(caption,record.at);
+    }
+    const row=element(table,'tr');
+    element(row,'th',days+' jours').scope='row';
+    date(element(row,'td'),sample.at);
+    // Garder le signe des petites variations, jusqu’à un octet par seconde.
+    signed??=new Intl.NumberFormat('fr-FR',{signDisplay:'exceptZero',maximumSignificantDigits:5});
+    const amount=signed.format(scaled).replace('-','−');
+    element(row,'td',amount+' '+(unit==='pt' && Math.abs(delta)>1?'pts':unit));
+  }
+}
+
 export function makeChart(id, {list, data}, period=30) {
   function chart({points=[],thermal=false,field=1,value,title,critical,hint,note}) {
     const unit=thermal?' °C':' %';
@@ -24,8 +70,19 @@ export function makeChart(id, {list, data}, period=30) {
     element(label,'span',title);
     statusCard(label,value,75,critical,data.stale?.system);
     if(hint) element(row,'small',hint);
+    function changes() {
+      if(!data.comparisons) return;
+      if(thermal) {
+        const [at,temp]=points.at(-1) ?? [];
+        if(!Number.isSafeInteger(at) || data.timestamp-at>180 || !Number.isFinite(temp) || Math.abs(temp-value)>.55) return;
+        comparisons(row,data,'system',{metric:'temperature',label:'Écarts de température',value,unit:'°C',max:130,at});
+      } else {
+        comparisons(row,data,'system',{metric:id,label:id==='cpu'?'Écarts de charge':'Écarts de RAM utilisée',value,unit:'pt',max:100});
+      }
+    }
     if(points.length<2 || points.at(-1)[0]<=points[0][0]) {
       element(row,'p',thermal&&value==null?'Température indisponible':'La courbe apparaîtra au prochain relevé.');
+      changes();
       return;
     }
     const canvas = element(row,'canvas');
@@ -127,6 +184,7 @@ export function makeChart(id, {list, data}, period=30) {
     };
     canvas.onpointerleave=event=>{if(event.pointerType==='mouse')inspect(points.length-1,false)};
     inspect(index,false);
+    changes();
     if(note) element(row,'small',note);
   }
   return chart;

@@ -45,7 +45,7 @@ for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.te
   tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
-  tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs \
+  tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
   tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
   test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
@@ -79,6 +79,7 @@ if [ "$browser" = 1 ]; then
     node tests/managed-mutations.cjs "$out/managed"
     node tests/browser.cjs "$out/public"
     node tests/galleries.cjs "$out/public" "$out/galeries-publiques" --public
+    node tests/comparisons.cjs "$out/public" "$out/comparaisons"
     node tests/activate-alerts.cjs "$out"
     cargo run --locked --quiet -- --check-config "$out/appdata-alerts/config.yaml"
     PORTAL_APPDATA="$out/appdata-alerts" cargo run --locked --quiet -- --demo site "$out/managed-alerts" --once

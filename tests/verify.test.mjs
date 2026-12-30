@@ -51,6 +51,10 @@ case "$name $1" in
       mutations:2:*/managed) exit 34 ;;
       mutations-alerts:3:*/managed-alerts) test "$3" != --alerts || exit 39 ;;
     esac ;;
+  'node tests/comparisons.cjs')
+    case "$FAILURE:$#:$2:$3" in
+      comparisons:3:*/public:*/comparaisons) exit 40 ;;
+    esac ;;
   'node tests/alerts.cjs')
     if test "$FAILURE" = alerts; then exit 35; fi ;;
   'node tests/activate-alerts.cjs')
@@ -96,7 +100,7 @@ exit 0
 }
 
 for (const [failure, code] of [['', 0], ['generation', 24], ['browser', 25],
-  ['interactions', 28], ['early', 29], ['updates',30], ['dismiss',30], ['signal', 143], ['personalization',31], ['galleries',32], ['managed',33], ['mutations',34], ['alerts',35], ['activate',36], ['public-galleries',37], ['managed-alerts',38], ['mutations-alerts',39]]) {
+  ['interactions', 28], ['early', 29], ['updates',30], ['dismiss',30], ['signal', 143], ['personalization',31], ['galleries',32], ['managed',33], ['mutations',34], ['alerts',35], ['activate',36], ['public-galleries',37], ['managed-alerts',38], ['mutations-alerts',39], ['comparisons',40]]) {
   test('F11, le répertoire isolé est nettoyé après ' + (failure || 'succès'), t => {
     const result = fixture(t, failure)('--browser');
     assert.match(result.trace, /cargo run /);

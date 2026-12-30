@@ -1,9 +1,9 @@
 export const slot=4;
 export const showReading = true;
 
-export function detailView({ x, data, line, highlight }) {
+export function detailView({ x, data, line, highlight, compare }) {
   const size=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:1})+' Gio';
-  for(const [,v,source] of storageVolumes(x)) {
+  for(const [,v,source,metric] of storageVolumes(x)) {
     if(!v){line(source,'Mesure indisponible');continue}
     const row=highlight(source+' · '+v.percent.toLocaleString('fr-FR')+' %',
       size(v.used)+' utilisés sur '+size(v.total),v.percent);
@@ -12,6 +12,7 @@ export function detailView({ x, data, line, highlight }) {
     row.style.setProperty('--usage',data.stale?.storage?'#bac5d2':'hsl('+hue+' 92% 68%)');
     row.style.setProperty('--hi',data.stale?.storage?'#bac5d2':v.percent>=80?'#ff8989':v.percent>=50?'#ffd084':'#74e3c2');
     row.append(Object.assign(document.createElement('div'),{textContent:size(v.free)+' disponibles'}));
+    compare(row,{metric,label:'Écarts d’espace libre',value:v.free,unit:'Gio'});
   }
 }
 
@@ -21,10 +22,10 @@ export function storageVolumes(s) {
     v.total>0 && v.used>=0 && v.free>=0 && v.used<=v.total && v.free<=v.total &&
     v.used+v.free<=v.total+.02 && v.percent>=0 && v.percent<=100 ? v : null;
   const local=s?.shared===true ?
-    [['Local',volume(s.root),'Conteneur et portail · volume commun']] :
-    [['Conteneur',volume(s?.root),'Racine du conteneur'],
-     ['Portail',volume(s?.home),'Données du portail']];
-  return [...local,['Hôte',volume(s?.data),'Volume de l’hôte suivi par Beszel']];
+    [['Local',volume(s.root),'Conteneur et portail · volume commun','local_free']] :
+    [['Conteneur',volume(s?.root),'Racine du conteneur','local_free'],
+     ['Portail',volume(s?.home),'Données du portail','portal_free']];
+  return [...local,['Hôte',volume(s?.data),'Volume de l’hôte suivi par Beszel','host_free']];
 }
 let volumeIndex=0,volumeTimer;
 export function dialView({button, d, panel, usageColor}) {

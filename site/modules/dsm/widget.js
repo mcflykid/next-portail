@@ -9,7 +9,7 @@ function volumeState(data) {
   return {used,color};
 }
 
-export function detailView({list,x,element,line,format,data}) {
+export function detailView({list,x,element,line,format,data,compare}) {
   const card=element(list,'article');
   card.className='overview';
   const head=element(card,'div');
@@ -41,6 +41,7 @@ export function detailView({list,x,element,line,format,data}) {
     bar.value=used;
     bar.setAttribute('aria-label','Occupation du volume');
     element(volume,'small',format(used)+' % occupés');
+    compare(volume,{metric:'nas_free',label:'Écarts d’espace libre',value:free,unit:'Go',factor:1e-9});
   } else line('Volume','Indisponible');
   line('Temps de réponse DSM',x.latency+' ms');
 }
