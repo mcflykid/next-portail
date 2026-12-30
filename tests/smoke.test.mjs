@@ -18,6 +18,23 @@ function run(t, script, failure='', args=['synthetic', candidate]) {
   fs.symlinkSync(process.execPath, path.join(dir,'node'));
   if (script === 'smoke') {
     fs.writeFileSync(path.join(dir,'docker'), smoke, {mode:0o700});
+    if (failure === 'log-error' || failure === 'log-signal') {
+      const preload = path.join(dir,'truncated.cjs');
+      fs.writeFileSync(preload,`
+        const cp = require('node:child_process');
+        const original = cp.spawnSync;
+        cp.spawnSync = (name,args,options) => {
+          const result = original(name,args,options);
+          if (name === 'docker' && args[0] === 'logs') {
+            if (process.env.FAILURE === 'log-error') result.error = {code:'ENOBUFS'};
+            else result.signal = 'SIGTERM';
+            require('node:fs').appendFileSync(process.env.LOG,'fault\\n');
+          }
+          return result;
+        };
+      `);
+      env.NODE_OPTIONS = '--require=' + JSON.stringify(preload);
+    }
   } else {
     const preload = path.join(dir,'rehearsal.cjs');
     fs.writeFileSync(preload, '(' + fakeRehearsal.toString() + ')(' + JSON.stringify(candidate) + ')');
@@ -44,11 +61,25 @@ other=${other}
 id=${container}
 stage=entry
 if test -f "$LOG.stage"; then read -r stage < "$LOG.stage"; fi
+name=
+label=
+if test -f "$LOG.owner"; then read -r name label < "$LOG.owner"; fi
 case "$1" in
   image)
-    test "$5" = synthetic
     echo "tag-$stage" >> "$LOG"
-    if test "$FAILURE" = "tag-$stage"; then echo "$other"; else echo "$candidate"; fi
+    image=$candidate
+    if test "$FAILURE" = "tag-$stage"; then image=$other; fi
+    if test "$3" = --format; then
+      test "$5" = synthetic
+      echo "$image"
+    else
+      test "$3" = synthetic
+      if test "$FAILURE" = classic; then
+        echo '[{"Id":"'$image'","Os":"linux","Architecture":"arm64","Config":{}}]'
+      else
+        echo '[{"Id":"'$image'","Os":"linux","Architecture":"arm64","Config":{},"Descriptor":{"digest":"'$image'"}}]'
+      fi
+    fi
     test "$FAILURE" != "inspect-$stage" || exit 71 ;;
   run)
     case " $* " in *" --pull=never "*" $candidate "*) ;; *) exit 88 ;; esac
@@ -59,34 +90,62 @@ case "$1" in
     echo "$stage" > "$LOG.stage"
     echo "$stage" >> "$LOG"
     if test "$FAILURE" = bad-id; then echo unrelated; exit 0; fi
+    while test "$#" -gt 1; do
+      case "$1" in --name) name=$2 ;; --label) label=$2 ;; esac
+      shift
+    done
+    echo "$name $label" > "$LOG.owner"
+    if test "$FAILURE" != lost-run; then echo "$id"; fi
+    if test "$FAILURE" = "failed-run-$stage" || test "$FAILURE" = foreign-run || test "$FAILURE" = lost-run; then
+      echo fault >> "$LOG"
+      exit 73
+    fi ;;
+  ps)
+    if test -z "$name" || test "$FAILURE" = foreign-run; then exit 0; fi
+    case " $* " in *" name=^/$name$ "*) ;; *) exit 88 ;; esac
+    case " $* " in *" label=$label "*) ;; *) exit 88 ;; esac
+    test -n "$label"
     echo "$id" ;;
   inspect)
     case "$3" in
       '{{.State.Status}}') echo exited; test "$FAILURE" != status || exit 75 ;;
       '{{.State.ExitCode}}') echo 1; test "$FAILURE" != code || exit 76 ;;
       container)
-        test "$4" = "$id"
+        test "$4" = "$id" || test "$4" = "$name"
         image=$candidate
         manifest=$candidate
         test "$FAILURE" != "image-$stage" || image=$other
         test "$FAILURE" != "manifest-$stage" || manifest=$other
         echo "id-$stage" >> "$LOG"
+        arch=arm64
+        if test "$FAILURE" = bad-platform; then arch=amd64; echo fault >> "$LOG"; fi
+        owner=\${label#*=}
+        item='{"Id":"'$id'","Image":"'$image'","Name":"/'$name'","Config":{"Labels":{"next-portail.test":"'$owner'"}}'
         if test "$FAILURE" = classic; then
-          echo '[{"Id":"'$id'","Image":"'$image'"}]'
+          echo "[$item}]"
         else
-          echo '[{"Id":"'$id'","Image":"'$image'","ImageManifestDescriptor":{"digest":"'$manifest'"}}]'
+          echo '['$item',"ImageManifestDescriptor":{"digest":"'$manifest'","platform":{"os":"linux","architecture":"'$arch'"}}}]'
         fi
         test "$FAILURE" != "identity-$stage" || exit 78 ;;
       *) exit 88 ;;
     esac ;;
   logs)
-    if test "$stage" = profile; then echo finished > "$LOG.stage"; exit 0; fi
+    if test "$stage" = profile; then
+      echo finished > "$LOG.stage"
+      if test "$FAILURE" = logs-cut; then
+        echo fault >> "$LOG"
+        trap "exit 0" TERM
+        printf "%1048577s" x
+        printf private-sentinel-test
+      fi
+      exit 0
+    fi
     echo private-sentinel-test >&2
     if test "$FAILURE" != other; then echo 'Vérifiez les montages privés' >&2; fi
     echo logs > "$LOG.stage"
     test "$FAILURE" != logs || exit 77 ;;
-  rm) echo clean >> "$LOG"; echo removed > "$LOG.stage" ;;
-  stop) echo stop >> "$LOG"; echo stopped > "$LOG.stage" ;;
+  rm) echo clean >> "$LOG"; echo removed > "$LOG.stage"; echo > "$LOG.owner" ;;
+  stop) echo stop >> "$LOG"; echo stopped > "$LOG.stage"; echo > "$LOG.owner" ;;
   exec)
     if test "$2" = -i; then
       case "$8-$9" in 2-minimal|4-partial|31-demo) ;; *) exit 89 ;; esac
@@ -146,6 +205,19 @@ for (const [failure,expected,last] of [
   });
 }
 
+for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',
+  'log-error','log-signal','logs-cut']) {
+  test('smoke refuse un résultat incomplet et protège les autres conteneurs · '+failure, t => {
+    const result = run(t,'smoke',failure);
+    assert(result.trace.includes('fault'),result.trace.slice(-5).join());
+    assert.equal(result.status,failure.includes('run') ? 73 : 1);
+    assert(!result.stdout.includes('demo OK'));
+    const cleaned = result.trace.filter(k => k === 'clean' || k === 'stop').length;
+    const created = result.trace.filter(k => k === 'probe' || k === 'profile').length;
+    assert.equal(cleaned, failure === 'foreign-run' ? 0 : created);
+  });
+}
+
 for (const mode of ['classic','containerd']) {
   test('smoke vérifie chaque conteneur avant et après le profil · '+mode, t => {
     const result = run(t,'smoke',mode);
@@ -165,10 +237,10 @@ function fakeRehearsal(candidate) {
   const fs = require('node:fs');
   const prior = JSON.parse(fs.readFileSync('scripts/previous-release.json'));
   const {FAILURE,LOG} = process.env;
-  const classic = FAILURE === 'classic';
+  const classic = ['classic','index-classic'].includes(FAILURE);
   const old = prior.image+'@'+prior.digest;
   const native = prior.platforms.arm64;
-  const oldId = classic ? 'sha256:'+'1'.repeat(64) : native;
+  const oldId = FAILURE === 'index-classic' ? prior.digest : classic ? 'sha256:'+'1'.repeat(64) : native;
   const bad = 'sha256:'+'d'.repeat(64);
   const trace = value => fs.appendFileSync(LOG,value+'\n');
   const change = name => {
@@ -181,34 +253,41 @@ function fakeRehearsal(candidate) {
     'org.opencontainers.image.version':prior.version
   };
   const volumes = new Map(), containers = new Map();
-  let active, serial=0, step=0, after=false;
+  let active, serial=0, step=0, after=false, signaled=false, retry=false;
   const newId = () => (++serial).toString(16).padStart(64,'0');
   const options = {ReadonlyRootfs:true,NetworkMode:'none',Privileged:false,CapDrop:['ALL'],
     SecurityOpt:['no-new-privileges:true']};
+  const tmp = 'rw,noexec,nosuid,nodev,size=16m,mode=1777';
+  const out = 'rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700';
   function image(ref) {
     const legacy = ref === old;
     const Id = legacy ? oldId : candidate;
     const item = {Id,Os:'linux',Architecture:'arm64',Config:{Labels:legacy ? {...labels} : {}},
       RepoDigests:[ref]};
     if (!classic) item.Descriptor = {digest:Id,platform:{architecture:'arm64',os:'linux'}};
+    if (legacy && classic) change('index-classic');
+    if (!legacy && change('unsafe-image-volume')) item.Config.Volumes = {'/host':{}};
     if (!legacy && change('tag-'+step)) item.Id = bad;
     if (!legacy && change('descriptor')) item.Descriptor.digest = bad;
     if (legacy && step === 5 && change('labels')) item.Config.Labels = {};
     if (!legacy && step === 4 && change('candidate-labels')) item.Config.Labels['org.opencontainers.image.version'] = '0.1.0';
     return [item];
   }
-  function launch(legacy,helper,Labels,Mounts) {
+  function launch(legacy,helper,Labels,Mounts,name) {
     const Id = newId();
+    const Tmpfs = legacy || helper ? {'/tmp':tmp} : {'/tmp':tmp,'/out':out};
     const item = {Id,Image:legacy ? (classic ? oldId : prior.digest) : candidate,
-      Config:{Labels,User:'1000:1000'},HostConfig:options,Mounts,State:{Status:'created'}};
-    if (!classic) item.ImageManifestDescriptor = {digest:legacy ? native : candidate};
+      Name:'/'+name,Config:{Labels,User:'1000:1000'},HostConfig:{...options,Tmpfs},
+      Mounts:Mounts.map(m => ({...m,Driver:'local'})),State:{Status:'created'}};
+    if (!classic) item.ImageManifestDescriptor = {digest:legacy ? native : candidate,
+      platform:{os:'linux',architecture:'arm64'}};
     containers.set(Id,item);
     if (!helper) { active = Id; after = false; }
     trace(helper ? 'helper' : 'service-'+step);
     return item;
   }
   function inspect(ref) {
-    const c = structuredClone(containers.get(ref) ?? containers.get(active));
+    const c = structuredClone(containers.get(ref) ?? [...containers.values()].find(c => c.Name === '/'+ref));
     const which = c.Id === active ? 'service-'+step :
       (c.State.Status === 'exited' ? 'finished' : 'helper');
     if (change('image-'+which)) c.Image = bad;
@@ -216,6 +295,18 @@ function fakeRehearsal(candidate) {
     if (which === 'helper' && change('writable')) c.Mounts[0].RW = true;
     if (which === 'service-2' && after && change('after')) c.Image = bad;
     if (which === 'finished' && change('exit')) c.State.ExitCode = 1;
+    if (which === 'helper' && change('extra-write')) c.Mounts.push({...c.Mounts[0],Destination:'/extra',RW:true});
+    if (which === 'helper' && change('duplicate-target')) c.Mounts.push({...c.Mounts[0],RW:true});
+    if (which === 'helper' && change('host-helper')) c.HostConfig.NetworkMode = 'bridge';
+    if (which === 'helper' && change('wrong-helper-platform')) c.ImageManifestDescriptor.platform.os = 'windows';
+    if (which === 'finished' && change('write-after')) c.Mounts[0].RW = true;
+    if (which === 'service-2' && change('extra-service')) c.Mounts.push({...c.Mounts[0],Destination:'/extra'});
+    if (which === 'service-2' && change('type-service')) c.Mounts[0].Type = 'bind';
+    if (which === 'service-2' && change('wrong-platform')) c.ImageManifestDescriptor.platform.architecture = 'amd64';
+    if (which === 'service-2' && change('missing-descriptor')) delete c.ImageManifestDescriptor;
+    if (which === 'service-2' && change('name-service')) c.Name = '/unexpected';
+    if (which === 'service-2' && change('unsafe-tmpfs')) c.HostConfig.Tmpfs['/extra'] = tmp;
+    if (which === 'service-2' && after && change('mount-after')) c.Mounts[0].Name = 'f'.repeat(64);
     return [c];
   }
   function helper(c) {
@@ -243,13 +334,17 @@ function fakeRehearsal(candidate) {
     if (a[0] === 'image' && a[1] === 'inspect') return image(last);
     if (a[0] === 'volume') {
       if (a[1] === 'create') {
-        const name = newId();
-        volumes.set(name,{files:new Set(),label:last.split('=')[1]});
+        const label = a[a.indexOf('--label')+1];
+        const name = last === label ? newId() : last;
+        if (volumes.has(name)) throw Error();
+        volumes.set(name,{files:new Set(),label:label.split('=')[1]});
         trace('volume');
         return name;
       }
       if (!volumes.has(last)) throw Error();
-      if (a[1] === 'inspect') return [{Name:last,Driver:'local',Labels:{
+      if (a[1] === 'inspect') return [{Name:last,Driver:'local',
+        Options:change('volume-bind') ? {o:'bind',type:'none',device:'/synthetic'} :
+          change('volume-malformed') ? [] : null,Labels:{
         'next-portail.test':(step === 5 && change('foreign-volume')) ||
           (step === 1 && change('foreign-helper')) ? 'other' : volumes.get(last).label
       }}];
@@ -268,7 +363,7 @@ function fakeRehearsal(candidate) {
           image:legacy ? old : prior.image+':latest',user:'1000:1000',read_only:true,cap_drop:['ALL'],
           security_opt:options.SecurityOpt,environment:{},command:['--network'],
           volumes:[legacy ? {target:'/out'} : {target:'/appdata',type:'bind',source}],
-          tmpfs:['/out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700'],
+          tmpfs:legacy ? ['/tmp:'+tmp] : ['/tmp:'+tmp,'/out:'+out],
           logging:{driver:'local',options:{'max-size':'5m','max-file':'3'}},
           ports:[{host_ip:'127.0.0.1',target:8080}]
         }}};
@@ -284,15 +379,19 @@ function fakeRehearsal(candidate) {
         ['.portal.lock','config.yaml','portail.sqlite3'];
       for (const name of names) data.add(name);
       step++;
-      launch(legacy,false,svc.labels,[{Name,Type:'volume',Destination:legacy ? '/out' : '/appdata',RW:true}]);
+      launch(legacy,false,svc.labels,[{Name,Type:'volume',Destination:legacy ? '/out' : '/appdata',RW:true}],svc.container_name);
       return '';
     }
     if (a[0] === 'inspect') return inspect(last);
     if (a[0] === 'ps') {
       if (!a.includes('--no-trunc') || !a.includes('--all') || !a.includes('--quiet')) throw Error();
       const filter = a.find(v=>v.startsWith('label=next-portail.test='));
-      const item = containers.get(a.find(v => v.startsWith('id='))?.slice(3) ?? active);
-      if (!item || filter !== 'label=next-portail.test='+item.Config.Labels['next-portail.test']) throw Error();
+      const name = a.find(v=>v.startsWith('name=^/'));
+      const item = name ? [...containers.values()].find(c => name === 'name=^'+c.Name+'$') :
+        containers.get(a.find(v => v.startsWith('id='))?.slice(3) ?? active);
+      if (!item) return '';
+      if (!filter) throw Error();
+      if (filter !== 'label=next-portail.test='+item.Config.Labels['next-portail.test']) return '';
       return item.Id;
     }
     if (a[0] === 'create') {
@@ -303,8 +402,10 @@ function fakeRehearsal(candidate) {
       }));
       if (mounts[0].RW) throw Error();
       const label = a[a.indexOf('--label')+1].split('=')[1];
-      const item = launch(false,true,{'next-portail.test':label},mounts);
+      const item = launch(false,true,{'next-portail.test':label},mounts,a[a.indexOf('--name')+1]);
       item.command = last;
+      if (change('bad-create-id')) return 'truncated';
+      if (change('foreign-container')) item.Config.Labels['next-portail.test'] = 'other';
       return item.Id;
     }
     if (a[0] === 'start') {
@@ -321,6 +422,7 @@ function fakeRehearsal(candidate) {
     if (a[0] === 'logs') { after = true; return ''; }
     if (a[0] === 'stop') return '';
     if (a[0] === 'rm') {
+      if (!retry && last !== active && change('helper-rm')) { retry = true; return ''; }
       if (!containers.delete(last)) throw Error();
       trace('clean');
       return '';
@@ -331,11 +433,25 @@ function fakeRehearsal(candidate) {
     try {
       if (name !== 'docker' || opts.env.DOCKER_CONTEXT !== 'synthetic') throw Error();
       const value = docker(a,opts.input);
+      if (!signaled && ((a[0] === 'image' && change('signal')) || (a[0] === 'start' && change('signal-helper')))) {
+        signaled = true;
+        process.kill(process.pid,'SIGTERM');
+      }
+      const error = (a[0] === 'logs' && change('logs-truncated')) || (a[0] === 'image' && change('timeout')) ||
+        (a[0] === 'exec' && a.at(-1) === '--health' && change('health-error')) ||
+        (a[0] === 'compose' && a.includes('up') && change('compose-error')) ||
+        (a[0] === 'create' && change('create-error'));
+      const signal = a[0] === 'logs' && change('logs-signal');
       const fail = (a[0] === 'image' && change('inspect')) || (a[0] === 'start' && change('start')) ||
+        (a[0] === 'volume' && a[1] === 'create' && change('volume-status')) ||
+        (a[0] === 'rm' && retry && containers.has(a.at(-1))) ||
         (a[0] === 'create' && change('create')) ||
-        (a[0] === 'inspect' && a.at(-1) !== active && containers.has(a.at(-1)) && change('inspect-helper')) ||
+        (a[0] === 'inspect' && (a.at(-1).endsWith('-helper') ||
+          (a.at(-1) !== active && containers.has(a.at(-1)))) && change('inspect-helper')) ||
         (a[0] === 'inspect' && a.at(-1).endsWith('-app') && change('inspect-service'));
-      return {status:fail ? 83 : 0,stdout:typeof value === 'string' ? value : JSON.stringify(value),stderr:''};
+      return {status:fail ? 83 : 0,stdout:typeof value === 'string' ? value : JSON.stringify(value),stderr:'',
+        error:error ? {code:FAILURE === 'timeout' ? 'ETIMEDOUT' : 'ENOBUFS'} : undefined,
+        signal:signal ? 'SIGTERM' : undefined};
     } catch {
       trace('unexpected');
       return {status:84,stdout:'',stderr:'private-sentinel-test'};
@@ -359,7 +475,11 @@ for (const mode of ['classic','containerd']) {
 for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifest-service-1',
   'image-service-2','manifest-service-2','tag-2','image-helper','manifest-helper','image-finished',
   'manifest-finished','exit','start','create','tag-5','labels','candidate-labels','after','writable',
-  'inspect-helper','inspect-service']) {
+  'inspect-helper','inspect-service','index-classic','unsafe-image-volume','extra-write','duplicate-target',
+  'host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
+  'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
+  'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
+  'bad-create-id']) {
   test('la répétition bloque et nettoie les ressources du banc · '+failure, t => {
     const result = run(t,'rehearse',failure);
     assert.equal(result.status,1);
@@ -369,17 +489,29 @@ for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifes
     assert.equal(result.trace.filter(k => k === 'volume').length,result.trace.filter(k => k === 'removed').length);
     const launched = result.trace.filter(k => k === 'helper' || k.startsWith('service-')).length;
     assert.equal(result.trace.filter(k => k === 'clean').length,launched);
-    if (failure.endsWith('-helper')) assert(!result.trace.includes('start-helper'));
+    if (failure.endsWith('-helper') && failure !== 'signal-helper') assert(!result.trace.includes('start-helper'));
+    if (failure === 'signal') assert(!result.trace.includes('volume'));
+    if (failure === 'signal-helper') assert(!result.trace.includes('service-2'));
   });
 }
 
-test('un volume dont l’étiquette a changé ne doit pas être supprimé', t => {
-  const result = run(t,'rehearse','foreign-volume');
+test('un conteneur dont le propriétaire diffère reste hors du nettoyage', t => {
+  const result = run(t,'rehearse','foreign-container');
   assert.equal(result.status,1);
   assert(result.trace.includes('fault'));
-  assert(!result.trace.includes('removed'));
-  assert(result.stderr.includes('Nettoyage incomplet'));
+  assert(!result.trace.includes('start-helper'));
+  assert.equal(result.trace.filter(k => k === 'clean').length,1);
 });
+
+for (const failure of ['foreign-volume','volume-bind','volume-malformed']) {
+  test('un volume étranger ou redirigé ne doit pas être supprimé · '+failure, t => {
+    const result = run(t,'rehearse',failure);
+    assert.equal(result.status,1);
+    assert(result.trace.includes('fault'));
+    assert(!result.trace.includes('removed'));
+    assert(result.stderr.includes('Nettoyage incomplet'));
+  });
+}
 
 test('un volume substitué avant la sauvegarde ne doit pas être lu', t => {
   const result = run(t,'rehearse','foreign-helper');

@@ -12,37 +12,75 @@ valid_id() {
 valid_id "$hex" || exit 2
 : "${DOCKER_CONTEXT:?Banc Docker isolé explicite requis}"
 unset DOCKER_HOST
+identity=
 check_image() {
-  actual=$(docker image inspect --format '{{.Id}}' "$image")
-  test "$actual" = "$candidate"
-}
-check_container() {
-  details=$(docker inspect --type container "$1")
-  printf '%s' "$details" | node -e '
+  details=$(docker image inspect "$image")
+  actual=$(printf '%s' "$details" | node -e '
     try {
-      const [id,expected] = process.argv.slice(1);
       const records = JSON.parse(require("node:fs").readFileSync(0));
       const [item] = records;
+      const arch = item.Architecture;
+      const platform = item.Descriptor?.platform;
+      if (records.length !== 1 || item.Id !== process.argv[1] || item.Os !== "linux" ||
+          !["amd64","arm64"].includes(arch) || Object.keys(item.Config.Volumes ?? {}).length ||
+          (process.env.DOCKER_DEFAULT_PLATFORM && process.env.DOCKER_DEFAULT_PLATFORM !== "linux/"+arch) ||
+          (item.Descriptor && item.Descriptor.digest !== item.Id) ||
+          (platform && (platform.os !== "linux" || platform.architecture !== arch ||
+            (platform.variant !== undefined && platform.variant !== (arch === "arm64" ? "v8" : "v1"))))) throw Error();
+      process.stdout.write(JSON.stringify({arch,descriptor:Boolean(item.Descriptor)}));
+    } catch { process.exitCode = 1; }
+  ' "$candidate")
+  test -z "$identity" || test "$actual" = "$identity"
+  identity=$actual
+}
+check_container() {
+  details=$(docker inspect --type container "$name")
+  printf '%s' "$details" | node -e '
+    try {
+      const [id,expected,raw,name,owner] = process.argv.slice(1);
+      const {arch,descriptor} = JSON.parse(raw);
+      const records = JSON.parse(require("node:fs").readFileSync(0));
+      const [item] = records;
+      const manifest = item.ImageManifestDescriptor;
+      const platform = manifest?.platform;
       if (records.length !== 1 || item.Id !== id || item.Image !== expected ||
-          (item.ImageManifestDescriptor && item.ImageManifestDescriptor.digest !== expected)) {
+          item.Name !== "/"+name || item.Config.Labels["next-portail.test"] !== owner ||
+          (item.Platform !== undefined && item.Platform !== "linux") ||
+          (descriptor ? manifest?.digest !== expected : Boolean(manifest)) ||
+          (platform && (platform.os !== "linux" || platform.architecture !== arch ||
+            (platform.variant !== undefined && platform.variant !== (arch === "arm64" ? "v8" : "v1"))))) {
         process.exitCode = 1;
       }
     } catch { process.exitCode = 1; }
-  ' "$1" "$candidate"
+  ' "$1" "$candidate" "$identity" "$name" "$owner"
 }
 check_image
-id=
-probe_id=
+owner=$(node -p 'require("node:crypto").randomBytes(12).toString("hex")')
+label=next-portail.test=$owner
+name=
 cleanup() {
-  if [ -n "$probe_id" ]; then docker rm -f "$probe_id" >/dev/null; fi
-  if [ -n "$id" ]; then docker stop -t 10 "$id" >/dev/null; fi
+  status=$?
+  # Le client peut échouer après avoir créé le conteneur, sans fournir son ID.
+  if [ -n "$name" ]; then
+    found=$(docker ps --all --quiet --no-trunc --filter "name=^/$name$" --filter "label=$label")
+    if [ -n "$found" ]; then
+      valid_id "$found"
+      if [ "$kind" = probe ]; then docker rm -f "$found" >/dev/null
+      else docker stop -t 10 "$found" >/dev/null
+      fi
+    fi
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 # Un dossier dont les droits sont trop ouverts doit échouer avant la collecte.
 # Ne pas prendre un plantage quelconque pour une preuve de ce refus.
 for rights in 0755 0777; do
+  kind=probe
+  name=smoke-$owner-$rights
   created=$(docker run --pull=never -d --read-only --network none --cap-drop=ALL \
+    --name "$name" --label "$label" \
     --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
     --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
@@ -68,7 +106,7 @@ for rights in 0755 0777; do
   esac
   check_container "$probe_id"
   docker rm "$probe_id" >/dev/null
-  probe_id=
+  name=
   check_image
 done
 echo 'Dossiers 0755 et 0777 refusés.'
@@ -80,7 +118,10 @@ for mode in minimal partial demo; do
     partial) modules=clock,github,cpu; expected=4 ;;
     demo) set -- --demo; expected=31 ;;
   esac
+  kind=profile
+  name=smoke-$owner-$mode
   created=$(docker run --pull=never --rm -d --read-only --network none --cap-drop=ALL \
+    --name "$name" --label "$label" \
     --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
     --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
@@ -182,7 +223,8 @@ try {
   if (mode === 'demo' && (!page.weatherRevision ||
       Object.keys(page.versions).sort().join() !== 'additions,downloads,plex,releases,requests')) throw Error();
   const logs = require('node:child_process').spawnSync('docker',['logs',id],{encoding:'utf8'});
-  if (logs.status !== 0 || (logs.stdout+logs.stderr).includes('private-sentinel-test')) throw Error();
+  if (logs.error || logs.signal || logs.status !== 0 ||
+      (logs.stdout+logs.stderr).includes('private-sentinel-test')) throw Error();
 } catch {
   console.error('Relevé ou journal non conforme pour le profil '+mode+'.');
   process.exitCode = 1;
@@ -190,7 +232,7 @@ try {
 CHECK
   check_container "$id"
   docker stop -t 10 "$id" >/dev/null
-  id=
+  name=
   check_image
   echo "$mode OK"
 done
