@@ -101,6 +101,11 @@ async function readChildren(client, index, platforms) {
     const entry = entries.find(item => platform(item?.platform, arch));
     requireValid(descriptor(entry, images, ['platform']) && entry.digest === platforms[arch],
       'Architecture ou empreinte incorrecte pour ' + arch);
+    blobs.set(entry.digest,entry);
+  }
+  // Réserver les deux manifestes avant toute couche, dans les deux sens.
+  for (const arch of architectures) {
+    const entry = blobs.get(platforms[arch]);
     const child = await client.read(entry.digest);
     requireValid(entry.mediaType === child.mediaType && entry.size === Buffer.byteLength(child.body),
       'Descripteur natif invalide pour ' + arch);

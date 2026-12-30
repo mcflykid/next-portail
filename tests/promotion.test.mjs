@@ -456,6 +456,29 @@ for (const [reason, change] of [
   });
 }
 
+for (const [arch, other] of [['arm64','amd64'],['amd64','arm64']]) {
+  for (const kind of ['config','layer']) {
+    test('refuse un descripteur ' + kind + ' ' + arch + ' confondu avec le manifeste ' + other, async () => {
+      const f = fixture();
+      const invalid = nativeManifest('new-' + arch);
+      const item = kind === 'config' ? invalid.config : invalid.layers[0];
+      item.digest = next.platforms[other];
+      const child = JSON.stringify(invalid);
+      const release = structuredClone(next);
+      release.platforms[arch] = hash(child);
+      const data = JSON.parse(index(release.platforms));
+      data.manifests.find(m => m.platform.architecture === arch).size = Buffer.byteLength(child);
+      const body = JSON.stringify(data);
+      f.tags.set(hash(child), child);
+      f.tags.set(hash(body), body);
+      f.tags.set(candidate, body);
+      await assert.rejects(promote(f.client, previous, release, candidate, proof(body), verified),
+        /Descripteurs contradictoires/);
+      assert.deepEqual(f.writes, []);
+    });
+  }
+}
+
 for (const target of [next.platforms.arm64, revision + '-amd64', candidate, hash(index(next.platforms))]) {
   test('aucun tag stable si une image native change après le tag de révision ' + target.slice(0, 10), async () => {
     const f = fixture();
