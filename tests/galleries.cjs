@@ -703,9 +703,10 @@ async function replacement({page,items,streams,q,card,open,close,refresh,snap}) 
     await new Promise(resolve=>requestAnimationFrame(resolve));
   });
   items.Films.forEach((entry,i)=>entry.cover=[red,blue,grey,null][i]);
-  streams[0].cover=red;
-  streams[1].cover=blue;
-  streams.forEach(s=>s.art=null);
+  assert.deepEqual(streams,[{title:'Session Plex'},{title:'Session Plex'}]);
+  // Seul ce test simule deux anciennes fiches de film avec affiche.
+  streams[0]={title:'Film rouge',movie:true,cover:red,art:null};
+  streams[1]={title:'Film bleu',movie:true,cover:blue,art:null};
   await refresh();
   await hold();
   await open('radarr');

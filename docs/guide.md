@@ -137,7 +137,7 @@ alertes:
 - Utilisez des ordres positifs distincts pour les catégories et, dans chaque catégorie, pour chaque format. `portrait` et `compact` reprennent `ordre` quand ils sont omis. Sans rang explicite, un module garde son emplacement usuel.
 - Retirer une entrée de `modules` arrête ses collectes propres. Les sources communes restent actives pour leurs autres utilisateurs. Un raccourci indépendant affiche des initiales et n’interroge aucun service.
 
-La bordure par défaut est violette pour un service du serveur, rouge pour le réseau local et bleue pour une destination Internet. Les cadrans natifs conservent leurs couleurs. Le champ `couleur` permet d’adapter une bordure à votre installation. L’état indiqué au centre dépend de la dernière mesure disponible. Un simple lien ne suffit pas pour afficher « Sain ». Le titre tient sur deux lignes. Si un nom de raccourci est trop long, un appui prolongé ou Maj + F10 donne le nom complet.
+La bordure par défaut est violette pour un service du serveur, rouge pour le réseau local et bleue pour une destination Internet. Les cadrans natifs conservent leurs couleurs. Alertes reprend la couleur du bilan. Un raccourci personnel à initiales reçoit une couleur calculée à partir de son identifiant. Le champ `couleur` permet d’adapter une bordure à votre installation. L’état indiqué au centre dépend de la dernière mesure disponible. Un simple lien ne suffit pas pour afficher « Sain ». Le titre tient sur deux lignes. Si un nom de raccourci est trop long, un appui prolongé ou Maj + F10 donne le nom complet.
 
 ## Fonds et icônes personnels
 
@@ -149,6 +149,8 @@ Dans le dossier de données monté sur `/appdata`, créez si nécessaire les deu
 |---|---|---|
 | `icons/` | `plex.svg` | Identifiant du module en minuscules. Le portail essaie SVG simple (256 Kio), puis PNG et WebP fixes (1 Mio, 1 024 pixels par côté). |
 | `backgrounds/` | `graphite.jpg` | JPEG, PNG ou WebP fixe de 4 Mio au plus, au maximum 2 560 pixels par côté et 2 560 000 pixels en tout. |
+
+L’horloge dessine directement l’heure et la date. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel.
 
 Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace le motif. Pour le retrouver, retirez le réglage ou le fichier.
 

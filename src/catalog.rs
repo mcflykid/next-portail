@@ -50,13 +50,15 @@ fn art_signature(ctx: &Context, id: &str) -> Signature {
             ));
         }
     };
-    for ext in ["svg", "png", "webp"] {
-        watch("icons", &format!("{id}.{ext}"))
-    }
-    if id == "clock"
-        && let Some(name) = &settings.apparence.image_fond
-    {
-        watch("backgrounds", name);
+    // Le cadran de l’horloge est dessiné en direct, sans logo.
+    if id == "clock" {
+        if let Some(name) = &settings.apparence.image_fond {
+            watch("backgrounds", name);
+        }
+    } else {
+        for ext in ["svg", "png", "webp"] {
+            watch("icons", &format!("{id}.{ext}"))
+        }
     }
     result
 }
@@ -237,15 +239,15 @@ fn project(
     if !personal.is_empty()
         && let (Some(root), Some(settings)) = (&ctx.appdata, &ctx.settings)
     {
-        let icon = crate::personal_art::icon(root, id);
-        let background = if id == "clock" {
+        let artwork = if id == "clock" {
             settings
                 .apparence
                 .image_fond
                 .as_deref()
                 .and_then(|file| crate::personal_art::background(root, file))
+                .map(|art| ("background", "background", art))
         } else {
-            None
+            crate::personal_art::icon(root, id).map(|art| ("customIcon", "custom", art))
         };
         let mut append = |key: &str, stem: &str, art: crate::personal_art::Art| -> Result<()> {
             let hash = format!("{:x}", Sha256::digest(&art.bytes));
@@ -262,13 +264,8 @@ fn project(
         // écarter le module natif, même à la toute première génération.
         if personal != art_signature(ctx, id) {
             personal.clear();
-        } else {
-            if let Some(art) = icon {
-                append("customIcon", "custom", art)?
-            }
-            if let Some(art) = background {
-                append("background", "background", art)?
-            }
+        } else if let Some((key, stem, art)) = artwork {
+            append(key, stem, art)?
         }
     }
     let mut owned: Vec<String> = staged.iter().map(|(name, _)| name.clone()).collect();

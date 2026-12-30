@@ -82,6 +82,8 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="red"/></svg>"#;
     fs::write(&icon, svg).unwrap();
     fs::write(icons.join("plex.svg"), svg).unwrap();
+    let unused = icons.join("clock.svg");
+    fs::write(&unused, svg).unwrap();
     let wallpaper = wallpapers.join("confidentiel.png");
     image::RgbImage::new(8, 8).save(&wallpaper).unwrap();
     scan(&mut engine);
@@ -89,6 +91,18 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     let clock = read(&live, "clock");
     assert_eq!(custom["icon"], builtin["icon"]);
     assert!(!clock.to_string().contains("confidentiel"));
+    assert!(clock.get("customIcon").is_none());
+    assert!(
+        fs::read_dir(live.join("modules/clock"))
+            .unwrap()
+            .all(|entry| {
+                !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("custom-")
+            })
+    );
     assert_ne!(custom["revision"], builtin["revision"]);
     let public_logo = live
         .join("modules/github")
@@ -110,6 +124,7 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     assert_eq!(read(&live, "github"), builtin);
     assert_eq!(read(&live, "clock"), absent);
     assert!(!bg.exists());
+    assert_eq!(fs::read_to_string(&unused).unwrap(), svg);
     fs::write(&icon, svg).unwrap();
     scan(&mut engine);
     assert_eq!(read(&live, "github"), custom);
