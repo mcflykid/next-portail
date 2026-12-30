@@ -687,9 +687,16 @@ fn rejected_library_revokes_every_book_without_erasing_other_galleries() {
             ));
             job.needs_prepare = true;
         }
-        engine.publish().unwrap();
+        let initial = engine.publish().unwrap().clone();
+        let before = crate::public::project(&engine.ctx, &initial);
         let first = engine.once(root.path()).unwrap().clone();
+        let after = crate::public::project(&engine.ctx, &first);
         assert!(first["galleryStatus"].get("Livres").is_none(), "{reason}");
+        assert!(after["catalogScopes"]["additions"].is_string());
+        assert_ne!(
+            before["catalogScopes"]["additions"], after["catalogScopes"]["additions"],
+            "révocation à réglages inchangés, {reason}"
+        );
         assert_eq!(first["galleryStatus"]["Films"]["at"], 220);
         let sheet: Value =
             serde_json::from_slice(&std::fs::read(out.path().join("nouveautes.json")).unwrap())

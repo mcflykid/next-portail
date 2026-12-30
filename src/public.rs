@@ -376,7 +376,12 @@ fn gallery(ctx: &Context, frame: &Value, out: &mut Value) {
     let mut sections = Vec::new();
     for &name in &names {
         let status = &frame["galleryStatus"][name];
-        sections.push(status["sections"].as_u64());
+        // Une révocation à la source peut laisser le YAML et la fiche Plex
+        // inchangés. Invalider alors la lecture partagée avant son prochain accès.
+        sections.push((
+            status["at"].is_i64() && status["expired"] != true,
+            status["sections"].as_u64(),
+        ));
         if status.is_object() {
             out["galleryStatus"][name] = fields(status, &["at"], &["expired", "stale"]);
         }
@@ -864,4 +869,24 @@ mod tests {
         assert_eq!(data["system"]["history"], json!([[99, 2, 5]]));
         assert!(!data.to_string().contains("private"));
     }
+}
+
+#[test]
+fn an_expired_group_changes_the_permission_token_but_a_new_reading_does_not() {
+    let ctx =
+        Context::mock(210, |_, _| Err("unavailable")).with_books(crate::settings::BookOrbit {
+            comics: Some(42),
+            ..Default::default()
+        });
+    let mut frame = json!({"timestamp":210,"versions":{"additions":"0123456789abcdef0123"},
+        "galleryStatus":{"Comics":{"at":190,"expired":false},"Films":{"at":201}},
+        "additions":{"day":"1970-01-01","counts":{"Comics":2,"Films":3}}});
+    let token = |value: &Value| project(&ctx, value)["catalogScopes"]["additions"].clone();
+    let initial = token(&frame);
+    assert!(initial.is_string());
+    frame["galleryStatus"]["Comics"]["at"] = json!(208);
+    frame["galleryStatus"]["Comics"]["stale"] = json!(true);
+    assert_eq!(token(&frame), initial);
+    frame["galleryStatus"]["Comics"]["expired"] = json!(true);
+    assert_ne!(token(&frame), initial);
 }

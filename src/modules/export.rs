@@ -12,7 +12,9 @@ fn book_scope(ctx: &Context) -> Option<String> {
         return None;
     }
     let bytes = serde_json::to_vec(&groups).ok()?;
-    Some(format!("{:x}", Sha256::digest(bytes)))
+    // Le premier classement par nom acceptait les bibliothèques inconnues.
+    // Son empreinte du seul YAML ne permet pas de reprendre leurs fiches.
+    Some(format!("strict-v1:{:x}", Sha256::digest(bytes)))
 }
 
 pub fn invalidated_by(
@@ -1000,4 +1002,34 @@ fn restored_shared_fields_cannot_reappear_on_reentry() {
         assert!(retain_fields(key, &ctx, &mut fields));
         assert!(fields.get(omitted).is_none());
     }
+}
+
+#[test]
+fn legacy_book_scope_cannot_prove_the_source_of_an_old_combined_sheet() {
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let mut ctx =
+        Context::mock(200, |_, _| Err("unavailable")).with_books(crate::settings::BookOrbit {
+            livres: Some(13),
+            ..Default::default()
+        });
+    ctx.output = tmp.path().into();
+    let old_groups = ctx.books().unwrap().groups().collect::<Vec<_>>();
+    let old_scope = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&old_groups).unwrap())
+    );
+    let gallery = json!({"Films":[{"title":"Cinéma"}],"Livres":[{"title":"Livre audio exclu","cover":"ancienne couverture"}]});
+    let revision = out
+        .write("nouveautes.json", &serde_json::to_vec(&gallery).unwrap())
+        .unwrap();
+    let old = json!({"timestamp":195,"versions":{"additions":revision},"_bookScope":old_scope,
+        "gallerySamples":{"additions":190,"bookorbit":190},
+        "additions":{"day":"1970-01-01","counts":{"Films":1,"Livres":27}}});
+    let mut assets = Assets::default();
+    assert!(assets.restore(&ctx, "additions", &old).is_some());
+    assert!(assets.restore(&ctx, "bookorbit", &old).is_none());
+    assert!(!assets.groups.contains_key("Livres"));
+    assert_eq!(assets.groups["Films"][0]["title"], "Cinéma");
 }
