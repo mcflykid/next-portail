@@ -289,6 +289,12 @@ async function showBackground({panel,data,signal},backdrop,row,f,index) {
   await paint(canvas,source);
   if(signal?.aborted || !row.isConnected || !backdrop.isConnected) return;
   if(canvas.hidden) return backdrop.replaceChildren();
+  // Même si deux pochettes arrivent presque ensemble, ne pas forcer
+  // l'opacité du fond en cours de transition en retirant son support.
+  if(motion.matches && backdrop.querySelector('.previous')) {
+    await Promise.allSettled(backdrop.lastElementChild.getAnimations().map(a=>a.finished));
+    if(signal?.aborted || !row.isConnected || !backdrop.isConnected) return;
+  }
   canvas.source=source;
   canvas.className='art';
   canvas.classList.toggle('soft',!!f.music || !f.art);

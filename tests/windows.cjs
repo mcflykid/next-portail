@@ -59,18 +59,30 @@ function box() {
   return {width:Math.round(bounds.width),height:Math.round(bounds.height),clipped};
 }
 
-async function holdPlexArt(page) {
+async function waitForPlexArt(page) {
   await page.waitForFunction(()=>{
     const art=document.querySelector('.plex-backdrop .art:not([hidden])');
-    return art && getComputedStyle(art).opacity==='1' && !document.querySelector('.plex-backdrop .previous');
+    const stream=document.querySelector('.player').stream;
+    return art && art.source===(stream.art || stream.cover) &&
+      getComputedStyle(art).opacity==='1' && !document.querySelector('.plex-backdrop .previous');
   });
+}
+
+async function holdPlexArt(page) {
+  await waitForPlexArt(page);
+  await page.evaluate(()=>{window.plexGate={film:document.querySelector('.plex-backdrop .art')}});
+  await holdPlexDecode(page);
+}
+
+async function holdPlexDecode(page) {
   await page.evaluate(()=>{
-    const gate=window.plexGate={film:document.querySelector('.plex-backdrop .art')};
+    const gate=window.plexGate;
+    gate.waiting=false;
     const pending=new Promise(resolve=>gate.release=resolve);
     const decode=window.createImageBitmap;
     let cover=true;
     window.createImageBitmap=async(...args)=>{
-      // Laisser passer la jaquette, puis retenir uniquement le décor de la série.
+      // Laisser passer la jaquette, puis retenir uniquement le décor.
       if(cover) {cover=false;return decode(...args)}
       window.createImageBitmap=decode;
       const image=await decode(...args);
@@ -81,16 +93,16 @@ async function holdPlexArt(page) {
   });
 }
 
-async function checkPlexFade(page) {
+async function checkPlexFade(page,rapid=false) {
   await page.waitForFunction(()=>window.plexGate.waiting);
   assert.ok(await page.evaluate(()=>{
     const {film}=window.plexGate;
     return film===document.querySelector('.plex-backdrop .art:not([hidden])') &&
       film.getClientRects().length && getComputedStyle(film).opacity==='1';
   }),'Plex · le film reste opaque pendant le décodage du décor suivant');
-  await page.evaluate(()=>{
+  await page.evaluate(rapid=>{
     const gate=window.plexGate,{film}=gate,backdrop=film.parentElement;
-    // Intercepter le fondu à son démarrage et le mesurer à mi-parcours,
+    // Intercepter le fondu à son démarrage et le mesurer à mi-parcours ou au quart,
     // indépendamment de la durée ou de la cadence de rendu du moteur.
     const observer=new MutationObserver(()=>{
       const art=backdrop.querySelector('.art:not([hidden])');
@@ -99,17 +111,38 @@ async function checkPlexFade(page) {
       const [fade]=art.getAnimations();
       if(!fade) {gate.overlap=false;return}
       fade.pause();
-      fade.currentTime=fade.effect.getComputedTiming().activeDuration/2;
+      fade.currentTime=fade.effect.getComputedTiming().activeDuration/(rapid?4:2);
       const opacity=Number(getComputedStyle(art).opacity);
       gate.overlap=opacity>0 && opacity<1 && film===backdrop.querySelector('.previous') &&
         film.nextElementSibling===art && film.getClientRects().length>0 && getComputedStyle(film).opacity==='1';
-      fade.play();
+      if(rapid) gate.fade=fade;
+      else fade.play();
     });
     observer.observe(backdrop,{childList:true,subtree:true,attributes:true});
     gate.release();
-  });
+  },rapid);
   await page.waitForFunction(()=>window.plexGate.overlap!=null);
   assert.ok(await page.evaluate(()=>window.plexGate.overlap),'Plex · le nouveau fond apparaît sur le film encore opaque');
+  if(rapid) {
+    await holdPlexDecode(page);
+    await page.evaluate(()=>document.querySelector('.plex-controls button:last-child').click());
+    await page.waitForFunction(()=>window.plexGate.waiting);
+    assert.equal(await page.locator('.player [data-support=album]').count(),1);
+    assert.ok(await page.evaluate(async()=>{
+      const {film,fade,release}=window.plexGate;
+      const series=fade.effect.target;
+      const opacity=getComputedStyle(series).opacity;
+      release();
+      // Laisser passer le dessin du décor de l'album, le premier fondu toujours figé.
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const intact=film===document.querySelector('.plex-backdrop .previous') &&
+        film.getClientRects().length>0 && getComputedStyle(film).opacity==='1' &&
+        film.nextElementSibling===series && getComputedStyle(series).opacity===opacity;
+      fade.play();
+      return intact;
+    }),'Plex · le film reste sous la série quand le fond de l’album est prêt');
+    await waitForPlexArt(page);
+  }
   await page.waitForFunction(()=>!window.plexGate.film.isConnected && !document.querySelector('.plex-backdrop .previous'));
   assert.equal(await page.locator('.plex-backdrop .art').evaluate(art=>getComputedStyle(art).opacity),'1');
   await page.evaluate(()=>{delete window.plexGate});
@@ -205,6 +238,12 @@ async function exercise(browser,engine,viewport) {
       assert.equal(await q('.player .plex-state em').count(),4);
       assert.ok(await q('.plex-specs').getByText('Direct Play').count());
       assert.equal(await q('.player .plex-device').count(),1);
+    }
+    if(viewport==='desktop') {
+      await holdPlexArt(page);
+      await click(q('.plex-controls button').last());
+      await checkPlexFade(page,true);
+      await click(q('.plex-controls button').last());
     }
     // Sortir de la démo avant la fin du décodage. Aucun décor tardif ne doit revenir.
     await holdPlexArt(page);
