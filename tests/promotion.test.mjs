@@ -36,7 +36,7 @@ const previous = {
 const next = {version:'0.1.10', revision:'b'.repeat(40), platforms:platforms('new')};
 const candidate = 'candidate-123-1';
 const revision = 'sha-' + next.revision;
-const verified = async () => {};
+const verified = async () => true;
 const proof = (body=index(next.platforms)) => ({
   'image.name':image + ':' + candidate,
   'containerimage.descriptor':{digest:hash(body), size:Buffer.byteLength(body), mediaType:JSON.parse(body).mediaType}
@@ -84,6 +84,10 @@ test('recoupe l’annotation BuildKit même quand elle est la seule preuve de co
 });
 
 for (const [reason, corrupt] of [
+  ['variante locale incompatible', (build,img) => {
+    build['containerimage.descriptor'].platform.variant = 'v8';
+    img.Variant = 'v7';
+  }],
   ['annotation absente', (_, img) => { delete img.Descriptor.annotations; }],
   ['annotation invalide', (_, img) => { img.Descriptor.annotations['config.digest'] = 'bad'; }],
   ['configuration contradictoire', build => { build['containerimage.config.digest'] = hash('other'); }],
@@ -222,6 +226,11 @@ test('refuse un tag de préparation différent de l’empreinte du push', async 
 });
 
 for (const [reason, mutate] of [
+  ['couche et configuration confondues', m => { m.layers[0].digest = m.config.digest; }],
+  ['deux tailles pour les mêmes octets', m => { m.layers[0].digest = m.layers[1].digest; }],
+  ['contenu déclaré à la fois brut et compressé', m => {
+    m.layers[1] = {...m.layers[0], mediaType:'application/vnd.oci.image.layer.v1.tar'};
+  }],
   ['couches absentes', m => { m.layers = []; }],
   ['nombre différent du scan', m => { m.layers.pop(); }],
   ['type de configuration inconnu', m => { m.config.mediaType = 'application/json'; }],
@@ -242,6 +251,16 @@ for (const [reason, mutate] of [
     assert.deepEqual(f.writes, []);
   });
 }
+
+test('accepte deux couches répétées avec des descripteurs cohérents', async () => {
+  const f = fixture();
+  const m = nativeManifest('new-amd64');
+  m.layers[0] = {...m.layers[1]};
+  const body = JSON.stringify(m);
+  const digest = hash(body);
+  f.tags.set(digest,body);
+  assert.equal(await verifyNative(f.client,digest,m.config.digest,digest,m.config.digest,count),digest);
+});
 
 test('accepte les types Docker du registre et recoupe la lecture par empreinte', async () => {
   const f = fixture();
@@ -282,13 +301,28 @@ for (const [reason, mutate] of [
   });
 }
 
-test('la promotion vérifie la source avant la version et à nouveau avant latest', async () => {
+// Buildx 0.39.1 écrit le nom sans étiquette. Le lien avec le candidat
+// doit dans ce cas aussi être prouvé par les octets reçus du registre.
+test('recoupe le dépôt sans étiquette de imagetools create avec son candidat', async () => {
+  const metadata=proof();
+  metadata['image.name']=image;
+  const f=fixture();
+  assert.equal(await promote(f.client,previous,next,candidate,metadata,verified),hash(index(next.platforms)));
+  assert.equal(f.writes.at(-1),'latest');
+  const changed=fixture();
+  changed.tags.set(candidate,index(previous.platforms));
+  await assert.rejects(promote(changed.client,previous,next,candidate,metadata,verified));
+  assert.deepEqual(changed.writes,[]);
+});
+
+test('la promotion vérifie la source avant les révisions, la version et latest', async () => {
   const f = fixture();
   const calls = [];
   await promote(f.client, previous, next, candidate, proof(), async () => {
     calls.push(f.writes.at(-1));
+    return true;
   });
-  assert.deepEqual(calls, [revision, next.version]);
+  assert.deepEqual(calls, [undefined, revision, next.version]);
 });
 
 test('aucune écriture en l’absence du vérificateur de la source', async () => {
@@ -297,17 +331,18 @@ test('aucune écriture en l’absence du vérificateur de la source', async () =
   assert.deepEqual(f.writes, []);
 });
 
-for (const attempt of [1, 2]) {
+for (const attempt of [1, 2, 3]) {
   test('contrôle de source négatif au passage ' + attempt, async () => {
     const f = fixture();
     let calls = 0;
     await assert.rejects(promote(f.client, previous, next, candidate, proof(), async () => {
-      if (++calls !== attempt) return;
+      if (++calls !== attempt) return true;
       if (attempt === 1) throw Error('indisponible');
       return false;
     }));
     assert.equal(calls, attempt);
-    assert.equal(f.writes.includes(next.version), attempt === 2);
+    assert.equal(f.writes.includes(next.version), attempt === 3);
+    assert.equal(f.writes.includes(revision), attempt >= 2);
     assert(!f.writes.includes('latest'));
   });
 }
@@ -441,6 +476,21 @@ test('ne réécrit pas les tags immuables déjà corrects lors d’une reprise',
   assert(!writes.includes(revision));
   assert(!writes.includes(next.version));
   assert.equal(writes.at(-1), 'latest');
+});
+
+for (const value of [undefined, null, 1, 'true', {}]) {
+  test('une autorisation doit être explicite, rejet de ' + JSON.stringify(value),async () => {
+    const f = fixture();
+    await assert.rejects(promote(f.client,previous,next,candidate,proof(),async()=>value));
+    assert.deepEqual(f.writes,[]);
+  });
+}
+
+test('une réponse 404 ambiguë ne tient pas lieu de tag absent', async () => {
+  const client=registry('synthetic',async () => Response.json({
+    errors:{length:1,0:{code:'MANIFEST_UNKNOWN'}}
+  },{status:404}));
+  await assert.rejects(client.read('candidate',true));
 });
 
 test('une erreur de lecture n’est jamais assimilée à un tag libre', async () => {

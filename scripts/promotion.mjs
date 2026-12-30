@@ -43,7 +43,7 @@ export function registry(token, request=fetch) {
     const response = await send(ref, 'GET');
     if (optional && response.status === 404) {
       const {errors} = await response.json();
-      if (errors?.length === 1 && errors[0].code === 'MANIFEST_UNKNOWN') return null;
+      if (Array.isArray(errors) && errors.length === 1 && errors[0]?.code === 'MANIFEST_UNKNOWN') return null;
     }
     requireValid(response.status === 200, 'Lecture impossible pour ' + ref);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -73,12 +73,21 @@ export function registry(token, request=fetch) {
   return {read, write};
 }
 
-function checkNative(manifest, count) {
+function checkNative(manifest, count, blobs=new Map()) {
   const data = manifest.data;
   requireValid(images.includes(manifest.mediaType) && only(data, ['schemaVersion', 'mediaType', 'config', 'layers']) &&
     descriptor(data.config, configs) && data.config.digest !== manifest.digest &&
     Array.isArray(data.layers) && data.layers.length > 0 && (count === undefined || data.layers.length === count) &&
     data.layers.every(layer => descriptor(layer, layers)), 'Configuration ou couches du manifeste natif invalides');
+  // Une couche peut être commune aux deux plateformes. Elle doit conserver
+  // sa taille et son encodage, même si elle ressort plusieurs fois.
+  for (const item of [data.config,...data.layers]) {
+    const prior = blobs.get(item.digest);
+    requireValid(item.digest !== manifest.digest &&
+      (!prior || (prior.size === item.size && prior.mediaType === item.mediaType)),
+      'Descripteurs contradictoires pour une même empreinte');
+    blobs.set(item.digest,item);
+  }
 }
 
 async function readChildren(client, index, platforms) {
@@ -87,7 +96,7 @@ async function readChildren(client, index, platforms) {
     Array.isArray(entries) && only(platforms, architectures) &&
     entries.length === 2 && platforms.amd64 !== platforms.arm64,
     'Index différent des deux images Linux vérifiées');
-  const children = new Map();
+  const children = new Map(), blobs = new Map();
   for (const arch of architectures) {
     const entry = entries.find(item => platform(item?.platform, arch));
     requireValid(descriptor(entry, images, ['platform']) && entry.digest === platforms[arch],
@@ -95,7 +104,7 @@ async function readChildren(client, index, platforms) {
     const child = await client.read(entry.digest);
     requireValid(entry.mediaType === child.mediaType && entry.size === Buffer.byteLength(child.body),
       'Descripteur natif invalide pour ' + arch);
-    checkNative(child);
+    checkNative(child,undefined,blobs);
     children.set(arch, child);
   }
   requireValid(children.get('amd64').data.config.digest !== children.get('arm64').data.config.digest,
@@ -132,7 +141,8 @@ export function localImage(build, inspection, arch, revision, version) {
   requireValid(Array.isArray(inspection) && inspection.length === 1 &&
     architectures.includes(arch), 'Une seule image native est attendue');
   const [local] = inspection;
-  requireValid(local.Os === 'linux' && local.Architecture === arch, 'Plateforme locale incorrecte');
+  requireValid(platform({os:local.Os, architecture:local.Architecture, variant:local.Variant},arch),
+    'Plateforme locale incorrecte');
   if (revision !== undefined || version !== undefined) {
     const labels = local.Config?.Labels;
     requireValid(/^[0-9a-f]{40}$/.test(revision) && stable(version) &&
@@ -177,7 +187,8 @@ export async function verifyNative(client, ref, config, pushed, localId, layerCo
 export async function promote(client, previous, next, candidate, indexMetadata, verifyRelease) {
   const built = indexMetadata?.['containerimage.descriptor'];
   requireValid(typeof verifyRelease === 'function', 'Contrôle des sources absent');
-  requireValid(/^candidate-[0-9]+-[0-9]+$/.test(candidate) && indexMetadata?.['image.name'] === image + ':' + candidate &&
+  requireValid(/^candidate-[0-9]+-[0-9]+$/.test(candidate) &&
+    [image,image + ':' + candidate].includes(indexMetadata?.['image.name']) &&
     descriptor(built, indexes, ['annotations']) &&
     (indexMetadata['containerimage.digest'] === undefined || indexMetadata['containerimage.digest'] === built.digest),
     'Métadonnées de l’index assemblé absentes ou contradictoires');
@@ -205,7 +216,7 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     return !current;
   }
   async function checkRelease() {
-    requireValid(await verifyRelease() !== false, 'Contrôle des sources refusé');
+    requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
     for (const [ref, manifest] of targets) {
       requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
     }
@@ -214,6 +225,7 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
   }
   await missing(next.version, index);
   for (const [ref, manifest] of targets) await missing(ref, manifest);
+  requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
   for (const [ref, manifest] of targets) {
     if (await missing(ref, manifest)) await client.write(ref, manifest);
   }
