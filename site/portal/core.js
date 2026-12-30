@@ -50,6 +50,10 @@ async function display(moduleId) {
   const sample=widget?.detailView?.sample?.(data);
   const version=sample?.expired ? null : data.versions?.[id];
   const scope=JSON.stringify(data.catalogScopes?.[id]);
+  // La vue peut conserver des repères sans contenu pour cette fenêtre.
+  // Recontrôler leur portée à chaque index, y compris pendant une reprise.
+  if(!currentSheet || currentSheet.scope!==scope)
+    widget?.detailView?.prepareReload?.(data,session.signal);
   // Ne jamais réafficher un fournisseur retiré ou le calendrier de la veille,
   // même si la prochaine fiche tarde à arriver ou échoue.
   if(currentSheet && (currentSheet.scope!==scope ||
@@ -62,7 +66,8 @@ async function display(moduleId) {
     content.textContent='Chargement…';
   }
   const loaded=currentSheet?.id===id && currentSheet.version===version;
-  if(sheetRequest?.id===id && sheetRequest.version===version) return;
+  if(sheetRetry?.id===id && sheetRetry.scope!==scope) sheetRetry=null;
+  if(sheetRequest?.id===id && sheetRequest.version===version && sheetRequest.scope===scope) return;
   sheetRequest=null;
   const sampledAt=()=>1000*(sample?.at ?? data.stale?.[id] ?? data.observed?.[id] ?? data.timestamp);
   if(loaded) currentSheet.sampledAt=sampledAt();
@@ -74,7 +79,7 @@ async function display(moduleId) {
   }
   if(!loaded) {
     // Fermer la fenêtre détache la vue, sans annuler une lecture partagée.
-    const request={id,version};
+    const request={id,version,scope};
     sheetRequest=request;
     if(currentSheet){
       stopTicker();
@@ -101,7 +106,7 @@ async function display(moduleId) {
         // Une lecture peut chevaucher la publication. Borner les relances par fiche.
         const attempt=sheetRetry?.id===id && sheetRetry.version===version ? sheetRetry.attempt : 0;
         if(error.name==='RevisionMismatch' && attempt<retryDelays.length && !offline) {
-          const retry=sheetRetry={id,version,attempt:attempt+1};
+          const retry=sheetRetry={id,version,scope,attempt:attempt+1};
           setTimeout(()=>{
             if(!closing && !document.hidden && selected?.dataset.key===moduleId &&
                sheetRetry===retry && data.versions?.[id]===version && !pending) refresh();
@@ -295,8 +300,14 @@ services.forEach(({id,name,dial},i)=>{
 const { rest, syncCenter, replaceDial, reveal } = initGrid(dials);
 installMenu(refresh,()=>data);
 function render(d) {
+  const prior=data.catalogScopes;
   data=renderDials(d,dials,selected);
-  reconcileSheets(data.versions);
+  // Une révocation invalide aussi les lectures partagées et en cours,
+  // même si le contenu public conserve la même empreinte.
+  const retained={...data.versions};
+  for(const id of Object.keys(retained))
+    if(JSON.stringify(prior?.[id])!==JSON.stringify(data.catalogScopes?.[id])) delete retained[id];
+  reconcileSheets(retained);
   if (!selected) syncCenter(data);
   if (selected && !widgets.get(selected.dataset.key)?.refresh && !closing && !document.hidden) display(selected.dataset.key);
 }

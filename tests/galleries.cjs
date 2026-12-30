@@ -398,6 +398,25 @@ async function gestures(scene) {
   await close();
 }
 
+async function cancelTabs({q,page,card,open,close}) {
+  await open('bookorbit');
+  const first=q('.gallery-picker button').first();
+  await first.focus();
+  const pointer={pointerType:'touch',pointerId:1,isPrimary:true,clientY:120,button:0};
+  await first.dispatchEvent('pointerdown',{...pointer,clientX:240});
+  await first.dispatchEvent('pointermove',{...pointer,clientX:160});
+  const offset=()=>card('BD').evaluate(node=>node.style.translate);
+  assert.match(await offset(),/-80px/);
+  await page.keyboard.press('ArrowRight');
+  await first.dispatchEvent('pointercancel',pointer);
+  await page.keyboard.press('Home');
+  assert.equal(await first.getAttribute('aria-selected'),'true');
+  assert.equal(await offset(),'','Un geste annulé doit replacer sa carte de départ');
+  await page.clock.fastForward(11000);
+  assert.equal(await title(card('BD')),'Horizon 1','La rotation doit reprendre');
+  await close();
+}
+
 async function filtering({index,page,q,card,items,refresh,open,close}) {
   for(const group of ['Mangas','Livres audio','Cartes']) {
     items[group]=[{...native.BD[0],title:'Collection exclue',cover:'image-exclue'}];
@@ -428,6 +447,177 @@ async function filtering({index,page,q,card,items,refresh,open,close}) {
   assert.equal(await title(card('Livres')),'Horizon 0');
   await close();
 }
+
+async function configuredSubset({page,q,card,index,items,refresh,open,close}) {
+  for(const name of books.slice(1)) {
+    delete items[name];
+    delete index.galleryStatus[name];
+    delete index.additions.counts[name];
+  }
+  const app=q('nav [data-key=bookorbit]');
+  for(const [state,label] of [['fresh','À jour'],['partial','Données partielles']]) {
+    index.status.bookorbit={state,attempt:index.timestamp,lastSuccess:index.timestamp};
+    await refresh();
+    await app.focus();
+    await page.keyboard.press('Shift+F10');
+    await q('[role=menu]').getByText('Informations').click();
+    assert(await q('[role=menu]').getByText(label,{exact:true}).isVisible(),state+' · menu');
+    await page.keyboard.press('Escape');
+    await open('bookorbit');
+    assert.equal(await q('dialog .freshness').textContent(),state==='fresh'?'':label);
+    assert.equal(await title(card('BD')),'Horizon 0');
+    assert.equal(await q('dialog .slide').count(),1);
+    await close();
+  }
+}
+
+// Ne garder ni les titres ni les commandes de l’ancienne génération en
+// attendant la fiche commune. Seul un repère encore autorisé peut survivre.
+async function permissions({page,q,card,index,items,refresh,open,close}) {
+  const tabs=q('.gallery-picker');
+  const select=name=>tabs.getByRole('tab',{name,exact:true}).click();
+  const selected=()=>tabs.locator('[aria-selected=true]').innerText();
+  const held=async (name,position)=>{
+    await select(name);
+    for(let i=1;i<position;i++) await next(card(name)).click();
+    await play(card(name)).click();
+  };
+  await open('bookorbit');
+  await held('Livres',2);
+  await held('Comics',2);
+  await held('BD',3);
+  const old=await card('BD').elementHandle();
+  const detached=async()=>{
+    assert(await old.evaluate(n=>!n.isConnected));
+    assert.equal(await q('dialog .galleries,dialog article,dialog canvas,dialog [style*="--gallery-tint"]').count(),0);
+    assert.doesNotMatch(await q('dialog').textContent(),/Horizon/);
+  };
+  const path=origin+'/nouveautes.json?*';
+  const gate=Promise.withResolvers();
+  let outage=true;
+  await page.route(path,async route=>{
+    await gate.promise;
+    // Un index et une fiche de générations différentes font échouer les
+    // relances bornées, sans accès réseau ni erreur HTTP parasite.
+    return route.fulfill({json:outage?native:items});
+  });
+  const status=index.galleryStatus.Comics;
+  try {
+    index.catalogScopes.additions='aabbccddeeff1122';
+    index.galleryStatus.Comics={...status,expired:true};
+    delete items.Comics;
+    delete index.additions.counts.Comics;
+    items.BD[2].title='Même référence, nouveau titre';
+    items.BD[2].cover=items.BD[1].cover;
+    await Promise.all([page.waitForRequest(path),refresh()]);
+    await detached();
+    gate.resolve();
+    await page.getByText(/Chargement impossible/).waitFor();
+    await detached();
+    outage=false;
+    await refresh();
+    await tabs.waitFor();
+    assert.equal(await selected(),'BD');
+    assert.equal(await title(card('BD')),'Même référence, nouveau titre');
+    await waitCount(card('BD'),'3 / 4');
+    assert.match(await play(card('BD')).getAttribute('aria-label'),/^Reprendre/);
+    await select('Comics');
+    await card('Comics').getByText('Relevé expiré').waitFor();
+    await select('Livres');
+    await waitCount(card('Livres'),'2 / 4');
+    assert.match(await play(card('Livres')).getAttribute('aria-label'),/^Reprendre/);
+
+    // L’onglet actif ne doit pas revenir à BD lorsque seuls les films expirent.
+    index.catalogScopes.additions='bbccddee11223344';
+    index.galleryStatus.Films.expired=true;
+    delete items.Films;
+    delete index.additions.counts.Films;
+    index.galleryStatus.Comics=status;
+    items.Comics=native.Comics;
+    index.additions.counts.Comics=items.Comics.length;
+    items.Livres[1].title='Livre actualisé';
+    await refresh();
+    await card('Livres').getByText('Livre actualisé').waitFor();
+    assert.equal(await selected(),'Livres');
+    await select('Comics');
+    await waitCount(card('Comics'),'1 / 4');
+    assert.match(await play(card('Comics')).getAttribute('aria-label'),/^Pause/);
+    await select('BD');
+    await waitCount(card('BD'),'3 / 4');
+    assert.match(await play(card('BD')).getAttribute('aria-label'),/^Reprendre/);
+    await close();
+    await open('bookorbit');
+    await waitCount(card('BD'),'1 / 4');
+    assert.match(await play(card('BD')).getAttribute('aria-label'),/^Pause/);
+    await close();
+  } finally {gate.resolve()}
+}
+
+async function interrupted({page,q,card,index,open,refresh,close}) {
+  await open('bookorbit');
+  const bd=card('BD');
+  await next(bd).click();
+  await play(bd).click();
+  const path=origin+'/nouveautes.json?*';
+  // Le transfert est fini, mais l’ancienne réponse est toujours en cours
+  // de lecture par l’application au moment où son autorisation disparaît.
+  await page.evaluate(()=>{
+    const text=Response.prototype.text;
+    const held=new Promise(resolve=>window.releaseSheet=resolve);
+    window.reads=0;
+    Response.prototype.text=async function(...args) {
+      const body=await text.apply(this,args);
+      if(this.url.includes('/nouveautes.json?') && ++window.reads<3) await held;
+      return body;
+    };
+  });
+  try {
+    // Une portée peut changer sans changer un seul octet de la fiche.
+    index.catalogScopes.additions='aabbccdd00112233';
+    await Promise.all([page.waitForRequest(path),refresh()]);
+    await page.waitForFunction(()=>window.reads===1);
+    assert.equal(await q('dialog canvas').count(),0);
+    const status=index.galleryStatus.BD;
+    delete index.galleryStatus.BD;
+    index.catalogScopes.additions='bbccddee00112233';
+    await refresh();
+    await page.waitForFunction(()=>window.reads===2);
+    index.galleryStatus.BD=status;
+    index.catalogScopes.additions='ccddeeaa00112233';
+    await refresh();
+    await page.waitForFunction(()=>window.reads===3);
+    await page.evaluate(()=>window.releaseSheet());
+    await waitCount(bd,'1 / 4');
+    assert.match(await play(bd).getAttribute('aria-label'),/^Pause/);
+    await close();
+  } finally {await page.evaluate(()=>window.releaseSheet())}
+}
+
+async function malformed({items,refresh,q,card,close},field) {
+  items.BD[0]=field==='title'?{subtitle:'Saga',stamp:1800000000}:{title:'OK',stamp:1000000000000000};
+  await refresh();
+  await q('nav.ready [data-key=bookorbit]').click();
+  await q('dialog section :is(.slide strong,article>strong)').first().waitFor();
+  assert.equal(await q('dialog .slide').count(),4,'Une donnée écartée interrompt les autres rubriques');
+  const bd=card('BD');
+  if(field==='title') {
+    assert.equal(await title(bd),'Titre indisponible');
+    assert.match(await bd.innerText(),/Saga/);
+  } else {
+    assert.equal(await title(bd),'OK');
+    assert.equal(await bd.locator('time').count(),0);
+  }
+  items.BD[0]=native.BD[0];
+  await refresh();
+  await bd.getByText('Horizon 0',{exact:true}).waitFor();
+  await bd.locator('canvas.cover:not([hidden])').waitFor();
+  await q('dialog .galleries').evaluate(n=>n.remove());
+  await refresh();
+  await bd.getByText('Horizon 0',{exact:true}).waitFor();
+  await close();
+}
+const missingTitle=scene=>malformed(scene,'title');
+const invalidStamp=scene=>malformed(scene,'stamp');
 
 async function palette({page}) {
   const values=await page.evaluate(async()=>{
@@ -535,6 +725,8 @@ async function replacement({page,items,streams,q,card,open,close,refresh,snap}) 
     try {
       for(const [viewport,run] of [['desktop',status],['desktop',palette],['desktop',replacement],['desktop',selection],
         ['desktop',rotation],['desktop',filtering],['desktop',sizes],['portrait',gestures],
+        ['portrait',permissions],['desktop',interrupted],['desktop',missingTitle],['desktop',invalidStamp],['portrait',cancelTabs],
+        ['desktop',configuredSubset],
         ...['portrait','compact','landscape'].map(v=>[v,inventory])]) {
         try {
           await scene(browser,engine,viewport,run);
