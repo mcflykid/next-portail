@@ -353,13 +353,10 @@ impl Trace {
         }
         self.recovered = self.recovered.filter(|t| now - *t < 86_400);
         let back = self.recovered?;
-        Some(Reading::new(
-            row.module,
-            row.title,
-            Some(back),
-            Level::Ok,
-            row.recovery(),
-        ))
+        Some(
+            Reading::new(row.module, row.title, Some(back), Level::Ok, row.recovery())
+                .code(row.code),
+        )
     }
 }
 
@@ -585,6 +582,7 @@ pub(crate) fn update(
         "validUntil":until,"incidents":[],"resources":[],"verified":[],"recoveries":[]});
     let mut facts = Vec::new();
     let mut significant = Vec::new();
+    let mut occurrences = json!({});
     let (problems, normal) = rows.split_at(rows.partition_point(|r| r.level != Level::Ok));
     let has_event = level >= Warning || !recoveries.is_empty();
     for (row, section) in problems
@@ -620,6 +618,19 @@ pub(crate) fn update(
             && trace["started"].is_i64()
             && trace["raid_signal"] == trace["confirmed_raid"];
         if facts.len() < 12 && (!has_event || section == "recoveries" || confirmed) {
+            // Une perte de mesure n'est pas un nouvel événement pour les
+            // autres sources. Ces repères restent côté serveur, séparés du
+            // texte admissible pour le classement facultatif.
+            if has_event {
+                let kind = match row.level {
+                    Level::Ok => "back",
+                    Critical => "critical",
+                    Warning => "warning",
+                    Unknown => continue,
+                };
+                occurrences[format!("{}.{kind}", row.code)] =
+                    json!(if confirmed { row.since } else { row.at });
+            }
             facts.push(
                 json!({"index":facts.len(),"section":section,"level":row.level,"text":row.fact}),
             );
@@ -637,5 +648,6 @@ pub(crate) fn update(
     // La fraîcheur date la dernière vérification des faits et des détails,
     // indépendamment de la dernière reformulation de la synthèse.
     report["summary"] = json!(cache.summary);
-    json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,"legacy":legacy})
+    json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,
+        "occurrences":occurrences,"legacy":legacy})
 }

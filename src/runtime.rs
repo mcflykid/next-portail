@@ -261,7 +261,13 @@ impl Runtime {
 
 fn public_notice(signal: &Value, report: &Value, now: i64) -> Option<Value> {
     let at = signal["at"].as_i64()?;
-    if !(1..=now).contains(&at) || now - at >= 90 {
+    if !(1..=now).contains(&at)
+        || now - at >= 90
+        || report["updatedAt"] != now
+        || !report["validUntil"]
+            .as_i64()
+            .is_some_and(|t| t > now && t <= now.saturating_add(180))
+    {
         return None;
     }
     let kind = match signal["kind"].as_str()? {
@@ -809,5 +815,41 @@ mod tests {
             statuses(&ctx, &frame, &dates, 111)["bookorbit"]["state"],
             "unavailable"
         );
+    }
+}
+
+#[test]
+fn public_notice_requires_a_current_matching_report_and_keeps_only_the_signal() {
+    let now = 500;
+    let report = json!({"level":"critical","updatedAt":now,"validUntil":now+180,"recoveries":[{}]});
+    for kind in ["critical", "recovery"] {
+        let valid = json!({"kind":kind,"at":now-89,"channel":"privé","recipient":"privé"});
+        assert_eq!(
+            public_notice(&valid, &report, now),
+            Some(json!({"kind":kind,"at":now-89}))
+        );
+        for at in [0, now - 90, now + 1] {
+            assert!(public_notice(&json!({"kind":kind,"at":at}), &report, now).is_none());
+        }
+        let mut unrelated = report.clone();
+        unrelated["level"] = json!("warning");
+        unrelated["recoveries"] = json!([]);
+        assert!(public_notice(&valid, &unrelated, now).is_none());
+        for (field, at) in [
+            ("updatedAt", now - 1),
+            ("updatedAt", now + 1),
+            ("validUntil", now),
+            ("validUntil", now + 181),
+        ] {
+            let mut expired = report.clone();
+            expired[field] = json!(at);
+            assert!(
+                public_notice(&valid, &expired, now).is_none(),
+                "{field} {at}"
+            );
+        }
+    }
+    for kind in ["balance", "warning", "budget", "quota"] {
+        assert!(public_notice(&json!({"kind":kind,"at":now}), &report, now).is_none());
     }
 }

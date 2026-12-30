@@ -1,6 +1,40 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(super) struct Occurrences(BTreeMap<String, i64>);
+
+impl Occurrences {
+    // Au plus trois marqueurs par cause (alerte, critique, retour).
+    // Une ligne absente d’un relevé intermédiaire n’efface pas l’envoi.
+    pub fn read(value: &Value) -> Option<Self> {
+        if value.is_null() {
+            return Some(Self::default());
+        }
+        let marks = Self::deserialize(value).ok()?;
+        (marks.0.len() <= 192
+            && marks.0.iter().all(|(name, at)| {
+                *at > 0
+                    && name.len() <= 64
+                    && name.bytes().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c)
+                    })
+            }))
+        .then_some(marks)
+    }
+
+    pub fn includes(&self, next: &Self) -> bool {
+        !next.0.is_empty() && next.0.iter().all(|(key, at)| self.0.get(key) == Some(at))
+    }
+
+    pub fn remember(&mut self, next: &Self) -> bool {
+        self.0.extend(next.0.clone());
+        self.0.len() <= 192
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,6 +67,7 @@ pub(super) struct Facts {
     pub revision: String,
     pub digest: String,
     pub events: String,
+    pub occurrences: Occurrences,
     pub input: String,
     rows: Vec<Fact>,
 }
@@ -77,15 +112,26 @@ impl Facts {
         if incidents.is_empty() || rows.iter().filter(|r| r.level == Level::Critical).count() > 3 {
             return None;
         }
+        // Un retour avéré ne peut pas évincer le problème principal quand
+        // celui-ci est encore provisoire et reste volontairement local.
+        let priority = Level::deserialize(&result["report"]["level"]).ok()?;
+        if rows.iter().map(|r| r.level).max()? != priority {
+            return None;
+        }
         let input = serde_json::to_string(&rows).ok()?;
         let digest = format!("{:x}", Sha256::digest(input.as_bytes()));
         // Une variation ordinaire peut invalider une phrase sans justifier
         // une nouvelle dépense pour l'incident inchangé.
-        let events = format!("{:x}", Sha256::digest(serde_json::to_vec(&incidents).ok()?));
+        let occurrences = Occurrences::read(&result["occurrences"])?;
+        let events = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(incidents, &occurrences)).ok()?)
+        );
         Some(Self {
             revision: revision.to_owned(),
             digest,
             events,
+            occurrences,
             input,
             rows,
         })

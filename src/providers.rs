@@ -9,7 +9,7 @@ mod transport;
 
 use budget::Accounting;
 use config::{Config, Id, Provider};
-use facts::{Facts, Selection};
+use facts::{Facts, Occurrences, Selection};
 use serde_json::{Value, json};
 use std::{
     sync::{
@@ -146,6 +146,12 @@ impl Providers {
             None
         };
         let facts = config.as_ref().and_then(|_| Facts::read(result));
+        let Some(mut sent) = Occurrences::read(&previous["occurrences"]) else {
+            if let Some(flight) = &self.running {
+                flight.cancel();
+            }
+            return blocked();
+        };
         let mut view = json!({"notices":[]});
         let mut fallback = None;
         // Pendant un redémarrage, la première publication attend souvent
@@ -160,10 +166,11 @@ impl Providers {
             view["attempt"] = json!(key);
         }
         if let Some(facts) = &facts
-            && previous["attempt"] == facts.events
+            && (previous["attempt"] == facts.events || sent.includes(&facts.occurrences))
         {
             view["attempt"] = json!(facts.events);
-            if !account.pending
+            if previous["attempt"] == facts.events
+                && !account.pending
                 && previous["revision"] == facts.revision
                 && previous["digest"] == facts.digest
                 && previous["selection"].is_object()
@@ -227,6 +234,9 @@ impl Providers {
                     let Some(balance) = account.reserve(&config, provider) else {
                         continue;
                     };
+                    if !sent.remember(&facts.occurrences) {
+                        return blocked();
+                    }
                     account.next = now.saturating_add(config.interval);
                     view["attempt"] = json!(facts.events);
                     self.staged = Some(Job {
@@ -248,6 +258,9 @@ impl Providers {
                 }
             }
             view["notices"] = json!(account.notices(&config));
+        }
+        if enabled {
+            view["occurrences"] = json!(sent);
         }
         view["accounting"] = json!(account);
         view
