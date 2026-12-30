@@ -1,10 +1,10 @@
-# Point de reprise · 0.3.0 en développement
+# Point de reprise · recette de la 0.3.0
 
-**Reprise D8.** Démo protégée sur `5ca0442`. Les 138 ouvertures et changements de vue ont conservé un cadre sans défilement dans les sept configurations essayées. L’horloge, l’identité, les fonds et la taille de Plex sont déjà validés. Planche et vidéos transmises pour les seuls points restants, les quatre supports, le reflet, l’icône électrique et le fondu Plex. Attendre la décision finale et la recette complète après correction du scénario Tautulli avant publication. Voir les [composants](docs/composants.md) et les [retraits vérifiés](docs/audit-0.3.md).
+**D8 validé le 30 décembre 2026.** Les 138 ouvertures et changements de vue de la démo `5ca0442` ont conservé un cadre sans défilement dans les sept configurations essayées. L’accord final couvre les quatre habillages, l’icône MyElectricalData, le reflet et sa teinte de 5 % ainsi que le fondu Plex. L’horloge, l’identité, les fonds et les dimensions de Plex sont également validés. Voir les [composants](docs/composants.md) et les [retraits vérifiés](docs/audit-0.3.md).
 
-La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée sans fusion. La future 0.3.0 remplace la 0.2.0. Ne pas reprendre son envoi, sa publication ni son déploiement. La branche locale `develop/portail-0.3` part de `9a808aeec1ee27541e1a4a4bf700335299b74c4c`. La branche 0.2 et une archive Git complète vérifiée conservent cet état. La version stable reste `v0.1.0`, `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`.
+**E · recette locale réussie sur `e8af6e2`.** La commande `sh scripts/verify.sh --release` a terminé avec le code 0 sur l’arbre propre après correction du scénario Tautulli. Les revues indépendantes ont confirmé le filtrage des données, les interactions, la chaîne de livraison et les preuves locales. La [procédure de publication](CONTRIBUTING.md#publier-une-version) exige les contrôles de la demande de fusion, de la révision intégrée et des images réellement publiées. Conserver la démo, sa compilation et son accès séparés.
 
-**Socle vérifié.** Dernière recette complète locale sur `1a4bcaf`. Sur `9a808ae`, 490 tests Rust, 781 tests Node, 32 interactions supplémentaires, 96 fermetures en mouvement, 44 actualisations en plein appui, 32 fermetures au repos et 352 interactions natives avec Alertes. Huit mesures de fluidité au 95ᵉ centile comprises entre 17 et 20 ms. Contrôle interrompu volontairement avant les images de cette révision. Ne pas lui attribuer les résultats Docker antérieurs. Safari macOS et iPhone physique restent distincts des essais Playwright. [PLAN](PLAN.md) et [TESTS](TESTS.md) fixent les conditions de réception.
+La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée sans fusion. La 0.3.0 remplace la 0.2.0. Ne pas reprendre l’envoi ou la publication de la version intermédiaire. La branche `develop/portail-0.3` part de `9a808aeec1ee27541e1a4a4bf700335299b74c4c`. La branche 0.2 et une archive Git complète vérifiée conservent cet état. La référence de retour reste `v0.1.0`, `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`.
 
 ## Résultats effectivement obtenus
 
@@ -16,6 +16,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E · 01 a consigné l’accord et les preuves de la recette locale. `ETAT.md` libéré. À chaque reprise, rapprocher la branche, la demande de fusion, les contrôles, les images publiées et le service qui s’exécute avant de poursuivre.
 
 **Première action à la reprise** — recouper branche, réservations, écarts et dernières preuves de la 0.3.0. Procéder par différences sur un banc de développement isolé. Ne jamais modifier les références stables, lancer une publication ni utiliser la pile de production pendant ces essais.
 
@@ -201,6 +203,9 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Sur `09abc30`, 528 tests Rust et 862 tests JavaScript réussis, contrôle de confidentialité vierge. Arrêt de la recette sous Chromium à 390 px après la vue à 1 440 px. 02 a reproduit la perte du bouton Tautulli au moment du survol. Le deuxième relevé rétablissait le contenu du serveur après un dessin injecté directement dans la vue. 01 réserve `tests/browser.cjs` pour présenter les mêmes dates lors de chaque lecture dans ce scénario. Maintenir les vérifications et délais. Réserver aussi les précisions de reprise dans `ETAT.md` et `TESTS.md`.
 
 - `3116009`. Le scénario de calendrier fournit les deux dates depuis la source simulée, dès la première lecture et à chaque actualisation des trois tailles testées. La relance à 390 px échouait avant correction. Désormais, le survol, le clavier et la légende passent sur la démo classique et sa projection publique, en WebKit et Chromium. Fichiers libérés. Safari 27.3.1 sur macOS a réussi les 25 interactions locales. Sur la démo Linux en liaison privée, 157 captures de Safari confirment un tour du reflet en 2,81 s pour Prowlarr et 2,80 s pour Plex. Aucun changement de la démonstration ni du produit depuis `5ca0442`.
+
+- **Recette intégrée du 30 décembre sur `e8af6e2`.** 528 tests Rust, 862 tests Node et 32 contrôles complémentaires réussis. Vérification des 31 fiches, 34 exemples de configuration, 32 manifestes et 224 fichiers du contexte. 205 commits et fichiers de travail examinés sans fuite détectée. WebKit et Chromium ont vérifié 14 parcours de grille, 17 fenêtres dans huit configurations, 96 fermetures en mouvement et 352 restitutions du focus. Intervalles entre images au 95ᵉ centile de 17 à 19 ms, sans déplacement de grille mesuré. Les simulations mobiles sont distinctes de la session native Safari sur Mac.
+- **Images locales Linux amd64 et arm64.** Onze couches et 182 entrées d’inventaire par image. Trois profils d’installation, refus des deux permissions de dossier excessives, rotation des accès Plex, panne temporaire, redémarrage, migration depuis la 0.1.0, deux restaurations et retour arrière réussis sur chaque plateforme. L’empreinte SHA-256 du binaire amd64 correspond à celle du binaire de la démo `5ca0442`. Vérifier séparément les empreintes des futures images de distribution.
 
 ## Historique de la préparation 0.2.0
 
