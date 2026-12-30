@@ -94,9 +94,13 @@ case "$name $1" in
     ident=$(proof_id)
     if test "$FAILURE" = inventaire-divergent; then ident=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi
     echo "id=$ident"
-    echo "config=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    conf=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    layer=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    if test "$FAILURE" = inventaire-configuration; then conf=$layer; fi
+    if test "$FAILURE" = inventaire-binaire; then layer=$conf; fi
+    echo "config=sha256:$conf"
     echo layers=11
-    echo "binary_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    echo "binary_layer=sha256:$layer"
     if test "$FAILURE" = inventaire-tronqué; then exit 0; fi
     echo sbom=sha256:9d3488bbe8cf674f738791e0a932bdaf43d1ebe4463aaebb114fd576e8aafc46
     if test "$FAILURE" = inventaire-doublon; then echo "id=$ident"; fi ;;
@@ -113,7 +117,7 @@ case "$name $1" in
         test "$(cat "$3")" = metadata
         echo '0.2.0'
         release_step version 55 ;;
-      id)
+      id|image)
         test "$#" = 8
         test "$DOCKER_DEFAULT_PLATFORM" = "linux/$6"
         test "$7" = "$revision"
@@ -121,7 +125,20 @@ case "$name $1" in
         test "$(cat "$3")" = "save-$6"
         test "$(cat "$4")" = "build-$6"
         test "$(cat "$5")" = "inspect-$DOCKER_CONTEXT-$6"
-        proof_id
+        if test "$FAILURE" = rapport-lien-tardif; then
+          file="$(dirname "$3")/$6.spdx.json"
+          mv "$file" "$HOME/initial"
+          ln -s "$HOME/initial" "$file"
+        fi
+        if test "$2" = image; then
+          test "$DOCKER_CONTEXT" = banc-fictif
+          echo "id=$(proof_id)"
+          echo config=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          echo layers=11
+          echo binary_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        else
+          proof_id
+        fi
         release_step "id-$DOCKER_CONTEXT-$6" 56 ;;
       *) exit 97 ;;
     esac ;;
@@ -455,7 +472,7 @@ for (const [index,[failure,code]] of checks.entries()) {
 }
 
 for (const failure of ['rapport-absent','rapport-remplacé','rapport-lien','inventaire-divergent',
-  'inventaire-tronqué','inventaire-doublon']) {
+  'inventaire-tronqué','inventaire-doublon','inventaire-configuration','inventaire-binaire','rapport-lien-tardif']) {
   test('un inventaire inutilisable bloque les essais et l’envoi · '+failure,t=>{
     const result=fixture(t,failure,{dual:true})('--release');
     assert.equal(result.code,1,result.err);
