@@ -1,0 +1,77 @@
+# Recettes et critères de blocage
+
+Les résultats et limites datés sont dans [ETAT](ETAT.md). Ici les procédures décrivent ce qu’il faut prouver. Une étape sans résultat n’est pas acquise. Utiliser uniquement des fixtures synthétiques sur un banc local ou isolé. Aucune charge de test en production. Conserver références, échantillons et captures hors Git.
+
+## Commandes
+
+Depuis la racine, utiliser Rust 1.101.0, rustfmt et Clippy, Node avec le lock npm, puis `npm ci --ignore-scripts --no-fund --no-audit`. Sur le banc, préparer les navigateurs de Playwright par `./node_modules/.bin/playwright install webkit chromium` si les binaires associés sont absents. Aucune installation sur le serveur de production.
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+node --test scripts/test_portal_cache.mjs
+sh -n portal-start
+sh scripts/verify.sh --browser
+```
+
+Pour une vérification complète, ajouter les contrôles de sécurité et les étapes Docker décrits ci-dessous. Le statut de disponibilité des nouvelles commandes figure dans ETAT. Reproduire sur la révision examinée, conserver les codes de sortie, les versions et les comptes, ne jamais recopier un secret dans le rapport.
+
+## T0 · Protections et reprise
+
+Contrôler racine, origin, branche, HEAD, tag, worktrees, statut et historique avant modification. Protéger les écarts non suivis et vérifier le point local de reprise. Sur une copie sans destination de publication ni données réelles, introduire une régression volontaire, exiger un code non nul et l’absence de promotion. Interrompre ensuite un lot après une étape démontrée et une autre partielle. Demander à une session vierge de retrouver seule règles, exclusions, révision, preuves et tâche suivante. Comparer les empreintes des fichiers, l’index et le statut avant et après.
+
+## T1 · Référence et mesures
+
+Démo Rust isolée par `cargo run --locked -- --demo site "$OUT" --once` où OUT désigne un dossier vide réservé. Lancer `node tests/browser.cjs "$OUT"` puis `node tests/measure.cjs "$OUT" "$MESURES"` vers un dossier privé neuf. Comparer avec le même jeu, les mêmes tailles et moteurs. Tester 1440 × 910, 390 × 844, 844 × 390 et 320 × 568. Conserver la démo historique à 30 icônes dont 19 fenêtres avec Plex actif. Distinguer WebKit automatisé, Chromium de test, Safari macOS dédié et iPhone physique. Observer démarrage, requêtes, délai d’ouverture, fluidité, ressources, fermeture pendant et après transition, réouvertures, fond, Échap et retour du focus. Une mesure non disponible n’est pas un zéro.
+
+## T2 · Sécurité et chaîne de livraison
+
+Exécuter `sh scripts/security-tools.sh` puis `sh scripts/verify.sh --browser --security` et, sur banc Docker autorisé, `sh scripts/verify.sh --release`. Refuser toute option inconnue et toute étape absente. Auditer dépendances Rust et Node, historique Git et fichiers destinés à l’envoi, casse et présence des ressources, contexte Docker en liste positive. Inspecter les couches, artefacts, SBOM, journaux expurgés et réponses anonymes. Confirmer l’échec avec des marqueurs factices détectables en dehors de la production. Vérifier la révision exacte en revue indépendante. Toute modification d’un contrôle doit avoir une raison et une seconde lecture.
+
+## T3 · Matrice de fiabilité
+
+| ID | Procédure et résultat attendu |
+|---|---|
+| F01 | Minuit absent à São Paulo le 4 novembre 2018, saut de jour à Apia en décembre 2011, Paris 23 et 25 h. Jamais de panique, bonne date et première borne valide. |
+| F02 | Manifeste moderne absent à l’inventaire et à la restauration. Refuser explicitement lorsqu’il est obligatoire. Distinguer retrait normal d’un module facultatif et dossier incomplet. |
+| F03 | Retenir l’import partagé au-delà de 1,2 puis de 5 s, rétablir les quatre galeries, ouvrir chacune, conserver l’ancre et invalider les réponses des modules retirés. |
+| F04 | Retirer puis restaurer Sorties, ses fournisseurs et son catalogue. Tester fenêtre ouverte, réponse en retard, redémarrage, date et données API utiles. |
+| F05 | Deux scans successifs avec un module désactivé. Aucun répertoire, écriture ou tâche cyclique pour ce module. |
+| F06 | Restaurer une sauvegarde moderne sur une copie sans Caddyfile historique puis avec un ancien fichier. La restauration reste indépendante de cet ancien fichier. |
+| F07 | Configuration privée vide, tronquée ou sans droits. Diagnostic maîtrisé, aucune réécriture, maintien du dernier état sûr au redémarrage. |
+| F08 | Système Beszel au rang 101 et disque SMART en page 2. Essayer aussi une seconde page inaccessible ou répétée. Aucun faux état sain. |
+| F09 | Deux environnements Dockhand et un total Docker distinct. Numérateur et dénominateur de même origine ou absence de ratio. |
+| F10 | Icône absente, casse du nom ou extension différente. Valider sur système sensible à la casse et via les chemins réellement servis par Caddy. |
+| F11 | Succès, panne de génération, échec navigateur et signal. Restaurer le code de sortie et supprimer uniquement le temporaire de l’essai. |
+
+Vérifier également la provenance de chaque volume sur montages distincts et communs. Distinguer le tunnel absent, inconnu, au démarrage ou défaillant de la simple session AirVPN. Pour Plex essayer repos, activité, pause, chargement, erreur de collecte, ancienneté, flux multiples réordonnés et fin. Anneau sur durée unique connue, points jusqu’à dix, compteur ensuite, même session consultée, focus et grille stables. Ne jamais fabriquer une panne en l’absence de lecture.
+
+## T4 · État durable et rechargement
+
+Vérifier l’installation vierge sans tiers et la migration d’une copie existante. Modifier successivement tous les réglages de D45 sans redémarrage. Combiner une modification valide et une référence absente, tester doublons, champs inconnus, fichier partiel, vide puis corrigé, et nouveau démarrage quand le YAML est invalide. Zéro publication partielle, aucun secret dans les diagnostics, aucun écrasement. Interrompre une transaction, simuler espace insuffisant, version ancienne ou future et redémarrage sans source. Contrôler intégrité, bornes de rétention, dernier succès, retrait et réactivation. Vérifier qu’une source lente ne bloque pas ses voisines et que le cache partagé respecte le périmètre.
+
+## T5 · Interactions
+
+Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination manuelle mémorisée, geste tactile, pavé tactile, zoom, pincement, réduction des animations, visibilité, changement d’orientation et perte du réseau.
+
+## T6 · Galeries
+
+Sur chaque support de D50, aller au troisième élément, insérer une nouveauté pendant la lecture puis en pause. Conserver la sélection, la pause après interaction, puis ouvrir en tête après fermeture. Vérifier couleurs claires, sombres, grises, absentes, arrivée tardive, cache borné, proportions et reflets. BD et Comics peuvent partager un titre. Charger cinq bibliothèques et une inconnue. Vérifier que l’audio et l’inconnue ne changent aucune requête d’ouvrage, visuel, compteur, cache ou sortie directe. Tester renommage, reprise et ancienne projection. Sur mobile, balayer les deux zones en croisant leurs limites, changer d’onglet, annuler, pincer, pivoter et actualiser en plein geste. Retrouver la BD en pause sur le troisième ouvrage. Sur ordinateur, quatre panneaux indépendants en deux rangées.
+
+## T7 · Distribution et restauration
+
+Sur réseau et volumes de test dédiés, vérifier deux architectures, Compose générique et image exacte, droits minimaux, aucun socket ni montage général. Exécuter installations vierge, partielle, démonstration et migration depuis l’empreinte de `scripts/previous-release.json`. Vérifier santé, HTTP GET/HEAD, refus explicite des méthodes et routes privées, secrets témoins absents y compris réponses directes, sauvegardes, états SQLite et fichiers historiques. Restaurer sur une seconde copie avec les bons schémas, configuration et image. Comparer aux empreintes initiales. Aucun nettoyage global.
+
+## T8 · Rapport public
+
+Deux visiteurs sans identité lisent immédiatement le même texte, horodaté, vocalisable seulement par voix locale et sur action. Vérifier arrêt et fermeture. Couvrir état normal, inconnu, périmé, critique valide avec source absente, trois galeries affectées par une cause, deux incidents distincts, reprise confirmée et redémarrage pendant un incident. Comparer pointe CPU et saturation, mémoire stable ou croissante, volume sans historique et tendance mesurable, RAID synchronisé sans SMART. Désactiver un module et contrôler cache, liens, erreurs, JSON, voix et restauration. Aucun fait provenant d’un champ non visible ou d’une source retirée. Rejouer T1 avec Alertes en 31e position logique, sans déplacer le couple central.
+
+## T9 · Canaux et fournisseurs simulés
+
+Aucun appel réel. Injecter échecs, délais, retours tardifs, panne du principal et retour de celui-ci, chiffre inventé, lien et libellé piégé. Contrôler filtrage, limites par tâche, budget nul par défaut et frais indépendants des clics. Vérifier seuils, silence, regroupement, anti-doublon et reprise par canal. Distinguer quota, solde, estimation et coût. Aucun détail privé dans le navigateur ou chez le fournisseur.
+
+## T10 et T11 · Documentation et mise en service
+
+T10 exécute les exemples des fiches avec le validateur Rust de l’application, vérifie les liens, les visuels fictifs et les attributions. T11 recoupe version, digest, commit, protections de branche, revue, tests indépendants et autorisations. Conserver la version précédente et les données datées avant toute bascule. Vérifier après bascule uniquement par lecture légère le portail anonyme, les intégrations et le maintien des protections externes. Si la bascule est incertaine, établir d’abord l’état effectif. Un retour arrière ne remplace jamais des données plus récentes sans protection.

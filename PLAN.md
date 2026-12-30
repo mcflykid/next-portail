@@ -1,0 +1,44 @@
+# Plan de livraison
+
+[Spécification](SPEC.md) · [État réel et réservations actives](ETAT.md) · [Preuves](TESTS.md) · [Arbitrages](DECISIONS.md)
+
+Livrer le portail Rust et Caddy en une image multiarchitecture. Conserver le registre technique et la projection publique du collecteur. Garder la configuration et l’historique dans un stockage privé. Les étapes ci-dessous décrivent la séquence visée, sans présumer de leur réussite. Les codes T désignent les recettes de TESTS.
+
+## Règles d’exécution
+
+01 coordonne et intègre. Les rôles 02 collecteur, 03 persistance, 04 confidentialité, 05 modules, 06 documentation, 07 interface, 08 distribution et 09 recette ont des réservations temporaires. 10 assure la revue indépendante. Plusieurs titulaires d’un même rôle peuvent se succéder. Autoriser des lots parallèles si leurs écritures ne se croisent pas. Une réservation future ne donne aucun droit sur un fichier en cours.
+
+Pour chaque ligne, reproduire l’écart par un test ciblé sur copie, constater l’échec, apporter la correction minimale, vérifier l’ensemble touché et le diff, consigner le commit local et demander la revue par une autre personne ou session. Refuser toute neutralisation d’un contrôle. En cas de retour, ouvrir un correctif traçable et refaire les vérifications concernées. Les preuves de version demeurent obligatoires même si un lot est terminé localement.
+
+## Lots dans l’ordre des dépendances
+
+| Lot | Décisions | Dépend de | Auteur → revue | Fichiers réservables | Résultat et preuve attendus |
+|---|---|---|---|---|---|
+| P0-A | D01–D04 | départ | 01 → 10 | six documents racine, `scripts/previous-release.json` | T0, identité, sauvegarde du point de départ, outils et révisions rapprochés |
+| P0-B | D08–D14, D46 | A | 06, 09 → 10 | `docs/reference-icones.md`, `tests/measure*`, `tests/safari*` (01) | T1, parcours de toutes les icônes avant changement, captures synthétiques privées et mesures |
+| P0-C | D01–D07 | A | 01, 08 → 10 | `scripts/verify*`, `scripts/security*`, `scripts/promotion*`, `.githooks`, `.github/workflows`, `package*.json`, `tests/*test.mjs` | T0 et T2, F11, refus d’un contrôle invalide et d’une publication simulée |
+| P0-D | D01, D03 | B, C | 01 → 09 vierge | `ETAT.md`, copie de reprise isolée | T0, exercice interrompu et reprise autonome sans écriture |
+| P1-A | D05, D11, D16 | P0 | 02 → 10 | `src/catalog.rs`, `src/lib.rs`, `src/modules/additions`, `src/modules/export.rs`, `tests/{autonomy,recovery}.rs` | T3, F01, F02, F04, F05, F10, horodatage et cycle de vie |
+| P1-B | D06, D09, D16 | P0 | 05 → 10 | `src/modules/{metrics,volumes,status,services}.rs`, `src/modules/dockhand`, `site/modules/{airvpn,dockhand,storage}` | T3, F08, F09, relais, origines des volumes et données absentes |
+| P1-C | D11, D14, D46 | P0 | 07 → 09 | `site/portal/{core,grid,cache,modules}.js`, `site/modules/plex`, `tests/browser*.cjs` | T1 et T3, F03, F04, F10, Plex, AirVPN, réveil et fermeture rapide |
+| P2-A | D02, D05, D07, D16, D45 | P1-A | 03 → 10 | `src/state*`, `src/config*`, `config.example.yaml`, `tests/config*`, `tests/state*`, Cargo par 01 | T4, F07, schémas validés, migrations, reprise après incident |
+| P2-B | D05–D11, D16, D45 | P1, P2-A | 01 → 10 | `src/{engine,files,context,main,catalog,cache}.rs`, `src/modules/export.rs`, `src/demo.rs`, `tests/distribution.rs` | T4, rechargement atomique, projection publique limitée, sources partagées et cache privé |
+| P2-C | D08–D15, D46 | P1-C, contrat P2-A | 07 → 09 | `site/{index.html,portal}` hors fichiers de D, `tests/interaction*.cjs` | T5, grille, pages manuelles, menu, tailles, thème, gestes et focus |
+| P2-D | D47–D53 | P1-A, P1-C, contrat P2-A | 05, 07 → 10 | `src/modules/additions`, `site/modules/{additions,bookorbit,radarr,sonarr,deemix,plex}`, `site/portal/{artwork,swipe}.*`, `tests/galleries*` | T6, sept galeries, échantillonnage, supports physiques, BD distincte, audio absent |
+| P2-E | D02, D04–D07, D45 | P2-A, P2-B | 08 → 10 | `Dockerfile`, `.dockerignore`, `Caddyfile`, `portal-start`, `compose.yaml`, `.env.example`, `scripts/{smoke,rehearse}.sh` | T7, F02, F06, migration et restauration isolées |
+| P3-A | D09, D16, D17, D55 | P2-B, P2-D | 04 → 10 | `src/modules/incidents.rs`, `src/report*`, `tests/report*` | T8, faits strictement publics, résumé local actuel et partagé, reprise datée |
+| P3-B | D17, D24–D28, D55 | P3-A | 02 → 10 | `src/{providers,notifications}*`, `tests/providers*` | T9, fournisseurs simulés, validation des faits, budgets, silence, agrégation et reprise |
+| P3-C | D14, D17, D55 | P2-C, P3-A | 07 → 09 | `site/modules/alerts`, `tests/alerts*` | T8, cadran, fenêtre, deux visiteurs, lecture locale, état inconnu priorisé correctement |
+| P3-D | D05, D11, D44–D46, D54 | P2, P3-A | 06 → 10 | `README*.md`, `docs/modules`, `docs/guide.md`, `tests/examples*` | T10, fiches, illustrations de démonstration et exemples validés |
+| P4-A | D01–D07, D09, D18–D43, D54 | P3 | 01 → 10 | `CHANGELOG.md`, `THIRD_PARTY.md`, `ICONS.md`, `licenses`, versions et suivi | T0–T10, revue de branche, exclusions et confidentialité, preuves par commit |
+| P4-B | D02, D04, D05, D07 | P4-A | 01 → 10 | dépôt distant et registre dans la limite des autorisations | T11, PR contrôlée, CI, étiquettes, version, SHA et index vérifiés, promotion en dernier |
+| P4-C | D04–D07, D09, D55 | P4-B | 01 → 10 | exploitation privée uniquement | T11, restauration éprouvée, bascule contrôlée et vérifications anonymes légères |
+
+## Points de revue transversaux
+
+- D18 à D23 et D29 à D43 sont des exclusions, vérifiées en P4-A. D24 à D28 ne concernent que les usages autorisés du portail.
+- Une réponse tardive après retrait ne doit jamais recréer une fiche ou recolorer un autre visuel, y compris au retour d’un onglet masqué.
+- Une erreur en cours de lecture du fichier ou de migration ne doit ni écraser un choix ni mêler deux générations de données.
+- Une galerie dont le fournisseur n’est plus actif ne doit divulguer ni couvertures ni compteurs d’un groupe retiré.
+- Quand la fenêtre est ouverte, réordonner les icônes ou les flux ne doit ni déplacer le focus ni modifier la sélection.
+- Une version correctement assemblée mais jamais testée sur copie reste bloquée, même si la CI du commit précédent est verte.

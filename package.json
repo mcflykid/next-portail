@@ -1,0 +1,14 @@
+{
+  "name": "next-portail-tests",
+  "private": true,
+  "description": "Recettes locales de Next Portail",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "sh scripts/verify.sh",
+    "test:browser": "sh scripts/verify.sh --browser",
+    "verify:release": "sh scripts/verify.sh --release"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}
