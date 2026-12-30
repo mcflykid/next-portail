@@ -64,6 +64,7 @@ before(() => {
   const sections = fs.readFileSync(path.join(repo, 'docs/guide.md'), 'utf8').match(/^## .+$/gm);
   write('docs/guide.md', '# Début\n\n```yaml\nmodules: []\n```\n' + sections.join('\n') + '\n');
   write('docs/benchmark.md', '[Guide](guide.md#début)\n');
+  write('docs/composants.md', '[Guide](guide.md#début)\n');
   write('docs/alertes.md', '`[Exemple](absent.md)`\n\n```yaml\nmodules:\n  - id: alerts\n```\n');
   write('docs/restauration.md', '~~~sh\n![Exemple](absent.png)\n~~~\n');
 });
@@ -177,6 +178,10 @@ reject('illustration uniquement dans du code indenté', {
   'docs/modules/cpu.md': data => data.toString().replace(/^!\[/m, '    ![')
 }, /syntaxe Markdown/);
 reject('comparatif absent', {'docs/benchmark.md': null}, /benchmark\.md — document absent/);
+reject('guide des composants absent', {'docs/composants.md': null}, /composants\.md — document absent/);
+reject('lien cassé dans le guide des composants', {
+  'docs/composants.md': data => data + '\n[Composant](../site/portal/absent.js)\n'
+}, /composants\.md — lien local absent/);
 for (const [title, addition, reason] of [
   ['lien local cassé', '[Erreur](absent.md)', /lien local absent/],
   ['image distante', '![Image](https://example.invalid/a.png)', /visuel distant/],

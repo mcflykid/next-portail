@@ -8,7 +8,9 @@ Voyez combien de conteneurs fonctionnent et combien de mises à jour Dockhand si
 
 ## Sur la grille
 
-Quand un relevé récent signale des mises à jour, leur nombre apparaît en orange. À zéro, « Sain » exige un inventaire récent et non vide où tous les conteneurs fonctionnent sans alerte de santé. Un arrêt ou une alerte donne alors « Problème ». La fenêtre distingue le relevé du relais et le cumul de Dockhand. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+Quand un relevé récent signale des mises à jour, leur nombre apparaît en orange. À zéro, « Sain » exige un inventaire récent et non vide où tous les conteneurs fonctionnent sans alerte de santé. Un arrêt ou une alerte donne alors « Problème ».
+
+Cliquez sur l’icône ou touchez-la pour consulter les deux indicateurs. Celui du relais Docker passe à l’orange si un ou deux conteneurs sont arrêtés ou en défaut, au rouge à partir de trois. Celui de Dockhand passe à l’orange dès la première mise à jour et au rouge à partir de cinq. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

@@ -8,7 +8,11 @@ Vérifiez la synchronisation d’une grappe et, séparément, les indications SM
 
 ## Sur la grille
 
-« Sain » exige un relevé récent qui confirme le bon état de la grappe et de chaque disque. Une panne ou un disque manquant donne « Erreur ». Une vérification en cours donne « À vérifier ». La fenêtre détaille les membres synchronisés, les emplacements, les rôles, la capacité en Gio, les températures et la progression d’une opération si elle est connue. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+« Sain » exige un relevé récent qui confirme le bon état de la grappe et de chaque disque. Une panne ou un disque manquant donne « Erreur ». Une vérification en cours donne « À vérifier ».
+
+Cliquez sur le cadran ou touchez-le pour voir l’état du RAID, le nombre de disques synchronisés et la progression de l’opération en cours, si elle est connue. Parcourez les pages avec les flèches pour consulter les emplacements, les rôles, la capacité en Gio et l’état SMART de chaque disque.
+
+Quand la température est disponible, son indicateur passe à l’orange dès 45 °C et au rouge dès 55 °C. Pour les disques identifiés comme NVMe, ces seuils visuels sont de 65 °C et 75 °C.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 

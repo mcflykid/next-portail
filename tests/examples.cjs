@@ -303,7 +303,8 @@ function audit(directory) {
   const actual = fs.existsSync(modules) ? fs.readdirSync(modules)
     .filter(name => name.endsWith('.md')).map(name => 'docs/modules/' + name) : [];
   if (actual.some(file => !expected.includes(file))) errors.push('docs/modules — fiche sans cadran');
-  for (const file of [...readmes, 'docs/guide.md', 'docs/alertes.md', 'docs/restauration.md', 'docs/benchmark.md', ...expected]) {
+  for (const file of [...readmes, 'docs/guide.md', 'docs/alertes.md', 'docs/restauration.md',
+    'docs/benchmark.md', 'docs/composants.md', ...expected]) {
     if (!isFile(file)) {
       errors.push(file + ' — document absent');
       continue;

@@ -58,7 +58,7 @@ Each guide is in French and includes a preview, access requirements and a comple
 | --- | --- |
 | Daily essentials | [Clock](docs/modules/clock.md) · [Weather](docs/modules/weather.md) · [Alerts](docs/modules/alerts.md) |
 | Server | [CPU](docs/modules/cpu.md) · [RAM](docs/modules/ram.md) · [Storage](docs/modules/storage.md) · [RAID](docs/modules/raid.md) · [DSM](docs/modules/dsm.md) · [Beszel](docs/modules/beszel.md) · [Dockhand](docs/modules/dockhand.md) |
-| Network and home | [Freebox Delta](docs/modules/freebox-delta.md) · [AirVPN](docs/modules/airvpn.md) · [Cloudflare](docs/modules/cloudflare.md) · [Homebridge](docs/modules/homebridge.md) · [MyElectricalData](docs/modules/myelectricaldata.md) |
+| Network and home | [Freebox](docs/modules/freebox-delta.md) · [AirVPN](docs/modules/airvpn.md) · [Cloudflare](docs/modules/cloudflare.md) · [Homebridge](docs/modules/homebridge.md) · [MyElectricalData](docs/modules/myelectricaldata.md) |
 | Libraries | [Plex](docs/modules/plex.md) · [Tautulli](docs/modules/tautulli.md) · [Seerr](docs/modules/seerr.md) · [Releases](docs/modules/releases.md) · [Radarr](docs/modules/radarr.md) · [Sonarr](docs/modules/sonarr.md) · [Deemix](docs/modules/deemix.md) · [BookOrbit](docs/modules/bookorbit.md) |
 | Transfers and tools | [Seedbox](docs/modules/c411.md) · [C411](docs/modules/c411-site.md) · [Agregarr](docs/modules/agregarr.md) · [Prowlarr](docs/modules/prowlarr.md) · [Posterizarr](docs/modules/posterizarr.md) |
 | Web services | [Free TV](docs/modules/freetv.md) · [FreshRSS](docs/modules/freshrss.md) · [GitHub](docs/modules/github.md) |

@@ -8,7 +8,9 @@ Distinguez le disque suivi par Beszel de l’espace accessible au conteneur et a
 
 ## Sur la grille
 
-La grille indique le nom et le taux d’occupation du volume le plus rempli parmi ceux mesurés. La fenêtre donne le pourcentage occupé et les capacités utilisée, totale et disponible en Gio. L’espace réservé est exclu du disponible local. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La grille indique le nom et le taux d’occupation du volume le plus rempli parmi ceux mesurés. Cliquez sur le cadran ou touchez-le pour voir, volume par volume, l’espace utilisé, la capacité totale et l’espace disponible en Gio. L’espace réservé est exclu du disponible local.
+
+L’état de chaque volume figure sous sa barre d’occupation. La barre passe à l’orange dès 85 % (« Espace limité ») et au rouge dès 95 % (« Presque plein »).
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -18,7 +20,9 @@ Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD
 
 La collecte commune au RAID et au stockage suit la période la plus courte, 30 s par défaut, 15 s au minimum. La variable initiale est `NEXT_REFRESH_STORAGE`.
 
-La racine du conteneur et `/appdata` sont regroupées quand elles partagent le même système de fichiers. Le volume de l’hôte reste distinct. « Mesure indisponible » signale notamment un choix ambigu. Avec [RAID](raid.md), une erreur de la source commune peut aussi retarder le relevé. Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+La racine du conteneur et `/appdata` sont regroupées quand elles partagent le même système de fichiers. Le volume de l’hôte reste distinct. « Mesure indisponible » signale notamment un choix ambigu. Avec [RAID](raid.md), une erreur de la source commune peut aussi retarder le relevé.
+
+Lorsque des [écarts datés](../guide.md#historique) sont disponibles, ouvrez **Écarts** pour comparer l’espace libre de chaque volume en Gio. Choisissez parmi les périodes proposées de 7, 30 ou 365 jours. **Retour** ramène aux volumes.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

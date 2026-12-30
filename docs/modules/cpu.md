@@ -8,7 +8,9 @@ Repérez une hausse de charge et voyez si elle coïncide avec une montée de tem
 
 ## Sur la grille
 
-La température en °C apparaît à côté de la charge en pourcentage si la sonde répond. Dans la fenêtre, les deux courbes couvrent jusqu’à quatre heures, avec moyennes, maxima et heures des derniers points. Parcourez les valeurs au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La tuile affiche la charge du processeur et, si la sonde répond, sa température. Cliquez sur le cadran ou touchez-le pour explorer jusqu’à quatre heures de mesures au pointeur ou au clavier. Chaque courbe indique la moyenne et le maximum. Si les derniers points ont des heures différentes, la fenêtre les précise séparément.
+
+La charge passe à l’orange dès 75 % et au rouge dès 95 %. Pour la température, ces seuils visuels sont de 75 °C et 85 °C.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 
@@ -18,7 +20,9 @@ Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD
 
 La collecte commune [CPU](cpu.md) et [RAM](ram.md) suit la période la plus courte, 5 s par défaut et au minimum. Un échantillon Beszel d’une minute en retard de plus de 180 s ou en avance de plus de 30 s est écarté. La variable initiale est `NEXT_REFRESH_CPU`.
 
-Sans la sonde `coretemp_package_id_0`, la charge reste consultable. Une interruption laisse un trou dans la courbe. Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+Sans la sonde `coretemp_package_id_0`, la charge reste consultable. Une interruption laisse un trou dans la courbe.
+
+Lorsque des [écarts datés](../guide.md#historique) sont disponibles, ouvrez **Écarts** et choisissez une période proposée parmi 7, 30 et 365 jours. La charge se compare en points de pourcentage et la température en °C. **Retour** ramène aux courbes.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

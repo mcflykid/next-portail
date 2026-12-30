@@ -8,7 +8,11 @@ Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité enc
 
 ## Sur la grille
 
-La tuile RAM affiche la mémoire disponible et la capacité totale du même relevé, par exemple « 10 / 16 Go libres ». Si seul le taux d’utilisation est connu, elle indique le pourcentage libre. La valeur reste affichée jusqu’au relevé suivant. La fenêtre donne le volume utilisé, le total et le disponible en Go. Explorez jusqu’à quatre heures d’historique au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La tuile RAM affiche la mémoire disponible et la capacité totale du même relevé, par exemple « 10 / 16 Go libres ». Si seul le taux d’utilisation est connu, elle indique le pourcentage libre.
+
+Cliquez sur le cadran ou touchez-le pour lire la quantité de mémoire utilisée et la capacité totale en Go. La courbe **Mémoire utilisée** retrace jusqu’à quatre heures de mesures. Parcourez-la au pointeur ou au clavier.
+
+Sous **Mémoire actuelle**, la barre indique le taux d’occupation au dernier relevé. Elle passe à l’orange dès 75 % et au rouge dès 90 %. Les quantités utilisées et disponibles figurent sous la barre, en Go.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -18,7 +22,9 @@ Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD
 
 La collecte commune [CPU](cpu.md) et [RAM](ram.md) suit la période la plus courte, 5 s par défaut et au minimum. Un échantillon Beszel d’une minute en retard de plus de 180 s ou en avance de plus de 30 s est écarté. La variable initiale est `NEXT_REFRESH_RAM`.
 
-Le pourcentage libre vaut 100 % moins la part utilisée. Si le relevé récent ne fournit aucune valeur fiable, la grille affiche « Inconnu ». Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+Le pourcentage libre vaut 100 % moins la part utilisée. Si le relevé récent ne fournit aucune valeur fiable, la grille affiche « Inconnu ».
+
+Le bouton **Écarts** apparaît si le taux d’occupation peut être comparé à un relevé antérieur. Choisissez parmi les périodes disponibles de 7, 30 ou 365 jours. Les [écarts datés](../guide.md#historique) sont exprimés en points de pourcentage. **Retour** ramène à la courbe.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

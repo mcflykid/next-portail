@@ -1,6 +1,6 @@
-# Référence des icônes de Next Portail
+# Inventaire historique des icônes de Next Portail
 
-État initial au commit `eacf1db`. Les nombres ci-dessous proviennent des [données simulées](../src/demo.rs) et d’une lecture des tests. Les résultats d’exécution sont suivis dans [ETAT](../ETAT.md). Les fiches détaillées de la décision [D54](../SPEC.md#personnalisation-et-intégrations) viendront après stabilisation des API.
+**Version 0.1.0, commit `eacf1db`.** Cette archive décrit les anciens cadrans et conserve leurs noms d’origine pour la comparaison. Les fichiers de code cités ont évolué depuis cette révision. Pour la version en développement, consultez les [fiches des modules](../README.fr.md#modules), le [guide des gestes](guide.md#fenêtres-et-gestes) et la [bibliothèque des fenêtres](composants.md). Les mesures et droits actuels de [Freebox](modules/freebox-delta.md) et [DSM](modules/dsm.md) figurent dans leurs fiches respectives.
 
 **La démo complète prévoit 30 emplacements pour 31 manifestes.** Avec les deux lectures Plex simulées, 19 icônes ouvrent une fenêtre, 10 ouvrent directement un lien et l’horloge reste passive. Sans lecture, Plex devient le onzième lien direct et il reste 18 fenêtres accessibles. Le module `additions` n’occupe aucune place. Le logo d’en-tête et le favicon de [la page](../site/index.html) sont hors grille.
 

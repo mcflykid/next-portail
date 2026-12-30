@@ -8,7 +8,7 @@ Découvrez les séries qui viennent de recevoir un nouvel épisode dans Plex.
 
 ## Sur la grille
 
-La grille compte les séries ajoutées ou enrichies aujourd’hui dans Plex, une fois par série quel que soit le nombre d’épisodes. Sans ajout, le logo reste seul. Ce nombre ne renseigne pas sur la santé de Sonarr. La fenêtre montre jusqu’à six séries distinctes sous forme de coffrets. Elle précise la saison, le numéro et le titre de l’épisode, l’année et la date d’ajout si disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La grille compte les séries ajoutées ou enrichies aujourd’hui dans Plex, une fois par série quel que soit le nombre d’épisodes. Sans ajout, le logo reste seul. Ce nombre ne renseigne pas sur la santé de Sonarr. La fenêtre montre jusqu’à six séries distinctes sous forme de coffrets DVD. Elle précise la saison, le numéro et le titre de l’épisode, l’année et la date d’ajout si disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

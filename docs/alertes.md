@@ -10,18 +10,18 @@ Seul le service continu peut déclencher les notifications et la synthèse exter
 
 ## Lire le bilan
 
-| Anneau | Ce que sait le portail | Ce que vous pouvez faire |
+| Couleur de l’état | Ce que sait le portail | Ce que vous pouvez faire |
 | --- | --- | --- |
-| Vert | Les vérifications disponibles et récentes n’indiquent aucune anomalie. | Dépliez les services ou les ressources pour lire les mesures. |
+| Vert | Les vérifications disponibles et récentes n’indiquent aucune anomalie. | Choisissez **Services vérifiés** ou **Ressources du serveur** pour lire les mesures. |
 | Gris | Des observations manquent, ont expiré ou restent à confirmer. | Vérifiez la date de la dernière réussite. Attendez la prochaine collecte. |
 | Orange | Une dégradation ou une mesure inhabituelle demande de l’attention. | Consultez la durée et les autres observations disponibles. |
 | Rouge | Un incident critique a été confirmé et reste actuel. | Ouvrez la fiche proposée pour en savoir plus. Un autre service peut encore fonctionner. |
 
+Le bilan présente les incidents en cours et les rubriques disponibles. Sélectionnez une rubrique pour lire ses fiches. Parcourez les éléments avec les boutons de page et utilisez **Retour** pour retrouver le bilan. Si un message est long, ses propres commandes permettent de lire la suite.
+
 Un échec de collecte ne démontre pas une panne. Si les trois galeries de nouveautés perdent leur source commune, une seule explication cite les rubriques concernées. Les mesures de lecture Plex gardent leur propre état. Le rouge confirmé reste prioritaire sur une information manquante. Les retours prouvés restent visibles pendant au plus 24 heures. La durée d’une interruption est omise si les observations ne permettent pas de la calculer.
 
 Le rapport expire au plus tard trois minutes après sa production, parfois plus tôt suivant les sources. Regardez la date à côté de chaque information avant de comparer deux relevés. **Voir la fiche** remplace la fenêtre active. L’application liée conserve ses protections.
-
-**Écouter** apparaît quand le navigateur fournit une voix française locale. L’arrêt est manuel ou automatique à la fermeture ou au changement du bilan lu. Aucun microphone ni service vocal distant n’est nécessaire.
 
 ## Activer le cadran
 
@@ -91,7 +91,7 @@ Les tentatives sont enregistrées avant l’émission. Un arrêt brutal ou une r
 
 Rust écrit les phrases à partir des informations publiques autorisées. Le modèle reçoit au plus douze faits sélectionnés, sans titre de média, identifiant de bibliothèque, URL privée, journal brut ni compte de visiteur. Il propose entre un et trois indices et leur ordre de priorité. Le serveur vérifie les indices, les relations et les incidents critiques puis assemble lui-même le texte. Une proposition qui ajoute du texte libre, change une priorité ou arrive trop tard est écartée. La synthèse locale reste disponible.
 
-Un classement peut être demandé pour un changement confirmé. Une simple visite, la lecture à voix haute, une variation ordinaire ou l’absence isolée d’une source ne le déclenchent pas. Une seule tâche de classement peut être en cours. Les réponses sont bornées à 32 Kio et la demande de génération à 192 jetons de sortie. Le contenu envoyé reste soumis aux conditions et règles de conservation du service que vous choisissez.
+Un classement peut être demandé pour un changement confirmé. Une simple visite, une variation ordinaire ou l’absence isolée d’une source ne le déclenchent pas. Une seule tâche de classement peut être en cours. Les réponses sont bornées à 32 Kio et la demande de génération à 192 jetons de sortie. Le contenu envoyé reste soumis aux conditions et règles de conservation du service que vous choisissez.
 
 ### Utiliser un service local existant
 

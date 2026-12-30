@@ -4,11 +4,13 @@
 
 Sachez ce qui a changé, ce qui fonctionne encore et ce qui reste à vérifier. Le bilan français est identique pour tous les visiteurs.
 
-![Fenêtre de démonstration de Alertes](../previews/alerts.png)
+![Fenêtre de démonstration des alertes](../previews/alerts.png)
 
 ## Sur la grille
 
-Le rouge signale un incident critique actuel et confirmé. L’orange indique une dégradation. Le gris marque le manque d’observations et le vert des mesures récentes sans anomalie détectée. Clic, toucher, Entrée ou Espace ouvrent le rapport daté. Dépliez les incidents, les points à vérifier, les rétablissements et les ressources. **Voir la fiche** remplace le bilan par le détail disponible.
+Le rouge signale un incident critique actuel et confirmé. L’orange indique une dégradation. Le gris marque le manque d’observations et le vert des mesures récentes sans anomalie détectée. Clic, toucher, Entrée ou Espace ouvrent le rapport daté.
+
+Le bilan présente les incidents en cours. Selon les données disponibles, choisissez **Points à vérifier**, **Rétablissements**, **Services vérifiés** ou **Ressources du serveur**. Les flèches permettent de parcourir les éléments d’une rubrique. **Retour** ramène au bilan. **Voir la fiche** ouvre le détail du module concerné quand celui-ci est disponible.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 
@@ -18,7 +20,7 @@ Le collecteur produit le bilan à partir des seules données publiques des modul
 
 Sans relevé exploitable, hors connexion ou après expiration, la cloche reste grise. Une collecte impossible ne prouve pas une panne. Ajoutez une source de mesures pour obtenir un diagnostic. Les seuils de l’exemple sont laissés vides et les canaux désactivés.
 
-**Écouter** apparaît avec une voix française locale. **Arrêter** ou la fermeture coupe la lecture. Les avis du navigateur demandent un accord explicite et une page visible. Les [canaux privés, budgets et fournisseurs facultatifs](../alertes.md) se règlent séparément dans `.env` et `alertes`.
+Les avis du navigateur demandent un accord explicite et une page visible. Les [canaux privés, budgets et fournisseurs facultatifs](../alertes.md) se règlent séparément dans `.env` et `alertes`.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

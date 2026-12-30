@@ -8,7 +8,9 @@ Visualisez les jours de forte activité sur les douze mois calendaires qui se te
 
 ## Sur la grille
 
-Les deux grilles de six mois indiquent l’intensité quotidienne, le total des lectures et le record. Touchez ou survolez un jour pour en lire la valeur. Les flèches verticales changent de jour, les flèches horizontales de semaine. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+Cliquez sur l’icône ou touchez-la pour ouvrir les deux grilles de six mois. La couleur de chaque jour indique l’intensité des lectures. Des cases neutres complètent les semaines en début et en fin de grille, en dehors de la période affichée.
+
+Le record correspond au plus grand nombre de lectures en une journée. Touchez ou survolez un jour renseigné pour lire sa date et son nombre de lectures. Au clavier, les flèches verticales changent de jour et les flèches horizontales de semaine. **Ouvrir** rejoint Tautulli dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 

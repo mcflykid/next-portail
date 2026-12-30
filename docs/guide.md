@@ -136,6 +136,7 @@ alertes:
 - `theme` accepte `auto`, `clair` ou `sombre`. Écrivez les couleurs entre guillemets au format `"#RRGGBB"`. Le flou et l’espacement vont de 0 à 64 px. La réduction des animations de l’appareil garde la priorité.
 - Les identifiants utilisent des minuscules non accentuées, des chiffres et des tirets, sans tiret initial. Gardez un identifiant unique par module ou raccourci. Les liens HTTP(S) sont publics, sans identifiant de connexion, jeton, requête ni fragment. Limitez chaque segment du chemin à 32 caractères simples.
 - Utilisez des ordres positifs distincts pour les catégories et, dans chaque catégorie, pour chaque format. `portrait` et `compact` reprennent `ordre` quand ils sont omis. Sans rang explicite, un module garde son emplacement usuel.
+- L’horloge garde sa place au centre de la première page de sa catégorie. Si Plex est activé, il reste à ses côtés, quelle que soit la catégorie indiquée pour Plex. Les rangs de ces deux modules ne changent pas leur position.
 - Retirer une entrée de `modules` arrête ses collectes propres. Les sources communes restent actives pour leurs autres utilisateurs. Un raccourci indépendant affiche des initiales et n’interroge aucun service.
 
 La bordure par défaut est violette pour un service du serveur, rouge pour le réseau local et bleue pour une destination Internet. Les cadrans natifs conservent leurs couleurs. Alertes reprend la couleur du bilan. Un raccourci personnel à initiales reçoit une couleur calculée à partir de son identifiant. Le champ `couleur` permet d’adapter une bordure à votre installation. L’état indiqué au centre dépend de la dernière mesure disponible. Un simple lien ne suffit pas pour afficher « Sain ». Le titre tient sur deux lignes. Si un nom de raccourci est trop long, un appui prolongé ou Maj + F10 donne le nom complet.
@@ -158,7 +159,7 @@ Dans le dossier de données monté sur `/appdata`, créez si nécessaire les deu
 | `icons/` | `plex.svg` | Identifiant du module en minuscules. Le portail essaie SVG simple (256 Kio), puis PNG et WebP fixes (1 Mio, 1 024 pixels par côté). |
 | `backgrounds/` | `graphite.jpg` | JPEG, PNG ou WebP fixe de 4 Mio au plus, au maximum 2 560 pixels par côté et 2 560 000 pixels en tout. |
 
-L’horloge dessine directement l’heure et la date. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel.
+L’horloge dessine directement l’heure et la date. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel. Pour DSM en PNG et Cloudflare en SVG, le portail affiche le logo personnel dans un cercle et l’agrandit légèrement. Centrez le dessin et gardez une marge autour des éléments importants.
 
 Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace entièrement le fond intégré, sans texture ni lumière ajoutée. Retirez le réglage ou le fichier pour retrouver la matière et le mouvement choisis.
 
@@ -166,11 +167,19 @@ Le portail reconstruit les images avant de les servir. Les formats animés, les 
 
 ## Fenêtres et gestes
 
-Changez de page avec les boutons, les flèches gauche et droite ou un balayage horizontal au doigt ou au pavé tactile. Le navigateur mémorise votre choix. La grille s’adapte à la taille de l’écran. La molette fait défiler le contenu des fenêtres. Pour agrandir la page, utilisez le pincement ou le zoom de votre navigateur.
+Changez de page avec les boutons, les flèches gauche et droite ou un balayage horizontal au doigt ou au pavé tactile. Le navigateur mémorise votre choix. La grille s’adapte à la taille de l’écran. Au survol, un reflet parcourt la bordure de l’alvéole sans déplacer la grille. Après fermeture, le clavier conserve un repère de focus discret sur la tuile. Pour agrandir la page, utilisez le pincement ou le zoom de votre navigateur.
 
 Un clic droit, un appui long ou Maj + F10 sur une icône donne accès aux actions disponibles. **Actualiser la vue** relit les données publiques sans forcer une collecte privée. **Informations** donne notamment les dates connues. Sur une application liée, les clics modifiés conservent le comportement du lien. [Plex](modules/plex.md) change de comportement pendant une lecture.
 
 Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Échap pour retrouver le focus. `taille` règle uniquement sa largeur cible, limitée par l’écran. `S` vise 430 px, `M` 590 px, `L` 760 px et `XL` 960 px. Les icônes gardent leur taille.
+
+Les listes longues sont réparties en pages. Dans [Seerr](modules/seerr.md), la liste indique l’état de chaque demande. Pour lire la description d’un film ou d’une série, choisissez **Ouvrir** et retrouvez la demande dans le nouvel onglet.
+
+Sur les courbes CPU et RAM, survolez un point, touchez-le ou utilisez les flèches du clavier. Sa valeur et son heure apparaissent entre les deux extrémités de l’axe. La moyenne et le maximum restent visibles.
+
+Lorsque des références existent, choisissez **Écarts** puis la période souhaitée. Le bouton **Retour** ramène à la vue précédente.
+
+La mention « Dernier relevé à HH:mm » en bas de fenêtre donne l’heure dans le fuseau du portail. Deux capteurs d’une même machine peuvent avoir des heures de relevé différentes.
 
 ## Galeries
 
@@ -183,7 +192,7 @@ Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Éch
 | État | Comment le lire |
 | --- | --- |
 | À jour | Une mesure récente est disponible. |
-| Relevé ancien | Une valeur encore utilisable conserve sa date après une indisponibilité, une restauration ou un retard. |
+| Relevé ancien | La dernière valeur connue reste visible avec son heure de relevé après une indisponibilité, une restauration ou un retard. |
 | Données partielles | Certaines sources ou rubriques ont répondu, d’autres manquent. |
 | Données indisponibles | La lecture n’a pas donné de mesure exploitable. Cela ne prouve pas une panne du service. |
 | En attente | La première réponse n’est pas encore arrivée. |
@@ -195,11 +204,13 @@ Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Éch
 
 Une dernière tentative peut être plus récente que le dernier succès. Les raccourcis seuls ne donnent aucune mesure de disponibilité. Les périodes acceptées vont de 1 à 1 800 s. Chaque connecteur impose un minimum. Une source partagée suit la période applicable la plus courte. Après un échec, le délai de nouvelle tentative est plafonné à 60 s. Les calendriers et galeries tiennent aussi compte de minuit.
 
-Le navigateur relit normalement l’index toutes les 5 à 30 s au premier plan. Une donnée courante en retard de plus d’une période et 60 s devient ancienne. Les relevés ordinaires expirent au bout d’une heure. [Météo](modules/weather.md), [Sorties](modules/releases.md) et [Alertes](modules/alerts.md) ont aussi leurs propres règles. En cas de chargement impossible, vérifiez l’horloge, HTTPS et l’absence de cache intermédiaire.
+Le navigateur relit normalement l’index toutes les 5 à 30 s au premier plan. L’horloge ne nécessite aucune collecte. Une entrée `clock` dans `collectes` peut accélérer inutilement la relecture de l’index sans modifier la marche de l’horloge.
+
+Une donnée courante en retard de plus d’une période et 60 s devient ancienne. Les relevés ordinaires expirent au bout d’une heure. [Météo](modules/weather.md), [Sorties](modules/releases.md) et [Alertes](modules/alerts.md) ont aussi leurs propres règles. En cas de chargement impossible, vérifiez l’horloge, HTTPS et l’absence de cache intermédiaire.
 
 ## Historique
 
-SQLite conserve un point par jour UTC et par grandeur pendant 366 jours. Les courbes courtes restent distinctes. Les variations de charge, mémoire, température, espace libre, débits et consommation quotidienne comparent la mesure aux points datés à 7, 30 ou 365 jours, à douze heures près. Sans point suffisamment proche, l’écart reste absent.
+SQLite conserve un point par jour UTC et par grandeur pendant 366 jours. Les courbes courtes restent distinctes. Les fenêtres comparent la charge, la mémoire, la température, l’espace libre ou la consommation quotidienne aux points datés à 7, 30 ou 365 jours, à douze heures près. La fenêtre [Freebox](modules/freebox-delta.md) affiche uniquement la durée de fonctionnement, les débits, les capacités et le compteur d’appels manqués non consultés. Sans point suffisamment proche, l’écart reste absent.
 
 ## Relais Docker
 
@@ -215,5 +226,7 @@ Ne montez ni socket Docker ni périphérique brut. Pour le [RAID](modules/raid.m
 4. Si le résultat est incertain, établissez la version réellement en service avant toute nouvelle action. Protégez les données récentes avant un [retour arrière](restauration.md#retour-arrière).
 
 ## Ajouter une intégration
+
+Pour l’interface, commencez par la [bibliothèque de composants](composants.md). Vous y trouverez un exemple de module, les seuils visuels et les règles de navigation.
 
 Le [registre technique](../build.rs) associe les manifestes `site/modules/<id>/module.json` aux connecteurs Rust de `src/modules/<id>/connector.rs`. Les règles `requires` restent privées et `usedBy` identifie les consommateurs d’un module commun. Les connecteurs déclarent `SOURCES`, `active` et `read`. Vérifiez la [projection publique](../src/public.rs), les exemples et les [tests](../TESTS.md) avant de distribuer une nouvelle image. Aucune compilation sur le serveur de production. Le [comparatif de conception](benchmark.md) détaille les choix de grille, d’historique, de notifications et de distribution.

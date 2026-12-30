@@ -26,8 +26,8 @@ La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche d
 | D5 | D4 | Variations des quatre matières, heure et rayon de cire | Mouvements, libellés, cartes et dessin de la marque conservés. Accord sur les aperçus corrigés |
 | D6 | D5 | Retrait du zoom interne, animation du rayon et centrage de l’heure | Zoom natif, navigation, cartouche visible, date et grille préservés. Avis sur la démo corrigée |
 | D7 | D6 | Survol de grille, courbe de météo, calendrier vide et maquettes comparatives | Interactions stables, relevés fidèles et accord sur l’apparence des fenêtres |
-| D8 | D7 validé | Harmonisation des fenêtres à partir des composants communs | Quatre compositions distinctes, fonctions et données conservées, validation sur le banc |
-| E | D8 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
+| D8 | Maquettes D7 arbitrées | Grille, bibliothèque, fenêtres, projection Freebox et Seedbox, audit des retraits | Horloge et couleurs des seuils validées. Périmètre gelé. Vérifier les parcours, le reflet, les boîtiers, le cadre Plex et la confidentialité. Joindre les preuves du dernier lot à la décision visuelle |
+| E | D8 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante et vérification de restauration. Publier puis installer après accord et réussite des contrôles. Conserver la pile de démonstration, la compilation et le tunnel |
 
 ## Historique des lots 0.2.0
 

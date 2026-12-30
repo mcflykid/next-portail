@@ -8,7 +8,9 @@ Comparez la consommation des sept derniers jours complets disponibles à celle d
 
 ## Sur la grille
 
-La tuile « My Electrical » indique la consommation en kWh du dernier jour complet disponible, avec « Hier » ou la date du relevé. La fenêtre affiche les dates, le total en kWh, la moyenne quotidienne et l’écart entre les deux semaines. La variation en pourcentage exige un total précédent positif. Touchez une barre ou utilisez les flèches, Début ou Fin pour consulter une journée. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La tuile affiche uniquement le logo et le nom **MyElectricalData**. Cliquez sur l’icône ou touchez-la pour ouvrir la fenêtre. Vous y trouverez les consommations par jour, les dates de la semaine, le total en kWh, la moyenne quotidienne et l’écart entre les deux semaines. La variation en pourcentage exige un total précédent positif. **Ouvrir** rejoint le service dans un nouvel onglet.
+
+Touchez une barre ou utilisez les flèches, Début ou Fin pour consulter une journée. La couleur de la barre situe la consommation par rapport à la moyenne des sept jours. La légende indique « Faible » sous 90 % de cette moyenne, « Élevée » au-dessus de 110 % et « Moyenne » entre ces deux seuils inclus.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -18,7 +20,7 @@ Dans `.env`, `NEXT_MYELECTRICALDATA_URL` désigne l’API privée. Le collecteur
 
 Lecture toutes les 1 800 s par défaut, minimum technique 5 s. Il faut 14 journées consécutives en Wh avant aujourd’hui, sans doublon ni valeur négative. En cas de relevé ancien ou incomplet, vérifiez la date de fin et la couverture de la source. La variable initiale est `NEXT_REFRESH_MYELECTRICALDATA`.
 
-L’historique compare le dernier **jour** reçu, indépendamment du bilan hebdomadaire. Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+Les [écarts datés](../guide.md#historique) portent sur le dernier **jour** reçu, même si vous sélectionnez une autre barre. Le bouton **Écarts** propose les périodes de 7, 30 ou 365 jours pour lesquelles une mesure est disponible. **Retour** ramène au bilan hebdomadaire.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_MYELECTRICALDATA` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `myelectricaldata`.
 

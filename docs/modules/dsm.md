@@ -8,7 +8,9 @@ Consultez la charge de votre NAS Synology et le temps de réponse de DSM.
 
 ## Sur la grille
 
-La fenêtre indique la durée de fonctionnement, les pourcentages CPU et mémoire et la latence de la requête système en millisecondes. L’espace libre et le taux d’occupation apparaissent si DSM renvoie un unique volume exploitable. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+Cliquez sur l’icône ou touchez-la pour consulter la durée de fonctionnement du NAS et le temps de réponse de DSM en millisecondes. Les indicateurs du processeur et de la mémoire passent à l’orange dès 75 % et au rouge dès 90 %. **Ouvrir** rejoint le service dans un nouvel onglet.
+
+Si DSM renvoie un unique volume exploitable, la fenêtre affiche l’espace libre sur le total et le taux d’occupation. La barre d’occupation passe à l’orange dès 85 % et au rouge dès 95 %.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -18,7 +20,7 @@ Dans `.env`, renseignez `DSM_HOST_API` sans schéma, `DSM_PORT_API` (HTTPS, 5001
 
 Lecture toutes les 30 s par défaut, minimum 5 s. Avec une ancienne mesure, la fenêtre indique « Dernier état connu » et « Connexion à confirmer ». En cas de refus, vérifiez l’hôte, le certificat et les droits de lecture. La variable initiale est `NEXT_REFRESH_DSM`.
 
-Le suivi porte sur l’espace libre de l’unique volume reconnu. Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+Le bouton **Écarts** apparaît si l’espace libre du volume peut être comparé à un relevé antérieur. Choisissez parmi les périodes disponibles de 7, 30 ou 365 jours pour lire les [écarts datés](../guide.md#historique) en Go. **Retour** ramène aux mesures du NAS.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_DSM` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `dsm`.
 

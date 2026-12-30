@@ -57,3 +57,9 @@ alertes:
 ```
 
 </details>
+
+## Essayer les lectures fictives
+
+Avec la démonstration intégrée et son catalogue d’exemple, ouvrez la page à l’adresse habituelle puis touchez Plex pour voir les sessions anonymes. Pour essayer les illustrations, ajoutez `#plex` à l’adresse de la grille, rechargez et ouvrez Plex. Les flèches permettent de passer du film à la série et à l’album. Le fond couvre le cadre entier. La position et la taille de la fenêtre restent fixes à écran et réglages identiques.
+
+Ces exemples dépendent du mode de démonstration, de l’adresse fictive de Plex et de la vérification des trois jaquettes. Si une vérification échoue, les sessions restent anonymes. Ajouter `#plex` à une installation connectée ne permet pas de voir les médias en cours.
