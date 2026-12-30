@@ -3,6 +3,41 @@ use next_portal::{Context, date, settings::BookOrbit};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+fn illustration(id: &str) -> next_portal::Result<Vec<u8>> {
+    let image: &[u8] = match id {
+        "101" => include_bytes!("demo-art/101.jpg"),
+        "102" => include_bytes!("demo-art/102.jpg"),
+        "103" => include_bytes!("demo-art/103.jpg"),
+        "104" => include_bytes!("demo-art/104.jpg"),
+        "201" => include_bytes!("demo-art/201.jpg"),
+        "202" => include_bytes!("demo-art/202.jpg"),
+        "203" => include_bytes!("demo-art/203.jpg"),
+        "204" => include_bytes!("demo-art/204.jpg"),
+        "301" => include_bytes!("demo-art/301.jpg"),
+        "302" => include_bytes!("demo-art/302.jpg"),
+        "303" => include_bytes!("demo-art/303.jpg"),
+        "304" => include_bytes!("demo-art/304.jpg"),
+        "401" => include_bytes!("demo-art/401.jpg"),
+        "402" => include_bytes!("demo-art/402.jpg"),
+        "403" => include_bytes!("demo-art/403.jpg"),
+        "404" => include_bytes!("demo-art/404.jpg"),
+        "501" => include_bytes!("demo-art/501.jpg"),
+        "502" => include_bytes!("demo-art/502.jpg"),
+        "503" => include_bytes!("demo-art/503.jpg"),
+        "504" => include_bytes!("demo-art/504.jpg"),
+        "601" => include_bytes!("demo-art/601.jpg"),
+        "602" => include_bytes!("demo-art/602.jpg"),
+        "603" => include_bytes!("demo-art/603.jpg"),
+        "604" => include_bytes!("demo-art/604.jpg"),
+        "701" => include_bytes!("demo-art/701.jpg"),
+        "702" => include_bytes!("demo-art/702.jpg"),
+        "703" => include_bytes!("demo-art/703.jpg"),
+        "704" => include_bytes!("demo-art/704.jpg"),
+        _ => return Err("unavailable"),
+    };
+    Ok(image.to_vec())
+}
+
 pub fn context() -> Context {
     let seq = AtomicUsize::new(0);
     Context::mock(jiff::Timestamp::now().as_second(),move|service,path|{
@@ -33,7 +68,18 @@ pub fn context() -> Context {
      ("weather",_)=>json!({"current":{"time":now,"temperature_2m":18,"apparent_temperature":17,"is_day":1,"weather_code":2},"daily":{"time":[now],"sunrise":[now-now%86400+21600],"sunset":[now-now%86400+64800],"temperature_2m_max":[21],"temperature_2m_min":[10]},"hourly":{"time":(1..=24).map(|h|now+h*3600).collect::<Vec<_>>(),"temperature_2m":vec![17;24],"weather_code":vec![2;24],"is_day":vec![1;24],"precipitation_probability":vec![12;24]}}),
      ("myelectricaldata","/api/pdl")=>json!({"success":true,"data":[{"usage_point_id":"123","is_active":true,"has_consumption":true}]}),
      ("myelectricaldata",_)=>json!({"success":true,"data":{"grandeur":[{"unite":"Wh","points":(1..=14).map(|i|json!({"d":(today-i.days()).to_string(),"v":7000+i*98})).collect::<Vec<_>>()}]}}),
-     ("plex","/status/sessions")=>return Ok(br#"<MediaContainer><Video type="movie" title="Horizon" year="2026" viewOffset="12000" duration="60000"><Media selected="1" videoResolution="4k" bitrate="2500"/><Player state="playing"/></Video><Track type="track" title="Test" grandparentTitle="Artiste" duration="150000"><Media audioCodec="mp3"/><Player state="paused"/></Track></MediaContainer>"#.to_vec()),
+     ("plex",p) if p.starts_with("/photo/:/transcode?")=>{
+         let (_,query)=p.split_once('?').ok_or("unavailable")?;
+         let (_,url)=url::form_urlencoded::parse(query.as_bytes()).find(|(k,_)|k=="url").ok_or("unavailable")?;
+         let id=url.strip_prefix("/library/metadata/").and_then(|v|v.strip_suffix("/thumb")).ok_or("unavailable")?;
+         return illustration(id)
+     }
+     ("bookorbit",p) if p.starts_with("/api/v1/books/")=>{
+         let id=p.strip_prefix("/api/v1/books/").and_then(|v|v.strip_suffix("/thumbnail")).ok_or("unavailable")?;
+         return illustration(id)
+     }
+     ("radarr","/api/v3/MediaCover/3/poster-250.jpg")=>return illustration("501"),
+     ("plex","/status/sessions")=>return Ok(br#"<MediaContainer><Video type="movie" title="Horizon" thumb="/library/metadata/501/thumb" year="2026" viewOffset="12000" duration="60000"><Media selected="1" videoResolution="4k" bitrate="2500"/><Player state="playing"/></Video><Track type="track" title="Test" grandparentTitle="Artiste" parentThumb="/library/metadata/701/thumb" duration="150000"><Media audioCodec="mp3"/><Player state="paused"/></Track></MediaContainer>"#.to_vec()),
      ("plex","/library/sections")=>return Ok(br#"<MediaContainer><Directory key="1" type="movie"/><Directory key="2" type="show"/><Directory key="3" type="artist"/></MediaContainer>"#.to_vec()),
      ("plex",p) if p.starts_with("/library/sections/")=>{
        let (kind,base)=if p.contains("type=4"){("episode",601)}else if p.contains("type=9"){("album",701)}else{("movie",501)};
@@ -108,6 +154,7 @@ mod tests {
             serde_json::from_slice(&fs::read(tmp.path().join("nouveautes.json")).unwrap()).unwrap();
         assert_eq!(gallery.as_object().unwrap().len(), groups.len());
         let mut refs = std::collections::BTreeSet::new();
+        let mut covers = std::collections::BTreeSet::new();
         for group in groups {
             let cards = gallery[group].as_array().unwrap();
             assert_eq!(cards.len(), 4);
@@ -115,6 +162,14 @@ mod tests {
                 assert_eq!(card["title"], format!("Horizon {i}"));
                 let key = card["ref"].as_str().unwrap();
                 assert!(refs.insert(key));
+                use base64::{Engine as _, engine::general_purpose::STANDARD};
+                let data = card["cover"]
+                    .as_str()
+                    .expect("illustration de démonstration");
+                assert!(covers.insert(data));
+                let jpeg = STANDARD.decode(data).unwrap();
+                assert!(jpeg.starts_with(&[0xff, 0xd8, 0xff]) && jpeg.ends_with(&[0xff, 0xd9]));
+                assert!(jpeg.len() <= 65536);
                 assert_eq!(key.len(), 20);
                 assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
             }

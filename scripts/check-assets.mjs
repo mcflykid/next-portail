@@ -18,7 +18,7 @@ function visit(dir) {
       visit(file);
     } else {
       assert(entry.isFile(), 'Ressource spéciale interdite');
-      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/[a-z0-9_-]+\.(?:js|css|svg)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
+      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/[a-z0-9_-]+\.(?:js|css|svg)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
         'Ressource hors contrat dans la construction');
       expected.add(file);
     }
@@ -28,6 +28,13 @@ function visit(dir) {
 for (const dir of ['src','site']) {
   assert(lstatSync(dir).isDirectory());
   visit(dir);
+}
+for (let group=1;group<=7;group++) for (let edition=1;edition<=4;edition++) {
+  const name='src/demo-art/'+group+'0'+edition+'.jpg';
+  assert(expected.has(name),'Illustration de démonstration manquante');
+  const bytes=readFileSync(name);
+  assert(bytes.length<=65536 && bytes.subarray(0,3).toString('hex')==='ffd8ff' &&
+    bytes.subarray(-2).toString('hex')==='ffd9','Vignette JPEG invalide');
 }
 for (const id of components) {
   const folder = 'site/modules/' + id + '/';

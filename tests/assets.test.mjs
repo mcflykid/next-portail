@@ -52,3 +52,24 @@ test('la liste Docker exclut les données privées et contient chaque source req
   fs.symlinkSync('main.rs', path.join(root,'src/other.rs'));
   assert.notEqual(checkInventory().status,0);
 });
+
+test('la démo exige 28 jaquettes numérotées et refuse tout ajout ou suffixe ambigu', t => {
+  const {root,checkInventory}=inventory(t);
+  const dir=path.join(root,'src/demo-art');
+  const rules=path.join(root,'.dockerignore');
+  const original=fs.readFileSync(rules,'utf8');
+  const item=path.join(dir,'101.jpg');
+  assert.equal(fs.readdirSync(dir).length,28);
+  for (const extra of ['105.jpg','801.jpg','PHOTO.jpg','101.jpeg','105.JPG']){
+    fs.copyFileSync(item,path.join(dir,extra));
+    fs.writeFileSync(rules,original+'\n!src/demo-art/'+extra+'\n');
+    assert.notEqual(checkInventory().status,0,extra);
+    fs.unlinkSync(path.join(dir,extra));
+  }
+  fs.renameSync(item,path.join(dir,'101.JPG'));
+  fs.writeFileSync(rules,original.replace('101.jpg','101.JPG'));
+  assert.notEqual(checkInventory().status,0);
+  fs.unlinkSync(path.join(dir,'101.JPG'));
+  fs.writeFileSync(rules,original.replace('!src/demo-art/101.jpg',''));
+  assert.notEqual(checkInventory().status,0,'ne pas réduire la collection en modifiant la liste');
+});
