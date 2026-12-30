@@ -1,6 +1,7 @@
 //! Ne lire aucune phrase du rapport, des fournisseurs ou de l’ancien état.
 //! Les avis sont reconstruits à partir des seuls faits encore vérifiables.
 use super::{BTreeMap, Kind, Mark, Settings, TimeZone, Timestamp, Value};
+use serde::Deserialize;
 
 pub(super) enum Origin {
     Awaiting,
@@ -119,15 +120,26 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
         let transition = events
             .iter()
             .find(|e| e["code"] == key && e["level"] == trace["active"] && e["at"] == last);
+        // Après --once, accepter uniquement une transition du même épisode
+        // et de la même gravité, attesté à nouveau par la mémoire courante.
+        let prior = &result["postponed"][key];
+        let pending = prior["origin"]
+            .as_i64()
+            .filter(|t| (1..=since).contains(t))
+            .filter(|_| Mark::deserialize(&prior["mark"]).ok() == Some(Mark { kind, since }));
         let origin = if kind == Kind::Recovery {
             Origin::Recovery(
                 transition
                     .filter(|e| e["kind"] == "recovery" && since == last)
                     .and_then(|e| e["since"].as_i64())
+                    .or(pending)
                     .filter(|t| (1..since).contains(t)),
             )
         } else {
-            Origin::Opening(transition.is_some_and(|e| e["kind"] == "open" && e["since"] == since))
+            Origin::Opening(
+                transition.is_some_and(|e| e["kind"] == "open" && e["since"] == since)
+                    || pending == Some(since),
+            )
         };
         causes.push(Cause {
             key: key.to_owned(),

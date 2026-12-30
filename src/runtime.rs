@@ -200,6 +200,9 @@ impl Runtime {
             self.report = crate::report::Cache::default();
             Value::Null
         };
+        if active && !ctx.simulated() && previous["_report"]["postponed"].is_object() {
+            result["postponed"] = previous["_report"]["postponed"].clone();
+        }
         // Le bilan local suffit toujours. Une sélection éventuelle est
         // réinterprétée par Providers sur les faits connus de cette révision.
         // Même sans module, clôturer la comptabilité d'un essai déjà réservé.
@@ -238,8 +241,14 @@ impl Runtime {
             {
                 result["report"]["notice"] = signal;
             }
-            public["alerts"] = result["report"].take();
             frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
+            if !continuous && !ctx.simulated() {
+                let pending = crate::notifications::postpone(now, &result, settings);
+                if pending.as_object().is_some_and(|map| !map.is_empty()) {
+                    frame["_report"]["postponed"] = pending;
+                }
+            }
+            public["alerts"] = result["report"].take();
         }
         if !ledger.is_null() && (active || !previous["_providers"].is_null()) {
             if let Some(saved) = ledger.as_object_mut() {
@@ -305,6 +314,9 @@ pub(crate) fn reset_books(frame: &mut Value) {
     };
     if let Some(memory) = frame.pointer_mut("/_report/memory") {
         remove(memory);
+    }
+    if let Some(postponed) = frame.pointer_mut("/_report/postponed") {
+        remove(postponed);
     }
     if let Some(browser) = frame.pointer_mut("/_notifications/browser") {
         remove(browser);
@@ -716,7 +728,7 @@ mod tests {
         let mut frame = json!({
             "gallerySamples":{"bookorbit":1000,"plex":960},
             "galleryStatus":{"BD":{"at":1000},"Films":{"at":960}},
-            "_report":{"memory":both},
+            "_report":{"memory":both,"postponed":both},
             "_notifications":{"browser":both, "channels":{"ntfy":both,"webhook":both}},
             "_providers":{"budget":1},
         });
@@ -727,6 +739,7 @@ mod tests {
         reset_books(&mut frame);
         for entries in [
             &frame["_report"]["memory"],
+            &frame["_report"]["postponed"],
             &frame["_notifications"]["browser"],
             &frame["_notifications"]["channels"]["ntfy"],
             &frame["_notifications"]["channels"]["webhook"],

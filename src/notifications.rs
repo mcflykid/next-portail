@@ -330,6 +330,22 @@ impl Drop for Notifications {
     }
 }
 
+// L’exécution ponctuelle ne dispose d’aucun canal. Elle peut toutefois
+// constater une ouverture ou un retour. Ne garder que les bornes de ceux
+// encore vérifiables, sans contenu, destination ni réservation d’envoi.
+pub(crate) fn postpone(now: i64, result: &Value, settings: &Settings) -> Value {
+    let mut pending = json!({});
+    for cause in facts::public(now, result, settings) {
+        let origin = match cause.origin {
+            Origin::Opening(true) => cause.mark.since,
+            Origin::Recovery(Some(origin)) if settings.alertes.avis_retablissement => origin,
+            _ => continue,
+        };
+        pending[cause.key] = json!({"mark":cause.mark,"origin":origin});
+    }
+    pending
+}
+
 impl Notifications {
     fn revoke_all(&self) {
         for reserved in self.reservations.values() {
