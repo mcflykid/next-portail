@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, symlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {registry, localImage, pushDigest, verifyNative, promote} from '../scripts/promotion.mjs';
@@ -9,10 +11,15 @@ import {registry, localImage, pushDigest, verifyNative, promote} from '../script
 const image = 'ghcr.io/mcflykid/next-portail';
 const hash = text => 'sha256:' + createHash('sha256').update(text).digest('hex');
 const mediaType = 'application/vnd.oci.image.manifest.v1+json';
-const manifest = label => JSON.stringify({
+const count = 11;
+const nativeManifest = label => ({
   schemaVersion:2, mediaType,
-  config:{digest:hash(label)}, layers:[]
+  config:{mediaType:'application/vnd.oci.image.config.v1+json', size:3000, digest:hash(label)},
+  layers:Array.from({length:count}, (_, i) => ({
+    mediaType:'application/vnd.oci.image.layer.v1.tar+gzip', size:100+i, digest:hash(label + i)
+  }))
 });
+const manifest = label => JSON.stringify(nativeManifest(label));
 const platforms = label => ({
   amd64:hash(manifest(label + '-amd64')), arm64:hash(manifest(label + '-arm64'))
 });
@@ -29,6 +36,11 @@ const previous = {
 const next = {version:'0.1.10', revision:'b'.repeat(40), platforms:platforms('new')};
 const candidate = 'candidate-123-1';
 const revision = 'sha-' + next.revision;
+const verified = async () => {};
+const proof = (body=index(next.platforms)) => ({
+  'image.name':image + ':' + candidate,
+  'containerimage.descriptor':{digest:hash(body), size:Buffer.byteLength(body), mediaType:JSON.parse(body).mediaType}
+});
 
 function localFixture() {
   const digest = next.platforms.arm64;
@@ -64,10 +76,36 @@ test('accepte un ID de configuration classique et deux indications concordantes'
   assert.deepEqual(localImage(build, [inspected], 'arm64'), {id:config, config});
 });
 
+test('recoupe l’annotation BuildKit même quand elle est la seule preuve de configuration', () => {
+  const {build, inspected, config} = localFixture();
+  build['containerimage.descriptor'].annotations = {'config.digest':config};
+  delete inspected.Descriptor.annotations;
+  assert.equal(localImage(build, [inspected], 'arm64').config, config);
+});
+
 for (const [reason, corrupt] of [
   ['annotation absente', (_, img) => { delete img.Descriptor.annotations; }],
   ['annotation invalide', (_, img) => { img.Descriptor.annotations['config.digest'] = 'bad'; }],
   ['configuration contradictoire', build => { build['containerimage.config.digest'] = hash('other'); }],
+  ['annotation BuildKit contradictoire', build => {
+    build['containerimage.descriptor'].annotations = {'config.digest':hash('other')};
+  }],
+  ['annotation BuildKit invalide', build => {
+    build['containerimage.descriptor'].annotations = {'config.digest':null};
+  }],
+  ['taille de manifeste nulle', (build, img) => {
+    build['containerimage.descriptor'].size = img.Descriptor.size = 0;
+  }],
+  ['manifeste utilisé comme ID classique', (build, img) => {
+    build['containerimage.config.digest'] = img.Descriptor.annotations['config.digest'];
+    delete img.Descriptor;
+  }],
+  ['configuration utilisée comme ID containerd', (_, img) => {
+    img.Id = img.Descriptor.annotations['config.digest'];
+  }],
+  ['configuration égale au manifeste', (build, img) => {
+    build['containerimage.config.digest'] = img.Descriptor.annotations['config.digest'] = img.Id;
+  }],
   ['configuration BuildKit invalide', build => { build['containerimage.config.digest'] = null; }],
   ['manifeste BuildKit absent', build => { delete build['containerimage.digest']; }],
   ['descripteur Docker différent', (_, img) => { img.Descriptor.digest = hash('other'); }],
@@ -106,27 +144,29 @@ function fixture() {
   const writes = [];
   const tags = new Map([
     ['latest', index(previous.platforms)], [previous.version, index(previous.platforms)],
-    ['sha-' + previous.revision, index(previous.platforms)],
-    [candidate, index(next.platforms)]
+    ['sha-' + previous.revision, index(previous.platforms)], [previous.digest, index(previous.platforms)],
+    [candidate, index(next.platforms)], [hash(index(next.platforms)), index(next.platforms)]
   ]);
   for (const arch of ['amd64','arm64']) {
     tags.set(previous.platforms[arch], manifest('old-' + arch));
     tags.set(next.platforms[arch], manifest('new-' + arch));
   }
-  const mock = {writes, tags};
+  const mock = {writes, tags, reads:[]};
   mock.client = registry('synthetic', async (url, options) => {
     const ref = new URL(url).pathname.split('/').pop();
     if (options.method === 'PUT') {
+      assert.equal(options.headers['Content-Type'], JSON.parse(options.body).mediaType);
       writes.push(ref);
       tags.set(ref, options.body);
       mock.afterWrite?.(ref);
       return new Response(null, {status:201, headers:{'docker-content-digest':hash(options.body)}});
     }
+    mock.reads.push(ref);
     if (ref === mock.denied) return Response.json({errors:[{code:'DENIED'}]}, {status:403});
     const body = tags.get(ref);
     if (!body) return Response.json({errors:[{code:'MANIFEST_UNKNOWN'}]}, {status:404});
     return new Response(body, {headers:{
-      'content-type':JSON.parse(body).mediaType,
+      'content-type':ref === mock.wrongType ? 'application/json' : JSON.parse(body).mediaType,
       'docker-content-digest':ref === mock.corrupt ? hash('other') : hash(body)
     }});
   });
@@ -138,10 +178,10 @@ test('promeut exactement les deux images contrôlées, latest en dernier', async
   for (const arch of ['amd64','arm64']) {
     const config = hash('new-' + arch);
     const localId = arch === 'amd64' ? config : next.platforms[arch];
-    const digest = await verifyNative(client, next.platforms[arch], config, next.platforms[arch], localId);
+    const digest = await verifyNative(client, next.platforms[arch], config, next.platforms[arch], localId, count);
     assert.equal(digest, next.platforms[arch]);
   }
-  await promote(client, previous, next, candidate);
+  await promote(client, previous, next, candidate, proof(), verified);
   assert.equal(writes.at(-1), 'latest');
   for (const ref of [next.version, revision, 'latest']) {
     assert.equal(tags.get(ref), index(next.platforms));
@@ -155,14 +195,14 @@ test('promeut exactement les deux images contrôlées, latest en dernier', async
 test('refuse une autre configuration que celle de l’image testée', async () => {
   const {client, writes} = fixture();
   await assert.rejects(verifyNative(client, next.platforms.amd64, hash('unrelated'), next.platforms.amd64,
-    hash('unrelated')), /configuration/);
+    hash('unrelated'), count), /configuration/);
   assert.deepEqual(writes, []);
 });
 
 test('refuse un identifiant local sans rapport avec la configuration et le manifeste poussés', async () => {
   const {client, writes} = fixture();
   await assert.rejects(verifyNative(client, next.platforms.amd64, hash('new-amd64'),
-    next.platforms.amd64, hash('unknown')), /identifiant/);
+    next.platforms.amd64, hash('unknown'), count), /identifiant/);
   assert.deepEqual(writes, []);
 });
 
@@ -177,9 +217,124 @@ test('refuse un tag de préparation différent de l’empreinte du push', async 
   const {client, tags, writes} = fixture();
   tags.set('build-123-1-amd64', tags.get(next.platforms.amd64));
   await assert.rejects(verifyNative(client, 'build-123-1-amd64', hash('new-amd64'),
-    hash('other'), hash('new-amd64')), /manifeste poussé/);
+    hash('other'), hash('new-amd64'), count), /manifeste poussé/);
   assert.deepEqual(writes, []);
 });
+
+for (const [reason, mutate] of [
+  ['couches absentes', m => { m.layers = []; }],
+  ['nombre différent du scan', m => { m.layers.pop(); }],
+  ['type de configuration inconnu', m => { m.config.mediaType = 'application/json'; }],
+  ['taille de configuration nulle', m => { m.config.size = 0; }],
+  ['taille de couche non entière', m => { m.layers[0].size = 1.5; }],
+  ['empreinte de couche invalide', m => { m.layers[1].digest = 'bad'; }],
+  ['format de couche inconnu', m => { m.layers[2].mediaType = 'application/octet-stream'; }],
+  ['source externe', m => { m.layers[3].urls = ['https://example.invalid/']; }],
+  ['métadonnées supplémentaires', m => { m.annotations = {synthetic:'extra'}; }]
+]) {
+  test('manifeste natif refusé sur Docker classique, ' + reason, async () => {
+    const f = fixture();
+    const m = nativeManifest('new-amd64');
+    mutate(m);
+    const body = JSON.stringify(m);
+    f.tags.set(hash(body), body);
+    await assert.rejects(verifyNative(f.client, hash(body), m.config.digest, hash(body), m.config.digest, count));
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('accepte les types Docker du registre et recoupe la lecture par empreinte', async () => {
+  const f = fixture();
+  const m = nativeManifest('new-arm64');
+  m.mediaType = 'application/vnd.docker.distribution.manifest.v2+json';
+  m.config.mediaType = 'application/vnd.docker.container.image.v1+json';
+  for (const layer of m.layers) layer.mediaType = 'application/vnd.docker.image.rootfs.diff.tar.gzip';
+  const body = JSON.stringify(m);
+  const pushed = hash(body);
+  f.tags.set('staging', body);
+  f.tags.set(pushed, body);
+  assert.equal(await verifyNative(f.client, 'staging', m.config.digest, pushed, pushed, count), pushed);
+  assert(f.reads.includes(pushed));
+  f.tags.delete(pushed);
+  await assert.rejects(verifyNative(f.client, 'staging', m.config.digest, pushed, pushed, count));
+});
+
+for (const [reason, mutate] of [
+  ['nom différent', (_, meta) => { meta['image.name'] = image + ':latest'; }],
+  ['empreinte différente', (_, meta) => { meta['containerimage.descriptor'].digest = hash('other'); }],
+  ['empreinte contradictoire', (_, meta) => { meta['containerimage.digest'] = hash('other'); }],
+  ['type HTTP divergent', f => { f.wrongType = candidate; }],
+  ['type différent', (_, meta) => { meta['containerimage.descriptor'].mediaType = mediaType; }],
+  ['taille différente', (_, meta) => { meta['containerimage.descriptor'].size++; }],
+  ['index absent par empreinte', f => { f.tags.delete(hash(f.tags.get(candidate))); }],
+  ['index modifié après assemblage', f => {
+    const body = JSON.parse(f.tags.get(candidate));
+    body.annotations = {synthetic:'unexpected'};
+    f.tags.set(candidate, JSON.stringify(body));
+  }]
+]) {
+  test('aucune écriture si la preuve de l’index est invalide, ' + reason, async () => {
+    const f = fixture();
+    const meta = proof();
+    mutate(f, meta);
+    await assert.rejects(promote(f.client, previous, next, candidate, meta, verified));
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+test('la promotion vérifie la source avant la version et à nouveau avant latest', async () => {
+  const f = fixture();
+  const calls = [];
+  await promote(f.client, previous, next, candidate, proof(), async () => {
+    calls.push(f.writes.at(-1));
+  });
+  assert.deepEqual(calls, [revision, next.version]);
+});
+
+test('aucune écriture en l’absence du vérificateur de la source', async () => {
+  const f = fixture();
+  await assert.rejects(promote(f.client, previous, next, candidate, proof()));
+  assert.deepEqual(f.writes, []);
+});
+
+for (const attempt of [1, 2]) {
+  test('contrôle de source négatif au passage ' + attempt, async () => {
+    const f = fixture();
+    let calls = 0;
+    await assert.rejects(promote(f.client, previous, next, candidate, proof(), async () => {
+      if (++calls !== attempt) return;
+      if (attempt === 1) throw Error('indisponible');
+      return false;
+    }));
+    assert.equal(calls, attempt);
+    assert.equal(f.writes.includes(next.version), attempt === 2);
+    assert(!f.writes.includes('latest'));
+  });
+}
+
+for (const target of [next.version, 'latest']) {
+  test('un PUT sans réponse impose une relecture et un arrêt après ' + target, async () => {
+    const f = fixture();
+    let before;
+    f.afterWrite = ref => {
+      if (ref === target) {
+        before = f.reads.length;
+        throw Error('synthetic');
+      }
+    };
+    await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified),
+      /Publication non vérifiée/);
+    assert.deepEqual(f.reads.slice(before), [target]);
+    assert.equal(f.writes.at(-1), target);
+    assert.equal(f.writes.filter(ref => ref === target).length, 1);
+    if (target === 'latest') {
+      await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified));
+      assert.equal(f.writes.filter(ref => ref === 'latest').length, 1);
+    } else {
+      assert(!f.writes.includes('latest'));
+    }
+  });
+}
 
 for (const [reason, change] of [
   ['version antérieure', (_, release) => { release.version = '0.1.8'; }],
@@ -187,6 +342,7 @@ for (const [reason, change] of [
   ['autre image de reprise', tags => tags.set('latest', index(next.platforms))],
   ['révision de reprise inventée', (tags, release, saved) => { saved.revision = 'c'.repeat(40); }],
   ['tag de reprise divergent', tags => tags.set('sha-' + previous.revision, index(next.platforms))],
+  ['index de reprise absent par empreinte', tags => tags.delete(previous.digest)],
   ['image de reprise amd64 absente', tags => tags.delete(previous.platforms.amd64)],
   ['image de reprise arm64 absente', tags => tags.delete(previous.platforms.arm64)],
   ['descripteur de reprise incohérent', (tags, release, saved) => {
@@ -195,6 +351,7 @@ for (const [reason, change] of [
     const body = JSON.stringify(invalid);
     for (const key of [saved.version, 'latest', 'sha-' + saved.revision]) tags.set(key, body);
     saved.digest = hash(body);
+    tags.set(saved.digest, body);
   }],
   ['version déjà attribuée', tags => tags.set(next.version, index(previous.platforms))],
   ['révision déjà attribuée', tags => tags.set(revision, index(previous.platforms))],
@@ -202,6 +359,21 @@ for (const [reason, change] of [
   ['sortie de matrice manquante', (_, release) => { delete release.platforms.arm64; }],
   ['sorties de matrice identiques', (_, release) => { release.platforms.arm64 = release.platforms.amd64; }],
   ['système différent', tags => tags.set(candidate, index(next.platforms, 'windows'))],
+  ['annotation inattendue dans l’index', tags => {
+    const invalid = JSON.parse(tags.get(candidate));
+    invalid.annotations = {synthetic:'unexpected'};
+    tags.set(candidate, JSON.stringify(invalid));
+  }],
+  ['annotation inattendue sur un enfant', tags => {
+    const invalid = JSON.parse(tags.get(candidate));
+    invalid.manifests[0].annotations = {synthetic:'unexpected'};
+    tags.set(candidate, JSON.stringify(invalid));
+  }],
+  ['plateforme inattendue', tags => {
+    const invalid = JSON.parse(tags.get(candidate));
+    invalid.manifests[0].platform.extra = 'unexpected';
+    tags.set(candidate, JSON.stringify(invalid));
+  }],
   ['taille de manifeste incorrecte', tags => {
     const invalid = JSON.parse(tags.get(candidate));
     invalid.manifests[0].size++;
@@ -209,6 +381,10 @@ for (const [reason, change] of [
   }],
   ['mauvaise empreinte ARM', tags => tags.set(candidate,
     index({...next.platforms, arm64:previous.platforms.arm64}))],
+  ['réemploi de l’image de reprise dans la matrice', (tags, release) => {
+    release.platforms.arm64 = previous.platforms.arm64;
+    tags.set(candidate, index(release.platforms));
+  }],
   ['manifeste natif substitué', tags => tags.set(next.platforms.arm64, manifest('invalid'))]
 ]) {
   test('aucune promotion si ' + reason, async () => {
@@ -216,42 +392,68 @@ for (const [reason, change] of [
     const release = structuredClone(next);
     const saved = structuredClone(previous);
     change(tags, release, saved);
-    await assert.rejects(promote(client, saved, release, candidate));
+    const body = tags.get(candidate);
+    tags.set(hash(body), body);
+    await assert.rejects(promote(client, saved, release, candidate, proof(body), verified));
     assert.deepEqual(writes, []);
   });
 }
 
-for (const target of [next.platforms.arm64, revision + '-amd64']) {
+for (const [reason, change] of [
+  ['source externe', child => { child.layers[0].urls = ['https://example.invalid/']; }],
+  ['configuration identique pour les deux architectures', child => { child.config.digest = hash('new-amd64'); }]
+]) {
+  test('refuse un enfant invalide même si les empreintes concordent, ' + reason, async () => {
+    const f = fixture();
+    const invalid = nativeManifest('new-arm64');
+    change(invalid);
+    const child = JSON.stringify(invalid);
+    const release = structuredClone(next);
+    release.platforms.arm64 = hash(child);
+    const data = JSON.parse(index(release.platforms));
+    data.manifests[1].size = Buffer.byteLength(child);
+    const body = JSON.stringify(data);
+    f.tags.set(hash(child), child);
+    f.tags.set(hash(body), body);
+    f.tags.set(candidate, body);
+    await assert.rejects(promote(f.client, previous, release, candidate, proof(body), verified));
+    assert.deepEqual(f.writes, []);
+  });
+}
+
+for (const target of [next.platforms.arm64, revision + '-amd64', candidate, hash(index(next.platforms))]) {
   test('aucun tag stable si une image native change après le tag de révision ' + target.slice(0, 10), async () => {
     const f = fixture();
     f.afterWrite = ref => {
       if (ref === revision) f.tags.set(target, manifest('unexpected'));
     };
-    await assert.rejects(promote(f.client, previous, next, candidate));
+    await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified));
     assert(!f.writes.includes(next.version));
     assert(!f.writes.includes('latest'));
   });
 }
 
-test('ne réécrit pas un tag immuable déjà correct lors d’une reprise', async () => {
+test('ne réécrit pas les tags immuables déjà corrects lors d’une reprise', async () => {
   const {client, tags, writes} = fixture();
   tags.set(revision, index(next.platforms));
-  await promote(client, previous, next, candidate);
+  tags.set(next.version, index(next.platforms));
+  await promote(client, previous, next, candidate, proof(), verified);
   assert(!writes.includes(revision));
+  assert(!writes.includes(next.version));
   assert.equal(writes.at(-1), 'latest');
 });
 
 test('une erreur de lecture n’est jamais assimilée à un tag libre', async () => {
   const f = fixture();
   f.denied = next.version;
-  await assert.rejects(promote(f.client, previous, next, candidate), /Lecture impossible/);
+  await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified), /Lecture impossible/);
   assert.deepEqual(f.writes, []);
 });
 
 test('vérifie l’empreinte des octets reçus du registre', async () => {
   const f = fixture();
   f.corrupt = candidate;
-  await assert.rejects(promote(f.client, previous, next, candidate), /Empreinte incohérente/);
+  await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified), /Empreinte incohérente/);
   assert.deepEqual(f.writes, []);
 });
 
@@ -263,6 +465,7 @@ function runCli(mode, env={}, input='', args=[]) {
   fs.readFileSync = (file, ...args) => {
     if (file === 'synthetic.meta') return process.env.META;
     if (file === 'synthetic.inspect') return process.env.INSPECT;
+    if (file === 'synthetic.index') return process.env.INDEX;
     return read(file, ...args);
   };
   fs.appendFileSync = (file, value) => {
@@ -273,8 +476,9 @@ function runCli(mode, env={}, input='', args=[]) {
   globalThis.fetch = async (url, options) => {
     if (process.argv[2] === 'local' || options.method === 'PUT') process.exit(44);
     if (url.startsWith('https://ghcr.io/token?')) return Response.json({token:'synthetic'});
-    if (process.env.STAGING && url.endsWith('/' + process.env.STAGING)) {
-      return new Response(process.env.BODY, {headers:{'docker-content-digest':process.env.DIGEST}});
+    if (process.env.STAGING && [process.env.STAGING, process.env.DIGEST].some(ref => url.endsWith('/' + ref))) {
+      return new Response(process.env.BODY, {headers:{'docker-content-digest':process.env.DIGEST,
+        'content-type':JSON.parse(process.env.BODY).mediaType}});
     }
     return new Response(null, {status:503});
   }`;
@@ -287,6 +491,19 @@ function runCli(mode, env={}, input='', args=[]) {
       GITHUB_ACTOR:'synthetic', TOKEN:'synthetic', GITHUB_OUTPUT:'synthetic-output', ...env}
   });
 }
+
+test('la CLI refuse les arguments manquants même lancée par un lien symbolique', () => {
+  const root = mkdtempSync(join(tmpdir(), 'promotion-test-'));
+  try {
+    const alias = join(root, 'promotion.mjs');
+    symlinkSync(fileURLToPath(new URL('../scripts/promotion.mjs', import.meta.url)), alias);
+    const result = spawnSync(process.execPath, [alias, 'local'], {encoding:'utf8', env:{}});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Usage local/);
+  } finally {
+    rmSync(root, {recursive:true, force:true});
+  }
+});
 
 test('la validation locale fonctionne sans jeton et sans accès au registre', () => {
   const {build, inspected, config} = localFixture();
@@ -309,7 +526,7 @@ test('chaque job natif ne transmet que sa propre empreinte à la publication', (
     const config = hash('new-' + arch);
     const run = runCli('native', {
       ARCH:arch, STAGING:ref, BODY:manifest('new-' + arch), DIGEST:digest, CONFIG_DIGEST:config,
-      TESTED_ID:arch === 'amd64' ? config : digest
+      TESTED_ID:arch === 'amd64' ? config : digest, LAYERS:String(count)
     }, ref + ': digest: ' + digest + ' size: 2840\n');
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, arch + '=' + digest + '\n');
@@ -319,10 +536,29 @@ test('chaque job natif ne transmet que sa propre empreinte à la publication', (
 });
 
 test('le processus de publication échoue sans écriture sur un registre inaccessible', () => {
-  const result = runCli('publish');
+  const result = runCli('publish', {INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate});
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Lecture impossible/);
   assert.doesNotMatch(result.stderr, /synthetic/);
+});
+
+test('le processus de publication refuse les métadonnées manquantes avant toute lecture de manifeste', () => {
+  const result = runCli('publish', {CANDIDATE:candidate});
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Métadonnées de l’index absentes/);
+  assert.equal(result.stdout, '');
+});
+
+test('le job natif refuse l’absence du nombre de couches du scan et les valeurs non canoniques', () => {
+  for (const value of ['', '0', '11e0', '10']) {
+    const run = runCli('native', {
+      ARCH:'arm64', STAGING:'build-123-1-arm64', BODY:manifest('new-arm64'),
+      DIGEST:next.platforms.arm64, CONFIG_DIGEST:hash('new-arm64'), TESTED_ID:next.platforms.arm64,
+      LAYERS:value
+    }, 'digest: ' + next.platforms.arm64 + ' size: 2840\n');
+    assert.equal(run.status, 1, value);
+    assert.equal(run.stdout, '');
+  }
 });
 
 for (const target of [next.version, 'latest']) {
@@ -331,7 +567,7 @@ for (const target of [next.version, 'latest']) {
     f.afterWrite = ref => {
       if (ref === next.version) f.tags.set(target, index(platforms('other')));
     };
-    await assert.rejects(promote(f.client, previous, next, candidate));
+    await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified));
     assert(!f.writes.includes('latest'));
   });
 }
@@ -341,6 +577,6 @@ test('signale un échec si la relecture finale de latest diverge', async () => {
   f.afterWrite = ref => {
     if (ref === 'latest') f.tags.set(ref, index(previous.platforms));
   };
-  await assert.rejects(promote(f.client, previous, next, candidate), /Publication non vérifiée/);
+  await assert.rejects(promote(f.client, previous, next, candidate, proof(), verified), /Publication non vérifiée/);
   assert.equal(f.writes.at(-1), 'latest');
 });

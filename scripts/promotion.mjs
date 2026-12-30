@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {appendFileSync, readFileSync} from 'node:fs';
+import {appendFileSync, existsSync, readFileSync, realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const repository = 'mcflykid/next-portail';
@@ -9,8 +9,19 @@ const images = ['application/vnd.oci.image.manifest.v1+json',
   'application/vnd.docker.distribution.manifest.v2+json'];
 const indexes = ['application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json'];
+const configs = ['application/vnd.oci.image.config.v1+json', 'application/vnd.docker.container.image.v1+json'];
+const layers = ['application/vnd.oci.image.layer.v1.tar', 'application/vnd.oci.image.layer.v1.tar+gzip',
+  'application/vnd.docker.image.rootfs.diff.tar', 'application/vnd.docker.image.rootfs.diff.tar.gzip'];
 const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
-const stable = value => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
+const stable = value => typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
+const positive = value => Number.isSafeInteger(value) && value > 0;
+const only = (item, keys) => item !== null && typeof item === 'object' && !Array.isArray(item) &&
+  Object.keys(item).every(key => keys.includes(key));
+const platform = (item, arch) => only(item, ['os', 'architecture', 'variant']) &&
+  item.os === 'linux' && item.architecture === arch &&
+  (item.variant === undefined || item.variant === (arch === 'arm64' ? 'v8' : 'v1'));
+const descriptor = (item, types, extras=[]) => only(item, ['mediaType', 'digest', 'size', ...extras]) &&
+  types.includes(item.mediaType) && digest(item.digest) && positive(item.size);
 
 class PromotionError extends Error {}
 
@@ -35,40 +46,60 @@ export function registry(token, request=fetch) {
       if (errors?.length === 1 && errors[0].code === 'MANIFEST_UNKNOWN') return null;
     }
     requireValid(response.status === 200, 'Lecture impossible pour ' + ref);
-    const body = await response.text();
-    const actual = 'sha256:' + createHash('sha256').update(body).digest('hex');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const actual = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
     requireValid(response.headers.get('docker-content-digest') === actual &&
       (!digest(ref) || ref === actual), 'Empreinte incohérente pour ' + ref);
+    const body = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
     const data = JSON.parse(body);
-    requireValid(data.schemaVersion === 2 && [...indexes, ...images].includes(data.mediaType),
+    requireValid(data.schemaVersion === 2 && [...indexes, ...images].includes(data.mediaType) &&
+      response.headers.get('content-type')?.split(';')[0].trim() === data.mediaType,
       'Manifeste invalide pour ' + ref);
     return {body, digest:actual, mediaType:data.mediaType, data};
   }
   async function write(ref, manifest) {
-    const response = await send(ref, 'PUT', manifest);
-    requireValid(response.status === 201 &&
-      response.headers.get('docker-content-digest') === manifest.digest &&
-      (await read(ref)).digest === manifest.digest, 'Publication non vérifiée pour ' + ref);
+    // Même si la réponse du PUT a été perdue, relire une fois et ne jamais rejouer la bascule.
+    let acknowledged = false, observed;
+    try {
+      const response = await send(ref, 'PUT', manifest);
+      acknowledged = response.status === 201 && response.headers.get('docker-content-digest') === manifest.digest;
+    } catch { /* Issue inconnue. */ }
+    try {
+      observed = (await read(ref)).digest;
+    } catch { /* Relecture impossible. */ }
+    requireValid(acknowledged && observed === manifest.digest, 'Publication non vérifiée pour ' + ref +
+      '. Contrôler le registre avant toute reprise.');
   }
   return {read, write};
 }
 
+function checkNative(manifest, count) {
+  const data = manifest.data;
+  requireValid(images.includes(manifest.mediaType) && only(data, ['schemaVersion', 'mediaType', 'config', 'layers']) &&
+    descriptor(data.config, configs) && data.config.digest !== manifest.digest &&
+    Array.isArray(data.layers) && data.layers.length > 0 && (count === undefined || data.layers.length === count) &&
+    data.layers.every(layer => descriptor(layer, layers)), 'Configuration ou couches du manifeste natif invalides');
+}
+
 async function readChildren(client, index, platforms) {
   const entries = index.data.manifests;
-  requireValid(indexes.includes(index.mediaType) && Array.isArray(entries) &&
+  requireValid(indexes.includes(index.mediaType) && only(index.data, ['schemaVersion', 'mediaType', 'manifests']) &&
+    Array.isArray(entries) && only(platforms, architectures) &&
     entries.length === 2 && platforms.amd64 !== platforms.arm64,
     'Index différent des deux images Linux vérifiées');
   const children = new Map();
   for (const arch of architectures) {
-    const descriptor = entries.find(item => item.platform?.architecture === arch);
-    requireValid(descriptor?.platform.os === 'linux' && digest(platforms[arch]) &&
-      descriptor.digest === platforms[arch], 'Architecture ou empreinte incorrecte pour ' + arch);
-    const child = await client.read(descriptor.digest);
-    requireValid(images.includes(child.mediaType) && digest(child.data.config?.digest) &&
-      descriptor.mediaType === child.mediaType &&
-      descriptor.size === Buffer.byteLength(child.body), 'Descripteur natif invalide pour ' + arch);
+    const entry = entries.find(item => platform(item?.platform, arch));
+    requireValid(descriptor(entry, images, ['platform']) && entry.digest === platforms[arch],
+      'Architecture ou empreinte incorrecte pour ' + arch);
+    const child = await client.read(entry.digest);
+    requireValid(entry.mediaType === child.mediaType && entry.size === Buffer.byteLength(child.body),
+      'Descripteur natif invalide pour ' + arch);
+    checkNative(child);
     children.set(arch, child);
   }
+  requireValid(children.get('amd64').data.config.digest !== children.get('arm64').data.config.digest,
+    'Configuration identique pour les deux architectures');
   return children;
 }
 
@@ -81,8 +112,8 @@ async function checkPrevious(client, previous, next) {
   const old = previous.version.split('.').map(BigInt);
   const difference = parts.findIndex((value, i) => value !== old[i]);
   requireValid(difference >= 0 && parts[difference] > old[difference], 'Version non croissante');
-  const saved = await client.read(previous.version);
-  requireValid(saved.digest === previous.digest &&
+  const saved = await client.read(previous.digest);
+  requireValid((await client.read(previous.version)).digest === previous.digest &&
     (await client.read('sha-' + previous.revision)).digest === previous.digest,
     'La version ou la révision de reprise a changé');
   await readChildren(client, saved, previous.platforms);
@@ -110,43 +141,59 @@ export function localImage(build, inspection, arch, revision, version) {
   }
   const manifest = build['containerimage.digest'];
   const built = build['containerimage.descriptor'];
-  for (const descriptor of [built, local.Descriptor]) {
-    if (descriptor === undefined) continue;
-    requireValid(digest(manifest) && descriptor.digest === manifest &&
-      images.includes(descriptor.mediaType) && (!descriptor.platform ||
-        (descriptor.platform.os === 'linux' && descriptor.platform.architecture === arch)),
+  requireValid(manifest === undefined || digest(manifest), 'Empreinte de construction invalide');
+  for (const item of [built, local.Descriptor]) {
+    if (item === undefined) continue;
+    requireValid(descriptor(item, images, ['platform', 'annotations']) && item.digest === manifest &&
+      (item.platform === undefined || platform(item.platform, arch)),
       'Descripteur local différent du manifeste construit');
   }
   if (built && local.Descriptor) {
     requireValid(built.mediaType === local.Descriptor.mediaType &&
       built.size === local.Descriptor.size, 'Descripteurs locaux contradictoires');
   }
-  const declared = build['containerimage.config.digest'];
-  const annotation = local.Descriptor?.annotations?.['config.digest'];
-  const config = declared === undefined ? annotation : declared;
-  requireValid(digest(config) && (annotation === undefined || config === annotation) &&
-    (declared !== undefined || config !== manifest), 'Configuration absente ou contradictoire');
+  const claims = [build['containerimage.config.digest'], built?.annotations?.['config.digest'],
+    local.Descriptor?.annotations?.['config.digest']].filter(value => value !== undefined);
+  const [config] = claims;
+  requireValid(digest(config) && claims.every(value => value === config) &&
+    ((!built && !local.Descriptor) || config !== manifest), 'Configuration absente ou contradictoire');
   const id = local.Id;
-  requireValid(digest(id) && (id === config || id === manifest), 'Identifiant local incohérent');
+  requireValid(id === (local.Descriptor ? manifest : config), 'Identifiant local incohérent');
   return {id, config};
 }
 
-export async function verifyNative(client, ref, config, pushed, localId) {
-  const manifest = await client.read(ref);
-  requireValid(manifest.digest === pushed, 'Le registre ne renvoie pas le manifeste poussé');
+export async function verifyNative(client, ref, config, pushed, localId, layerCount) {
+  requireValid(positive(layerCount), 'Nombre de couches du scan invalide');
+  requireValid(digest(pushed) && (await client.read(ref)).digest === pushed,
+    'Le registre ne renvoie pas le manifeste poussé');
+  const manifest = await client.read(pushed);
+  checkNative(manifest, layerCount);
   // Selon le magasin local, l’ID désigne la configuration ou le manifeste natif.
   requireValid(localId === config || localId === pushed, 'L’identifiant de l’image locale a changé');
-  requireValid(images.includes(manifest.mediaType) && digest(config) &&
-    manifest.data.config?.digest === config, 'La configuration de l’image testée a changé');
+  requireValid(manifest.data.config.digest === config, 'La configuration de l’image testée a changé');
   return manifest.digest;
 }
 
-export async function promote(client, previous, next, candidate) {
+export async function promote(client, previous, next, candidate, indexMetadata, verifyRelease) {
+  const built = indexMetadata?.['containerimage.descriptor'];
+  requireValid(typeof verifyRelease === 'function', 'Contrôle des sources absent');
+  requireValid(/^candidate-[0-9]+-[0-9]+$/.test(candidate) && indexMetadata?.['image.name'] === image + ':' + candidate &&
+    descriptor(built, indexes, ['annotations']) &&
+    (indexMetadata['containerimage.digest'] === undefined || indexMetadata['containerimage.digest'] === built.digest),
+    'Métadonnées de l’index assemblé absentes ou contradictoires');
+  async function readIndex() {
+    requireValid((await client.read(candidate)).digest === built.digest, 'Index candidat modifié');
+    const index = await client.read(built.digest);
+    requireValid(index.mediaType === built.mediaType && Buffer.byteLength(index.body) === built.size,
+      'Descripteur de l’index assemblé incohérent');
+    return index;
+  }
   await checkPrevious(client, previous, next);
-  const index = await client.read(candidate);
+  const index = await readIndex();
   const revision = 'sha-' + next.revision;
   const targets = new Map();
   for (const [arch, child] of await readChildren(client, index, next.platforms)) {
+    requireValid(!Object.values(previous.platforms).includes(child.digest), 'Réemploi d’une image de reprise');
     targets.set(revision + '-' + arch, child);
   }
   targets.set(revision, index);
@@ -158,10 +205,11 @@ export async function promote(client, previous, next, candidate) {
     return !current;
   }
   async function checkRelease() {
+    requireValid(await verifyRelease() !== false, 'Contrôle des sources refusé');
     for (const [ref, manifest] of targets) {
       requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
     }
-    await readChildren(client, index, next.platforms);
+    await readChildren(client, await readIndex(), next.platforms);
     await checkPrevious(client, previous, next);
   }
   await missing(next.version, index);
@@ -204,11 +252,18 @@ async function main(mode, env, args) {
     await checkPrevious(client, previous, next);
   } else if (mode === 'native') {
     requireValid(architectures.includes(env.ARCH), 'Architecture inconnue');
+    requireValid(/^[1-9]\d*$/.test(env.LAYERS), 'Nombre de couches du scan absent ou invalide');
     const pushed = pushDigest(readFileSync(0, 'utf8'));
-    const result = await verifyNative(client, env.STAGING, env.CONFIG_DIGEST, pushed, env.TESTED_ID);
+    const result = await verifyNative(client, env.STAGING, env.CONFIG_DIGEST, pushed, env.TESTED_ID,
+      Number(env.LAYERS));
     appendFileSync(env.GITHUB_OUTPUT, env.ARCH + '=' + result + '\n');
   } else {
-    const result = await promote(client, previous, next, env.CANDIDATE);
+    requireValid(env.INDEX_METADATA, 'Métadonnées de l’index absentes');
+    const metadata = JSON.parse(readFileSync(env.INDEX_METADATA));
+    const result = await promote(client, previous, next, env.CANDIDATE, metadata, async () => {
+      const {verifyRelease} = await import('./release-source.mjs');
+      return verifyRelease();
+    });
     appendFileSync(env.GITHUB_STEP_SUMMARY, [
       'Image de reprise ' + previous.version + ' • ' + previous.digest,
       'Image publiée ' + next.version + ' • ' + result,
@@ -218,7 +273,9 @@ async function main(mode, env, args) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const mainScript = process.argv[1];
+if (import.meta.main ?? (mainScript && existsSync(mainScript) &&
+    import.meta.url === pathToFileURL(realpathSync(mainScript)).href)) {
   main(process.argv[2], process.env, process.argv.slice(3)).catch(error => {
     console.error(error instanceof PromotionError ? error.message : 'Erreur de registre ou de métadonnées.');
     process.exitCode = 1;
