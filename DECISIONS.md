@@ -97,3 +97,9 @@ La seconde tâche obligatoire utilise le [banc macOS standard de GitHub](https:/
 En passant de 390 × 844 à 844 × 390, Chromium peut appliquer les dimensions de la nouvelle fenêtre avant que le changement de média ait remplacé les rangées. Le contrôle précédent pouvait lire la cinquième rangée de la grille portrait. Une mesure à 13 ms sur cette grille a reproduit les 256 px de défilement annoncés par le crochet, avant la reconstruction.
 
 Le test de personnalisation exige désormais cinq rangées en paysage, neuf en portrait et la visibilité de la dernière dans les deux cas. Il mesure ensuite l’encombrement indépendamment de cette attente. La limite reste de 1 px, sans délai fixe ni réessai. Après la rotation, le cadran du processeur doit être troisième en paysage et premier en portrait. Le focus doit rester sur BookOrbit au retour. Aucune modification du rendu du portail.
+
+## 2026-12-30 · Durée de vie du verrou de sortie
+
+Deux tests d’affiches de `tests/provenance.rs` ont reçu `busy` à la réouverture de leur propre dossier temporaire. Cette erreur commune aux deux verrous ne permet pas à elle seule d’identifier le descripteur en cause. Une reproduction isolée confirme qu’une copie du descripteur de sortie suffit à maintenir le dossier occupé après la disparition du propriétaire. Un processus lancé en parallèle peut temporairement détenir une telle copie.
+
+Le verrou du stockage privé était déjà libéré explicitement. Dans `src/files.rs`, une garde libère désormais aussi le verrou de sortie dès la destruction de son propriétaire, y compris si la préparation des sous-dossiers échoue. L’acquisition reste immédiate et exclusive. Aucun délai supplémentaire, aucune nouvelle tentative et aucun changement des fichiers écrits.

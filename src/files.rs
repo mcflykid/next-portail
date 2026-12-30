@@ -84,10 +84,17 @@ type Identity = (u64, i64, i64);
 pub fn identity(m: &fs::Metadata) -> Identity {
     (m.ino(), m.ctime(), m.ctime_nsec())
 }
+struct OutputLock(fs::File);
+impl Drop for OutputLock {
+    fn drop(&mut self) {
+        // Comme pour PrivateLock, un enfant peut encore détenir le descripteur hérité.
+        let _ = self.0.unlock();
+    }
+}
 pub struct Output {
     pub root: PathBuf,
     hashes: HashMap<PathBuf, ([u8; 32], Identity)>,
-    _lock: fs::File,
+    _lock: OutputLock,
 }
 impl Output {
     pub fn open(root: &Path, simulated: bool) -> Result<Self> {
@@ -108,6 +115,7 @@ impl Output {
         }
         let lock = fs::File::open(marker).map_err(|_| "lock")?;
         lock.try_lock().map_err(|_| "busy")?;
+        let lock = OutputLock(lock);
         for name in ["modules", "portal"] {
             directory(&root.join(name))?
         }
@@ -161,6 +169,22 @@ impl Output {
         Ok(())
     }
 }
+#[test]
+fn output_lock_follows_the_owner_even_with_an_inherited_descriptor() {
+    let temp = tempfile::tempdir().unwrap();
+    let open = || Output::open(temp.path(), true);
+    let first = open().unwrap();
+    // Même description de fichier ouverte, comme entre fork et exec.
+    let inherited = first._lock.0.try_clone().unwrap();
+    assert!(matches!(open(), Err("busy")));
+    drop(first);
+    let second = open().unwrap();
+    drop(inherited);
+    assert!(matches!(open(), Err("busy")));
+    drop(second);
+    assert!(open().is_ok());
+}
+
 #[test]
 fn separate_outputs() {
     let t = tempfile::tempdir().unwrap();

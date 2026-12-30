@@ -399,3 +399,11 @@ Le refus de 256 px verticaux est reproduit sur copie, sans ralentissement impos�
 01 réserve `tests/personalization.cjs`, `DECISIONS.md`, `TESTS.md` et ce suivi. Vérifier la formation de la grille attendue avant de la mesurer, la présence du focus et l’ordre des cadrans. Conserver les seuils et prouver le refus d’une grille figée ou réellement trop haute. 10 assure la revue.
 
 Le [contrôle de rotation](TESTS.md#rotation-avec-bookorbit-ouvert) a réussi huit allers-retours sur Chromium. Les deux mutations bloquantes ont été refusées. La recette de personnalisation sans instrumentation réussit sur les huit combinaisons de moteur et de taille. Journal SHA-256 `ec0a6626529b72b26d0b66e2777672deb3034ec7d76eb4be264236d3ae427f54`. Fichiers rendus à la revue. Le contrôle complet de la nouvelle révision reste requis avant envoi.
+
+### P4-B · Réouverture de la sortie après libération
+
+10 approuve le dossier `17c9ec548db5a5a7c774f8ed42f32c34c39b6bf1e72ed56a9cc37362e08ef519` de `bc439fb` sur la rotation. Le contrôle complet de cette révision s’est arrêté avant envoi dans deux tests d’affiches de `tests/provenance.rs`. Les scénarios ont reçu `busy` à la réouverture de leurs propres dossiers temporaires. La PR reste à `1a4bcaf`.
+
+01 réserve `src/files.rs`, `DECISIONS.md`, `TESTS.md` et ce suivi. Reproduire sur des dossiers isolés avec un descripteur dupliqué. Vérifier la libération de la sortie sans autoriser deux propriétaires simultanés. 03 examine les deux verrous existants. 10 assure la revue séparée. Ne pas réessayer automatiquement une ouverture refusée.
+
+Le [test du verrou de sortie](TESTS.md#réouverture-de-la-sortie-avec-un-descripteur-hérité) reproduit `busy` avant correction et réussit après. Le contrôle Rust complet passe avec formatage, vérification des cibles, Clippy strict et 490 tests. Les 14 cas de provenance réussissent aussi en parallèle dans une exécution distincte. Journal SHA-256 `3e316c407f2106cbaaf32f6c25e75b95f65602a0006aea37714116f5440bbf63`. Fichiers libérés. Revue indépendante puis recette complète des deux images avant toute mise à jour de la PR.
