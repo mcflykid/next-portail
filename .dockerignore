@@ -164,6 +164,7 @@
 !src/demo-art/703.jpg
 !src/demo-art/704.jpg
 !src/demo.rs
+!src/dispatch.rs
 !src/engine.rs
 !src/files.rs
 !src/journal.rs

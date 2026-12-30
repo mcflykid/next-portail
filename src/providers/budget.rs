@@ -215,6 +215,31 @@ impl Accounting {
         let Some(usage) = self.providers.get_mut(&booking.id) else {
             return false;
         };
+        // Seul le travailleur vivant peut prouver que le client n'a
+        // jamais été appelé. Un arrêt brutal n'autorise aucun remboursement.
+        if receipt.never_started {
+            let count = booking.count;
+            let reserved = booking.maximum * count;
+            if usage.requests < count
+                || usage.daily < count
+                || usage.estimated < reserved
+                || self.requests < count
+            {
+                return false;
+            }
+            self.requests -= count;
+            usage.requests -= count;
+            usage.daily -= count;
+            usage.estimated -= reserved;
+            if usage.requests == 0 {
+                if usage.measured != 0 || usage.estimated != 0 {
+                    return false;
+                }
+                self.providers.remove(&booking.id);
+            }
+            self.pending = false;
+            return true;
+        }
         if let Some(cost) = receipt.measured {
             let Some(remainder) = usage.estimated.checked_sub(booking.maximum) else {
                 return false;

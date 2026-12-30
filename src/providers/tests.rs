@@ -73,6 +73,7 @@ struct Bench {
 impl Bench {
     fn new(env: BTreeMap<String, String>, replies: Vec<Option<Response>>) -> Self {
         let mut ai = Providers::new();
+        ai.clock = Arc::new(|prepared| prepared);
         ai.env = Arc::new(move |key| env.get(key).cloned());
         let sent = Arc::new(Mutex::new(Vec::new()));
         let requests = sent.clone();
@@ -1159,5 +1160,58 @@ fn reconfirmation_on_either_side_of_a_paid_timestamp_keeps_one_reservation() {
             last = current;
         }
         assert_eq!(b.calls(), 1, "{rewind}");
+    }
+}
+
+#[test]
+fn dispatch_must_not_cross_the_public_deadline_or_the_billing_day() {
+    for (at, shift) in [(NOW, 1), (NOW, -1), (NOW / 86400 * 86400 + 86399, 1)] {
+        let mut b = Bench::new(settings("openai,deepseek"), vec![reply(PICK)]);
+        b.ai.clock = Arc::new(move |now| now + shift);
+        let mut frame = facts(1);
+        frame["report"]["updatedAt"] = json!(at);
+        frame["report"]["validUntil"] = json!(at + if at == NOW { 1 } else { 180 });
+        b.settle(at, &frame);
+        assert_eq!(b.calls(), 0, "{at}, {shift}");
+        assert_eq!(b.saved["accounting"]["pending"], false);
+        assert_eq!(b.saved["accounting"]["requests"], 0);
+        assert!(
+            b.saved["accounting"]["providers"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(b.saved["summary"].is_null());
+    }
+}
+
+#[test]
+fn expiry_during_the_first_response_keeps_measured_cost_but_never_falls_back() {
+    use std::sync::atomic::AtomicI64;
+    for id in ["deepseek", "openrouter"] {
+        let mut env = settings(&format!("{id},openai"));
+        env.insert("PORTAL_AI_DEEPSEEK_BALANCE".into(), "1".into());
+        let mut b = Bench::new(env, vec![]);
+        let stamp = Arc::new(AtomicI64::new(NOW));
+        b.ai.clock = {
+            let time = stamp.clone();
+            Arc::new(move |_| time.load(Ordering::Acquire))
+        };
+        let sent = b.sent.clone();
+        b.ai.client = Arc::new(move |request, _| {
+            sent.lock().unwrap().push(request);
+            stamp.store(NOW + 1, Ordering::Release);
+            let mut answer = reply("invalide")?;
+            set_usage(&mut answer, json!({"cost":0.000025}));
+            Some(answer)
+        });
+        let mut frame = facts(1);
+        frame["report"]["validUntil"] = json!(NOW + 1);
+        b.settle(NOW, &frame);
+        assert_eq!(b.calls(), 1, "{id}");
+        assert!(b.saved["summary"].is_null());
+        if id == "openrouter" {
+            assert_eq!(b.saved["accounting"]["providers"][id]["measured"], 25);
+        }
     }
 }

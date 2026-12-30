@@ -5,6 +5,7 @@ pub mod catalog;
 mod comparisons;
 pub mod config;
 mod context;
+mod dispatch;
 pub mod engine;
 mod files;
 pub mod journal;

@@ -7,6 +7,7 @@ mod facts;
 pub(crate) mod tests;
 mod transport;
 
+use crate::dispatch::{Clock, Window};
 use budget::Accounting;
 use config::{Config, Id, Provider};
 use facts::{Facts, Occurrences, Selection};
@@ -27,6 +28,7 @@ struct Request {
     key: String,
     body: Option<Value>,
     cancel: Arc<AtomicBool>,
+    window: Window,
 }
 
 struct Response {
@@ -42,7 +44,9 @@ struct Booking {
     serial: u64,
     id: Id,
     maximum: u64,
+    count: u64,
     at: i64,
+    window: Window,
     position: usize,
     digest: String,
     revision: String,
@@ -80,6 +84,7 @@ impl Flight {
 }
 
 pub struct Providers {
+    clock: Clock,
     env: Env,
     client: Client,
     staged: Option<Job>,
@@ -89,6 +94,7 @@ pub struct Providers {
 impl Default for Providers {
     fn default() -> Self {
         Self {
+            clock: crate::dispatch::system(),
             env: Arc::new(|name| std::env::var(name).ok()),
             client: Arc::new(transport::network),
             staged: None,
@@ -188,7 +194,7 @@ impl Providers {
                 flight.cancel();
                 return blocked();
             }
-            if now < booking.at
+            if !booking.window.contains(now)
                 || facts
                     .as_ref()
                     .is_none_or(|f| f.revision != booking.revision || f.digest != booking.digest)
@@ -244,7 +250,13 @@ impl Providers {
                             serial: account.serial,
                             id: provider.id,
                             maximum: provider.maximum,
+                            count: 1 + u64::from(balance),
                             at: now,
+                            window: Window::new(
+                                now,
+                                result["report"]["validUntil"].as_i64().unwrap_or(now),
+                                &self.clock,
+                            ),
                             position,
                             digest: facts.digest,
                             revision: facts.revision,

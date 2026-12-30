@@ -101,6 +101,7 @@ fn synthetic(key: &str) -> Option<String> {
 fn simulation() -> (Notifications, mpsc::Receiver<Envelope>) {
     let (sender, receiver) = mpsc::channel();
     let mut worker = Notifications::new();
+    worker.clock = Arc::new(|prepared| prepared);
     worker.read = synthetic;
     worker.zone = jiff::tz::TimeZone::get("Europe/Paris").unwrap();
     worker.send = Arc::new(move |item| {
@@ -494,6 +495,46 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn delayed_dispatch_rechecks_quiet_hours_and_does_not_invent_a_recovery() {
+    let edge = "2026-10-24T20:59:59Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .as_second();
+    for (at, shift, expires) in [(edge, 1, false), (1000, 1, true), (1000, -1, false)] {
+        let mut s = settings();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        if at == edge {
+            s.alertes.plages_silencieuses = vec![QuietHours {
+                debut: "23:00".into(),
+                fin: "23:01".into(),
+            }];
+        }
+        let mut current = confirmed(at, &s);
+        if expires {
+            current["report"]["validUntil"] = json!(at + 1);
+        }
+        let (mut worker, queue) = simulation();
+        worker.clock = Arc::new(move |t| t + shift);
+        let mut state = worker.prepare(at, &current, &json!([]), &Value::Null, &s, true);
+        assert_eq!(worker.queued.len(), 1);
+        worker.dispatch();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while worker.running.values().any(|task| !task.is_finished()) {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        assert!(queue.try_recv().is_err(), "{at}, {shift}");
+        worker.clock = Arc::new(|t| t);
+        for t in [at + 61, at + 91] {
+            current = vpn(t, "healthy", &s, &current);
+            state = worker.prepare(t, &current, &json!([]), &state, &s, true);
+            assert!(worker.queued.is_empty(), "retour sans départ {at} {t}");
+        }
+    }
+}
+
+#[test]
 fn a_second_rollback_must_reach_the_latest_confirmed_reading_before_recovery() {
     let mut s = settings();
     s.alertes.canaux = vec![Channel::Ntfy];
@@ -550,7 +591,7 @@ fn a_second_rollback_must_reach_the_latest_confirmed_reading_before_recovery() {
         }
         assert_eq!(openings, [1030], "{collection}");
         assert_eq!(returns.len(), 1, "{collection}");
-        assert!(returns[0] >= 1140);
+        assert_eq!(returns[0], if collection { 1171 } else { 1141 });
     }
 }
 

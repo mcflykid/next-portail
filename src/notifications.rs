@@ -1,7 +1,10 @@
 //! Avis facultatifs. Réserver les tentatives dans le même point de reprise
 //! que le relevé avant de transmettre. Une réponse perdue ne prouve pas
 //! qu’un destinataire n’a rien reçu. Ne jamais rejouer un envoi incertain.
-use crate::settings::{Alerts, Channel, Settings};
+use crate::{
+    dispatch::{Clock, Window},
+    settings::{Alerts, Channel, Settings},
+};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -122,7 +125,7 @@ impl Lane {
         rules: &Alerts,
         available: bool,
         browser: bool,
-    ) -> Vec<&'a str> {
+    ) -> (Vec<&'a str>, Value) {
         let mut pending = Vec::new();
         let mut first = now;
         // Une mesure normale entre deux épisodes, ou un coût révisé
@@ -173,10 +176,11 @@ impl Lane {
             }
             self.0.insert(cause.key.clone(), track);
         }
-        if now - first < i64::from(rules.regroupement_s) {
-            return vec![];
+        if pending.is_empty() || now - first < i64::from(rules.regroupement_s) {
+            return (vec![], Value::Null);
         }
-        pending
+        let before = if browser { Value::Null } else { json!(&*self) };
+        let lines = pending
             .into_iter()
             .map(|cause| {
                 let mark = cause.mark;
@@ -185,7 +189,8 @@ impl Lane {
                 }
                 cause.line.as_str()
             })
-            .collect()
+            .collect();
+        (lines, before)
     }
 
     fn signal(&self, causes: &[Cause], now: i64) -> Option<Value> {
@@ -209,24 +214,30 @@ struct Envelope {
     destination: Destination,
     text: String,
     expires: Instant,
+    window: Window,
+    before: Value,
 }
 
 pub struct Notifications {
+    clock: Clock,
     read: fn(&str) -> Option<String>,
     zone: TimeZone,
     send: Arc<dyn Fn(Envelope) + Send + Sync>,
     queued: Vec<Envelope>,
-    running: BTreeMap<Channel, JoinHandle<()>>,
+    running: BTreeMap<Channel, JoinHandle<bool>>,
+    reservations: BTreeMap<Channel, Value>,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
         Self {
+            clock: crate::dispatch::system(),
             read: |key| std::env::var(key).ok(),
             zone: crate::config::timezone(),
             send: Arc::new(|job| job.destination.send(&job.text)),
             queued: Vec::new(),
             running: BTreeMap::new(),
+            reservations: BTreeMap::new(),
         }
     }
 }
@@ -248,7 +259,26 @@ impl Notifications {
         enabled: bool,
     ) -> Value {
         self.queued.clear();
-        self.running.retain(|_, task| !task.is_finished());
+        // Réutiliser la piste antérieure seulement si le travailleur vivant
+        // atteste que l'appel n'a pas démarré. Une erreur de transport, une
+        // panique ou une reprise après arrêt laissent l'issue incertaine.
+        let mut skipped = BTreeMap::new();
+        for (channel, before) in std::mem::take(&mut self.reservations) {
+            match self.running.remove(&channel) {
+                Some(task) if !task.is_finished() => {
+                    self.running.insert(channel, task);
+                    self.reservations.insert(channel, before);
+                }
+                Some(task) => {
+                    if matches!(task.join(), Ok(false)) {
+                        skipped.insert(channel, before);
+                    }
+                }
+                None => {
+                    skipped.insert(channel, before);
+                }
+            }
+        }
         if !enabled || now <= 0 || !settings.modules.iter().any(|m| m.id == "alerts") {
             return Value::Null;
         }
@@ -284,8 +314,13 @@ impl Notifications {
             };
             let key = json!(channel);
             let mut lane = Lane::default();
-            let lines = lane.prepare(
-                &previous["channels"][key.as_str().unwrap_or_default()],
+            let saved = &previous["channels"][key.as_str().unwrap_or_default()];
+            let prior = skipped
+                .get(&channel)
+                .filter(|_| saved.is_object())
+                .unwrap_or(saved);
+            let (lines, before) = lane.prepare(
+                prior,
                 &causes,
                 observed,
                 rules,
@@ -301,11 +336,17 @@ impl Notifications {
                 } else {
                     (60 - local.second() as u64).min(10)
                 };
+                let until = result["report"]["validUntil"]
+                    .as_i64()
+                    .unwrap_or(now)
+                    .min(now.saturating_add(lifetime as i64));
                 self.queued.push(Envelope {
                     channel,
                     destination,
                     text: format!("Next Portail\n{}", lines.join("\n")),
                     expires: Instant::now() + Duration::from_secs(lifetime),
+                    window: Window::new(now, until, &self.clock),
+                    before,
                 });
             }
         }
@@ -316,13 +357,16 @@ impl Notifications {
     /// Uniquement après validation durable. Une seule tâche par destination,
     /// sans attente et sans file en arrière-plan.
     pub fn dispatch(&mut self) {
-        for item in self.queued.drain(..) {
+        for mut item in self.queued.drain(..) {
             let channel = item.channel;
+            self.reservations.insert(channel, item.before.take());
             let send = self.send.clone();
             if let Ok(task) = thread::Builder::new().spawn(move || {
-                if Instant::now() < item.expires {
-                    send(item);
+                if Instant::now() >= item.expires || !item.window.current() {
+                    return false;
                 }
+                send(item);
+                true
             }) {
                 self.running.insert(channel, task);
             }

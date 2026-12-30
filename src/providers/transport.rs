@@ -85,6 +85,7 @@ fn selection(id: Id, body: &Value) -> Option<Selection> {
 
 #[derive(Default)]
 pub(super) struct Receipt {
+    pub never_started: bool,
     pub fallback_allowed: bool,
     pub selection: Option<Selection>,
     pub measured: Option<u64>,
@@ -150,11 +151,18 @@ fn micro_usd(body: &[u8]) -> Option<u64> {
 }
 
 pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt {
-    let send = |url: &str, body: Option<Value>| {
+    let active = || {
+        Instant::now() < job.deadline
+            && !cancel.load(Ordering::Acquire)
+            && job.booking.window.current()
+    };
+    let mut started = false;
+    let mut send = |url: &str, body: Option<Value>| {
         let time = job.deadline.checked_duration_since(Instant::now())?;
-        if time.is_zero() || cancel.load(Ordering::Acquire) {
+        if time.is_zero() || !active() {
             return None;
         }
+        started = true;
         client(
             Request {
                 id: job.provider.id,
@@ -162,13 +170,15 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
                 key: job.provider.key.clone(),
                 body,
                 cancel: cancel.clone(),
+                window: job.booking.window.clone(),
             },
             time,
         )
     };
     let Some(reply) = send(&job.provider.url, Some(body(&job))) else {
         return Receipt {
-            fallback_allowed: Instant::now() < job.deadline && !cancel.load(Ordering::Acquire),
+            never_started: !started,
+            fallback_allowed: started && active(),
             ..Receipt::default()
         };
     };
@@ -192,12 +202,14 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
     } else {
         None
     };
+    let timely = active();
     Receipt {
-        fallback_allowed: Instant::now() < job.deadline && !cancel.load(Ordering::Acquire),
+        never_started: false,
+        fallback_allowed: timely,
         measured,
         remaining: reply.remaining,
         balance,
-        selection: if Instant::now() <= job.deadline && !cancel.load(Ordering::Acquire) {
+        selection: if timely {
             body.as_ref()
                 .and_then(|value| selection(job.provider.id, value))
         } else {
@@ -220,6 +232,10 @@ pub(super) fn network(request: Request, timeout: Duration) -> Option<Response> {
     let deadline = Instant::now() + timeout;
     let local = request.id == Id::Local;
     let cancel = request.cancel;
+    let window = request.window;
+    if !window.current() {
+        return None;
+    }
     // Le connecteur utilise directement les adresses validées, sans seconde
     // résolution, redirection, proxy hérité ni recyclage de connexion.
     let agent = ureq::AgentBuilder::new()
@@ -229,7 +245,7 @@ pub(super) fn network(request: Request, timeout: Duration) -> Option<Response> {
         .timeout(timeout)
         .resolver(move |addr: &str| {
             let resolved = addr.to_socket_addrs()?.collect();
-            if cancel.load(Ordering::Acquire) || Instant::now() >= deadline {
+            if cancel.load(Ordering::Acquire) || Instant::now() >= deadline || !window.current() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             addresses(local, resolved)
