@@ -27,8 +27,8 @@ pub fn context() -> Context {
         json!({"success":true,"data":v})
      }
      ("beszel",p) if p.contains("auth-with")=>json!({"token":"hidden-example"}),
-     ("beszel",p) if p.contains("/systems/")=>json!({"items":[{"id":"test","status":"up","info":{"cpu":8,"mp":38}}]}),
-     ("beszel",p) if p.contains("smart_devices")=>json!({"items":[{"type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]},{"name":"sda","model":"Disque test","temp":32,"state":"PASSED","type":"sat","capacity":2000000000000u64,"serial":"hidden-example"}]}),
+     ("beszel",p) if p.contains("/systems/")=>json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,"items":[{"id":"test","status":"up","info":{"cpu":8,"mp":38}}]}),
+     ("beszel",p) if p.contains("smart_devices")=>json!({"page":1,"perPage":100,"totalPages":1,"totalItems":2,"items":[{"id":"array-example","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]},{"id":"device-example","name":"sda","model":"Disque test","temp":32,"state":"PASSED","type":"sat","capacity":2000000000000u64,"serial":"hidden-example"}]}),
      ("beszel",_)=>json!({"items":[{"created":iso,"stats":{"m":16,"mu":6,"t":{"coretemp_package_id_0":41},"efs":{"RAID6":{"du":10,"d":32}}}}]}),
      ("weather",_)=>json!({"current":{"time":now,"temperature_2m":18,"apparent_temperature":17,"is_day":1,"weather_code":2},"daily":{"time":[now],"sunrise":[now-now%86400+21600],"sunset":[now-now%86400+64800],"temperature_2m_max":[21],"temperature_2m_min":[10]},"hourly":{"time":(1..=24).map(|h|now+h*3600).collect::<Vec<_>>(),"temperature_2m":vec![17;24],"weather_code":vec![2;24],"is_day":vec![1;24],"precipitation_probability":vec![12;24]}}),
      ("myelectricaldata","/api/pdl")=>json!({"success":true,"data":[{"usage_point_id":"123","is_active":true,"has_consumption":true}]}),

@@ -27,11 +27,33 @@ fn http(value: &str, query: bool) -> bool {
     })
 }
 
+pub(crate) fn docker_relay(value: &str) -> bool {
+    let Some(authority) = value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let host = authority.strip_suffix('/').unwrap_or(authority);
+    host == "proxy-portail"
+        || host.strip_prefix("proxy-portail:").is_some_and(|port| {
+            port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|v| v != 0)
+        })
+}
+
+fn service_url(key: &str, value: &str) -> bool {
+    if key == "NEXT_DOCKER_URL" {
+        docker_relay(value)
+    } else {
+        http(value, key == "METEO_URL")
+    }
+}
+
 pub fn ready(ctx: &Context, key: &str) -> bool {
     ctx.simulated()
         || ctx.env(key).is_ok_and(|v| {
             if key.ends_with("_URL") {
-                http(&v, key == "METEO_URL")
+                service_url(key, &v)
             } else if key.ends_with("_PORT_API") {
                 v.parse::<u16>().is_ok_and(|p| p > 0)
             } else if key.ends_with("_HOST_API") {
@@ -40,6 +62,38 @@ pub fn ready(ctx: &Context, key: &str) -> bool {
                 true
             }
         })
+}
+
+#[test]
+fn docker_relay_only() {
+    for url in [
+        "http://proxy-portail",
+        "http://proxy-portail:2375/",
+        "https://proxy-portail:443",
+    ] {
+        assert!(service_url("NEXT_DOCKER_URL", url));
+    }
+    for url in [
+        "http://127.0.0.1:2375",
+        "http://docker:2375",
+        "http://proxy-portail.example.org",
+        "http://proxy-portail:0",
+        "http://proxy-portail:65536",
+        "http://user@proxy-portail",
+        "http://proxy-portail@other",
+        "http://proxy-portail/v1",
+        "http://proxy-portail/path/..",
+        "http://proxy-portail?all=1",
+        "http://proxy-portail#fragment",
+        "unix:///var/run/docker.sock",
+    ] {
+        assert!(!service_url("NEXT_DOCKER_URL", url), "{url}");
+    }
+    assert!(service_url("NEXT_PLEX_URL", "http://plex:32400"));
+    assert!(service_url(
+        "METEO_URL",
+        "https://example.org/?forecast_days=2"
+    ));
 }
 
 pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {

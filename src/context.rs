@@ -9,6 +9,31 @@ use std::{
 };
 
 type Handler = dyn Fn(&str, &str) -> Result<Vec<u8>> + Send + Sync;
+
+#[test]
+fn docker_only_reads_the_container_summary() {
+    let ctx = Context::mock(0, |_, _| Ok(b"[]".to_vec()));
+    let summary = "/containers/json?all=1";
+    assert_eq!(ctx.api("docker", summary), Ok(serde_json::json!([])));
+    assert_eq!(ctx.post("docker", summary, Value::Null), Err("invalid"));
+    for path in [
+        "/events",
+        "/containers/json",
+        "/containers/json?all=1&size=1",
+    ] {
+        assert_eq!(ctx.api("docker", path), Err("invalid"));
+    }
+    assert_eq!(
+        ctx.request(
+            &ctx.agent,
+            "docker",
+            summary,
+            &[("X-Example", "test")],
+            None
+        ),
+        Err("invalid")
+    );
+}
 #[derive(Clone)]
 pub struct Context {
     pub(crate) alive: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -150,6 +175,8 @@ impl Context {
             || path.starts_with("//")
             || path.contains(['\\', '\n', '\r', '#'])
             || path.split('/').any(|p| p == "..")
+            || (service == "docker"
+                && (body.is_some() || !headers.is_empty() || path != "/containers/json?all=1"))
         {
             return Err("invalid");
         }
@@ -164,6 +191,15 @@ impl Context {
             return handler(service, path);
         }
         let addr = self.address(service, path)?;
+        // Revalider la destination réellement utilisée, y compris si le fichier
+        // de configuration de la source a changé depuis le dernier inventaire.
+        if service == "docker"
+            && !addr
+                .strip_suffix(path)
+                .is_some_and(crate::config::docker_relay)
+        {
+            return Err("invalid");
+        }
         let url = url::Url::parse(&addr).map_err(|_| "invalid")?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()

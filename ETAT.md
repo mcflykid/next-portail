@@ -16,7 +16,7 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les réservations P1-A de 02, P1-B de 05 et P1-C de 07 sont engagées dans les fichiers de PLAN. Précisions des réservations en cours
 
 - 02 couvre également la visibilité du prédicat de disponibilité dans releases et la péremption des sorties dans Engine::publish.
-- 05 ajoute les scénarios d’intégration et des cadrans. 01 réserve le contrôle du relais Docker dans config.rs et context.rs.
+- 05 ajoute les scénarios d’intégration et des cadrans. 01 réserve le contrôle du relais Docker dans config.rs et context.rs, les données de démo dans demo.rs et les dépendances du lot P1-D.
 - 07 couvre le chargement dans weather, les styles de panneaux et la recette interaction-reliability. 09 a libéré les sondes de mesure et Safari.
 
 **Première action inachevée** — Revoir les correctifs de contrôle de f2edfa4 et le protocole 2, finir P1-A à C puis revalider. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
@@ -30,3 +30,5 @@ Le pilote Safari 27.3.1 répond au contrôle de disponibilité. La création eff
 Le banc x86 isolé, doté de son propre noyau, confirme les trois modes minimal, partiel et démo sur le manifeste amd64 épinglé de 0.1.0, sans aucune modification de la sonde de santé. Aucun conteneur ni volume résiduel. Cette validation ne vaut que pour la référence.
 
 La sonde à froid renforcée confirme 11 clics sur la croix, 33 hors cible et 9 fenêtres restées ouvertes sur 44 essais de la référence, avec un déplacement maximal de 312,05 px. Le protocole 2 conserve les octets et les empreintes des données et de l’application séparément. 79 tests Node réussis sur le lot avec ces contrôles.
+
+P1-B, deux refus manquants reproduits puis corrigés sur les seules données de test. Vérifications ciblées `cargo test --locked --lib docker_` réussies pour les URL du relais, la méthode de lecture et les paramètres précis du relevé. La fixture Beszel de démonstration porte maintenant les métadonnées de pagination, sans changement des données affichées.
