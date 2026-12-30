@@ -203,7 +203,25 @@ pub fn read(ctx: &Context) -> Result<Value> {
         return Ok(json!({"storage":storage(ctx,&current(ctx).unwrap_or_default())}));
     }
     let mut md = ctx.blocks.as_deref().and_then(scan).unwrap_or_default();
-    let snapshot = current(ctx).unwrap_or_default();
+    let snapshot = current(ctx);
+    let smart = match &snapshot {
+        Ok(sample) => string(&sample["query"])
+            .and_then(|query| inventory(ctx, "smart_devices", &format!("&{query}"))),
+        Err(reason) => Err(*reason),
+    };
+    let snapshot = snapshot.unwrap_or_default();
+    if md.members.is_empty()
+        && let Err(reason) = smart
+    {
+        // Un refus doit remplacer le relevé précédent, même si seul le stockage reste lisible.
+        return match reason {
+            "auth" if ctx.owns("volumes", "storage") => {
+                Ok(json!({"storage":storage(ctx,&snapshot)}))
+            }
+            "auth" => Err("auth"),
+            _ => Err("unavailable"),
+        };
+    }
     let mut raid = None;
     let fallback = if md.members.is_empty() {
         "unknown"
@@ -211,11 +229,6 @@ pub fn read(ctx: &Context) -> Result<Value> {
         "other"
     };
     let mut disks = Vec::new();
-    let smart = string(&snapshot["query"])
-        .and_then(|query| inventory(ctx, "smart_devices", &format!("&{query}")));
-    if smart.is_err() && md.members.is_empty() {
-        return Err("unavailable");
-    }
     for d in smart.unwrap_or_default() {
         let state = d["state"].as_str().unwrap_or("");
         let kind = d["type"].as_str().unwrap_or("");
@@ -381,6 +394,89 @@ fn storage_without_raid_skips_smart() {
         &ctx
     ));
 }
+
+#[test]
+fn raid_without_local_members_distinguishes_denied_access_from_an_outage() {
+    for cached_sample in [false, true] {
+        for (cause, expected) in [("timeout", "unavailable"), ("auth", "auth")] {
+            let mut ctx = Context::mock(100, move |service, path| {
+                assert_eq!(service, "beszel");
+                assert!(path.ends_with("/auth-with-password"));
+                Err(cause)
+            });
+            ctx.active = Some(std::sync::Arc::new(["raid".to_string()].into()));
+            if cached_sample {
+                ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
+            }
+            assert_eq!(read(&ctx), Err(expected), "cached_sample={cached_sample}");
+        }
+    }
+}
+
+#[test]
+fn smart_rejection_invalidates_the_beszel_token_without_retrying() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let mut ctx = Context::mock(100, move |service, path| {
+        assert_eq!(service, "beszel");
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                assert!(path.contains("/smart_devices/"));
+                Err("auth") // 401 ou 403 du transport
+            }
+            1 => {
+                assert!(path.ends_with("/auth-with-password"));
+                Ok(br#"{"token":"renewed"}"#.to_vec())
+            }
+            2 => {
+                assert!(path.contains("/smart_devices/"));
+                Ok(br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                    "items":[{"id":"disk","name":"sda","state":"PASSED"}]}"#
+                    .to_vec())
+            }
+            _ => panic!("appel inattendu"),
+        }
+    });
+    ctx.active = Some(Arc::new(["raid".to_string()].into()));
+    ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
+    ctx.cache_put("beszel_token", json!("expired"), 20);
+    assert_eq!(read(&ctx), Err("auth"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(ctx.cache_get("beszel_token").is_none());
+    assert_eq!(read(&ctx).unwrap()["disks"][0]["ok"], true);
+    assert_eq!(ctx.cache_get("beszel_token"), Some(json!("renewed")));
+}
+
+#[test]
+fn denied_raid_without_local_members_keeps_only_available_storage() {
+    for cached_sample in [false, true] {
+        let ctx = Context::mock(100, |_, _| Err("auth"));
+        if cached_sample {
+            ctx.cache_put(
+                "system_sample",
+                json!({"query":"test","stats":{"efs":{"RAID6":{"d":20,"du":5}}}}),
+                20,
+            );
+        }
+        let fields = read(&ctx).unwrap();
+        assert!(fields.get("raid").is_none());
+        assert!(fields.get("operation").is_none());
+        assert!(fields.get("disks").is_none());
+        assert_eq!(fields["storage"]["root"]["free"], 44);
+        assert_eq!(fields["storage"]["home"]["free"], 72);
+        if cached_sample {
+            assert_eq!(fields["storage"]["data"]["free"], 15.);
+        } else {
+            assert!(fields["storage"]["data"].is_null());
+        }
+    }
+}
+
 #[test]
 fn local_mounts_are_distinct_in_demo_and_never_reuse_ambiguous_beszel_volumes() {
     let ctx = Context::offline();
@@ -509,6 +605,9 @@ fn fallback_keeps_models_and_slots() {
     let local = read(&ctx).unwrap();
     assert_eq!(local["raid"], "degraded");
     assert_eq!(local["disks"], d["disks"]);
+    let mut denied = Context::mock(1, |_, _| Err("auth"));
+    denied.blocks = ctx.blocks.clone();
+    assert_eq!(read(&denied).unwrap(), local);
     let mut broken = Context::mock(1, |_, _| {
         Ok(
             br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":3,

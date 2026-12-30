@@ -79,7 +79,7 @@ impl Context {
         match self.request(&self.agent, service, path, &[(header, &key)], None) {
             Err("auth") if service == "beszel" => {
                 self.cache_put("beszel_token", Value::Null, 0);
-                Err("http")
+                Err("auth")
             }
             other => other,
         }

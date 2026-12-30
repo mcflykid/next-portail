@@ -86,7 +86,7 @@ pub fn release(ctx: &Context, key: &str, plan: &crate::catalog::Plan) {
             &["system_sample", "beszel_token"]
         }
         "system" => &["system_sample"],
-        "requests" => &["seerr_"],
+        "requests" if !plan.contains_key("requests") => &["seerr_"],
         "bookorbit" => &["bookorbit_"],
         "dsm" => &["dsm_"],
         "plex" | "additions" if !plan.contains_key("plex") && !plan.contains_key("additions") => {
@@ -642,14 +642,18 @@ pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Resu
     let cpu = ctx.owns("system", "cpu");
     let ram = ctx.owns("system", "ram");
     let scoped = old.get("_cpuHistoryFrom").is_some();
-    let contains = |field: &str, column: usize| {
-        old["system"][field].is_number()
+    let contains = |fields: &[&str], column: usize| {
+        fields
+            .iter()
+            .any(|&field| old["system"].get(field).is_some())
             || old["system"]["history"]
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|row| row[column].is_number()))
     };
-    let revoke_cpu = !cpu && (old["_cpuHistoryFrom"].is_number() || contains("cpu", 1));
-    let revoke_ram = !ram && contains("ram", 2);
+    let revoke_cpu = !cpu
+        && (old["_cpuHistoryFrom"].is_number()
+            || contains(&["cpu", "temp", "_tempAt", "temperatures", "hours"], 1));
+    let revoke_ram = !ram && contains(&["ram", "total", "used", "free"], 2);
     if !revoke_cpu && !revoke_ram && (scoped || !old["system"].is_object()) {
         return Ok(());
     }

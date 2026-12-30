@@ -501,3 +501,162 @@ fn missing_owner_origin_cannot_restore_an_old_column_from_a_shared_snapshot() {
         only(&public(root), kept);
     }
 }
+
+// Conserver la preuve de la source et celle du voisin. Seul l’instantané
+// perd une attribution, sans altérer la base ni les dates indépendantes.
+fn resume_without_origin(root: &Path, mut old: Value, label: &str) -> [Value; 2] {
+    let (source, _) = label.split_once('.').unwrap();
+    assert_eq!(old["observed"][source], T);
+    assert!(old["_origins"][source].is_array());
+    assert!(
+        old["_origins"]
+            .as_object_mut()
+            .unwrap()
+            .remove(label)
+            .is_some()
+    );
+    let appdata = root.join("appdata");
+    State::open(&appdata, true)
+        .unwrap()
+        .checkpoint(
+            &fs::read(appdata.join("config.yaml")).unwrap(),
+            &old,
+            &root.join("out"),
+            &[],
+            &[],
+        )
+        .unwrap();
+    // Recréer la sortie pour que SQLite soit la seule reprise possible.
+    fs::rename(root.join("out"), root.join("before")).unwrap();
+    let offline = Arc::new(Station::default());
+    offline.offline.store(true, Ordering::SeqCst);
+    open(root, T + 120, &offline)
+        .once(Path::new("site/modules"))
+        .unwrap();
+    let restored = tempfile::tempdir().unwrap();
+    let private = State::open(&appdata, true)
+        .unwrap()
+        .restore(restored.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(private["failures"][source]["at"], T + 120);
+    [public(root), private]
+}
+
+#[test]
+fn missing_ram_origin_retires_totals_without_a_scalar_or_a_history_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    select(root, BOTH);
+    let mut old = open(root, T, &Arc::new(Station::default()))
+        .once(Path::new("site/modules"))
+        .unwrap()
+        .clone();
+    let system = &mut old["system"];
+    system.as_object_mut().unwrap().remove("ram");
+    system["history"][0][2] = Value::Null;
+    for (field, value) in [("total", 16.), ("used", 10.), ("free", 6.)] {
+        assert_eq!(system[field].as_f64(), Some(value));
+    }
+    for frame in resume_without_origin(root, old, "system.ram") {
+        only(&frame, "cpu");
+        assert_eq!(frame["system"]["cpu"], 27);
+        assert_eq!(frame["system"]["temp"], 41);
+        assert_eq!(frame["stale"]["system"], T);
+    }
+}
+
+#[test]
+fn missing_owner_origin_retires_a_column_found_only_in_history() {
+    for (kept, removed, column) in [("cpu", "ram", 2), ("ram", "cpu", 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        select(root, BOTH);
+        let mut old = open(root, T, &Arc::new(Station::default()))
+            .once(Path::new("site/modules"))
+            .unwrap()
+            .clone();
+        assert!(old["system"]["history"][0][column].is_number());
+        old["system"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|field, _| field == kept || field == "history");
+        if removed == "cpu" {
+            old["_cpuHistoryFrom"] = Value::Null;
+        }
+        for frame in resume_without_origin(root, old, &format!("system.{removed}")) {
+            only(&frame, kept);
+            assert_eq!(frame["stale"]["system"], T);
+        }
+    }
+}
+
+fn shared_inventory(root: &Path) -> Value {
+    let rows = "  - {id: raid, categorie: accueil}
+  - {id: storage, categorie: accueil}
+  - {id: airvpn, categorie: accueil, lien: 'https://vpn.example.invalid/'}
+  - {id: dockhand, categorie: accueil, lien: 'https://dockhand.example.invalid/'}
+raccourcis: []";
+    let appdata = root.join("appdata");
+    fs::create_dir(&appdata).unwrap();
+    fs::write(
+        appdata.join("config.yaml"),
+        EXAMPLE.replace("raccourcis: []", rows),
+    )
+    .unwrap();
+    let ctx = Context::mock(T, |service, path| {
+        let response = match service {
+            "docker" => json!([{"Names":["/gluetun"],"State":"running","Status":"Up (healthy)"}]),
+            "beszel" if path.contains("auth-with-password") => json!({"token":"test"}),
+            "beszel" if path.contains("/systems/") => json!({
+                "page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up"}]
+            }),
+            "beszel" if path.contains("/smart_devices/") => json!({
+                "page":1,"perPage":100,"totalPages":1,"totalItems":2,
+                "items":[{"id":"array","type":"mdraid","state":"PASSED",
+                    "attributes":[{"n":"ArrayState","rs":"clean"}]},
+                    {"id":"disk","name":"sda","type":"sat","state":"PASSED","temp":32}]
+            }),
+            "beszel" if path.contains("/system_stats/") => json!({"items":[{
+                "created":jiff::Timestamp::from_second(T).unwrap().to_string(),
+                "stats":{"efs":{"data":{"d":32,"du":10}}}
+            }]}),
+            _ => return Err("unavailable"),
+        };
+        Ok(response.to_string().into_bytes())
+    });
+    let mut engine = Engine::managed(ctx, &root.join("out"), &appdata).unwrap();
+    engine.install(Path::new("site")).unwrap();
+    engine.once(Path::new("site/modules")).unwrap().clone()
+}
+
+#[test]
+fn missing_storage_origin_keeps_raid_and_smart_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = shared_inventory(root);
+    assert_eq!(old["storage"]["data"]["free"].as_f64(), Some(22.));
+    for frame in resume_without_origin(root, old, "volumes.storage") {
+        assert!(frame.get("storage").is_none());
+        assert!(frame["stale"].get("storage").is_none());
+        assert_eq!(frame["raid"], "healthy");
+        assert_eq!(frame["disks"][0]["ok"], true);
+        assert_eq!(frame["disks"][0]["temp"], 32.);
+        assert_eq!(frame["stale"]["raid"], T);
+    }
+}
+
+#[test]
+fn missing_dockhand_origin_keeps_the_tunnel_without_maintenance() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = shared_inventory(root);
+    assert_eq!(old["maintenance"]["total"], 1);
+    for frame in resume_without_origin(root, old, "services.dockhand") {
+        assert!(frame.get("maintenance").is_none());
+        assert!(frame["stale"].get("maintenance").is_none());
+        assert_eq!(frame["vpn"], "healthy");
+        assert_eq!(frame["stale"]["vpn"], T);
+    }
+}

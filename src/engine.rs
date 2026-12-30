@@ -154,6 +154,15 @@ impl Engine {
         Ok(engine)
     }
     pub fn scan(&mut self, root: &Path) -> Result<()> {
+        self.scan_with(root, origins::capture)
+    }
+
+    fn scan_with(
+        &mut self,
+        root: &Path,
+        capture: impl FnOnce(&Context) -> origins::Inputs,
+    ) -> Result<()> {
+        let old_inputs = self.ctx.inputs.clone();
         let mut access_changed = false;
         if let Some(rt) = self.runtime.as_mut() {
             if rt.config.reload() {
@@ -163,7 +172,7 @@ impl Engine {
                 self.dirty = true;
                 access_changed = true;
             }
-            let inputs = origins::capture(&self.ctx);
+            let inputs = capture(&self.ctx);
             if self.ctx.inputs.as_deref() != Some(&inputs) {
                 self.ctx.inputs = Some(Arc::new(inputs));
                 access_changed = true;
@@ -192,26 +201,28 @@ impl Engine {
                         export::release(&self.ctx, key, &plan);
                     }
                 }
-                origins::invalidate(&self.ctx, &revoked);
+                origins::invalidate(&self.ctx, &revoked, old_inputs.as_deref());
                 self.out
                     .write("cadrans.json", self.previous.to_string().as_bytes())?;
                 self.dirty = true;
             }
         }
-        self.configure(plan, old.as_deref(), old_providers.as_deref());
         // La colonne voisine peut avoir une preuve valide dans le même relevé.
-        if revoked.contains("system.cpu") || revoked.contains("system.ram") {
-            let retained = origins::retained(&self.ctx, &revoked);
-            export::restrict_system(&retained, &mut self.out, &mut self.previous)?;
-        } else {
-            export::restrict_system(&self.ctx, &mut self.out, &mut self.previous)?;
-        }
+        let retained = (!revoked.is_empty()).then(|| origins::retained(&self.ctx, &revoked));
+        self.configure(
+            plan,
+            old.as_deref(),
+            old_providers.as_deref(),
+            retained.as_ref(),
+        );
+        let prior = retained.as_ref().unwrap_or(&self.ctx);
+        export::restrict_system(prior, &mut self.out, &mut self.previous)?;
         if old.is_none() {
             for (&key, job) in &mut self.jobs {
                 if revoked.contains(key) {
                     continue;
                 }
-                job.good = self.assets.restore(&self.ctx, key, &self.previous);
+                job.good = self.assets.restore(prior, key, &self.previous);
                 job.restored = job.good.is_some();
             }
         }
@@ -222,13 +233,21 @@ impl Engine {
         plan: Plan,
         old: Option<&std::collections::BTreeSet<String>>,
         old_providers: Option<&std::collections::BTreeSet<String>>,
+        retained: Option<&Context>,
     ) {
         let providers_changed = old_providers != self.ctx.poster_scope.as_deref();
+        let prior = retained.unwrap_or(&self.ctx);
         self.jobs.retain(|key, job| {
             let keep = plan
                 .get(key)
                 .is_some_and(|t| !t.owners.is_disjoint(&job.task.owners));
-            let changed = (providers_changed && matches!(*key, "releases" | "requests"))
+            let rotated = job
+                .task
+                .owners
+                .iter()
+                .any(|&id| self.ctx.owns(key, id) && !prior.owns(key, id));
+            let changed = rotated
+                || (providers_changed && matches!(*key, "releases" | "requests"))
                 || old.is_some_and(|ids| export::affected(key, ids, &self.ctx))
                 || plan
                     .get(key)
@@ -241,13 +260,14 @@ impl Engine {
                 export::release(&self.ctx, key, &plan);
                 job.generation = Arc::new(AtomicBool::new(true));
                 if let Some((_, fields)) = job.good.as_mut()
-                    && !export::retain_fields(key, &self.ctx, fields)
+                    && !export::retain_fields(key, prior, fields)
                 {
                     job.good = None;
                     job.needs_prepare = false;
                 }
                 // Une projection encore complète garde son échéance et sa fraîcheur.
-                if job.good.is_none()
+                if rotated
+                    || job.good.is_none()
                     || plan
                         .get(key)
                         .is_some_and(|task| !task.owners.is_subset(&job.task.owners))
@@ -1539,5 +1559,201 @@ fn a_denied_seerr_list_cannot_recover_the_previous_success_during_the_next_outag
         assert!(data["requests"].is_null() && data["versions"]["requests"].is_null());
         assert!(!path.exists());
         assert!(engine.ctx.cache_get("seerr_title:movie:1").is_none());
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use std::fs;
+
+    const USERS: &str = "  - {id: storage, categorie: accueil}
+  - {id: raid, categorie: accueil}
+  - {id: cpu, categorie: accueil}
+  - {id: ram, categorie: accueil}
+  - {id: airvpn, categorie: accueil, lien: 'https://example.invalid/vpn/'}
+  - {id: dockhand, categorie: accueil, lien: 'https://example.invalid/containers/'}
+";
+    const CATALOG: &str =
+        "  - {id: radarr, categorie: accueil, lien: 'https://example.invalid/cinema/'}
+  - {id: sonarr, categorie: accueil, lien: 'https://example.invalid/series/'}
+  - {id: seerr, categorie: accueil, lien: 'https://example.invalid/demandes/'}
+";
+    const MODULES: &str = "site/modules";
+
+    fn configure(dir: &Path, entries: &str) {
+        let root = dir.join("data");
+        fs::create_dir_all(&root).unwrap();
+        let config =
+            crate::settings::EXAMPLE.replace("raccourcis: []", &format!("{entries}raccourcis: []"));
+        fs::write(root.join("config.yaml"), config).unwrap();
+    }
+    fn open(dir: &Path) -> Engine {
+        let ctx = Context::mock(190, |_, _| Err("timeout"));
+        let mut engine = Engine::managed(ctx, &dir.join("out"), &dir.join("data")).unwrap();
+        engine.install(Path::new("site")).unwrap();
+        engine
+    }
+    fn rotate(engine: &mut Engine, name: &'static str) {
+        engine
+            .scan_with(Path::new(MODULES), |ctx| {
+                let mut next = origins::capture(ctx);
+                assert!(next.insert(name, Ok("second".into())).is_some());
+                next
+            })
+            .unwrap();
+    }
+    #[test]
+    fn selector_changes_retain_the_other_owner_across_hot_and_cold_reads() {
+        for cold in [false, true] {
+            for (input, shared, kept, gone, episode) in [
+                ("BESZEL_VOLUME", "volumes", "raid", "storage", "raid"),
+                (
+                    "GLUETUN_CONTAINER",
+                    "services",
+                    "maintenance",
+                    "vpn",
+                    "dockhand",
+                ),
+            ] {
+                let tmp = tempfile::tempdir().unwrap();
+                configure(tmp.path(), USERS);
+                let mut engine = open(tmp.path());
+                engine.scan(Path::new(MODULES)).unwrap();
+                let job = engine.jobs.get_mut(shared).unwrap();
+                let fields = if shared == "volumes" {
+                    json!({"raid":"degraded","disks":[],"storage":{"data":{"free":14}}})
+                } else {
+                    json!({"maintenance":{"running":2,"total":3,"problems":1},"vpn":"healthy"})
+                };
+                job.good = Some((175, fields));
+                job.completed = Some((180, Some(175)));
+                let generation = job.generation.clone();
+                engine.publish().unwrap();
+                let old = engine.previous["_origins"].clone();
+                // finish complète la synthèse de maintenance avec la météo.
+                let expected = engine.previous[kept].clone();
+                assert!(expected == "degraded" || expected["running"] == 2);
+                if cold {
+                    drop(engine);
+                    engine = open(tmp.path());
+                }
+                // Témoins privés propres au voisin qui n’a pas changé.
+                engine.previous["_report"]["memory"][episode] = json!({"since":120});
+                engine.previous["_notifications"]["browser"][episode] = json!({"at":140});
+                rotate(&mut engine, input);
+                if !cold {
+                    assert!(!generation.load(Ordering::Acquire));
+                }
+                assert_eq!(engine.previous["_report"]["memory"][episode]["since"], 120);
+                assert_eq!(
+                    engine.previous["_notifications"]["browser"][episode]["at"],
+                    140
+                );
+                let current = engine.publish().unwrap();
+                assert_eq!(current[kept], expected);
+                assert!(current.get(gone).is_none());
+                let (same, other) = if shared == "volumes" {
+                    ("volumes.raid", "volumes.storage")
+                } else {
+                    ("services.dockhand", "services.airvpn")
+                };
+                assert_eq!(current["_origins"][same], old[same]);
+                assert_ne!(current["_origins"][other], old[other]);
+                let public: Value = serde_json::from_slice(
+                    &fs::read(tmp.path().join("out/current/cadrans.json")).unwrap(),
+                )
+                .unwrap();
+                assert!(public[kept].is_string() || public[kept].is_object());
+                assert_eq!(public["status"][episode]["lastSuccess"], 175);
+                assert!(public.get(gone).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn moving_the_system_changes_both_beszel_readers_but_not_the_docker_summary() {
+        let tmp = tempfile::tempdir().unwrap();
+        configure(tmp.path(), USERS);
+        let mut engine = open(tmp.path());
+        engine.scan(Path::new(MODULES)).unwrap();
+        let old = engine.publish().unwrap()["_origins"].clone();
+        rotate(&mut engine, "BESZEL_SYSTEM_ID");
+        let next = &engine.publish().unwrap()["_origins"];
+        for key in [
+            "system",
+            "system.cpu",
+            "system.ram",
+            "volumes",
+            "volumes.storage",
+            "volumes.raid",
+        ] {
+            assert!(old[key].is_array() && next[key].is_array());
+            assert_ne!(old[key], next[key], "{key}");
+        }
+        for key in ["services", "services.airvpn", "services.dockhand"] {
+            assert_eq!(old[key], next[key]);
+        }
+    }
+
+    #[test]
+    fn disabling_playback_preserves_the_gallery_until_its_own_access_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        configure(
+            tmp.path(),
+            &format!(
+                "{CATALOG}  - {{id: plex, categorie: accueil, lien: 'https://example.invalid/lectures/'}}\n"
+            ),
+        );
+        let mut engine = open(tmp.path());
+        engine.scan(Path::new(MODULES)).unwrap();
+        let keys = ["media_plex:poster:1", "plex_sections:movie"];
+        for key in keys {
+            engine.ctx.cache_put(key, json!(1), 86400);
+        }
+        configure(tmp.path(), CATALOG);
+        engine.scan(Path::new(MODULES)).unwrap();
+        assert!(engine.jobs.contains_key("additions") && !engine.jobs.contains_key("plex"));
+        assert!(keys.iter().all(|key| engine.ctx.cache_get(key).is_some()));
+        rotate(&mut engine, "PLEX_API");
+        assert!(keys.iter().all(|key| engine.ctx.cache_get(key).is_none()));
+    }
+
+    #[test]
+    fn a_calendar_change_does_not_restart_the_seerr_stopwatch_or_drop_unrelated_posters() {
+        const SEERR: &str = "seerr_progress:7";
+        const FILM: &str = "media_poster:radarr:3";
+        const SERIES: &str = "media_poster:sonarr:4";
+        for input in ["retirer", "RADARR_API", "NEXT_SONARR_URL", "SEERR_API"] {
+            let tmp = tempfile::tempdir().unwrap();
+            configure(
+                tmp.path(),
+                &format!("{CATALOG}  - {{id: releases, categorie: accueil}}\n"),
+            );
+            let mut engine = open(tmp.path());
+            engine.scan(Path::new(MODULES)).unwrap();
+            assert!(engine.jobs.contains_key("releases") && engine.jobs.contains_key("requests"));
+            for key in [SEERR, FILM, SERIES] {
+                engine.ctx.cache_put(key, json!({"since":1}), 86400);
+            }
+            if input == "retirer" {
+                configure(tmp.path(), CATALOG);
+                engine.scan(Path::new(MODULES)).unwrap();
+                assert!(!engine.jobs.contains_key("releases"));
+            } else {
+                rotate(&mut engine, input);
+            }
+            for (key, owner) in [
+                (SEERR, "SEERR_API"),
+                (FILM, "RADARR_API"),
+                (SERIES, "NEXT_SONARR_URL"),
+            ] {
+                assert_eq!(
+                    engine.ctx.cache_get(key).is_some(),
+                    input != owner,
+                    "{input} et {key}"
+                );
+            }
+        }
     }
 }

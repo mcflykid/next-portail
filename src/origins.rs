@@ -131,8 +131,15 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
     };
     part(b"next-portail/source/v1");
     part(key.as_bytes());
-    let mut names = required(key).ok_or("origin")?.to_vec();
-    names.extend_from_slice(optional(key));
+    // Un sélecteur privé du cadran ne change pas l'identité de son voisin
+    // lorsque les deux lectures utilisent le même compte.
+    let source = key.split_once('.').map_or(key, |(s, _)| s);
+    let mut names = required(source).ok_or("origin")?.to_vec();
+    names.extend_from_slice(match key {
+        "volumes" | "volumes.raid" => &["BESZEL_SYSTEM_ID"],
+        "services" => &[],
+        _ => optional(source),
+    });
     if matches!(key, "releases" | "requests") {
         for (id, keys) in POSTERS {
             if ctx.poster_available(id) {
@@ -156,7 +163,7 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
             part(&id.to_be_bytes());
         }
     }
-    if key == "volumes" {
+    if key == "volumes.raid" {
         part(&[u8::from(ctx.blocks.is_some())]);
     }
     Ok(mac.finalize().into_bytes().into())
@@ -171,7 +178,11 @@ pub(crate) fn scope(ctx: &Context, plan: &Plan, seed: &[u8; 32]) -> Result<(Map,
         if let Some(origin) = sources.get(source).copied()
             && ctx.owns(source, owner)
         {
-            sources.insert(label, origin);
+            let scoped = match label {
+                "volumes.raid" | "volumes.storage" | "services.airvpn" => token(ctx, seed, label)?,
+                _ => origin,
+            };
+            sources.insert(label, scoped);
         }
     }
     let mut metrics = Map::new();
@@ -293,12 +304,14 @@ pub(crate) fn revoke(frame: &mut Value, changes: &Changes) {
                 forget(map, codes);
             }
         }
-        if key.contains('.') {
-            continue;
-        }
         let fields: &[&str] = match key {
             "services" => &["services", "vpn", "maintenance"],
+            "services.airvpn" => &["vpn"],
+            "services.dockhand" => &["maintenance"],
             "volumes" => &["volumes", "storage", "raid", "disks", "operation"],
+            "volumes.raid" => &["raid", "disks", "operation"],
+            "volumes.storage" => &["storage"],
+            "system.ram" | "system.cpu" => continue,
             "downloads" => &["downloads", "uploads", "waiting", "speeds"],
             "system" => &["system", "_cpuHistoryFrom"],
             "plex" => &["plex", "playback"],
@@ -340,14 +353,32 @@ pub(crate) fn revoke(frame: &mut Value, changes: &Changes) {
     }
 }
 
-pub(crate) fn invalidate(ctx: &Context, changes: &Changes) {
+pub(crate) fn invalidate(ctx: &Context, changes: &Changes, before: Option<&Inputs>) {
     // Révoquer les générations concernées avant d’effacer les caches communs.
     // Les lecteurs encore actifs ne peuvent pas repeupler un accès retiré.
+    let changed = |keys: &[&str]| {
+        before.is_none_or(|old| {
+            keys.iter()
+                .any(|key| old.get(key) != ctx.inputs.as_deref().and_then(|now| now.get(key)))
+        })
+    };
+    if changes.contains("requests") || changes.contains("releases") {
+        for (id, keys) in POSTERS {
+            if changed(&keys) {
+                ctx.cache.invalidate(&format!("media_poster:{id}:"));
+            }
+        }
+    }
     for &source in changes {
         let prefixes: &[&str] = match source {
-            "system" | "volumes" => &["system_sample", "beszel_token"],
-            "plex" | "additions" => &["media_plex:", "plex_sections:"],
-            "requests" | "releases" => &["media_poster:", "seerr_"],
+            "system" | "volumes" if changed(required(source).unwrap_or_default()) => {
+                &["system_sample", "beszel_token"]
+            }
+            "system" | "volumes" if changed(&["BESZEL_SYSTEM_ID"]) => &["system_sample"],
+            "plex" | "additions" if changed(required(source).unwrap_or_default()) => {
+                &["media_plex:", "plex_sections:"]
+            }
+            "requests" if changed(required(source).unwrap_or_default()) => &["seerr_"],
             "bookorbit" => &["bookorbit_"],
             "dsm" => &["dsm_"],
             _ => &[],

@@ -42,7 +42,23 @@ Gardez `.env` en mode `0600`. Les apostrophes de Compose conservent notamment le
 
 Une URL de collecte doit être joignable **depuis le conteneur**. Sa boucle locale désigne le conteneur lui-même. Privilégiez HTTPS et des comptes dédiés aux seules lectures documentées. Si une clé accorde plus de droits que nécessaire, restreignez aussi les routes accessibles depuis le collecteur. N’ajoutez aucun secret au YAML ou au lien d’un cadran.
 
-Après modification de `.env`, validez puis recréez le conteneur avec `docker compose config --quiet && docker compose up -d --force-recreate`. Le dossier privé reste en place.
+### Fournir un accès par fichier
+
+Le [Compose fourni](../compose.yaml) transmet les adresses et les clés des API de collecte dans l’environnement du service. Il ne monte aucun secret. Ajouter `NEXT_PLEX_URL_FILE` ou `PLEX_API_FILE` uniquement dans `.env` ne suffit donc pas.
+
+Pour utiliser des fichiers, déclarez les variables suffixées par `_FILE` dans `environment` du service `next-portail`. Chacune indique le chemin du fichier **dans le conteneur**. Montez un répertoire dédié en lecture seule sur `/run/secrets` (montage `bind`) ou déclarez les fichiers dans les `secrets` de Compose et accordez-les au service.
+
+Utilisez des fichiers ordinaires sans lien, directement sous `/run/secrets`, lisibles par `1000:1000`. La limite est de 65 536 octets par fichier, fins de ligne comprises. La valeur doit être en UTF-8 et rester non vide après retrait des retours à la ligne finaux.
+
+Le collecteur lit la variable directe uniquement si la variable `_FILE` est absente ou vide. **Un chemin non vide est prioritaire**, même si le fichier manque ou est invalide. Quand vous fournissez une clé par fichier, retirez sa valeur de l’environnement.
+
+### Changer un accès
+
+En mode réseau, le collecteur lit deux fois les fichiers d’accès lors de l’inventaire des sources actives, normalement toutes les 2 s. Si le contenu ou l’identité d’un fichier change entre les lectures, la valeur est écartée pour cet inventaire. Dans un répertoire monté, un remplacement par renommage est visible au prochain inventaire. Un montage du fichier seul ou un secret Compose peut conserver l’ancien fichier.
+
+**Pour changer ensemble l’adresse et la clé**, arrêtez d’abord le service avec `docker compose stop next-portail`. Remplacez et vérifiez les deux valeurs avant de le relancer. La double lecture ne rend pas la mise à jour atomique. Un inventaire complet peut avoir lieu entre les deux remplacements.
+
+Pour remettre le service en route, validez puis recréez le conteneur avec `docker compose config --quiet && docker compose up -d --force-recreate`. Faites de même après modification de `.env`, de la pile, d’un fichier monté seul ou d’un secret Compose. Un simple `docker compose restart` ne recharge pas les variables de `.env`. Le dossier privé reste en place.
 
 ## Activer les modules
 
@@ -54,7 +70,7 @@ NEXT_LINK_GITHUB='https://code.example.invalid/'
 TZ=Europe/Paris
 ```
 
-Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les variables de connexion restent actives dans `.env`. Chaque [fiche](../README.fr.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
+Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les accès de collecte restent gérés [séparément](#secrets). Chaque [fiche](../README.fr.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
 
 ## Modifier la configuration
 
@@ -132,11 +148,15 @@ Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Éch
 | État | Comment le lire |
 | --- | --- |
 | À jour | Une mesure récente est disponible. |
-| Relevé ancien | La dernière valeur reste datée après une erreur, une restauration ou un retard. |
+| Relevé ancien | Une valeur encore utilisable conserve sa date après une indisponibilité, une restauration ou un retard. |
 | Données partielles | Certaines sources ou rubriques ont répondu, d’autres manquent. |
 | Données indisponibles | La lecture n’a pas donné de mesure exploitable. Cela ne prouve pas une panne du service. |
 | En attente | La première réponse n’est pas encore arrivée. |
 | Non configuré | Il manque une source active, une autorisation ou un réglage. |
+
+- **Si la source est momentanément indisponible** (délai dépassé, HTTP 503), le dernier relevé daté peut rester visible jusqu’à son expiration, à accès inchangés.
+- **Si le service refuse la lecture principale** (HTTP 401 ou 403, par exemple), le collecteur retire le contenu concerné. Une panne ultérieure ne le rétablit pas. La date du dernier succès peut rester visible à titre de diagnostic. Un refus limité à une rubrique peut laisser les autres disponibles.
+- **Si vous changez l’adresse de collecte ou la clé**, le nouvel accès n’hérite ni des fiches, ni des dates de succès, ni des mesures de l’ancien. Attendez une collecte réussie pour vérifier le nouvel accès.
 
 Une dernière tentative peut être plus récente que le dernier succès. Les raccourcis seuls ne donnent aucune mesure de disponibilité. Les périodes acceptées vont de 1 à 1 800 s. Chaque connecteur impose un minimum. Une source partagée suit la période applicable la plus courte. Après un échec, le délai de nouvelle tentative est plafonné à 60 s. Les calendriers et galeries tiennent aussi compte de minuit.
 

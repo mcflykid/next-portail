@@ -38,6 +38,8 @@ cp -p compose.yaml .env "$copie/pile/"
 
 Complétez `version.txt` avec les références vérifiées, le format de stockage et la date de l’arrêt. Gardez séparément les éventuels fichiers de l’ancienne installation et les protections du proxy. Un ancien Caddyfile n’est pas requis pour restaurer la pile moderne. Si vous en trouvez un, conservez-le avec l’ancienne pile.
 
+La copie de la pile contient `compose.yaml` et `.env`, **y compris les secrets inscrits dans ces fichiers**. Gardez `.env` en mode `0600`. Les fichiers externes montés sous `/run/secrets`, les éventuels fichiers Compose supplémentaires et les variables fournies par le shell ne figurent pas dans cette copie ni dans son manifeste. Conservez-les séparément dans votre stockage privé et vérifiez que vous pourrez rétablir les [accès nécessaires](guide.md#secrets).
+
 ### Installation avec appdata
 
 Copiez **tout** le dossier privé indiqué par `PORTAL_APPDATA_DIR`, fichiers cachés compris. Ici le chemin du modèle est utilisé. Adaptez-le avant exécution. Le dossier `/out` moderne est temporaire.
@@ -49,7 +51,11 @@ test -s "$copie/donnees/portail.sqlite3"
 test -f "$copie/donnees/.portal.lock"
 ```
 
-Vérifiez que le dossier appartient à `1000:1000` en mode `0700` et les trois fichiers en mode `0600`. Le verrou peut être vide. Si un journal SQLite subsiste, préservez-le avec la base et examinez cet arrêt sur copie. Ne réparez jamais les fichiers d’origine en place.
+Vérifiez que le dossier appartient à `1000:1000` en mode `0700` et que les trois fichiers sont des fichiers ordinaires sans lien, en mode `0600`, appartenant au même utilisateur. Le verrou peut être vide. Si un journal SQLite subsiste, préservez-le avec la base et examinez cet arrêt sur copie. Ne réparez jamais les fichiers d’origine en place.
+
+La base SQLite utilise le **schéma 4** du portail et `config.yaml` reste en **version 1**. La base conserve la dernière configuration valide, des relevés, les fiches associées, les dates de tentative et de réussite et un historique limité. Elle contient aussi les repères privés propres à cette installation qui permettent de vérifier l’origine des données. Gardez la base entière avec son dossier. Ne publiez ni ces fichiers ni leur sauvegarde.
+
+À la reprise, seules les données vérifiables pour les accès actifs peuvent être réutilisées. Le passage du schéma 3 au schéma 4 conserve les anciennes mesures en privé sans les attribuer aux accès actuels. Ces mesures peuvent ensuite expirer ou être remplacées. Une fiche, une date ou une comparaison peut donc manquer malgré un manifeste correct.
 
 ### Volume de la version 0.1.0
 
@@ -159,5 +165,5 @@ La [répétition de migration](../scripts/rehearse.sh) utilise l’[image de ré
 1. En cas de doute, identifiez le conteneur, l’image réellement active et le stockage monté. Vérifiez quel service reçoit les visites avant de rejouer une commande. Consignez l’heure et le dernier résultat connu.
 2. Arrêtez la pile à remplacer avec `docker compose stop next-portail`. Protégez ses données les plus récentes avec une **nouvelle sauvegarde** et un manifeste distinct, même si vous comptez revenir à l’ancienne version.
 3. Restaurez la pile précédente et une **copie vérifiée** de son stockage dans des emplacements libres. Pour 0.1.0, rétablissez son Compose avec un volume ancien restauré sous un autre nom et monté sur `/out`. Conservez l’original à part. Ne présentez jamais une base plus récente à une ancienne image.
-4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Depuis la pile précédente, démarrez avec `docker compose config --quiet && docker compose up -d --pull never --no-build`. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
+4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Avant le démarrage, rétablissez les montages externes et vérifiez les adresses, les clés encore autorisées et leurs droits de lecture. Depuis la pile précédente, démarrez avec `docker compose config --quiet && docker compose up -d --pull never --no-build`. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
 5. Contrôlez la version, `docker compose ps`, `portal-start --health`, l’accès prévu, les liens et les dates de mesure. Après remise en service, limitez les vérifications à des lectures légères. Recontrôlez les empreintes des sauvegardes préservées et gardez les deux générations jusqu’à validation de la reprise.
