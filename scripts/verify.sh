@@ -83,6 +83,7 @@ if [ "$browser" = 1 ]; then
     cargo run --locked --quiet -- --check-config "$out/appdata-alerts/config.yaml"
     PORTAL_APPDATA="$out/appdata-alerts" cargo run --locked --quiet -- --demo site "$out/managed-alerts" --once
     node tests/managed.cjs "$out/managed-alerts" "$out/public-alerts" --alerts
+    node tests/managed-mutations.cjs "$out/managed-alerts" --alerts
     node tests/alerts.cjs "$out/public-alerts" "$out/alertes"
   )
 fi

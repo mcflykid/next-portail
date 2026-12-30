@@ -6,6 +6,8 @@ const os=require('node:os');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const root=fs.realpathSync(process.argv[2]);
+const alerts=process.argv[3]==='--alerts';
+assert.equal(process.argv.length,alerts?4:3);
 assert.equal(fs.readFileSync(path.join(root,'.next-portal-rust'),'utf8'),'isolated');
 const slot=fs.readlinkSync(path.join(root,'current'));
 assert.match(slot,/^\.public-[ab]\/site$/);
@@ -24,7 +26,7 @@ function run(name,edit) {
       {recursive:true,verbatimSymlinks:true});
   }
   if(edit) edit(target);
-  const child=spawnSync(process.execPath,['tests/managed.cjs',input,output],
+  const child=spawnSync(process.execPath,['tests/managed.cjs',input,output,...(alerts?['--alerts']:[])],
     {stdio:'pipe',timeout:12000});
   assert.ifError(child.error);
   assert.equal(child.signal,null);
@@ -57,8 +59,32 @@ try {
     fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file)),history:{cpu:[[1,2]]}}));
   });
   run('revision',dir=>fs.appendFileSync(path.join(dir,'modules/clock/widget.js'),'\n'));
+  const extra=[
+    ['memoire',data=>{data.memory={};}],
+    ['evenements',data=>{data.events=[];}],
+    ['faits',data=>{data.facts=[];}],
+    ['ajout',data=>{data.unlisted=true;}],
+    ['tentative-future',data=>{data.status.weather.attempt=data.timestamp+30;}],
+  ];
+  if(alerts) extra.push(
+    ['texte',data=>{data.alerts.verified[0].text={raw:'privé'};}],
+    ['date',data=>{data.alerts.verified[0].at=data.timestamp+1;}],
+    ['avis',data=>{data.alerts.verified[0].advice=['message'];}],
+    ['niveau',data=>{data.alerts.resources[0].level='private';}],
+    ['demarrage',data=>{data.alerts.resources[0].since=data.timestamp+3;}],
+    ['peremption',data=>{data.alerts.validUntil=data.timestamp+999;}],
+    ['synthese',data=>{data.alerts.summary=['Plex','demandes'];}],
+  );
+  for(const [name,mutate] of extra) {
+    run(name,dir=>{
+      const file=path.join(dir,'cadrans.json');
+      const data=JSON.parse(fs.readFileSync(file));
+      mutate(data);
+      fs.writeFileSync(file,JSON.stringify(data));
+    });
+  }
   assert.deepEqual(failures,[],'Mutations non arrêtées avant extraction');
-  console.log('Jeu géré intact accepté et six altérations refusées avant extraction.');
+  console.log('Jeu géré intact accepté et '+(6+extra.length)+' altérations refusées avant extraction.');
 } finally {
   fs.rmSync(temp,{recursive:true,force:true});
 }

@@ -21,6 +21,23 @@ assert(!destination.startsWith(root+path.sep));
 const read=file=>fs.readFileSync(path.join(current,file),'utf8');
 const source=file=>JSON.parse(read(file));
 const data=source('cadrans.json');
+// L'inventaire concerne les deux démonstrations neuves et sans historique.
+// Chaque ajout à la surface publique impose une nouvelle décision explicite.
+const allowed=[
+  'additions','airvpn','catalogScopes','disks','docker_updates','downloads','dsm','failures',
+  'freebox','galleryStatus','location','maintenance','myelectricaldata','observed','plex','raid',
+  'releases','requests','stale','status','storage','system','tautulli','timestamp','uploads','vpn',
+  'waiting','weatherRevision','versions',
+];
+if(alerts) allowed.push('alerts');
+assert.deepEqual(Object.keys(data).sort(),allowed.sort());
+const past=stamp=>Number.isSafeInteger(stamp)&&stamp>0&&stamp<=data.timestamp;
+assert(past(data.timestamp));
+for(const status of Object.values(data.status)) {
+  assert.deepEqual(Object.keys(status).sort(),['attempt','lastSuccess','state']);
+  assert.equal(status.state,'fresh');
+  assert(past(status.attempt)&&past(status.lastSuccess)&&status.lastSuccess<=status.attempt);
+}
 assert.deepEqual(fs.readdirSync(current).sort(),[
   'cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
   'details-requests.json','icons','index.html','meteo.json','modules','nouveautes.json','portal'
@@ -103,8 +120,11 @@ assert.equal(read('portal/modules.txt').trimEnd().split('\n').length,alerts?33:3
 if(alerts) {
   const report=data.alerts;
   assert.equal(report.updatedAt,data.timestamp);
-  assert(report.validUntil>report.updatedAt);
+  assert(Number.isSafeInteger(report.validUntil)&&report.validUntil>report.updatedAt&&
+    report.validUntil-report.updatedAt<=180);
   assert.equal(report.level,'ok');
+  assert.equal(report.title,'Aucune anomalie détectée');
+  assert.equal(typeof report.summary,'string');
   assert.match(report.summary,/Plex/);
   assert.match(report.summary,/demandes/);
   assert.deepEqual(Object.keys(report).sort(),
@@ -114,6 +134,14 @@ if(alerts) {
     for(const entry of report[key]){
       assert.deepEqual(Object.keys(entry).sort(),['advice','at','level','module','since','text','title']);
       assert(Object.hasOwn(data.status,entry.module));
+      assert.equal(entry.level,'ok');
+      assert(past(entry.at));
+      assert.equal(entry.since,null);
+      assert.equal(entry.advice,null);
+      for(const field of ['title','text']) {
+        assert.equal(typeof entry[field],'string');
+        assert(entry[field].trim());
+      }
     }
   }
   assert(report.verified.length>4 && report.resources.length>3);
