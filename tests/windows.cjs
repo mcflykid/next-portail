@@ -59,6 +59,62 @@ function box() {
   return {width:Math.round(bounds.width),height:Math.round(bounds.height),clipped};
 }
 
+async function holdPlexArt(page) {
+  await page.waitForFunction(()=>{
+    const art=document.querySelector('.plex-backdrop .art:not([hidden])');
+    return art && getComputedStyle(art).opacity==='1' && !document.querySelector('.plex-backdrop .previous');
+  });
+  await page.evaluate(()=>{
+    const gate=window.plexGate={film:document.querySelector('.plex-backdrop .art')};
+    const pending=new Promise(resolve=>gate.release=resolve);
+    const decode=window.createImageBitmap;
+    let cover=true;
+    window.createImageBitmap=async(...args)=>{
+      // Laisser passer la jaquette, puis retenir uniquement le décor de la série.
+      if(cover) {cover=false;return decode(...args)}
+      window.createImageBitmap=decode;
+      const image=await decode(...args);
+      gate.waiting=true;
+      await pending;
+      return image;
+    };
+  });
+}
+
+async function checkPlexFade(page) {
+  await page.waitForFunction(()=>window.plexGate.waiting);
+  assert.ok(await page.evaluate(()=>{
+    const {film}=window.plexGate;
+    return film===document.querySelector('.plex-backdrop .art:not([hidden])') &&
+      film.getClientRects().length && getComputedStyle(film).opacity==='1';
+  }),'Plex · le film reste opaque pendant le décodage du décor suivant');
+  await page.evaluate(()=>{
+    const gate=window.plexGate,{film}=gate,backdrop=film.parentElement;
+    // Intercepter le fondu à son démarrage et le mesurer à mi-parcours,
+    // indépendamment de la durée ou de la cadence de rendu du moteur.
+    const observer=new MutationObserver(()=>{
+      const art=backdrop.querySelector('.art:not([hidden])');
+      if(!art || art===film) return;
+      observer.disconnect();
+      const [fade]=art.getAnimations();
+      if(!fade) {gate.overlap=false;return}
+      fade.pause();
+      fade.currentTime=fade.effect.getComputedTiming().activeDuration/2;
+      const opacity=Number(getComputedStyle(art).opacity);
+      gate.overlap=opacity>0 && opacity<1 && film===backdrop.querySelector('.previous') &&
+        film.nextElementSibling===art && film.getClientRects().length>0 && getComputedStyle(film).opacity==='1';
+      fade.play();
+    });
+    observer.observe(backdrop,{childList:true,subtree:true,attributes:true});
+    gate.release();
+  });
+  await page.waitForFunction(()=>window.plexGate.overlap!=null);
+  assert.ok(await page.evaluate(()=>window.plexGate.overlap),'Plex · le nouveau fond apparaît sur le film encore opaque');
+  await page.waitForFunction(()=>!window.plexGate.film.isConnected && !document.querySelector('.plex-backdrop .previous'));
+  assert.equal(await page.locator('.plex-backdrop .art').evaluate(art=>getComputedStyle(art).opacity),'1');
+  await page.evaluate(()=>{delete window.plexGate});
+}
+
 async function exercise(browser,engine,viewport) {
   const errors=[];
   const {page,context,touch}=await localPage(browser,demo,viewport,errors,()=>{});
@@ -128,8 +184,10 @@ async function exercise(browser,engine,viewport) {
       await page.unroute(galleryURL);
     }
     for(const [i,kind] of ['bluray','box','album','bluray'].entries()) {
+      if(i===1) await holdPlexArt(page);
       if(i) await click(q('.plex-controls button').last());
       await q('.player [data-support="'+kind+'"] .cover:not([hidden])').waitFor();
+      if(i===1) await checkPlexFade(page);
       const art=q('dialog > .plex-backdrop .art:not([hidden])');
       await art.waitFor();
       const geometry=await page.evaluate(()=>{
@@ -148,10 +206,29 @@ async function exercise(browser,engine,viewport) {
       assert.ok(await q('.plex-specs').getByText('Direct Play').count());
       assert.equal(await q('.player .plex-device').count(),1);
     }
+    // Sortir de la démo avant la fin du décodage. Aucun décor tardif ne doit revenir.
+    await holdPlexArt(page);
+    await click(q('.plex-controls button').last());
+    await page.waitForFunction(()=>window.plexGate.waiting);
     await changeHash('');
     await q('.player strong').filter({hasText:'Session Plex'}).waitFor();
     assert.equal(await dots.count(),2);
     assert.equal(await q('.player canvas, .plex-backdrop canvas, .player .plex-device').count(),0);
+    const lateCanvas=await page.evaluate(async()=>{
+      let added=false;
+      const observer=new MutationObserver(changes=>{
+        if(changes.some(change=>[...change.addedNodes].some(node=>node.nodeName==='CANVAS'))) added=true;
+      });
+      observer.observe(document.querySelector('dialog[open]'),{childList:true,subtree:true});
+      window.plexGate.release();
+      delete window.plexGate;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      observer.disconnect();
+      return added;
+    });
+    assert.equal(lateCanvas,false,'Plex · aucun décor tardif, même brièvement');
+    assert.equal(await q('.player canvas, .plex-backdrop canvas, .player .plex-device').count(),0,
+      'Plex · aucun retour des illustrations après la sortie de #plex');
     assert.deepEqual(await bounds(),initial);
     // Une ancienne fiche peut contenir un titre et des métadonnées très longs.
     const original=data.plex,version=data.versions.plex;

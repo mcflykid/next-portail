@@ -13,9 +13,9 @@ dialog[open][data-module=plex] > footer.readings {color:#dae2ee}
   position:absolute;inset:0;z-index:-1;overflow:clip;pointer-events:none;
   background:radial-gradient(ellipse at 20% 45%,color-mix(in srgb,var(--accent) 18%,#132236),#101523 90%)
 }
-.plex-backdrop .art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 46%}
-.plex-backdrop.sample .art {object-position:center 51%;filter:blur(2px);scale:1.04}
-.plex-backdrop.soft .art {filter:blur(14px);scale:1.17}
+.plex-backdrop canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 46%}
+.plex-backdrop.sample canvas {object-position:center 51%;filter:blur(2px);scale:1.04}
+.plex-backdrop canvas.soft {filter:blur(14px);scale:1.17}
 .plex-backdrop::after {
   content:"";position:absolute;inset:0;
   background:linear-gradient(180deg,#040911a1,#0409152e 28%,#080d1961 58%,#070d19eb),
@@ -103,7 +103,7 @@ dialog[open][data-module=plex] > footer.readings {color:#dae2ee}
 }
 @media(max-width:560px) {
   dialog[open][data-module=plex] {height:min(446px,92svh)}
-  .plex-backdrop.sample:not(.soft) .art {scale:1.55;object-position:center 55%}
+  .plex-backdrop.sample canvas:not(.soft) {scale:1.55;object-position:center 55%}
 }
 @media(max-height:500px) {
   dialog[open][data-module=plex] > section {padding-block:0 4px}
@@ -114,7 +114,7 @@ dialog[open][data-module=plex] > footer.readings {color:#dae2ee}
 @media(prefers-reduced-motion:no-preference) {
   html:not([data-motion=off]) dialog[data-view=plex] {transition:--plex-color .45s}
   html:not([data-motion=off]) .plex-progress b {transition:width 1s linear}
-  html:not([data-motion=off]) .plex-backdrop .art:not([hidden]) {animation:plex-appear .28s ease-out}
+  html:not([data-motion=off]) .plex-backdrop .previous + .art {animation:plex-appear .28s ease-out}
   html:not([data-motion=off]) .plex-state .playing em {
     animation-name:plex-level;animation-duration:.46s;animation-iteration-count:infinite;animation-direction:alternate
   }

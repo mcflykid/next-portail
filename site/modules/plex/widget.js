@@ -1,6 +1,6 @@
 import {samplePlayers} from '/portal/preferences.js';
 import {portalClock,importShared,readSheet} from '/portal/cache.js';
-import {fit,motion} from '/portal/ui.js';
+import {fit,motion,paint} from '/portal/ui.js';
 const {artworkColor,jacket}=await importShared('/portal/artwork.js');
 export const showReading = true;
 
@@ -159,7 +159,7 @@ export function detailView(context) {
   const stage=box.querySelector('.plex-stage') || element(box,'div');
   stage.className='plex-stage';
   const backdrop=panel.querySelector(':scope > .plex-backdrop') || element(panel,'div');
-  backdrop.className='plex-backdrop';
+  backdrop.classList.add('plex-backdrop');
   backdrop.setAttribute('aria-hidden','true');
   const updates=[];
   const dots=[];
@@ -169,6 +169,9 @@ export function detailView(context) {
     updates.length=0;
     // Garder le défilement, le titre et la cible des gestes si seule la position change.
     const stream=x[index];
+    // Un changement de droits ou de catalogue prime sur le fondu.
+    for(const layer of [...backdrop.children])
+      if(!x.some(item=>(item.art || item.cover)===layer.source)) layer.remove();
     const stale=Boolean(context.data.stale?.plex);
     let row=stage.querySelector('.player');
     const prior=row?.stream;
@@ -178,9 +181,8 @@ export function detailView(context) {
     } else {
       row=renderPlayer(context,list,stream,updates,direction===0?current:null,index);
       stage.replaceChildren(row);
-      backdrop.classList.toggle('soft',!!stream.music || !stream.art);
       backdrop.classList.toggle('sample',!!stream.demoDevice);
-      backdrop.replaceChildren(...row.querySelectorAll('canvas.art'));
+      showBackground(context,backdrop,row,stream,index);
       row.stale=stale;
     }
     row.stream=x[index];
@@ -270,6 +272,35 @@ function bindGestures(stage,box) {
   },{passive:false});
 }
 
+function tint(panel,image,data,f,index) {
+  const version=f.demoDevice?data.versions?.additions:data.versions?.plex;
+  const color=artworkColor(image,version && 'plex:'+version+':'+index);
+  if(color) panel.style.setProperty('--plex-color',color);
+}
+
+async function showBackground({panel,data,signal},backdrop,row,f,index) {
+  const source=f.art || f.cover;
+  if(!source) return backdrop.replaceChildren();
+  if(backdrop.lastElementChild?.source===source) return;
+  // Décoder hors du dialogue. Le fond précédent reste opaque jusque sous
+  // le dernier pixel du fondu. Un clic plus récent détache la ligne en attente.
+  const canvas=document.createElement('canvas');
+  canvas.hidden=true;
+  await paint(canvas,source);
+  if(signal?.aborted || !row.isConnected || !backdrop.isConnected) return;
+  if(canvas.hidden) return backdrop.replaceChildren();
+  canvas.source=source;
+  canvas.className='art';
+  canvas.classList.toggle('soft',!!f.music || !f.art);
+  if(!f.cover) tint(panel,canvas,data,f,index);
+  const previous=backdrop.lastElementChild;
+  if(!previous || !motion.matches) return backdrop.replaceChildren(canvas);
+  previous.classList.replace('art','previous');
+  backdrop.replaceChildren(previous,canvas);
+  await Promise.allSettled(canvas.getAnimations().map(a=>a.finished));
+  previous.remove();
+}
+
 function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds,signal},list,f,ticks,previous,index) {
   panel.querySelectorAll('.player .plex-meta').forEach(node=>fit.unobserve(node));
   const row = element(list,'article');
@@ -279,22 +310,15 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   const kind=entry=>entry.music?'album':entry.series || entry.episode!=null?'box':'bluray';
   const sameArt=previous && previous.cover===f.cover && previous.art===f.art && kind(previous)===kind(f);
   const poster=sameArt && panel.querySelector('.player .poster:has(.cover:not([hidden]))');
-  const background=sameArt && panel.querySelector('.plex-backdrop .art:not([hidden])');
-  if(poster && background) row.append(poster,background);
+  if(poster) row.append(poster);
   else {
-    panel.style.removeProperty('--plex-color');
-    const version=f.demoDevice?data.versions?.additions:data.versions?.plex;
-    if(f.cover || f.art) {
-      const mount=f.cover?jacket(row,kind(f)):row;
-      picture(mount,f,f.music?'♫':'▶',f.art||f.cover,(canvas,image)=>{
+    if(!sameArt) panel.style.removeProperty('--plex-color');
+    if(f.cover) {
+      picture(jacket(row,kind(f)),f,f.music?'♫':'▶',null,(canvas,image)=>{
         if(signal?.aborted || !row.isConnected || !canvas.isConnected) return;
         canvas.getContext('2d').drawImage(image,0,0);
-        if(canvas.className===(f.cover?'cover':'art')) {
-          const color=artworkColor(image,version && 'plex:'+version+':'+index);
-          if(color) panel.style.setProperty('--plex-color',color);
-        }
+        tint(panel,image,data,f,index);
       });
-      if(!f.cover) mount.querySelector('i')?.remove();
     }
   }
   const info = element(row,'div');
