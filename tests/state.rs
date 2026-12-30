@@ -11,6 +11,164 @@ const FIRST: &[u8] = b"version: 1\n# premiere\n...\n";
 const SECOND: &[u8] = b"version: 1\n# deuxieme\n...\n";
 const EPOCH: i64 = 1_800_000_000;
 
+// Les témoins anciens sont construits à partir d’une base fraîche. Une
+// simple baisse du numéro de version laisserait le schéma v4 en place et
+// ferait échouer les essais avant le contrôle des données visé.
+fn restore_v3_schema(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE observations DROP COLUMN origin;
+         ALTER TABLE measures DROP COLUMN origin;
+         DELETE FROM documents WHERE name='origin-seed';
+         PRAGMA user_version=3;",
+    )
+    .unwrap();
+}
+
+const A: [u8; 32] = [17; 32];
+const B: [u8; 32] = [42; 32];
+
+fn bind(state: &mut State, origin: [u8; 32]) {
+    state.bind_origins([("system.cpu", origin)].into(), [("cpu", origin)].into());
+}
+
+fn point(state: &mut State, dir: &Path, at: i64, reading: Option<f64>) {
+    let measures = reading.map(|value| Measure {
+        metric: Metric::Cpu,
+        at,
+        value,
+    });
+    state
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":at}),
+            dir,
+            &[Attempt {
+                source: "system.cpu",
+                at,
+                success: reading.map(|_| at),
+            }],
+            measures.as_slice(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn origin_changes_never_adopt_a_success_or_mix_a_metric_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let mut state = State::open(path, true).unwrap();
+    bind(&mut state, A);
+    point(&mut state, path, EPOCH - 86400, Some(12.));
+    point(&mut state, path, EPOCH, Some(13.));
+    drop(state);
+    let mut state = State::open(path, true).unwrap();
+    bind(&mut state, B);
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), None);
+    assert_eq!(state.last_success("system.cpu").unwrap(), None);
+    assert!(state.history(Metric::Cpu, EPOCH).unwrap().is_empty());
+    point(&mut state, path, EPOCH, None);
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), Some(EPOCH));
+    assert_eq!(state.last_success("system.cpu").unwrap(), None);
+    bind(&mut state, A);
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH).unwrap(),
+        [(EPOCH - 86400, 12.), (EPOCH, 13.)]
+    );
+    bind(&mut state, B);
+    point(&mut state, path, EPOCH, Some(30.));
+    point(&mut state, path, EPOCH + 1, None);
+    assert_eq!(state.last_success("system.cpu").unwrap(), Some(EPOCH));
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH + 1).unwrap(),
+        [(EPOCH, 30.)]
+    );
+    bind(&mut state, A);
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH + 1).unwrap(),
+        [(EPOCH - 86400, 12.)]
+    );
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), None);
+}
+
+#[test]
+fn origin_missing_is_not_private_access_even_for_nullable_legacy_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let mut state = State::open(path, true).unwrap();
+    point(&mut state, path, EPOCH, Some(1.));
+    state.bind_origins(Default::default(), Default::default());
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), None);
+    assert!(state.history(Metric::Cpu, EPOCH).unwrap().is_empty());
+    point(&mut state, path, EPOCH + 1, Some(2.));
+    bind(&mut state, A);
+    assert_eq!(state.last_success("system.cpu").unwrap(), None);
+    assert!(state.history(Metric::Cpu, EPOCH + 1).unwrap().is_empty());
+    drop(state);
+    let mut state = State::open(path, true).unwrap();
+    assert_eq!(state.last_success("system.cpu").unwrap(), Some(EPOCH));
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH + 1).unwrap(),
+        [(EPOCH, 1.)]
+    );
+    bind(&mut state, A);
+    point(&mut state, path, EPOCH + 2, Some(3.));
+    state.bind_origins([("system", A)].into(), [("ram", A)].into());
+    point(&mut state, path, EPOCH + 3, Some(4.));
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), None);
+    assert!(state.history(Metric::Cpu, EPOCH + 3).unwrap().is_empty());
+    bind(&mut state, A);
+    assert_eq!(state.last_attempt("system.cpu").unwrap(), Some(EPOCH + 2));
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH + 3).unwrap(),
+        [(EPOCH + 2, 3.)]
+    );
+}
+
+#[test]
+fn origin_clock_correction_and_retention_still_apply_to_each_bound_read() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let mut state = State::open(path, true).unwrap();
+    bind(&mut state, A);
+    point(&mut state, path, EPOCH, Some(36.));
+    point(&mut state, path, EPOCH - 30, Some(12.));
+    assert_eq!(state.last_success("system.cpu").unwrap(), Some(EPOCH - 30));
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH).unwrap(),
+        [(EPOCH - 30, 12.)]
+    );
+    bind(&mut state, B);
+    assert!(state.history(Metric::Cpu, EPOCH).unwrap().is_empty());
+    point(&mut state, path, EPOCH + 367 * 86400, None);
+    bind(&mut state, A);
+    assert!(state.history(Metric::Cpu, EPOCH).unwrap().is_empty());
+}
+
+#[test]
+fn origin_seed_is_private_stable_and_specific_to_one_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut state = State::open(dir.path(), true).unwrap();
+    let seed = state.origin_seed().unwrap();
+    save(&mut state, dir.path());
+    drop(state);
+    let state = State::open(dir.path(), true).unwrap();
+    assert!(seed == state.origin_seed().unwrap());
+    assert!(
+        seed != State::open(other.path(), true)
+            .unwrap()
+            .origin_seed()
+            .unwrap()
+    );
+    let restored = state.restore(other.path()).unwrap().unwrap();
+    assert_eq!(
+        restored,
+        json!({"timestamp": EPOCH, "incidents":[{"kind":"api_plex","start":EPOCH}]})
+    );
+    assert!(!other.path().join("origin-seed").exists());
+    assert_eq!(state.configuration().unwrap().unwrap(), FIRST);
+}
+
 fn save(state: &mut State, dir: &Path) {
     state
         .checkpoint(
@@ -25,6 +183,176 @@ fn save(state: &mut State, dir: &Path) {
             &[],
         )
         .unwrap();
+}
+
+#[test]
+fn origin_v3_migration_keeps_calendar_and_config_without_assigning_past_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = next_portal::config::timezone()
+        .to_timestamp(jiff::civil::date(2026, 12, 30).at(12, 0, 0, 0))
+        .unwrap()
+        .as_second();
+    let yesterday = now - 86400;
+    let mut store = State::open(root, true).unwrap();
+    let meter = |at, value| Measure {
+        metric: Metric::Energy,
+        at,
+        value,
+    };
+    store
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":now}),
+            root,
+            &[Attempt {
+                source: "meter",
+                at: now,
+                success: Some(now),
+            }],
+            &[meter(yesterday, 12.)],
+        )
+        .unwrap();
+    drop(store);
+    restore_v3_schema(&Connection::open(root.join(DB_NAME)).unwrap());
+    let mut store = State::open(root, true).unwrap();
+    let seed = store.origin_seed().unwrap();
+    assert_eq!(store.configuration().unwrap().unwrap(), FIRST);
+    assert_eq!(
+        store.history(Metric::Energy, now).unwrap(),
+        [(yesterday, 12.)]
+    );
+    assert_eq!(store.last_success("meter").unwrap(), Some(now));
+    store.bind_origins([("meter", A)].into(), [("energy", A)].into());
+    assert_eq!(store.last_attempt("meter").unwrap(), None);
+    assert!(store.history(Metric::Energy, now).unwrap().is_empty());
+    store
+        .checkpoint(
+            SECOND,
+            &json!({"timestamp":now}),
+            root,
+            &[Attempt {
+                source: "meter",
+                at: now,
+                success: None,
+            }],
+            &[meter(now, 16.)],
+        )
+        .unwrap();
+    drop(store);
+    let mut store = State::open(root, true).unwrap();
+    assert!(store.origin_seed().unwrap() == seed);
+    assert_eq!(store.configuration().unwrap().unwrap(), SECOND);
+    assert_eq!(
+        store.history(Metric::Energy, now).unwrap(),
+        [(yesterday, 12.), (now, 16.)]
+    );
+    store.bind_origins([("meter", A)].into(), [("energy", B)].into());
+    assert_eq!(store.last_attempt("meter").unwrap(), Some(now));
+    assert_eq!(store.last_success("meter").unwrap(), None);
+    assert!(store.history(Metric::Energy, now).unwrap().is_empty());
+    store.bind_origins([("meter", B)].into(), [("energy", A)].into());
+    assert_eq!(store.last_attempt("meter").unwrap(), None);
+    assert_eq!(store.history(Metric::Energy, now).unwrap(), [(now, 16.)]);
+}
+
+#[test]
+fn origin_v3_migration_rejects_missing_meter_clock_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_NAME);
+    let mut state = State::open(dir.path(), true).unwrap();
+    state
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":EPOCH}),
+            dir.path(),
+            &[],
+            &[Measure {
+                metric: Metric::Energy,
+                at: EPOCH - 86400,
+                value: 19.,
+            }],
+        )
+        .unwrap();
+    drop(state);
+    let db = Connection::open(&path).unwrap();
+    restore_v3_schema(&db);
+    assert_eq!(
+        db.execute("DELETE FROM documents WHERE name='meter-clock'", [])
+            .unwrap(),
+        1
+    );
+    drop(db);
+    let before = fs::read(&path).unwrap();
+    assert!(State::open(dir.path(), true).is_err());
+    assert!(fs::read(path).unwrap() == before);
+}
+
+#[test]
+fn origin_seed_cannot_be_truncated_or_replaced_mid_generation_even_with_a_new_revision() {
+    for len in [31, 32] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path(), true).unwrap();
+        let mut changed = state.origin_seed().unwrap();
+        changed[0] ^= 1;
+        let replacement = &changed[..len];
+        let digest = format!("{:x}", Sha256::digest(replacement));
+        let file = dir.path().join(DB_NAME);
+        assert_eq!(
+            Connection::open(&file)
+                .unwrap()
+                .execute(
+                    "UPDATE documents SET content=?1,revision=?2 WHERE name='origin-seed'",
+                    rusqlite::params![replacement, &digest[..20]],
+                )
+                .unwrap(),
+            1
+        );
+        let before = fs::read(&file).unwrap();
+        assert!(state.origin_seed().is_err());
+        assert!(state.configuration().is_err());
+        drop(state);
+        if len != 32 {
+            assert!(State::open(dir.path(), true).is_err());
+        }
+        assert!(fs::read(file).unwrap() == before);
+    }
+}
+
+#[test]
+fn origin_integrity_is_checked_before_live_reuse_and_restart() {
+    for sql in [
+        "DELETE FROM documents WHERE name='origin-seed'",
+        "UPDATE documents SET content=randomblob(32) WHERE name='origin-seed'",
+        "UPDATE observations SET origin=zeroblob(31)",
+        "UPDATE measures SET origin=zeroblob(33)",
+        "ALTER TABLE measures DROP COLUMN origin",
+        "ALTER TABLE observations DROP COLUMN origin",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join(DB_NAME);
+        let mut state = State::open(root, true).unwrap();
+        bind(&mut state, A);
+        point(&mut state, root, EPOCH, Some(12.));
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA ignore_check_constraints=ON")
+            .unwrap();
+        db.execute_batch(sql).unwrap();
+        drop(db);
+        let before = fs::read(&path).unwrap();
+        assert!(state.origin_seed().is_err(), "{sql}");
+        assert!(state.history(Metric::Cpu, EPOCH).is_err(), "{sql}");
+        assert!(
+            state
+                .checkpoint(SECOND, &json!({"timestamp":EPOCH+1}), root, &[], &[])
+                .is_err(),
+            "{sql}"
+        );
+        drop(state);
+        assert!(State::open(root, true).is_err(), "{sql}");
+        assert!(fs::read(path).unwrap() == before);
+    }
 }
 
 #[test]
@@ -460,6 +788,7 @@ fn incomplete_schema_is_not_upgraded_even_with_a_valid_signature() {
         drop(State::open(dir.path(), true).unwrap());
         let path = dir.path().join(DB_NAME);
         let db = Connection::open(&path).unwrap();
+        restore_v3_schema(&db);
         db.execute_batch(statement).unwrap();
         db.pragma_update(None, "user_version", version).unwrap();
         drop(db);
@@ -485,6 +814,7 @@ fn corrupted_documents_block_migration_and_reuse_without_repairing_bytes() {
                 .unwrap();
             let other = Connection::open(&path).unwrap();
             if version == 1 {
+                restore_v3_schema(&other);
                 other
                     .execute_batch(
                         "DROP TABLE observations; DROP TABLE measures; PRAGMA user_version=1",
@@ -948,6 +1278,7 @@ fn meter_v2_migrates_unix_days_once_and_refuses_a_damaged_anchor() {
     let file = root.path().join(DB_NAME);
     {
         let db = Connection::open(&file).unwrap();
+        restore_v3_schema(&db);
         db.execute_batch("PRAGMA user_version=2; DELETE FROM documents WHERE name='meter-clock'")
             .unwrap();
         for d in 0..=365 {
@@ -971,7 +1302,7 @@ fn meter_v2_migrates_unix_days_once_and_refuses_a_damaged_anchor() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     assert_eq!(
         db.execute(
@@ -1052,10 +1383,12 @@ fn meter_v2_already_normalized_is_verified_on_its_civil_day() {
         .checkpoint(FIRST, &json!({"timestamp":now}), dir.path(), &[], &samples)
         .unwrap();
     drop(store);
-    Connection::open(dir.path().join(DB_NAME))
-        .unwrap()
-        .execute_batch("PRAGMA user_version=2; DELETE FROM documents WHERE name='meter-clock'")
-        .unwrap();
+    {
+        let db = Connection::open(dir.path().join(DB_NAME)).unwrap();
+        restore_v3_schema(&db);
+        db.execute_batch("PRAGMA user_version=2; DELETE FROM documents WHERE name='meter-clock'")
+            .unwrap();
+    }
     for _ in 0..2 {
         let store = State::open(dir.path(), true).unwrap();
         // La fenêtre de lecture s'achève à la date demandée. L'historique

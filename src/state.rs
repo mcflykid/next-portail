@@ -6,13 +6,14 @@ use rusqlite::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fs::{File, Metadata, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const DB_NAME: &str = "portail.sqlite3";
-pub const SCHEMA: i64 = 3;
+pub const SCHEMA: i64 = 4;
 const PORTAL: i64 = 0x4e50544c;
 const DAY: i64 = 86_400;
 const RETENTION: i64 = 366 * DAY;
@@ -112,11 +113,18 @@ pub struct State {
     identity: (u64, u64),
     mode: &'static str,
     verified: Cell<Verified>,
+    origins: Option<Origins>,
+}
+
+struct Origins {
+    sources: BTreeMap<&'static str, [u8; 32]>,
+    metrics: BTreeMap<&'static str, [u8; 32]>,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Verified {
     data_version: i64,
+    origin_seed: Option<[u8; 32]>,
     now: i64,
     // Dernière date effectivement atteinte, y compris si l’horloge a reculé.
     latest: i64,
@@ -197,6 +205,10 @@ const V2: &str = "CREATE TABLE observations(
         PRIMARY KEY(metric, day)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX measures_by_day ON measures(day);";
+// Les lignes existantes restent consultables en privé. Une origine nulle
+// n’autorise jamais une attribution rétrospective aux paramètres courants.
+const V4: &str = "ALTER TABLE observations ADD COLUMN origin BLOB CHECK(length(origin)=32);
+    ALTER TABLE measures ADD COLUMN origin BLOB CHECK(length(origin)=32);";
 
 fn data_version(db: &Connection) -> Result<i64> {
     db.pragma_query_value(None, "data_version", |r| r.get(0))
@@ -239,6 +251,9 @@ fn verify(db: &Connection, mode: &str, version: i64) -> Result<Verified> {
     reference.execute_batch(V1).map_err(db_error)?;
     if version >= 2 {
         reference.execute_batch(V2).map_err(db_error)?;
+    }
+    if version >= 4 {
+        reference.execute_batch(V4).map_err(db_error)?;
     }
     if objects(db)? != objects(&reference)? {
         return Err("schema");
@@ -325,6 +340,13 @@ fn schema(db: &mut Connection, mode: &str, creating: bool) -> Result<Verified> {
     }
     if v == 2 {
         migrate_meter(&tx, &mut verified)?;
+    }
+    if v < 4 {
+        tx.execute_batch(V4).map_err(db_error)?;
+        let seed: Vec<u8> = tx
+            .query_row("SELECT randomblob(32)", [], |r| r.get(0))
+            .map_err(db_error)?;
+        save_document(&tx, "origin-seed", &seed)?;
     }
     if v < SCHEMA {
         tx.pragma_update(None, "user_version", SCHEMA)
@@ -440,6 +462,13 @@ fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
         return Err("integrity");
     }
     let mut linked = i64::from(settings.is_some());
+    let origin_seed = if schema_version >= 4 {
+        let seed = document(db, "origin-seed", 32, None)?.ok_or("integrity")?;
+        linked += 1;
+        Some(seed.try_into().map_err(|_| "integrity")?)
+    } else {
+        None
+    };
     let legacy = schema_version >= 2 && settings.is_none();
     let frame = snapshot(db, if legacy { "snapshot-v1" } else { "snapshot" })?;
     if settings.is_some() && frame.is_none() {
@@ -468,7 +497,7 @@ fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
     }
     let meter_latest = if let Some(bytes) = document(db, "meter-clock", 8, None)? {
         let at = i64::from_be_bytes(bytes.try_into().map_err(|_| "timestamp")?);
-        if schema_version != SCHEMA
+        if schema_version < 3
             || settings.is_none()
             || !(latest.saturating_sub(12 * 3600)..=latest.saturating_add(14 * 3600)).contains(&at)
         {
@@ -485,6 +514,7 @@ fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
     Ok(Verified {
         now,
         latest,
+        origin_seed,
         meter_latest,
         data_version: data_version(db)?,
     })
@@ -610,7 +640,7 @@ fn verify_measures(db: &Connection, verified: &Verified, schema_version: i64) ->
             return Err("measure");
         }
     }
-    if schema_version == SCHEMA && meter != verified.meter_latest.is_some() {
+    if schema_version >= 3 && meter != verified.meter_latest.is_some() {
         return Err("measure");
     }
     Ok(())
@@ -671,6 +701,23 @@ fn initialize(root: &Path, lock: &PrivateLock, mode: &str) -> Result<()> {
 }
 
 impl State {
+    /// Graine propre à l’installation, conservée hors des fiches et du relevé.
+    pub fn origin_seed(&self) -> Result<[u8; 32]> {
+        let _tx = self.checked()?;
+        self.verified.get().origin_seed.ok_or("integrity")
+    }
+
+    /// Remplace les deux périmètres ensemble. Avant la première liaison,
+    /// les lectures privées voient aussi les anciennes lignes sans origine.
+    /// Une fois lié, même un périmètre vide reste restrictif.
+    pub fn bind_origins(
+        &mut self,
+        sources: BTreeMap<&'static str, [u8; 32]>,
+        metrics: BTreeMap<&'static str, [u8; 32]>,
+    ) {
+        self.origins = Some(Origins { sources, metrics });
+    }
+
     pub fn open(root: &Path, simulated: bool) -> Result<Self> {
         crate::files::directory(root)?;
         // Les dossiers temporaires de macOS passent par un alias de /private.
@@ -716,6 +763,7 @@ impl State {
             root,
             identity,
             verified,
+            origins: None,
         })
     }
 
@@ -737,7 +785,11 @@ impl State {
             if id != PORTAL || v != SCHEMA {
                 return Err("incompatible database");
             }
-            self.verified.set(verify(&tx, self.mode, v)?);
+            let verified = verify(&tx, self.mode, v)?;
+            if verified.origin_seed != self.verified.get().origin_seed {
+                return Err("integrity");
+            }
+            self.verified.set(verified);
         }
         Ok(tx)
     }
@@ -837,25 +889,32 @@ impl State {
             // future de sa source. Un résultat simplement retardé ne le peut pas.
             let mut upsert = tx
                 .prepare(
-                    "INSERT INTO observations(source,attempted,success) VALUES(?1,?2,?3)
-                 ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,
-                 success=CASE WHEN observations.success IS NULL OR observations.success>excluded.attempted OR
+                    "INSERT INTO observations(source,attempted,success,origin) VALUES(?1,?2,?3,?5)
+                 ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,origin=excluded.origin,
+                 success=CASE WHEN observations.origin IS NOT excluded.origin OR
+                     observations.success IS NULL OR observations.success>excluded.attempted OR
                      excluded.success > observations.success THEN excluded.success
                      ELSE observations.success END
-                 WHERE observations.attempted > ?4 OR observations.attempted < excluded.attempted OR
+                 WHERE observations.origin IS NOT excluded.origin OR
+                 observations.attempted > ?4 OR observations.attempted < excluded.attempted OR
                  (excluded.attempted=observations.attempted AND excluded.success IS NOT NULL AND
                   (observations.success IS NULL OR excluded.success>observations.success))",
                 )
                 .map_err(db_error)?;
             for item in attempts {
-                if item.at <= 0
+                let origin = self
+                    .origins
+                    .as_ref()
+                    .and_then(|o| o.sources.get(item.source));
+                if (self.origins.is_some() && origin.is_none())
+                    || item.at <= 0
                     || item.at > now
                     || item.success.is_some_and(|s| s <= 0 || s > item.at)
                 {
                     continue;
                 }
                 upsert
-                    .execute(params![item.source, item.at, item.success, now])
+                    .execute(params![item.source, item.at, item.success, now, origin])
                     .map_err(db_error)?;
             }
         }
@@ -866,13 +925,23 @@ impl State {
         {
             let mut insert = tx
                 .prepare(
-                    "INSERT INTO measures(metric,day,stamp,value) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(metric,day) DO UPDATE SET stamp=excluded.stamp,value=excluded.value
-                 WHERE measures.stamp > ?5 OR measures.stamp < excluded.stamp",
+                    "INSERT INTO measures(metric,day,stamp,value,origin) VALUES(?1,?2,?3,?4,?6)
+                 ON CONFLICT(metric,day) DO UPDATE SET stamp=excluded.stamp,value=excluded.value,
+                     origin=excluded.origin
+                 WHERE measures.origin IS NOT excluded.origin OR
+                     measures.stamp > ?5 OR measures.stamp < excluded.stamp",
                 )
                 .map_err(db_error)?;
             for m in measures {
-                if m.at > now || m.at <= 0 || !m.metric.accepts(m.value) {
+                let origin = self
+                    .origins
+                    .as_ref()
+                    .and_then(|o| o.metrics.get(m.metric.name()));
+                if (self.origins.is_some() && origin.is_none())
+                    || m.at > now
+                    || m.at <= 0
+                    || !m.metric.accepts(m.value)
+                {
                     continue;
                 }
                 let (at, lower, ceiling) = if m.metric == Metric::Energy {
@@ -889,7 +958,7 @@ impl State {
                     continue;
                 }
                 insert
-                    .execute(params![m.metric.name(), day, at, m.value, ceiling])
+                    .execute(params![m.metric.name(), day, at, m.value, ceiling, origin])
                     .map_err(db_error)?;
             }
         }
@@ -925,10 +994,15 @@ impl State {
     }
 
     fn observation(&self, source: &str) -> Result<Option<(i64, Option<i64>)>> {
-        self.checked()?
+        let tx = self.checked()?;
+        let origin = self.origins.as_ref().and_then(|o| o.sources.get(source));
+        if self.origins.is_some() && origin.is_none() {
+            return Ok(None);
+        }
+        tx
             .query_row(
-                "SELECT attempted,success FROM observations WHERE source=?1",
-                [source],
+                "SELECT attempted,success FROM observations WHERE source=?1 AND (?2 IS NULL OR origin=?2)",
+                params![source, origin],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
@@ -948,6 +1022,13 @@ impl State {
     }
     pub fn history(&self, metric: Metric, now: i64) -> Result<Vec<(i64, f64)>> {
         let tx = self.checked()?;
+        let origin = self
+            .origins
+            .as_ref()
+            .and_then(|o| o.metrics.get(metric.name()));
+        if self.origins.is_some() && origin.is_none() {
+            return Ok(Vec::new());
+        }
         let limit = if metric == Metric::Energy {
             meter_calendar(now)?
         } else {
@@ -956,13 +1037,15 @@ impl State {
         let mut query = tx
             .prepare(
                 "SELECT stamp,value FROM measures WHERE metric=?1 AND day>=?2 AND stamp<=?3
+             AND (?4 IS NULL OR origin=?4)
              ORDER BY day LIMIT 366",
             )
             .map_err(db_error)?;
         let mut points: Vec<(i64, f64)> = query
-            .query_map(params![metric.name(), first_day(limit), limit], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_map(
+                params![metric.name(), first_day(limit), limit, origin],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .map_err(db_error)?
             .collect::<rusqlite::Result<_>>()
             .map_err(db_error)?;
