@@ -71,7 +71,10 @@ function fixture(edit={}, format='containerd') {
     history:layers.map(() => ({created_by:'COPY public'})),
     config:{
       User:'1000:1000', Entrypoint:['/usr/local/bin/portal-start'], Cmd:['--network'],
-      Healthcheck:{Test:['CMD','/usr/local/bin/portal-start','--health']}, WorkingDir:'/srv',
+      // docker image save exprime les trois durées du HEALTHCHECK en nanosecondes.
+      Healthcheck:{Test:['CMD','/usr/local/bin/portal-start','--health'],
+        Interval:15_000_000_000, Timeout:6_000_000_000, StartPeriod:20_000_000_000, Retries:3},
+      WorkingDir:'/srv',
       ExposedPorts:{'2019/tcp':{},'443/tcp':{},'443/udp':{},'80/tcp':{},'8080/tcp':{}},
       Env:['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
         'CADDY_VERSION=v2.11.9','XDG_CONFIG_HOME=/config','XDG_DATA_HOME=/data','PORTAL_APPDATA=/appdata'],
@@ -128,6 +131,39 @@ for (const format of ['classic','containerd','oci']) {
   });
 }
 
+function embedded(text) {
+  return {files:p => {
+    const binary = p[0][0];
+    binary.data = Buffer.concat([binary.data, Buffer.from(text)]);
+  }};
+}
+
+const settings = ['DSM_PASSWORD_API','FREEBOX_TOKEN_API','AIRVPN_DEVICE_API','BESZEL_USERNAME',
+  'PORTAL_AI_DEEPSEEK_KEY','PORTAL_AI_OPENAI_KEY','NEXT_NOTIFY_WEBHOOK_URL','NEXT_NOTIFY_SMTP_FROM',
+  'NEXT_LINK_PLEX','NEXT_DOCKER_URL','TZ'];
+
+test('accepte les noms de réglages présents dans le binaire sans valeur associée', () => {
+  const image = fixture(embedded(settings.join('\0')));
+  assert.equal(scanImage(image,{arm64:trusted}).layers,11);
+});
+
+test('distingue la chaîne tz: du binaire et le nom de variable TZ', () => {
+  assert.equal(scanImage(fixture(embedded('tz:')),{arm64:trusted}).layers,11);
+});
+
+for (const name of settings) {
+  const assignment = name + '=valeur-fictive';
+  for (const [where,edit] of [
+    ['l’historique', {config:c => { c.history[1].created_by='RUN export ' + assignment; }}],
+    ['le binaire', embedded(assignment)]
+  ]) {
+    test('refuse une affectation de ' + name + ' dans ' + where, () => {
+      assert.throws(() => scanImage(fixture(edit),{arm64:trusted}),
+        {name:'ImageError',message:'marqueur confidentiel'});
+    });
+  }
+}
+
 for (const [reason, edit, format] of [
   ['base remplacée avec empreintes recalculées', {layers:l => { l[1] = tar([file('.env',json(marker))]); }}],
   ['clé privée retirée par la couche suivante', {files:p => {
@@ -155,6 +191,16 @@ for (const [reason, edit, format] of [
   ['variable supplémentaire', {config:c => c.config.Env.push('PLEX_API=fiction')}],
   ['champ de lancement non autorisé', {config:c => { c.config.Shell=['sh','-c','autre']; }}],
   ['commande de santé remplacée', {config:c => { c.config.Healthcheck.Test=['CMD','true']; }}],
+  ['intervalle de santé en secondes', {config:c => { c.config.Healthcheck.Interval=15; }}],
+  ['délai de santé au format texte', {config:c => { c.config.Healthcheck.Timeout='6000000000'; }}],
+  ['démarrage de la sonde sans délai', {config:c => { delete c.config.Healthcheck.StartPeriod; }}],
+  ['nombre d’essais de santé réduit', {config:c => { c.config.Healthcheck.Retries=1; }}],
+  ['cadence de démarrage supplémentaire', {config:c => { c.config.Healthcheck.StartInterval=1; }}],
+  ['réglage dans un objet du binaire', embedded('{"PORTAL_AI_LOCAL_KEY":"valeur-fictive"}')],
+  ['réglage dans les anciennes métadonnées Docker', {outer:f => {
+    const file = f.find(e=>e.name.endsWith('/json'));
+    file.data=json({...JSON.parse(file.data),FREEBOX_ID_API:'valeur-fictive'});
+  }},'classic'],
   ['port supplémentaire', {config:c => { c.config.ExposedPorts['8081/tcp']={}; }}],
   ['auteur dans l’historique', {config:c => { c.history[1].author='autre'; }}],
   ['étiquette publique détournée', {config:c => { c.config.Labels['org.opencontainers.image.vendor']='autre'; }}],

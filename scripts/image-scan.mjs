@@ -31,10 +31,16 @@ function only(object,keys) {
     Object.keys(object).every(key => keys.includes(key));
 }
 
+// Les noms seuls sont compilés dans Rust. Refuser les affectations du modèle
+// public, sans consulter de fichier de réglages. PORTAL_APPDATA est fixe dans l’image.
+const setting = /(?:_API|NEXT_[A-Z0-9_]{1,48}|PORTAL_(?:AI_[A-Z0-9_]{1,48}|APPDATA_DIR|VERSION|BIND|PORT|MODE|MODULES|MD)|BESZEL_[A-Z0-9_]{1,32}|GLUETUN_CONTAINER|METEO_URL|WEATHER_DAYS)["']?\s*(?:=(?!=)|:(?!:))/i;
+const timezone = /\bTZ["']?\s*(?:=(?!=)|:(?!:))/;
+
 // Complément aux contrôles Gitleaks du contexte et de l’historique Git.
 function publicBytes(value) {
   const text = Buffer.isBuffer(value) ? value.toString('latin1') : value;
-  check(!/private-sentinel|legacy-sentinel|marqueur-prive|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[opusr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{40,}|(?:AKIA|ASIA)[A-Z0-9]{16}|sk-[a-z0-9_-]{20,}|Bearer [a-z0-9_.-]{12,}/i.test(text) &&
+  check(!setting.test(text) && !timezone.test(text) &&
+    !/private-sentinel|legacy-sentinel|marqueur-prive|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[opusr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{40,}|(?:AKIA|ASIA)[A-Z0-9]{16}|sk-[a-z0-9_-]{20,}|Bearer [a-z0-9_.-]{12,}/i.test(text) &&
     !/(?:^|[^a-z0-9])\/(?:Users|home)\/[a-z0-9._-]+\/|https?:\/\/[^\s/:@]{1,80}:[^\s/@]{1,160}@|(?:api[_-]?key|password|token|secret|plex_api)\s*=\s*(?:['"][a-z0-9._-]{4,}|[a-z0-9_-]{4,}(?![a-z0-9_.-]))/i.test(text),
   'marqueur confidentiel');
 }
@@ -50,8 +56,9 @@ function json(bytes) {
     else if (token === '}') objects.pop();
     else {
       const value = JSON.parse(token);
-      publicBytes(value);
-      if (/^\s*:/.test(text.slice(index + token.length))) {
+      const key = /^\s*:/.test(text.slice(index + token.length));
+      publicBytes(key ? value + ':' : value);
+      if (key) {
         const keys = objects.at(-1);
         check(!keys.has(value), 'clé JSON répétée');
         check(!/(?:^|[_.-])(?:secret|token|password|api[_-]?key|authorization)$/i.test(value),
@@ -145,7 +152,8 @@ function configuration(config) {
   check(only(run,['User','Entrypoint','Cmd','Env','Labels','WorkingDir','Healthcheck','ExposedPorts','ArgsEscaped']) &&
     run.User === '1000:1000' && same(run.Entrypoint,['/usr/local/bin/portal-start']) &&
     same(run.Cmd,['--network']) && run.WorkingDir === '/srv' &&
-    same(run.Healthcheck?.Test,['CMD','/usr/local/bin/portal-start','--health']) &&
+    same(run.Healthcheck,{Test:['CMD','/usr/local/bin/portal-start','--health'],
+      Interval:15e9, Timeout:6e9, StartPeriod:20e9, Retries:3}) &&
     same(run.ExposedPorts,{'2019/tcp':{},'443/tcp':{},'443/udp':{},'80/tcp':{},'8080/tcp':{}}) &&
     same(run.Env,['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'CADDY_VERSION=v2.11.9','XDG_CONFIG_HOME=/config','XDG_DATA_HOME=/data','PORTAL_APPDATA=/appdata']),
