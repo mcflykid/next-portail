@@ -538,12 +538,48 @@ async function plex(page, {index}) {
   assert(await shortcut.evaluate(a=>a===document.activeElement));
 }
 
+// Garder les vraies animations, mais retenir leurs notifications de fin.
+// WebKit peut signaler une animation terminée sans libérer la fenêtre.
+async function lostAnimationSignal(page) {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto(origin+'/');
+  const trigger = page.locator('nav.ready [data-key=bookorbit][aria-haspopup]');
+  await trigger.waitFor();
+  await page.evaluate(()=>{
+    const dialog = document.querySelector('dialog');
+    const animate = dialog.animate.bind(dialog);
+    window.delayed = [];
+    dialog.animate = (frames,options)=>{
+      const animation = animate(frames,options);
+      animation.finished.catch(()=>{});
+      const held = new Promise(resolve=>window.delayed.push({duration:options.duration,resolve}));
+      Object.defineProperty(animation,'finished',{value:held});
+      if (window.delayed.length===2) delete dialog.animate;
+      return animation;
+    };
+  });
+  await trigger.click();
+  const panel = page.locator('dialog[open]');
+  await page.locator('dialog[open]:not(.moving)').waitFor({timeout:900});
+  await page.locator('dialog[open] header button[aria-label="Fermer"]').click();
+  await panel.waitFor({state:'hidden',timeout:900});
+  assert.deepEqual(await page.evaluate(()=>window.delayed.map(d=>d.duration)),[240,200]);
+  assert(await trigger.evaluate(node=>document.activeElement===node));
+  assert.equal(await page.locator('dialog section > *').count(),0);
+  await trigger.click();
+  await panel.waitFor();
+  await page.evaluate(()=>window.delayed.forEach(d=>d.resolve()));
+  await page.locator('dialog[open]:not(.moving)').waitFor();
+  assert(await panel.evaluate(dialog=>dialog.contains(document.activeElement)));
+  await dismiss(page);
+}
+
 for (const engine of ['webkit','chromium']) {
   test(engine, async t => {
     const browser = await playwright[engine].launch();
     try {
       for (const run of [galleries,revokedBooks,revokedWeather,lateWeather,outageWeather,rotatedWeather,legacyWeather,
-        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
+        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex,lostAnimationSignal]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }

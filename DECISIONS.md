@@ -77,3 +77,9 @@ Les captures proviennent de WebKit sur une projection de démonstration isolée 
 Le journal de la PR nº 5 a signalé un délai avant l’envoi d’Échap à BookOrbit. Sur la démo locale, le même délai s’est produit quand le fondu de la grille a chevauché l’ouverture. Seules deux trames identiques ont été observées. Une attente plus longue après l’ouverture ne permettrait pas de retrouver les trames manquantes.
 
 Le protocole `dismiss/3` attend la fin effective des animations de la grille avant de déclencher les **ouvertures destinées à une fermeture au repos**. Les ouvertures rapides restent à froid. Chaque cas exige toujours trois trames au minimum, une croissance visible, une action fiable dans la phase prévue, un retour animé, la fermeture et la restitution du focus. Les délais et les 32 scénarios restent inchangés. Les rapports `dismiss/2` ne sont plus comparables. Un échec avant la fermeture indique désormais l’état du dialogue et le nombre de trames observées.
+
+## 2026-12-30 · Fenêtre bloquée après la dernière image
+
+Sur WebKit 27.2 sous Ubuntu 24.04, un clic direct sur la croix a laissé BookOrbit ouverte. La classe `closing` était encore présente alors que l’animation de 200 ms indiquait `finished` à 904 ms. Le rendu continuait. Une interruption du minuteur du pilote ne suffit donc pas à expliquer ce cas.
+
+La fenêtre attend toujours la promesse de fin de son animation. Après deux fois la durée prévue, elle termine elle-même le nettoyage si cette promesse n’a pas abouti. La minuterie de secours est supprimée quand l’animation se termine normalement. Une ancienne ouverture ne peut nettoyer que sa propre animation. Les durées de 240 ms à l’aller et 200 ms au retour, la réduction des animations et les critères de mesure restent inchangés.

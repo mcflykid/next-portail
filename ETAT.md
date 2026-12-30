@@ -371,3 +371,13 @@ Le [premier contrôle GitHub](https://github.com/mcflykid/next-portail/actions/r
 01 réserve `tests/measure-interactions.cjs`, `tests/measure.test.cjs`, `DECISIONS.md`, `TESTS.md` et ce suivi pour isoler le départ des scénarios au repos. 03 a relu la trace du contrôle et ses conditions. 10 vérifie le changement indépendamment avant tout nouvel envoi. Aucun changement de l’application ni de seuil prévu.
 
 Le test ajouté échoue avant correction, puis les 21 tests de mesure passent. Le [rapport ciblé](TESTS.md#fermetures-au-repos-et-à-froid-sur-la-pr-nº-5) confirme 16 fermetures rapides et 16 fermetures au repos. Une ouverture volontairement bloquée reste refusée. Fichiers rendus à la revue. Repasser le crochet complet et attendre la nouvelle validation Linux avant toute fusion.
+
+### P4-B · Fin de l’animation sous WebKit
+
+Le [deuxième contrôle Linux](https://github.com/mcflykid/next-portail/actions/runs/52730567986) a vérifié la révision `1a4bcaf`. Les 489 tests Rust, 778 tests Node et 30 contrôles supplémentaires ont réussi avant le refus de trois fermetures à froid sur WebKit. La distribution reste bloquée.
+
+Sur le banc Ubuntu 24.04, un clic a bien atteint la croix de BookOrbit. Après 904 ms, l’animation de retour de 200 ms est indiquée terminée mais la fenêtre reste ouverte avec les classes de fermeture. Les intervalles entre rendus peuvent aussi excéder la durée entière d’un appui sur cette plateforme.
+
+01 réserve `site/portal/core.js`, `tests/interaction-reliability.cjs`, `TESTS.md`, `DECISIONS.md` et ce suivi pour reproduire une fin d’animation non signalée et borner l’attente. 10 assure la revue indépendante. Conserver les trajectoires, durées, seuils et scénarios en place. Vérifier séparément la capacité du banc à suivre le mouvement avant tout envoi.
+
+Le défaut est reproduit en retenant la notification de fin sans interrompre le rendu. Le contrôle échoue sur les deux moteurs avant correction, puis les 32 contrôles d’interactions et les 21 tests de mesure passent. Le [scénario de réouverture](TESTS.md#notification-de-fin-retenue) conserve la durée des animations. 01 rend ces fichiers à la revue. Les suspensions du rendu sous Linux sont à traiter séparément avant la prochaine recette complète.

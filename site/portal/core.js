@@ -173,11 +173,17 @@ function transition(reverse,startTime) {
     {...pose(.975),offset:1/3,easing:'ease-out'},
     pose(1)
   ];
-  const animation=flight=panel.animate(frames,{duration:reverse?200:240,fill:'both'});
+  const duration=reverse?200:240;
+  const animation=flight=panel.animate(frames,{duration,fill:'both'});
   // Sans origine explicite, le navigateur peut attendre le prochain rendu
   // pour lancer le trajet, après le chargement des premières couvertures.
   if(Number.isFinite(startTime)) animation.startTime=startTime;
-  return animation.finished.finally(()=>{
+  // WebKit peut finir le rendu sans livrer la notification de fin.
+  // Laisser une durée supplémentaire avant de libérer la fenêtre et le focus.
+  let timer;
+  const limit=new Promise(resolve=>{timer=setTimeout(resolve,2*duration)});
+  return Promise.race([animation.finished,limit]).finally(()=>{
+    clearTimeout(timer);
     if(!reverse && flight===animation) {
       panel.classList.remove('moving');
       animation.cancel();

@@ -164,3 +164,9 @@ Sur la démo isolée décrite plus haut, exécuter `node --test tests/measure.te
 L’incident de `a783497` a été reproduit localement sans pause ajoutée. Sur WebKit de bureau, après Entrée, le focus était dans BookOrbit. La sonde a relevé deux trames identiques et le navigateur a espacé deux rendus de 1 914 ms. Échap n’a pas été envoyé. Cette trace locale explique comment le délai peut être atteint. La première trace Linux ne contenait pas le détail des trames.
 
 Après correction, les 21 tests de mesure et les 32 scénarios WebKit et Chromium passent sur le même jeu local. Les 16 actions rapides interviennent dans les 88 premières millisecondes, pour une limite stricte de 240 ms. Les 16 fermetures au repos ont relevé au moins 12 trames par ouverture. Une interruption volontaire de 260 ms pendant l’ouverture de BookOrbit déclenche encore le refus, avec zéro trame observée. Le rapprochement avec un rapport `dismiss/2` est refusé. Empreinte SHA-256 du rapport ciblé `1a9b14252fbd7275f533cc8978aa891f17999e69d1d4372422f157293c7b88b9`.
+
+### Notification de fin retenue
+
+Avec la démo isolée, `node tests/interaction-reliability.cjs "$OUT"` vérifie aussi le cas `lostAnimationSignal` sur WebKit et Chromium. Le test retient les notifications des deux premières animations de BookOrbit. Les effets du navigateur s’exécutent réellement. Vérifier la libération de l’ouverture, la fermeture sous 900 ms, le contenu retiré, le focus rendu au cadran et la réouverture avant livraison des anciennes notifications.
+
+Sur la base `1a4bcaf`, les deux moteurs ont expiré à 900 ms pendant la fermeture. En vérifiant aussi la fin de l’ouverture avant de cliquer, le même défaut apparaît dès cette étape. Après correction, les 32 contrôles d’interactions passent, dont les deux cas ajoutés, sans omission. Le journal de cette passe locale a pour SHA-256 `3935c06767b15a6ddeed4e2d757f47c7daf9bfe249fb1feb2fb9ea182fe42ba4`.
