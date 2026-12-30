@@ -70,8 +70,9 @@ function trackPointer(blocked) {
   },{passive:true});
   nav.addEventListener('pointerleave',clear);
   nav.addEventListener('pointercancel',clear);
-  nav.addEventListener('focusin',event=>{if(event.target.matches(':focus-visible')) clear()});
-  panel.addEventListener('focusin',clear);
+  document.addEventListener('focusin',event=>{
+    if(!nav.contains(event.target) || event.target.matches(':focus-visible')) clear();
+  });
   fine.addEventListener('change',clear);
   document.addEventListener('visibilitychange',clear);
   window.addEventListener('blur',clear);

@@ -442,7 +442,14 @@ async function proximity(page,settled) {
   })]);
   await page.mouse.move(book.x,book.y);
   await glint.waitFor({state:'attached'});
-  await page.mouse.move(1,1);
+  // Le menu peut s'ouvrir et prendre le focus sans que la souris quitte la tuile.
+  await page.locator('nav [data-key=bookorbit]').dispatchEvent('contextmenu',{clientX:12,clientY:9});
+  await page.locator('#actions [role=menuitem]:focus').waitFor();
+  assert.equal(await glint.count(),0,'Reflet arrêté pendant le menu contextuel');
+  await page.keyboard.press('Escape');
+  await page.locator('#actions').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement?.dataset.key),'bookorbit');
+  await page.mouse.click(1,1);
   await glint.waitFor({state:'detached'});
   await page.mouse.move(rest.clock.x,rest.clock.y);
   const passive=await snapshot();
