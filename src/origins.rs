@@ -338,3 +338,15 @@ pub(crate) fn invalidate(ctx: &Context, changes: &Changes) {
         }
     }
 }
+
+pub(crate) fn retained(ctx: &Context, changes: &Changes) -> Context {
+    let mut scoped = ctx.clone();
+    if let Some(owners) = &mut scoped.owners {
+        for (source, id, label) in crate::runtime::SHARED {
+            if changes.contains(label) {
+                std::sync::Arc::make_mut(owners).remove(&(source, id));
+            }
+        }
+    }
+    scoped
+}

@@ -199,7 +199,13 @@ impl Engine {
             }
         }
         self.configure(plan, old.as_deref(), old_providers.as_deref());
-        export::restrict_system(&self.ctx, &mut self.out, &mut self.previous)?;
+        // La colonne voisine peut avoir une preuve valide dans le même relevé.
+        if revoked.contains("system.cpu") || revoked.contains("system.ram") {
+            let retained = origins::retained(&self.ctx, &revoked);
+            export::restrict_system(&retained, &mut self.out, &mut self.previous)?;
+        } else {
+            export::restrict_system(&self.ctx, &mut self.out, &mut self.previous)?;
+        }
         if old.is_none() {
             for (&key, job) in &mut self.jobs {
                 if revoked.contains(key) {

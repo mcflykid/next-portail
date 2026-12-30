@@ -721,13 +721,17 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
             let stamp = frame["observed"][source]
                 .as_i64()
                 .or_else(|| frame["stale"][source].as_i64());
-            if let Some((at, ok)) = dates.get(label) {
-                attempted = attempted.max(at.filter(|t| *t <= now));
-                success = success.max(ok.filter(|t| *t <= now));
-            }
+            let (at, ok) = dates.get(label).copied().unwrap_or_default();
+            let at = at.filter(|t| *t <= now);
+            attempted = attempted.max(at);
+            success = success.max(ok.filter(|t| *t <= now));
             if label != source {
-                attempted =
-                    attempted.max(dates.get(source).and_then(|v| v.0).filter(|t| *t <= now));
+                // Une colonne absente avant la première demande de son cadran ne
+                // prouve pas une panne. La source commune peut déjà avoir répondu.
+                if coverage == Coverage::Missing && at.is_none() {
+                    waiting += 1;
+                    continue;
+                }
                 if coverage == Coverage::Complete {
                     success = success.max(stamp.filter(|t| *t <= now));
                 }
@@ -866,6 +870,13 @@ mod tests {
             let at = frame["observed"][source].as_i64();
             let attempt = frame["failures"][source]["at"].as_i64().or(at);
             dates.insert(source, (attempt, at));
+            // Le collecteur constate ici un résultat pour ce titulaire précis.
+            if let Some((_, _, label)) = SHARED
+                .iter()
+                .find(|&&(key, owner, _)| key == source && owner == id)
+            {
+                dates.insert(label, (attempt, at));
+            }
         }
         let mut public = crate::public::project(ctx, frame);
         public["status"] = statuses(ctx, frame, &dates, now);
@@ -1069,6 +1080,8 @@ mod tests {
         let mut dates = Dates::from([
             ("volumes", (Some(115), Some(110))),
             ("system", (Some(115), Some(110))),
+            ("volumes.storage", (Some(115), Some(110))),
+            ("system.cpu", (Some(115), Some(110))),
             ("volumes.raid", (Some(115), Some(65))),
             ("system.ram", (Some(115), None)),
         ]);

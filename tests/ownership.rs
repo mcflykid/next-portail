@@ -415,3 +415,89 @@ fn an_old_mixed_history_is_restricted_even_when_the_unowned_scalar_is_missing() 
     only(engine.once(modules).unwrap(), "cpu");
     only(&public(root), "cpu");
 }
+
+#[test]
+fn a_new_owner_waits_for_its_first_real_attempt() {
+    for (first, new) in [("cpu", "ram"), ("ram", "cpu")] {
+        for restart in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let station = Arc::new(Station::default());
+            let modules = Path::new("site/modules");
+            select(root, &[first, "alerts"]);
+            let mut engine = open(root, T, &station);
+            engine.once(modules).unwrap();
+            assert_eq!(public(root)["status"][first]["lastSuccess"], T);
+            select(root, &[first, new, "alerts"]);
+            let path = root.join("appdata/config.yaml");
+            let yaml = fs::read_to_string(&path).unwrap();
+            fs::write(
+                path,
+                yaml.replace("confirmation_s: 120", "confirmation_s: 30"),
+            )
+            .unwrap();
+            if restart {
+                drop(engine);
+                engine = open(root, T + 30, &station);
+            }
+            engine.scan(modules).unwrap();
+            engine.publish().unwrap();
+            let waiting = public(root);
+            assert_eq!(waiting["status"][first]["lastSuccess"], T);
+            assert_eq!(
+                waiting["status"][new],
+                json!({"state":"waiting","attempt":null,"lastSuccess":null}),
+                "{first} puis {new}, redémarrage {restart}"
+            );
+            station.offline.store(true, Ordering::SeqCst);
+            let private = engine.once(modules).unwrap();
+            let event = &private["_report"]["memory"][format!("collect_{new}")];
+            assert_eq!(event["started"], if restart { T + 30 } else { T });
+            assert!(event["since"].is_null(), "une seule tentative réelle");
+            let after = public(root);
+            assert_eq!(after["status"][new]["state"], "unavailable");
+            assert!(after["status"][new]["lastSuccess"].is_null());
+            assert_eq!(
+                after["status"][new]["attempt"],
+                if restart { T + 30 } else { T }
+            );
+            assert_eq!(after["status"][first]["lastSuccess"], T);
+        }
+    }
+}
+
+#[test]
+fn missing_owner_origin_cannot_restore_an_old_column_from_a_shared_snapshot() {
+    for (kept, removed) in [("cpu", "ram"), ("ram", "cpu")] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let station = Arc::new(Station::default());
+        let modules = Path::new("site/modules");
+        select(root, BOTH);
+        let mut old = open(root, T, &station).once(modules).unwrap().clone();
+        let key = format!("system.{removed}");
+        assert!(
+            old["_origins"]
+                .as_object_mut()
+                .unwrap()
+                .remove(&key)
+                .is_some()
+        );
+        // L’intégrité du document est valide mais un titulaire n’est pas attesté.
+        let appdata = root.join("appdata");
+        State::open(&appdata, true)
+            .unwrap()
+            .checkpoint(
+                &fs::read(appdata.join("config.yaml")).unwrap(),
+                &old,
+                root,
+                &[],
+                &[],
+            )
+            .unwrap();
+        station.offline.store(true, Ordering::SeqCst);
+        let mut engine = open(root, T + 120, &station);
+        only(engine.once(modules).unwrap(), kept);
+        only(&public(root), kept);
+    }
+}
