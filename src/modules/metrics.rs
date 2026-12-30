@@ -1,11 +1,63 @@
 use crate::{Context, Result, number, rows, string};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub fn records(ctx: &Context, table: &str, query: &str) -> Result<Vec<Value>> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InventoryPage {
+    page: usize,
+    per_page: usize,
+    total_items: usize,
+    total_pages: usize,
+    items: Vec<Value>,
+}
+
+// Une page partielle ne permet ni de choisir un système unique ni de conclure
+// à l'absence de panne SMART. Rejeter l'inventaire entier au premier écart.
+pub fn inventory(ctx: &Context, table: &str, filter: &str) -> Result<Vec<Value>> {
+    const MAX_PAGES: usize = 100;
+    const PAGE_SIZE: usize = 100;
+    let mut remaining = 32 * 1024 * 1024usize;
+    let mut ids = BTreeSet::new();
+    let mut records = Vec::new();
+    let mut expected = None;
+    for index in 1..=MAX_PAGES {
+        let url = format!(
+            "/api/collections/{table}/records?perPage={PAGE_SIZE}&page={index}&sort=id{filter}"
+        );
+        let bytes = ctx.bytes("beszel", &url)?;
+        remaining = remaining.checked_sub(bytes.len()).ok_or("invalid")?;
+        let chunk: InventoryPage = serde_json::from_slice(&bytes).map_err(|_| "invalid")?;
+        let counts = (chunk.per_page, chunk.total_items);
+        if chunk.page != index
+            || !(1..=PAGE_SIZE).contains(&chunk.per_page)
+            || chunk.total_pages > MAX_PAGES
+            || chunk.total_pages != chunk.total_items.div_ceil(chunk.per_page)
+            || expected.is_some_and(|prior| prior != counts)
+            || chunk.items.len() != (chunk.total_items - records.len()).min(chunk.per_page)
+        {
+            return Err("invalid");
+        }
+        expected = Some(counts);
+        for item in chunk.items {
+            let id = string(&item["id"])?;
+            if !ids.insert(id.to_owned()) {
+                return Err("invalid");
+            }
+            records.push(item);
+        }
+        if records.len() == chunk.total_items {
+            return Ok(records);
+        }
+    }
+    Err("invalid")
+}
+
+// Les statistiques sont une fenêtre triée, jamais un inventaire exhaustif.
+fn stats_window(ctx: &Context, query: &str) -> Result<Vec<Value>> {
     let mut payload = ctx.api(
         "beszel",
-        &format!("/api/collections/{table}/records?{query}"),
+        &format!("/api/collections/system_stats/records?{query}"),
     )?;
     payload["items"]
         .as_array_mut()
@@ -46,11 +98,11 @@ pub fn current(ctx: &Context) -> Result<Value> {
     result
 }
 fn fetch_current(ctx: &Context) -> Result<Value> {
-    let mut systems = records(ctx, "systems", "perPage=100")?;
-    if !ctx.simulated()
-        && let Ok(id) = ctx.env("BESZEL_SYSTEM_ID")
-    {
-        systems.retain(|v| v["id"] == id);
+    let mut systems = inventory(ctx, "systems", "")?;
+    match ctx.env("BESZEL_SYSTEM_ID") {
+        Ok(id) => systems.retain(|v| v["id"] == id),
+        Err("unavailable") => {}
+        Err(reason) => return Err(reason),
     }
     let [system] = systems.as_slice() else {
         return Err("invalid");
@@ -67,7 +119,7 @@ fn fetch_current(ctx: &Context) -> Result<Value> {
     }
     let query = format!("filter=system%3D%22{id}%22");
     let stats_query = format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=");
-    let latest = records(ctx, "system_stats", &format!("{stats_query}1"))?
+    let latest = stats_window(ctx, &format!("{stats_query}1"))?
         .into_iter()
         .next()
         .ok_or("invalid")?;
@@ -119,9 +171,8 @@ pub fn sample(ctx: &Context) -> Result<Value> {
         }
     }
     let history = if points.keys().next_back().is_none_or(|t| *t < created - 75) {
-        records(
+        stats_window(
             ctx,
-            "system_stats",
             &format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=240&fields=created,stats.t.coretemp_package_id_0"),
         )
         .unwrap_or_default()
@@ -160,7 +211,8 @@ fn volumes_do_not_wait_for_thermal_history() {
         let data = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else if path.contains("perPage=240") {
             started.send(()).unwrap();
             stop.lock()
@@ -204,7 +256,8 @@ fn shared_sample() {
         let d = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else {
             json!({"items":[{"stats":{"m":16,"mu":6,"t":{"coretemp_package_id_0":36}},"created":"1970-01-01T00:00:01Z"}]})
         };
@@ -224,7 +277,8 @@ fn stale_sample_is_not_published_as_live() {
         let data = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else {
             json!({"items":[{"created":"1970-01-01T00:00:01Z","stats":{"m":16,"mu":6}}]})
         };

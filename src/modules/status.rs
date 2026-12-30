@@ -13,9 +13,7 @@ pub fn services(ctx: &Context) -> Result<Value> {
         ctx.env("GLUETUN_CONTAINER").ok()
     };
     for container in rows(&payload)? {
-        let Some(name) = container["Names"][0].as_str() else {
-            continue;
-        };
+        let name = string(&container["Names"][0])?;
         let up = string(&container["State"])? == "running";
         let info = container["Status"].as_str().unwrap_or("");
         let failed = info.contains("(unhealthy)");
@@ -27,8 +25,10 @@ pub fn services(ctx: &Context) -> Result<Value> {
                 "unhealthy"
             } else if info.contains("(healthy)") {
                 "healthy"
-            } else {
+            } else if info.contains("(health: starting)") {
                 "starting"
+            } else {
+                "unknown"
             };
         }
     }
