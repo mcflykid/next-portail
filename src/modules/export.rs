@@ -1,9 +1,11 @@
 use crate::{Context, Result, date, files::Output, rows};
+#[cfg(test)]
 use chrono::TimeZone;
 use serde_json::{Value, json};
 
 fn calendar_scope(ctx: &Context) -> Value {
-    json!([ctx.enabled("radarr"), ctx.enabled("sonarr")])
+    let providers = ["radarr", "sonarr"];
+    json!(providers.map(|id| super::releases::available(ctx, id)))
 }
 
 pub fn invalidated_by(
@@ -63,6 +65,12 @@ fn poster_retirement_only_clears_the_removed_app() {
 }
 
 pub fn release(ctx: &Context, key: &str, plan: &crate::catalog::Plan) {
+    if matches!(key, "releases" | "requests")
+        && !plan.contains_key("releases")
+        && !plan.contains_key("requests")
+    {
+        ctx.cache.invalidate("media_poster:");
+    }
     let prefixes: &[&str] = match key {
         "system" | "volumes" if !plan.contains_key("system") && !plan.contains_key("volumes") => {
             &["system_sample", "beszel_token"]
@@ -94,19 +102,66 @@ fn depends_on_catalog(key: &str) -> bool {
     matches!(key, "additions" | "bookorbit" | "releases")
 }
 pub fn delay(key: &str, start: i64, now: i64, interval: u64) -> u64 {
-    if depends_on_catalog(key)
-        && let Ok(today) = date(start)
-        && let Some(midnight) = today.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0))
-        && let Some(next) = crate::config::timezone()
-            .from_local_datetime(&midnight)
-            .single()
-    {
-        if now >= next.timestamp() {
+    if !depends_on_catalog(key) {
+        return interval;
+    }
+    calendar_delay(start, now, interval, crate::config::timezone())
+}
+
+fn calendar_delay(start: i64, now: i64, interval: u64, zone: chrono_tz::Tz) -> u64 {
+    if let Ok((_, _, next)) = crate::civil_day(start, zone) {
+        if now >= next {
             return 0;
         }
-        return interval.min((next.timestamp() - start).max(1) as u64);
+        return interval.min((next - start).max(1) as u64);
     }
     interval
+}
+
+#[test]
+fn calendar_uses_first_real_instant_of_each_civil_day() {
+    // Les dates UTC attendues sont indépendantes du fuseau du processus de test.
+    let cases = [
+        (
+            "America/Sao_Paulo",
+            "2018-11-04",
+            "2018-11-04T03:00:00Z",
+            23,
+        ),
+        ("Pacific/Apia", "2011-12-29", "2011-12-29T10:00:00Z", 24),
+        ("Europe/Paris", "2026-03-29", "2026-03-28T23:00:00Z", 23),
+        ("Europe/Paris", "2026-10-25", "2026-10-24T22:00:00Z", 25),
+        ("America/Havana", "2020-11-01", "2020-11-01T04:00:00Z", 25),
+    ];
+    for (name, day, start, hours) in cases {
+        let zone = name.parse::<chrono_tz::Tz>().unwrap();
+        let first = chrono::DateTime::parse_from_rfc3339(start)
+            .unwrap()
+            .timestamp();
+        let next = first + hours * 3600;
+        for stamp in [first, next - 1] {
+            let (date, from, until) = crate::civil_day(stamp, zone).unwrap();
+            assert_eq!(date.to_string(), day, "{name}");
+            assert_eq!((from, until), (first, next), "{name}");
+        }
+        for boundary in [first, next] {
+            assert_eq!(
+                calendar_delay(boundary - 3, boundary - 1, 300, zone),
+                3,
+                "{name}"
+            );
+            assert_eq!(
+                calendar_delay(boundary - 3, boundary, 300, zone),
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                crate::civil_day(boundary, zone).unwrap().1,
+                boundary,
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -326,7 +381,10 @@ impl Assets {
                 .as_i64()
                 .or_else(|| old["observed"][key].as_i64())?
         };
-        if !(ctx.now() - 3600..=ctx.now()).contains(&stamp) {
+        let now = ctx.now();
+        if !(now - 3600..=now).contains(&stamp)
+            || (key == "releases" && date(stamp).ok()? != date(now).ok()?)
+        {
             return None;
         }
         let mut v = json!({});

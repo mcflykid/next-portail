@@ -361,11 +361,13 @@ impl Engine {
             let Some((stamp, fields)) = &mut job.good else {
                 continue;
             };
-            if *stamp > now || now - *stamp >= 3600 {
+            let expired = *stamp > now || now - *stamp >= 3600;
+            if expired || (key == "releases" && crate::date(*stamp)? != crate::date(now)?) {
                 // Une fiche supprimée ne peut plus être référencée après retour de l’horloge.
                 job.good = None;
                 job.needs_prepare = false;
-                job.error = error.or(Some((now, "unavailable")));
+                // À minuit le nouveau calendrier peut simplement être en attente.
+                job.error = error.or(expired.then_some((now, "unavailable")));
                 continue;
             }
             // Conserver l'ancienne fiche pendant tout le délai de regroupement.
@@ -670,6 +672,45 @@ fn invalid_details_are_not_advertised_even_after_restart() {
             engine.once(root.path()).unwrap()["versions"]["plex"],
             version
         );
+    }
+}
+
+#[test]
+fn calendar_expires_at_day_change_without_inventing_a_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for id in ["releases", "radarr"] {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), r#"{"sources":["releases"]}"#).unwrap();
+    }
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 16).unwrap();
+    let now = crate::day_start_in(today, crate::config::timezone()).unwrap();
+    let mut engine = Engine::open(Context::mock(now, |_, _| Err("http")), out.path()).unwrap();
+    engine.scan(root.path()).unwrap();
+    let path = "details-releases.json";
+    for failure in [None, Some((now, "http"))] {
+        let revision = engine
+            .out
+            .write(path, br#"[["2026-01-15","Film","Ancien",null]]"#)
+            .unwrap();
+        let job = engine.jobs.get_mut("releases").unwrap();
+        job.good = Some((
+            now - 5,
+            json!({"releases":{"count":1},"_revision":revision}),
+        ));
+        job.error = failure;
+        // Une republication ne doit pas interpréter le retrait comme une corruption.
+        for _ in 0..2 {
+            let d = engine.publish().unwrap();
+            assert!(d["releases"].is_null());
+            assert!(d["versions"]["releases"].is_null());
+            assert_eq!(
+                d["failures"]["releases"]["reason"].as_str(),
+                failure.map(|(_, reason)| reason)
+            );
+            assert!(!out.path().join(path).exists());
+        }
     }
 }
 

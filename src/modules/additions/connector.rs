@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeZone};
+use chrono::DateTime;
 
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,26 +29,8 @@ fn stamp(value: &Value) -> Option<i64> {
 }
 
 fn day_info(now: i64) -> Result<(String, i64, i64)> {
-    let local = crate::config::timezone()
-        .timestamp_opt(now, 0)
-        .single()
-        .ok_or("invalid clock")?;
-    let day = local.date_naive();
-    let midnight = crate::config::timezone()
-        .from_local_datetime(&day.and_hms_opt(0, 0, 0).ok_or("invalid date")?)
-        .single()
-        .ok_or("invalid date")?
-        .timestamp();
-    let next = crate::config::timezone()
-        .from_local_datetime(
-            &(day + chrono::Duration::days(1))
-                .and_hms_opt(0, 0, 0)
-                .ok_or("invalid date")?,
-        )
-        .single()
-        .ok_or("invalid date")?
-        .timestamp();
-    Ok((day.to_string(), midnight, next))
+    let (day, first, next) = crate::civil_day(now, crate::config::timezone())?;
+    Ok((day.to_string(), first, next))
 }
 
 fn xml_text(ctx: &Context, path: &str) -> Result<String> {

@@ -2,6 +2,76 @@ use next_portal::{Context, engine::Engine};
 use serde_json::json;
 use std::fs;
 
+fn calendar_modules() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for id in ["releases", "radarr", "sonarr"] {
+        let dir = root.path().join(id);
+        fs::create_dir(&dir).unwrap();
+        let spec = if id == "releases" {
+            json!({"sources":["releases"], "refreshSeconds":1800})
+        } else {
+            json!({})
+        };
+        fs::write(dir.join("module.json"), spec.to_string()).unwrap();
+    }
+    root
+}
+
+#[test]
+fn restart_never_restores_yesterdays_calendar() {
+    use chrono::TimeZone;
+    let boundary = next_portal::config::timezone()
+        .with_ymd_and_hms(2026, 1, 16, 0, 0, 0)
+        .unwrap()
+        .timestamp();
+    let root = calendar_modules();
+    let out = tempfile::tempdir().unwrap();
+    let sheet = out.path().join("details-releases.json");
+    let ctx = Context::mock(boundary - 20, |service, path| {
+        assert_eq!(
+            path,
+            "/api/v3/calendar?start=2026-01-15&end=2026-01-22&includeSeries=true"
+        );
+        let data = match service {
+            "radarr" => json!([
+                {"title":"Film","digitalRelease":"2026-01-15T12:00:00Z"},
+                {"title":"Hors période","digitalRelease":"2026-01-22"}
+            ]),
+            "sonarr" => json!([{"series":{"title":"Série"},"airDate":"2026-01-21"}]),
+            _ => panic!("source inattendue"),
+        };
+        Ok(data.to_string().into_bytes())
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    assert_eq!(engine.once(root.path()).unwrap()["releases"]["count"], 2);
+    let entries: serde_json::Value = serde_json::from_slice(&fs::read(&sheet).unwrap()).unwrap();
+    assert_eq!(
+        entries,
+        json!([
+            ["2026-01-15", "Film", "Film", null],
+            ["2026-01-21", "Épisode", "Série", null],
+        ])
+    );
+    drop(engine);
+
+    for now in [boundary - 2, boundary] {
+        let ctx = Context::mock(now, |_, _| Err("http"));
+        let mut engine = Engine::open(ctx, out.path()).unwrap();
+        let data = engine.once(root.path()).unwrap();
+        assert_eq!(data["failures"]["releases"]["reason"], "http");
+        if now < boundary {
+            assert_eq!(data["stale"]["releases"], boundary - 20);
+            assert_eq!(data["releases"]["count"], 2);
+            assert!(sheet.is_file());
+        } else {
+            assert!(data["releases"].is_null());
+            assert!(data["stale"]["releases"].is_null());
+            assert!(data["versions"]["releases"].is_null());
+            assert!(!sheet.exists());
+        }
+    }
+}
+
 #[test]
 fn keep_only_matching_sheets_with_original_timestamp() {
     for (age, corrupt, expected) in [(12, false, true), (12, true, false), (3601, false, false)] {

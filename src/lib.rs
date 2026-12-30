@@ -52,7 +52,28 @@ pub fn rows(value: &Value) -> Result<&[Value]> {
     value.as_array().map(Vec::as_slice).ok_or("invalid")
 }
 pub fn date(stamp: i64) -> Result<chrono::NaiveDate> {
+    date_in(stamp, config::timezone())
+}
+
+fn date_in(stamp: i64, zone: chrono_tz::Tz) -> Result<chrono::NaiveDate> {
     chrono::DateTime::from_timestamp(stamp, 0)
-        .map(|d| d.with_timezone(&config::timezone()).date_naive())
+        .map(|d| d.with_timezone(&zone).date_naive())
         .ok_or("invalid")
+}
+
+fn day_start_in(day: chrono::NaiveDate, zone: chrono_tz::Tz) -> Result<i64> {
+    use chrono::TimeZone;
+    let midnight = day.and_time(chrono::NaiveTime::MIN);
+    // Retenir le premier minuit en cas de doublon. Un saut peut couvrir un jour entier.
+    zone.from_local_datetime(&midnight)
+        .earliest()
+        .or_else(|| chrono_tz::GapInfo::new(&midnight, &zone)?.end)
+        .map(|d| d.timestamp())
+        .ok_or("invalid date")
+}
+
+pub(crate) fn civil_day(stamp: i64, zone: chrono_tz::Tz) -> Result<(chrono::NaiveDate, i64, i64)> {
+    let day = date_in(stamp, zone)?;
+    let next = day.succ_opt().ok_or("invalid date")?;
+    Ok((day, day_start_in(day, zone)?, day_start_in(next, zone)?))
 }

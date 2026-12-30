@@ -8,11 +8,13 @@ use crate::{Context, Result};
 pub const SOURCES: &[(&str, u64)] = &[("releases", 60)];
 
 pub fn active(ctx: &Context, _source: &str) -> bool {
-    ctx.enabled("releases") && ["radarr","sonarr"].iter().any(|id|available(ctx,id))
+    ctx.enabled("releases") && ["radarr", "sonarr"].iter().any(|id| available(ctx, id))
 }
-fn available(ctx:&Context,id:&str)->bool{
- let name=id.to_ascii_uppercase();
- ctx.enabled(id) && crate::config::ready(ctx,&format!("NEXT_{name}_URL")) && crate::config::ready(ctx,&format!("{name}_API"))
+pub(super) fn available(ctx: &Context, id: &str) -> bool {
+    let name = id.to_ascii_uppercase();
+    ctx.enabled(id)
+        && crate::config::ready(ctx, &format!("NEXT_{name}_URL"))
+        && crate::config::ready(ctx, &format!("{name}_API"))
 }
 
 fn iso_date(value: &Value) -> Option<String> {
@@ -32,7 +34,7 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     let end = today + chrono::Duration::days(7);
     let mut items = Vec::new();
     for (app, series) in [("sonarr", true), ("radarr", false)] {
-        if !available(ctx,app) {
+        if !available(ctx, app) {
             continue;
         }
         let response = ctx.api(

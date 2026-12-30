@@ -24,7 +24,7 @@ pub type Plan = BTreeMap<&'static str, Task>;
 type Signature = Vec<(String, u64, i64, i64, u64)>;
 #[derive(Default)]
 pub struct Catalog {
-    warnings: BTreeSet<String>,
+    warnings: BTreeMap<String, &'static str>,
     entries: BTreeMap<String, (Signature, Value, String)>,
 }
 fn valid(id: &str) -> bool {
@@ -67,12 +67,15 @@ fn project(
     let mut sig = Vec::new();
     // Un retrait pendant le scan concerne cette source seule. Les erreurs
     // de lecture de la racine ou d'écriture de la sortie restent distinctes.
-    for name in entries(dir)
-        .map_err(|_| "read")?
-        .into_iter()
-        .filter(|n| asset(n))
-    {
+    let names = entries(dir).map_err(|_| "read")?;
+    if !names.iter().any(|name| name == "module.json") {
+        return Err("manifest");
+    }
+    for name in names.into_iter().filter(|n| asset(n)) {
         let m = dir.join(&name).symlink_metadata().map_err(|_| "missing")?;
+        if name == "module.json" && !m.is_file() {
+            return Err("manifest");
+        }
         if !m.is_file() || m.len() > 2097152 {
             return Err("invalid");
         }
@@ -80,9 +83,9 @@ fn project(
     }
     sig.sort();
     let target = out.root.join("modules").join(id);
-    directory(&target)?;
     if let Some((old, spec, encoded)) = prior
         && *old == sig
+        && target.symlink_metadata().is_ok_and(|m| m.is_dir())
         && out.unchanged(&target.join("module.json"))
         && sig.iter().all(|(name, ..)| {
             !matches!(name.as_str(), "widget.js" | "style.css") && spec["icon"] != name.as_str()
@@ -119,14 +122,20 @@ fn project(
     let mut files = vec![];
     if let Some(icon) = spec.get("icon") {
         let icon = crate::string(icon)?;
-        if !asset(icon) || !(icon.ends_with(".png") || icon.ends_with(".svg")) {
+        // Respecter la casse de l'inventaire et les chemins minuscules servis par Caddy.
+        if !(icon.ends_with(".png") || icon.ends_with(".svg"))
+            || icon.bytes().any(|c| c.is_ascii_uppercase())
+            || !sig.iter().any(|(name, ..)| name == icon)
+        {
             return Err("invalid");
         }
         files.push(icon);
+    } else if spec["url"].is_string() {
+        return Err("invalid");
     }
     let mut assets = Vec::new();
     for filename in ["widget.js", "style.css"] {
-        if dir.join(filename).is_file() {
+        if sig.iter().any(|(name, ..)| name == filename) {
             assets.push(filename);
             files.push(filename)
         }
@@ -145,6 +154,22 @@ fn project(
             return Err("read");
         }
     }
+    directory(&target)?;
+    let mut retired = Vec::new();
+    for old in entries(&target)? {
+        if old == "module.json" || files.contains(&old.as_str()) {
+            continue;
+        }
+        // Sur un volume insensible à la casse, Output::write pourrait réutiliser
+        // un alias identique, puis le nettoyage supprimerait le fichier attendu.
+        if old.eq_ignore_ascii_case("module.json")
+            || files.iter().any(|name| name.eq_ignore_ascii_case(&old))
+        {
+            out.remove(&format!("modules/{id}/{old}"))?;
+        } else if asset(&old) {
+            retired.push(old);
+        }
+    }
     for (name, bytes) in staged {
         out.write(&format!("modules/{id}/{name}"), &bytes)?;
     }
@@ -154,16 +179,15 @@ fn project(
         &format!("modules/{id}/module.json"),
         public.to_string().as_bytes(),
     )?;
-    for old in entries(&target)? {
-        if old != "module.json" && asset(&old) && !files.contains(&old.as_str()) {
-            out.remove(&format!("modules/{id}/{old}"))?
-        }
+    for old in retired {
+        out.remove(&format!("modules/{id}/{old}"))?
     }
     Ok((sig, spec, STANDARD.encode(public.to_string())))
 }
 impl Catalog {
     pub fn scan(&mut self, root: &Path, ctx: &mut Context, out: &mut Output) -> Result<Plan> {
         let mut next = BTreeMap::new();
+        let mut warnings = BTreeMap::new();
         let mut text = "catalog-v1\n".to_string();
         let mut ids = entries(root)?;
         ids.sort();
@@ -171,10 +195,15 @@ impl Catalog {
             let item = match project(&root.join(&id), &id, out, self.entries.get(&id), ctx) {
                 Ok(item) => item,
                 Err("disabled") => continue,
-                Err(reason @ ("link" | "unconfigured" | "refresh")) => {
-                    if self.warnings.insert(id.clone()) {
-                        eprintln!("Module {id} ignoré, vérifier ses paramètres ({reason}).");
+                Err(reason @ ("manifest" | "link" | "unconfigured" | "refresh")) => {
+                    if self.warnings.get(&id) != Some(&reason) {
+                        if reason == "manifest" {
+                            eprintln!("Module ignoré, fichier module.json absent ou non conforme.");
+                        } else {
+                            eprintln!("Module {id} ignoré, vérifier ses paramètres ({reason}).");
+                        }
                     }
+                    warnings.insert(id, reason);
                     continue;
                 }
                 Err("invalid" | "missing" | "read")
@@ -208,6 +237,7 @@ impl Catalog {
                 fs::remove_dir(dir).map_err(|_| "directory")?
             }
         }
+        self.warnings = warnings;
         self.entries = next;
         ctx.active = Some(Arc::new(self.entries.keys().cloned().collect()));
         let mut plan = Plan::new();
@@ -241,6 +271,31 @@ impl Catalog {
                 .collect(),
         ));
         Ok(plan)
+    }
+}
+
+#[test]
+fn disabled_module_never_touches_the_output_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let mut ctx = Context::network();
+    let mut out = Output::open(dest.path(), false).unwrap();
+    let mut catalog = Catalog::default();
+    let id = "unselected-fixture";
+    fs::create_dir(root.path().join(id)).unwrap();
+    fs::write(root.path().join(id).join("module.json"), "{}").unwrap();
+    // Même un répertoire créé puis aussitôt supprimé modifie la date du parent.
+    let modules = fs::File::open(dest.path().join("modules")).unwrap();
+    modules
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let before = modules.metadata().unwrap().modified().unwrap();
+    for _ in 0..2 {
+        let plan = catalog.scan(root.path(), &mut ctx, &mut out).unwrap();
+        assert!(plan.is_empty());
+        assert!(!ctx.enabled(id));
+        assert!(!dest.path().join("modules").join(id).exists());
+        assert_eq!(modules.metadata().unwrap().modified().unwrap(), before);
     }
 }
 
