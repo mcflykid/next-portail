@@ -135,6 +135,29 @@ for (const format of ['classic','containerd','oci']) {
   });
 }
 
+// Figer les quatre noms indépendamment du scanner. La mutation précède le
+// calcul des empreintes de l’archive pour atteindre le contrôle de la couche.
+for (const kind of ['bluray','cd','dvd','livre']) {
+  const path = 'site/portal/boitier-' + kind + '.webp';
+  for (const [reason, message, change] of [
+    ['altéré', 'ressource différente de la révision', (files,i) => { files[i].data[32] ^= 1; }],
+    ['omis', 'inventaire de couche incomplet', (files,i) => files.splice(i,1)],
+    ['hors inventaire', 'fichier interdit dans une couche', (files,i) => {
+      files.push({...files[i], name:'site/portal/boitier-' + kind + '-copie.webp'});
+    }]
+  ]) {
+    test('refuse le WebP ' + kind + ' ' + reason + ' dans la couche du site', () => {
+      const image = fixture({files:project => {
+        const files = project[4];
+        const i = files.findIndex(entry => entry.name === path);
+        assert.notEqual(i,-1,path);
+        change(files,i);
+      }});
+      assert.throws(() => scanImage(image,{arm64:trusted}), {name:'ImageError',message});
+    });
+  }
+}
+
 function embedded(text) {
   return {files:p => {
     const binary = p[0][0];

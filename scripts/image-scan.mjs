@@ -4,7 +4,7 @@ import {closeSync, constants, fstatSync, openSync, readFileSync, readSync, realp
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import * as zlib from 'node:zlib';
-import {noticeDigests} from './distribution.mjs';
+import {artworkDigests, noticeDigests} from './distribution.mjs';
 
 const MiB = 1024 * 1024;
 const limit = 128 * MiB;
@@ -289,10 +289,13 @@ function project() {
   for (const rule of source('.dockerignore').toString().split(/\r?\n/)) {
     if (!rule.startsWith('!site/')) continue;
     const name = rule.slice(1);
-    check(/^site\/(?:(?:icons|portal|modules\/[a-z0-9-]+)\/)?[a-z0-9_-]+\.(?:js|css|html|json|svg|png)$/.test(name) &&
+    const artwork = Object.hasOwn(artworkDigests,name);
+    check((artwork || /^site\/(?:(?:icons|portal|modules\/[a-z0-9-]+)\/)?[a-z0-9_-]+\.(?:js|css|html|json|svg|png)$/.test(name)) &&
       !site.has(name), 'règle du site invalide');
+    if (artwork) check(hash(source(name)) === 'sha256:' + artworkDigests[name], 'rendu du site modifié');
     site.set(name,{path:name,owner:1000});
   }
+  check(Object.keys(artworkDigests).every(path => site.has(path)), 'rendu du site absent');
   check(site.has('site/index.html'), 'inventaire du site absent');
   for (const path of ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt',...Object.keys(noticeDigests)]) {
     licenses.set('usr/share/licenses/next-portail/' + path.split('/').at(-1),{path});

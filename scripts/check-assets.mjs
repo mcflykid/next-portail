@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, readdirSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
-import {noticeDigests} from './distribution.mjs';
+import {artworkDigests, noticeDigests} from './distribution.mjs';
 
 const expected = new Set(['Caddyfile','Cargo.lock','Cargo.toml','Dockerfile','ICONS.md','LICENSE',
   'THIRD_PARTY.md','build.rs','config.example.yaml','licenses/cargo.txt','portal-start',...Object.keys(noticeDigests)]);
@@ -20,7 +20,7 @@ function visit(dir) {
       visit(file);
     } else {
       assert(entry.isFile(), 'Ressource spéciale interdite');
-      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|boitier-(?:bluray|cd|dvd|livre)\.webp|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
+      assert(Object.hasOwn(artworkDigests,file) || /^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
         'Ressource hors contrat dans la construction');
       expected.add(file);
     }
@@ -32,13 +32,7 @@ for (const dir of ['src','site']) {
   visit(dir);
 }
 // Seuls les rendus 3D préparés de ces quatre supports sont distribuables.
-for(const [kind,digest] of [
-  ['bluray','bb05d1e35e85df8acdbfc42557a5781f72b69ec51d304278a7000caac9036e0f'],
-  ['cd','a48685785038bcf746985e8f773c37c3c316e5c1d2d0ce81bf39a6e6fc697963'],
-  ['dvd','abc1077a85ce7c95d22b452d42dd512de8db72cd63ab7133a01c9592bd0a5469'],
-  ['livre','c58ffc24a327efc4ec0f161320fd97429e952de9465e54d0222185107134517e']
-]) {
-  const file='site/portal/boitier-'+kind+'.webp';
+for(const [file,digest] of Object.entries(artworkDigests)) {
   assert(expected.has(file),'Boîtier manquant');
   assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),digest,'Boîtier modifié');
 }
