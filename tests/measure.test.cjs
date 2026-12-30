@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {prepare, quantile, cls, differences, summarize, provenance} = require('./measure.cjs');
+const {createHash} = require('node:crypto');
+const {prepare, quantile, cls, differences, summarize, provenance, measurement, phases, defects} = require('./measure.cjs');
 const {assessHold, clickTarget, coldSummary} = require('./early-close.cjs');
 
 function sandbox(t) {
@@ -244,4 +245,138 @@ test('refuse une autre plateforme ou taille et signale les limites des rapports 
   assert.deepEqual(historical.reference.unverified,['application','platform','viewports']);
   assert.equal(historical.reference.application,null);
   assert.deepEqual(compare(reference).reference.unverified,[]);
+});
+
+const priority = ['cpu','plex','airvpn','bookorbit','radarr','deemix','sonarr'];
+const historicalIds = [...priority, 'c411','dockhand','dsm','freebox-delta','myelectricaldata',
+  'raid','ram','releases','seerr','storage','tautulli','weather'].sort();
+
+// Projection synthétique. Le même marqueur et les mêmes fichiers sont lus par la commande.
+function alertsDemo(t, change = () => {}) {
+  const {tmp,demo} = sandbox(t);
+  const dir = demo('site',100);
+  const files = {'widget.js':'export const slot=31;', 'style.css':'button {}'};
+  const spec = {dial:['alerts','Alertes'], assets:Object.keys(files), placement:{order:31},
+    revision:createHash('sha256').update(files['widget.js']).update(files['style.css']).digest('hex').slice(0,16)};
+  const report = {updatedAt:100, validUntil:250, level:'ok', title:'Aucune anomalie détectée',
+    summary:'Les services répondent.', verified:[{module:'plex'}], resources:[{module:'cpu'}], incidents:[], recoveries:[]};
+  const keys = [...historicalIds,'clock',...Array.from({length:10},(_,i)=>'link'+i),'alerts'];
+  const catalog = Object.fromEntries([...keys,'additions'].map(id=>[id,
+    id==='alerts'?structuredClone(spec):{assets:id.startsWith('link')?[]:['widget.js']}]));
+  change({files,spec,report,catalog});
+  const write = (name,body) => {
+    fs.mkdirSync(path.dirname(path.join(dir,name)), {recursive:true});
+    fs.writeFileSync(path.join(dir,name), body);
+  };
+  write('cadrans.json', JSON.stringify({timestamp:100,alerts:report}));
+  write('modules/alerts/module.json',JSON.stringify(spec));
+  for (const [file,body] of Object.entries(files)) write('modules/alerts/'+file,body);
+  const lines=Object.entries(catalog).map(([id,value])=>id+' '+Buffer.from(JSON.stringify(value)).toString('base64'));
+  write('portal/modules.txt','catalog-v1\n'+lines.join('\n')+'\n');
+  return {demo:prepare(dir,path.join(tmp,'mesures')),keys};
+}
+
+test('T1 garde par défaut le protocole 2, ses 19 fenêtres et ses deux tours dans le même ordre', t => {
+  const {tmp,demo} = sandbox(t);
+  const source = prepare(demo('site',100),path.join(tmp,'mesures'));
+  const mode = measurement(source,'1.65.1');
+  assert.equal(mode.metadata.protocol,2);
+  assert.deepEqual(mode.priority,priority);
+  const errors = [];
+  const startup = {motion:true,dials:30,ids:historicalIds};
+  const runs = phases(startup,mode,errors);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(runs.first,[...priority,...historicalIds.filter(id=>!priority.includes(id))]);
+  assert.deepEqual(runs.reopen,[...priority,...priority]);
+  assert.deepEqual(runs.early,priority);
+  assert.throws(()=>phases({...startup,motion:false},mode,[]),/Animations/);
+  phases({...startup,dials:31,ids:[...historicalIds,'alerts']},mode,errors);
+  assert.deepEqual(errors,['Grille de démo incomplète']);
+});
+
+function alertStartup(keys) {
+  return {motion:true,dials:31,ids:[...historicalIds,'alerts'].sort(),grid:{
+    keys, center:['cpu','clock','plex'], clock:{x:195,y:402,size:50}, plex:{x:270,y:402,size:50},
+    width:390, active:true
+  }};
+}
+
+test('T8 distingue les deux protocoles et refuse les comparaisons croisées et les priorités modifiées', t => {
+  const {demo,keys} = alertsDemo(t);
+  const active = measurement(demo,'1.65.1',true);
+  assert.equal(active.metadata.protocol,'alerts/2');
+  assert.deepEqual(active.priority,[...priority,'alerts']);
+  const startup=alertStartup(keys);
+  const samples=Object.entries(phases(startup,active,[])).flatMap(([phase,ids])=>
+    ids.map(id=>({phase,id,alertsRendered:id==='alerts'})));
+  const reference = {...active.metadata,priority:active.priority,results:[{startup,samples}]};
+  const compare = (previous,alerts) => measurement({...demo,previous},'1.65.1',alerts);
+  assert.equal(compare(reference,true).metadata.reference.protocol,'alerts/2');
+  assert.throws(()=>compare(reference,false),/Protocole incompatible/);
+  for (const protocol of [1,2,'early-close/2']) {
+    assert.throws(()=>compare({...reference,protocol},true),/Protocole incompatible/);
+  }
+  assert.throws(()=>compare({...reference,priority},true),/Séquence/);
+  assert.throws(()=>compare({...reference,priority:[...active.priority].reverse()},true),/Séquence/);
+  assert.throws(()=>compare({...reference,results:[{startup,samples:[...samples].reverse()}]},true),/échantillons/);
+  assert.throws(()=>compare({...reference,results:[{startup,samples:samples.slice(0,-1)}]},true),/échantillons/);
+  assert.throws(()=>compare({...reference,results:[{startup:{...startup,dials:30},samples}]},true),/Grille/);
+});
+
+test('T8 exige le cadran, ses deux ressources attestées, le placement et le bilan de la projection', t => {
+  for (const change of [
+    ({files})=>{files['widget.js']='export const allowEmpty=true;'},
+    ({catalog})=>{delete catalog.alerts;},
+    ({catalog})=>{catalog.alerts.dial[1]='Autre';},
+    ({catalog,spec})=>{spec.placement.order=catalog.alerts.placement.order=17;},
+    ({report})=>{report.updatedAt=99;},
+    ({report})=>{report.validUntil=100;},
+    ({report})=>{report.summary='';}
+  ]) {
+    const {demo}=alertsDemo(t,change);
+    assert.throws(()=>measurement(demo,'1.65.1',true),assert.AssertionError);
+  }
+});
+
+test('T8 contrôle le dernier cadran et Horloge puis Plex au centre avant les 20, 16 et 8 essais', t => {
+  const {demo,keys} = alertsDemo(t);
+  const mode=measurement(demo,'1.65.1',true);
+  const startup=alertStartup(keys);
+  const check = state => {
+    const errors=[];
+    const runs=phases(state,mode,errors);
+    assert.deepEqual(errors,[]);
+    return runs;
+  };
+  const runs=check(startup);
+  assert.deepEqual(runs.first,[...mode.priority,...historicalIds.filter(id=>!priority.includes(id))]);
+  assert.deepEqual(runs.reopen,[...mode.priority,...mode.priority]);
+  assert.deepEqual(runs.early,mode.priority);
+  assert.deepEqual(Object.values(runs).map(list=>list.length),[20,16,8]);
+  const grid=startup.grid;
+  check({...startup,grid:{...grid,width:1440,center:['cpu','ram','clock','plex','dsm','seerr'],
+    clock:{x:660,y:441,size:80},plex:{x:780,y:441,size:80}}});
+  for (const bad of [
+    {keys:[...keys].reverse()}, {keys:[...keys.slice(1),'alerts']}, {active:false},
+    {center:['clock','plex','cpu']}, {center:['cpu','plex','clock']},
+    {clock:{...grid.clock,x:155}}, {plex:{...grid.plex,y:410}},
+    {plex:{...grid.plex,x:160}}, {plex:{...grid.plex,x:365}}
+  ]) assert.throws(()=>check({...startup,grid:{...grid,...bad}}));
+  for (const ids of [historicalIds,[...historicalIds,'cpu'],[...startup.ids.slice(1),'other']]) {
+    assert.throws(()=>check({...startup,ids}));
+  }
+});
+
+test('la croix rapide doit rester en mouvement et la fenêtre doit afficher le bilan attendu', () => {
+  const normal={id:'alerts',phase:'first',hitTest:true,downHit:true,closeHit:true,closed:true,
+    focusInside:true,focusReturned:true,alertsRendered:true};
+  const early={...normal,phase:'early',moving:true};
+  for (const sample of [normal,early]) {
+    assert.deepEqual(defects(sample),[]);
+    assert.match(defects({...sample,alertsRendered:false}).join(' '),/bilan/);
+    assert.match(defects({...sample,id:'plex'},'alerts').join(' '),/cible/);
+    assert.match(defects({...sample,closeHit:false}).join(' '),/croix/);
+    assert.match(defects({...sample,focusReturned:false}).join(' '),/focus/);
+  }
+  assert.match(defects({...early,moving:false}).join(' '),/tardif/);
 });

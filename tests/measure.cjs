@@ -5,11 +5,11 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
 
-// node tests/measure.cjs SORTIE_DEMO DOSSIER_NEUF [--compare AVANT/report.json]
+// node tests/measure.cjs SORTIE_DEMO DOSSIER_NEUF [--alerts] [--compare AVANT/report.json]
 // La comparaison reprend les JSON de la première passe, même si la démo a été régénérée.
 const origin = 'https://mock.test';
 const viewports = {desktop:[1440,910], portrait:[390,844], landscape:[844,390], compact:[320,568]};
-const priority = ['cpu','plex','airvpn','bookorbit','radarr','deemix','sonarr'];
+const historicalPriority = ['cpu','plex','airvpn','bookorbit','radarr','deemix','sonarr'];
 const marker = '.next-portal-rust';
 
 function prepare(input, output, compare) {
@@ -105,6 +105,100 @@ function provenance({application, previous}, protocol, playwright) {
   return metadata;
 }
 
+// T8 utilise la projection publique du collecteur. Contrôler les copies figées
+// par prepare, y compris les JSON de la référence lors d’une comparaison.
+function alertProjection(demo) {
+  const read = name => {
+    const file = demo.resolve(origin + '/' + name);
+    assert(file,'Projection Alertes incomplète');
+    return fs.readFileSync(file,'utf8');
+  };
+  const spec = JSON.parse(read('modules/alerts/module.json'));
+  assert.deepEqual(spec.dial.slice(0,2),['alerts','Alertes']);
+  assert.deepEqual(spec.assets,['widget.js','style.css']);
+  assert(!spec.url && spec.placement?.order === 31,'Activation du cadran Alertes incorrecte');
+  const hash = createHash('sha256');
+  for (const name of spec.assets) hash.update(read('modules/alerts/' + name));
+  assert.equal(spec.revision,hash.digest('hex').slice(0,16),'Ressources Alertes incohérentes');
+  const [header,...lines] = read('portal/modules.txt').trimEnd().split('\n');
+  assert.equal(header,'catalog-v1');
+  const catalog = new Map(lines.map(line => {
+    const [id,encoded] = line.split(' ');
+    return [id, JSON.parse(Buffer.from(encoded,'base64'))];
+  }));
+  assert.equal(catalog.size,lines.length,'Module en double');
+  assert.deepEqual(catalog.get('alerts'),spec,'Manifeste Alertes incohérent');
+  // Le module commun des ajouts ne crée pas de cadran. L’horloge ne s’ouvre pas.
+  const keys = [...catalog.keys()].filter(id => id !== 'additions').sort();
+  const ids = keys.filter(id => id !== 'clock' && catalog.get(id).assets.includes('widget.js'));
+  assert.equal(keys.length,31);
+  assert.equal(ids.length,20);
+  const {alerts} = JSON.parse(read('cadrans.json'));
+  const start = demo.fixtures.timestamp;
+  assert(alerts?.summary && alerts.title && alerts.updatedAt === start,'Rapport de démo absent');
+  assert(Number.isSafeInteger(alerts.validUntil) && alerts.validUntil > start && alerts.validUntil <= start + 180);
+  assert.equal(alerts.level,'ok');
+  assert.equal(alerts.title,'Aucune anomalie détectée');
+  for (const key of ['verified','resources','incidents','recoveries']) assert(Array.isArray(alerts[key]));
+  assert(alerts.verified.length && alerts.resources.length && !alerts.incidents.length && !alerts.recoveries.length);
+  return {keys, ids, title:alerts.title, summary:alerts.summary};
+}
+
+function measurement(demo, version, alerts = false) {
+  const metadata = provenance(demo, alerts ? 'alerts/2' : 2, version);
+  const priority = alerts ? [...historicalPriority,'alerts'] : historicalPriority;
+  if (demo.previous) assert.deepEqual(priority, demo.previous.priority, 'Séquence de fenêtres incompatible');
+  const mode = {metadata, priority, expected:alerts ? alertProjection(demo) : null};
+  if (alerts && demo.previous) {
+    // Un profil identique ne garantit pas que la passe a parcouru toutes les fenêtres.
+    for (const {startup,samples} of demo.previous.results) {
+      const errors = [];
+      const sequences = phases(startup,mode,errors);
+      assert.equal(errors.length,0,'Grille de référence incompatible');
+      const order = Object.entries(sequences).flatMap(([phase,ids]) => ids.map(id => phase + '/' + id));
+      assert.deepEqual(samples.map(s => s.phase + '/' + s.id),order,'Ordre des échantillons incompatible');
+      assert(samples.every(s => s.id !== 'alerts' || s.alertsRendered),'Bilan de référence absent');
+    }
+  }
+  return mode;
+}
+
+// Observer les positions peintes une fois la grille stabilisée, avant tout survol.
+function alertGrid() {
+  const rows = [...document.querySelectorAll('nav > div:not([hidden])')];
+  const keys = row => [...row.children].map(node => node.dataset.key);
+  const position = id => {
+    const box = document.querySelector('nav [data-key="' + id + '"] .bubble').getBoundingClientRect();
+    return {x:box.x+box.width/2, y:box.y+box.height/2, size:box.width};
+  };
+  const dial = document.querySelector('nav button[data-key=alerts][aria-haspopup=dialog]');
+  return {
+    keys:rows.flatMap(keys), center:keys(rows[Math.floor(rows.length/2)]),
+    clock:position('clock'), plex:position('plex'), width:innerWidth,
+    active:document.documentElement.dataset.motion !== 'off' && dial?.dataset.level === 'ok' &&
+      dial.querySelector('.caption')?.innerText === 'Alertes' && !dial.hasAttribute('href')
+  };
+}
+
+function phases({motion, dials, ids, grid}, {expected, priority}, errors) {
+  assert(motion, 'Animations désactivées');
+  if (dials !== (expected ? 31 : 30) || ids.length !== (expected ? 20 : 19)) errors.push('Grille de démo incomplète');
+  assert(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'Identifiant de fenêtre invalide');
+  if (expected) {
+    assert.deepEqual(ids,expected.ids,'Fenêtres de la projection Alertes incorrectes');
+    assert.deepEqual([...grid.keys].sort(),expected.keys,'Cadrans visibles incorrects');
+    assert(grid.active && grid.keys.at(-1) === 'alerts','Alertes doit être actif en 31e position');
+    const {center,clock,plex,width} = grid;
+    const index = Math.floor((center.length-1)/2);
+    assert.deepEqual(center.slice(index,index+2),['clock','plex'],'Couple central déplacé');
+    // En portrait l’horloge occupe le milieu d’une rangée impaire.
+    const x = center.length % 2 ? clock.x : (clock.x+plex.x)/2;
+    assert(Math.abs(x-width/2) <= 1 && Math.abs(clock.y-plex.y) < 1 &&
+      plex.x > clock.x && plex.x-clock.x < clock.size*2.7,'Couple central désaligné');
+  }
+  return {first:[...new Set([...priority,...ids])], reopen:[...priority,...priority], early:priority};
+}
+
 function quantile(values, q) {
   const sorted = values.filter(Number.isFinite).sort((a,b) => a-b);
   return sorted[Math.ceil(sorted.length*q)-1] ?? null;
@@ -170,12 +264,25 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
   };
 }
 
-module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage};
+module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage,
+  measurement, phases, defects};
 
 // Exécuté dans le navigateur. Les dates de navigation, de clic et de rendu utilisent
 // la même horloge monotone, indépendante des allers-retours avec Playwright.
-function instrument() {
+function instrument(expected) {
   const probe = window.measure = {startup:{}};
+  if (expected) {
+    // Conserver les commandes du bilan sans solliciter de voix ni de permission système.
+    const blocked = () => { console.error('Action externe inattendue'); throw Error('Action bloquée'); };
+    const speech = Object.assign(new EventTarget(), {getVoices:()=>[], speak:blocked});
+    Object.defineProperty(window,'speechSynthesis',{value:speech});
+    Object.defineProperty(window,'Notification',{value:class {
+      static permission = 'default';
+      static requestPermission = blocked;
+      constructor() { blocked(); }
+    }});
+    Object.defineProperty(navigator,'mediaDevices',{value:undefined});
+  }
   for (const [type, key] of [['layout-shift','shifts'], ['longtask','longTasks']]) {
     probe[key] = null;
     if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
@@ -277,6 +384,12 @@ function instrument() {
     sample.overflowPx = Math.max(section.scrollWidth-section.clientWidth, header.scrollWidth-header.clientWidth);
     sample.dialogOverflowPx = dialog.scrollWidth-dialog.clientWidth;
     sample.unavailable = /impossible|(?:détails|données) indisponibles|relevé expiré/i.test(section.textContent);
+    if (expected && sample.id === 'alerts') {
+      const intro = section.querySelector('.alerts-intro[data-level=ok]');
+      sample.alertsRendered = dialog.dataset.module === 'alerts' &&
+        intro?.querySelector('h3')?.textContent === expected.title &&
+        intro?.querySelector('p')?.textContent === expected.summary;
+    }
     return sample.point;
   };
 }
@@ -313,12 +426,14 @@ async function exercise(page, id, phase, touch, screenshot) {
   return {...sample, phase};
 }
 
-function defects(s) {
+function defects(s, target) {
   const errors = [];
+  if (target && s.id !== target) errors.push('fenêtre différente de la cible');
   if (!s.hitTest || !s.downHit || !s.closeHit) errors.push('clic hors croix');
   if (!s.closed) errors.push('fenêtre encore ouverte');
   if (!s.focusInside || (s.closed && !s.focusReturned)) errors.push('focus perdu');
   if (s.closed && s.retainedChildren) errors.push('contenu conservé après fermeture');
+  if (s.id === 'alerts' && !s.alertsRendered) errors.push('bilan attendu absent');
   if (s.phase === 'early') {
     if (!s.moving) errors.push('clic rapide tardif');
   } else {
@@ -376,7 +491,7 @@ async function localPage(browser, demo, viewport, errors, requestStarted) {
   }
 }
 
-async function run(browser, demo, result) {
+async function run(browser, demo, result, mode) {
   const {engine, viewport, errors, requests, metrics, samples} = result;
   const directory = path.join(demo.destination, engine, viewport);
   fs.mkdirSync(directory, {recursive:true, mode:0o700});
@@ -399,7 +514,10 @@ async function run(browser, demo, result) {
     };
     const cdp = engine === 'chromium' ? await context.newCDPSession(page) : null;
     if (cdp) await cdp.send('Performance.enable');
-    await page.addInitScript(instrument);
+    if (mode.expected) {
+      const {title,summary} = mode.expected;
+      await page.addInitScript(instrument,{title,summary});
+    } else await page.addInitScript(instrument);
     await page.goto(origin + '/', {timeout:15000});
     await page.waitForFunction(() => window.measure.startup.stableMs != null);
     result.startup = await page.evaluate(() => {
@@ -414,21 +532,17 @@ async function run(browser, demo, result) {
         ids:[...document.querySelectorAll('nav [aria-haspopup]')].map(e => e.dataset.key).sort()
       };
     });
+    if (mode.expected) result.startup.grid = await page.evaluate(alertGrid);
     await screenshot('initial');
-    const {motion, dials, ids} = result.startup;
-    assert(motion, 'Animations désactivées');
-    if (dials !== 30 || ids.length !== 19) errors.push('Grille de démo incomplète');
-    assert(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'Identifiant de fenêtre invalide');
-    const all = [...new Set([...priority, ...ids])];
+    const sequences = phases(result.startup,mode,errors);
     metrics.startup = await snapshot(cdp);
     for (phase of ['first', 'reopen', 'early']) {
-      const sequence = phase === 'first' ? all : phase === 'reopen' ? [...priority,...priority] : priority;
-      for (active of sequence) {
+      for (active of sequences[phase]) {
         const label = phase + '/' + active + ' ';
         try {
           const sample = await exercise(page, active, phase, touch, screenshot);
           samples.push(sample);
-          errors.push(...defects(sample).map(error => label + error));
+          errors.push(...defects(sample,mode.expected && active).map(error => label + error));
         } catch (e) {
           errors.push(label + e.message);
           await page.evaluate(() => { window.measure.current = null; });
@@ -452,18 +566,19 @@ async function run(browser, demo, result) {
 
 async function main() {
   const {values, positionals} = parseArgs({allowPositionals:true, options:{
-    compare:{type:'string'}, engine:{type:'string'}, viewport:{type:'string'}
+    compare:{type:'string'}, engine:{type:'string'}, viewport:{type:'string'}, alerts:{type:'boolean'}
   }});
   const engines = values.engine ? [values.engine] : ['webkit','chromium'];
   const sizes = values.viewport ? [values.viewport] : Object.keys(viewports);
   assert(positionals.length === 2 && engines.every(e => ['webkit','chromium'].includes(e)) &&
     sizes.every(v => Object.hasOwn(viewports, v)),
-  'node tests/measure.cjs DEMO SORTIE [--compare RAPPORT] [--engine webkit|chromium] [--viewport desktop|portrait|landscape|compact]');
+  'node tests/measure.cjs DEMO SORTIE [--alerts] [--compare RAPPORT] [--engine webkit|chromium] [--viewport desktop|portrait|landscape|compact]');
   const playwright = require('playwright');
   const demo = prepare(...positionals, values.compare);
+  const mode = measurement(demo,require('playwright/package.json').version,values.alerts);
   const report = {
-    ...provenance(demo,2,require('playwright/package.json').version),
-    fixtures:demo.fixtures, priority, results:[],
+    ...mode.metadata,
+    fixtures:demo.fixtures, priority:mode.priority, results:[],
     notes:[
       'Playwright WebKit ne mesure pas Safari. Les formats mobiles émulent le tactile à DPR 1.',
       'Démo locale interceptée, cache HTTP désactivé, octets des corps de fichiers sans compression.',
@@ -473,7 +588,7 @@ async function main() {
       'Chromium mesure le temps CPU du thread principal et le tas après GC pendant les deux tours de réouverture.'
     ]
   };
-  if (demo.previous) assert.deepEqual(priority, demo.previous.priority, 'Séquence de fenêtres incompatible');
+  if (mode.expected) report.notes.push('Projection native de 31 cadrans avec Alertes. Voix et notifications système neutralisées.');
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
     try {
@@ -484,7 +599,7 @@ async function main() {
         if (demo.previous) assert.equal(result.version, previous?.version, 'Moteur ou format de référence incompatible');
         console.log(engine, viewport, 'en cours');
         try {
-          await run(browser, demo, result);
+          await run(browser, demo, result, mode);
         } catch (e) {
           result.errors.push(e.message);
         }
