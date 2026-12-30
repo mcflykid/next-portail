@@ -136,17 +136,18 @@ impl Runtime {
         let now = crate::int(&frame["timestamp"])?;
         let mut public = crate::public::project(ctx, frame);
         let measures = measures(&public);
+        let scoped = scoped_attempts(ctx, frame, attempts);
         self.state.checkpoint(
             &self.config.normalized,
             frame,
             &ctx.output,
-            attempts,
+            &scoped,
             &measures,
         )?;
         self.dates.retain(|_, (at, success)| {
             at.is_none_or(|t| t <= now) && success.is_none_or(|t| t <= now)
         });
-        for attempt in attempts {
+        for attempt in &scoped {
             if let std::collections::btree_map::Entry::Vacant(slot) =
                 self.dates.entry(attempt.source)
             {
@@ -226,6 +227,77 @@ fn measures(index: &Value) -> Vec<Measure> {
         }
     }
     list
+}
+
+// Une transaction HTTP peut avoir réussi sans renseigner chacun des cadrans.
+// Leur dernière réussite doit donc être datée séparément, y compris à la reprise.
+const SHARED: [(&str, &str, &str); 6] = [
+    ("volumes", "raid", "volumes.raid"),
+    ("volumes", "storage", "volumes.storage"),
+    ("system", "cpu", "system.cpu"),
+    ("system", "ram", "system.ram"),
+    ("services", "airvpn", "services.airvpn"),
+    ("services", "dockhand", "services.dockhand"),
+];
+
+#[derive(PartialEq)]
+enum Coverage {
+    Missing,
+    Partial,
+    Complete,
+}
+
+fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
+    use Coverage::*;
+    let present = match (source, id) {
+        ("system", "cpu" | "ram") => frame["system"][id].is_number(),
+        ("volumes", "raid") => match frame["raid"].as_str() {
+            Some("unknown") => return Partial,
+            Some("healthy" | "busy" | "warning" | "offline" | "degraded") => true,
+            _ => false,
+        },
+        ("volumes", "storage") => ["root", "home", "data"]
+            .iter()
+            .any(|key| frame["storage"][key]["free"].is_number()),
+        ("services", "airvpn") => match frame["vpn"].as_str() {
+            Some("unknown") => return Partial,
+            Some("absent" | "healthy" | "starting" | "stopped" | "unhealthy") => true,
+            _ => false,
+        },
+        ("services", "dockhand") => {
+            if frame["maintenance"]["total"].is_number()
+                && !frame["maintenance"]["running"].is_number()
+            {
+                return Partial;
+            }
+            frame["maintenance"]["total"].is_number()
+        }
+        _ => true,
+    };
+    if present { Complete } else { Missing }
+}
+
+fn scoped_attempts(ctx: &Context, frame: &Value, attempts: &[Attempt]) -> Vec<Attempt> {
+    let mut scoped = Vec::with_capacity(attempts.len() + SHARED.len());
+    for a in attempts {
+        scoped.push(Attempt {
+            source: a.source,
+            at: a.at,
+            success: a.success,
+        });
+        for (source, id, label) in SHARED {
+            if a.source == source && ctx.owns(source, id) {
+                scoped.push(Attempt {
+                    source: label,
+                    at: a.at,
+                    success: a
+                        .success
+                        .filter(|_| coverage(frame, source, id) == Coverage::Complete),
+                });
+            }
+        }
+    }
+    scoped
 }
 
 type Dates = BTreeMap<&'static str, (Option<i64>, Option<i64>)>;
@@ -326,12 +398,29 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
                 disabled += 1;
                 continue;
             }
-            if let Some((at, ok)) = dates.get(source) {
+            let label = SHARED
+                .iter()
+                .find(|&&(key, owner, _)| key == source && owner == id)
+                .map_or(source, |v| v.2);
+            let coverage = coverage(frame, source, id);
+            let stamp = frame["observed"][source]
+                .as_i64()
+                .or_else(|| frame["stale"][source].as_i64());
+            if let Some((at, ok)) = dates.get(label) {
                 attempted = attempted.max(at.filter(|t| *t <= now));
                 success = success.max(ok.filter(|t| *t <= now));
+            } else if label != source {
+                attempted =
+                    attempted.max(dates.get(source).and_then(|v| v.0).filter(|t| *t <= now));
+                if coverage == Coverage::Complete {
+                    success = success.max(stamp.filter(|t| *t <= now));
+                }
             }
-            if frame["observed"][source].is_number() {
-                fresh += 1
+            if stamp.is_some() && coverage == Coverage::Missing {
+                failed += 1
+            } else if frame["observed"][source].is_number() {
+                fresh += 1;
+                failed += usize::from(coverage == Coverage::Partial)
             } else if frame["stale"][source].is_number() {
                 stale += 1
             } else if frame["failures"][source].is_object() {
@@ -384,6 +473,80 @@ mod tests {
         });
         ctx.settings = Some(Arc::new(settings));
         ctx
+    }
+
+    #[test]
+    fn a_valid_storage_report_is_not_proof_of_a_raid_reading() {
+        let mut ctx = active();
+        let settings = Arc::make_mut(ctx.settings.as_mut().unwrap());
+        for id in ["raid", "storage", "cpu", "ram"] {
+            settings.modules.push(crate::settings::Module::new(id));
+        }
+        let mut frame = json!({"observed":{"volumes":110,"system":110},
+            "system":{"cpu":0,"ram":null},"storage":{"root":{"free":27}},"raid":null,"disks":[]});
+        let mut dates = Dates::from([
+            ("volumes", (Some(115), Some(110))),
+            ("system", (Some(115), Some(110))),
+            ("volumes.raid", (Some(115), Some(65))),
+            ("system.ram", (Some(115), None)),
+        ]);
+        let data = statuses(&ctx, &frame, &dates, 120);
+        assert_eq!(
+            data["storage"],
+            json!({"state":"fresh","attempt":115,"lastSuccess":110})
+        );
+        assert_eq!(
+            data["raid"],
+            json!({"state":"unavailable","attempt":115,"lastSuccess":65})
+        );
+        assert_eq!(data["cpu"]["state"], "fresh");
+        assert_eq!(
+            data["ram"],
+            json!({"state":"unavailable","attempt":115,"lastSuccess":null})
+        );
+        frame["raid"] = json!("healthy");
+        dates.insert("volumes.raid", (Some(115), Some(110)));
+        assert_eq!(
+            statuses(&ctx, &frame, &dates, 120)["raid"],
+            json!({"state":"fresh","attempt":115,"lastSuccess":110})
+        );
+        frame["raid"] = json!("unknown");
+        assert_ne!(
+            statuses(&ctx, &frame, &dates, 120)["raid"]["state"],
+            "fresh"
+        );
+    }
+
+    #[test]
+    fn a_missing_member_does_not_replace_its_previous_success_in_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::offline();
+        let mut state = State::open(dir.path(), true).unwrap();
+        for (stamp, raid, last) in [
+            (100, json!("healthy"), 100),
+            (110, Value::Null, 100),
+            (115, json!("unknown"), 100),
+            (130, json!("busy"), 130),
+        ] {
+            let frame = json!({"timestamp":stamp, "observed":{"volumes":stamp},"storage":{"root":{"free":0}},"raid":raid});
+            let attempts = scoped_attempts(
+                &ctx,
+                &frame,
+                &[Attempt {
+                    source: "volumes",
+                    at: stamp,
+                    success: Some(stamp),
+                }],
+            );
+            state
+                .checkpoint(b"valid", &frame, dir.path(), &attempts, &[])
+                .unwrap();
+            drop(state);
+            state = State::open(dir.path(), true).unwrap();
+            assert_eq!(state.last_attempt("volumes.raid").unwrap(), Some(stamp));
+            assert_eq!(state.last_success("volumes.raid").unwrap(), Some(last));
+            assert_eq!(state.last_success("volumes.storage").unwrap(), Some(stamp));
+        }
     }
 
     #[test]
