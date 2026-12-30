@@ -137,6 +137,11 @@ if [ "$release" = 1 ]; then
     tested=$(node scripts/evidence.mjs id "$archive" "$build" "$inspect" "$arch" "$revision" "$version")
     # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
     (
+      # Le sous-shell réinitialise les pièges, y compris pour un signal qui
+      # ne touche que lui. Le parent garde le nettoyage des archives.
+      trap 'exit 129' HUP
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
       if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
         export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
         docker image load -i "$archive"

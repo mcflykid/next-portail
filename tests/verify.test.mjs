@@ -31,6 +31,11 @@ demo_step() {
 revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 release_step() {
   printf 'contrôle %s\\n' "$1" >> "$TRACE"
+  case "$FAILURE" in
+    "$1-HUP") kill -HUP "$PPID" ;;
+    "$1-INT") kill -INT "$PPID" ;;
+    "$1-TERM") kill -TERM "$PPID" ;;
+  esac
   if test "$FAILURE" = "$1"; then exit "$2"; fi
 }
 proof_id() {
@@ -434,6 +439,15 @@ for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-fin
 }
 
 for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
+  for (const stage of ['chargement','référence-invité-amd64','smoke-invité-amd64','rehearse-invité-amd64']) {
+    test('F11, le sous-shell interrompt la recette sur '+signal+' à '+stage,t=>{
+      const result=fixture(t,stage+'-'+signal,{dual:true})('--release');
+      assert.equal(result.code,code,result.err);
+      assert.equal(controls(result).at(-1),stage);
+      assert.deepEqual(result.files,['sentinelle']);
+      assert.doesNotMatch(result.trace,/construction-arm64|docker push|imagetools create/);
+    });
+  }
   test('F11, le signal ' + signal + ' pendant l’export arrête la recette et retire la copie',t=>{
     const result=fixture(t,'save-'+signal,{dual:true})('--release');
     assert.equal(result.code,code,result.err);
