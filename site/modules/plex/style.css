@@ -1,18 +1,78 @@
-.player {display:flex;align-items:center;gap:14px;position:relative;isolation:isolate;border:0;border-radius:16px;overflow:hidden}
-:is(.player) :is(.cover,i) {width:23%;border-radius:10px;box-shadow:0 6px 20px #0006;flex:none}
-:is(.player) i {display:grid;place-items:center;aspect-ratio:1;background:#162337;color:var(--hi);font:24px system-ui}
-:is(.player) > div {flex:1;min-width:0;margin:0;color:white}
-:is(.player) p {margin:4px 0 0;color:#e3e5ec}
-.player {height:var(--card-height,230px);padding:20px;background:#1e2839}
-.plex-backdrop {position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
-.plex-backdrop .art {width:100%;height:100%;object-fit:cover;object-position:center 36%}
-.plex-backdrop.soft .art {filter:blur(17px);scale:1.18}
-.plex-backdrop::after {content:"";position:absolute;inset:0;background:linear-gradient(180deg,#070c1666,#070c1699 45%,#080d17ed),linear-gradient(110deg,transparent,#080c1577)}
-.plex-carousel > :first-child {overflow:hidden;border-radius:16px;touch-action:pan-y pinch-zoom;overscroll-behavior-x:contain}
-@media(prefers-reduced-motion:reduce) {
-  .plex-carousel > .plex-stage {touch-action:auto}
+/* La fenêtre et ses repères occupent les mêmes coordonnées pendant le
+   chargement, en lecture unique et sur toutes les pages du carrousel. */
+@property --plex-color {syntax:"<color>";inherits:true;initial-value:#ffbf63}
+dialog[open][data-module=plex] {
+  --accent:var(--plex-color,#ffbf63);
+  width:min(var(--panel-width),100vw - 36px);
+  height:min(476px,92svh)
 }
-.plex-controls {display:flex;align-items:center;justify-content:center;margin-top:8px}
+dialog[open][data-module=plex] > header {border:0}
+dialog[open][data-module=plex] > section {padding-block:0 10px}
+dialog[open][data-module=plex] > footer.readings {color:#dae2ee}
+.plex-backdrop {
+  position:absolute;inset:0;z-index:-1;overflow:clip;pointer-events:none;
+  background:radial-gradient(ellipse at 20% 45%,color-mix(in srgb,var(--accent) 18%,#132236),#101523 90%)
+}
+.plex-backdrop .art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 46%}
+.plex-backdrop.sample .art {object-position:center 51%;filter:blur(2px);scale:1.04}
+.plex-backdrop.soft .art {filter:blur(14px);scale:1.17}
+.plex-backdrop::after {
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(180deg,#040911a1,#0409152e 28%,#080d1961 58%,#070d19eb),
+    linear-gradient(104deg,#070e1914 12%,#080d1966 43%,#060b18bf 88%)
+}
+
+.plex-carousel,.plex-single {
+  display:grid;height:100%;grid-template-rows:minmax(0,1fr) 46px;min-height:0;
+}
+.plex-stage {container-type:size;min-height:0;min-width:0;touch-action:pan-y pinch-zoom;overscroll-behavior-x:contain}
+.plex-stage .player {
+  position:relative;height:100%;display:grid;align-items:center;
+  grid-template-columns:39% minmax(0,1fr);gap:clamp(10px,3cqw,20px);
+  margin:0;padding:0;border:0;color:white
+}
+.plex-stage .player div {margin:0;color:inherit}
+.plex-stage .player .poster {height:100%;align-self:center}
+.plex-stage .player .plex-info {min-width:0;text-shadow:0 1px 5px #090b18a8}
+.plex-info:only-child {grid-column:1/-1}
+.plex-info:only-child:not(:has(.plex-progress)) {text-align:center}
+.plex-info:only-child:not(:has(.plex-progress)) strong span {margin-inline:auto}
+.plex-stage .player .plex-specs {
+  display:flex;flex-wrap:wrap;gap:4px;line-height:1.15;margin:0 0 13px
+}
+.plex-stage .player .plex-specs:empty,.plex-info p:empty {display:none}
+.plex-specs span {
+  padding:4px 7px;background:#0d101ccc;border:1px solid #ffffff36;
+  border-radius:7px;color:white;font:550 11px/1.1 system-ui
+}
+.plex-info strong {
+  display:block;font-size:clamp(19px,5.1cqw,30px);line-height:1.15;font-weight:650;
+  letter-spacing:-.036em;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none
+}
+.plex-info p {
+  margin:5px 0 0;font-size:clamp(13px,3cqw,16px);color:#f3f5ff;line-height:1.2;
+  overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none
+}
+.plex-info p+p {font-size:13px;color:#d9e3f2}
+.plex-progress {height:5px;margin:20px 4px 8px;border-radius:8px;background:#ffffff42}
+.plex-progress b {height:100%;display:block;border-radius:inherit;background:var(--accent);position:relative}
+.plex-progress b::after {
+  content:"";position:absolute;right:-4px;top:-2px;width:9px;height:9px;
+  background:var(--accent);border-radius:50%;box-shadow:0 0 9px var(--accent)
+}
+.plex-info footer {display:flex;flex-wrap:wrap;justify-content:space-between;font-size:12px;color:#f5f7fb;gap:3px}
+.plex-stage .player .plex-state {
+  margin-top:17px;display:inline-flex;align-items:center;gap:6px;color:#f2f5fc;
+  font:700 10px/1.2 system-ui;letter-spacing:.1em;text-transform:uppercase
+}
+.plex-state b {height:13px;display:flex;align-items:end;gap:2px;color:var(--accent)}
+.plex-state em {width:2px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.35);transform-origin:bottom}
+.plex-state em:nth-child(2) {transform:scaleY(.9);animation-delay:-.43s}
+.plex-state em:nth-child(3) {transform:scaleY(.6);animation-delay:-.21s}
+.plex-state em:nth-child(4) {animation-delay:-.58s}
+.plex-info p.plex-device {font-size:12px;color:#dce4f2;margin-top:6px}
+
+.plex-controls {display:flex;align-items:center;justify-content:center;min-width:0}
 .plex-controls button {flex:none;color:white}
 .plex-controls button:hover {background:#ffffff28}
 .plex-controls button[aria-current] {width:24px;min-width:0;flex:0 1 24px;padding:0;background:none;display:grid;place-items:center}
@@ -20,112 +80,45 @@
 .plex-controls button[aria-current=true]::before {background:var(--hi);transform:scale(1.5)}
 .plex-controls button:first-child {margin-right:8px}
 .plex-controls button:last-child {margin-left:8px}
-.player.music :is(.cover,i) {width:29%;aspect-ratio:1;object-fit:cover}
-.player div div {display:flex;gap:5px;flex-wrap:wrap;margin:0 0 10px}
-.player div div span {font-size:11px;padding:3px 7px;border-radius:7px;background:#ffffff30;color:white}
-.player strong {font-size:20px;letter-spacing:-.03em;line-height:1.12}
-.player footer {display:flex;justify-content:space-between;font-size:11px;color:#eee}
-@media(max-width:440px) {
-  .player {padding:13px;gap:10px}
-  .player strong {font-size:17px}
-  .player div div span {font-size:10px;padding:2px 4px}
+@container (max-width:400px) {
+  .plex-stage .player {grid-template-columns:37% minmax(0,1fr)}
+  .plex-stage .player .plex-specs {margin-bottom:10px;gap:3px}
+  .plex-specs span {font-size:10px;padding:3px 4px}
+  .plex-info footer {font-size:10px}
+  .plex-info p.plex-device {font-size:11px}
 }
-dialog[data-view=plex] {
-  --accent:var(--plex-color,#ffbf63);
-  background:linear-gradient(150deg,#121a27c9,#0d1622f7 85%),var(--accent);
+@container (max-width:318px) {
+  .plex-info footer span:nth-child(2):not(:last-child) {order:1;width:100%;margin-top:3px}
 }
-.plex-stage {border-radius:16px;overflow:hidden}
-.plex-stage .cover {box-shadow:0 6px 21px #0007,0 3px 24px color-mix(in srgb,var(--accent) 42%,transparent);object-fit:cover;aspect-ratio:2/3}
-.plex-stage .player.music .cover {aspect-ratio:1}
-.player .plex-state {display:flex;align-items:center;color:var(--accent);font:700 10px system-ui;letter-spacing:.1em;text-transform:uppercase}
-.plex-state b {height:13px;display:flex;align-items:end;gap:2px}
-.plex-state em {width:2px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.35);transform-origin:bottom}
-.plex-state em:nth-child(2) {transform:scaleY(.9);animation-delay:-.43s}
-.plex-state em:nth-child(3) {transform:scaleY(.6);animation-delay:-.21s}
-.plex-state em:nth-child(4) {animation-delay:-.58s}
-.plex-stage :is(strong,p) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.plex-stage p+p {font-size:12px;color:#cdd3e0;-webkit-line-clamp:1}
-.plex-progress {height:4px;margin:17px 4px 8px;border-radius:8px;background:#ffffff36}
-.plex-progress b {height:100%;display:block;border-radius:inherit;background:var(--accent);position:relative}
-.plex-progress b::after {content:"";position:absolute;right:-4px;top:-2px;width:8px;height:8px;background:var(--accent);border-radius:50%;box-shadow:0 0 9px var(--accent)}
-/* Les vidéos occupent toute la carte. La musique conserve sa pochette. */
-.plex-stage .cinema {align-items:end;padding:20px}
-.cinema :is(.cover,i) {display:none}
-.plex-stage .cinema.with-poster {align-items:center}
-.cinema.with-poster .cover:not([hidden]) {display:block;width:25%;aspect-ratio:2/3;object-fit:contain;background:#0a1019}
-@media(max-width:440px) {
-  .plex-stage .cinema.with-poster {gap:10px}
-  .cinema.with-poster .plex-progress {margin-top:14px}
-  .cinema.with-poster footer span:nth-child(2):not(:last-child) {order:1;width:100%;margin-top:4px}
+@container (max-height:210px) {
+  .plex-stage .player {grid-template-columns:35% minmax(0,1fr);gap:12px}
+  .plex-stage .player .plex-specs {margin-bottom:7px;gap:3px}
+  .plex-specs span {padding:2px 4px;font-size:10px}
+  .plex-info strong {font-size:19px}
+  .plex-info p {font-size:12px;margin-top:3px}
+  .plex-info footer {font-size:11px}
+  .plex-progress {margin-top:10px;margin-bottom:6px}
+  .plex-stage .player .plex-state {margin-top:8px}
+  .plex-info p.plex-device {display:inline-block;margin-left:12px;font-size:11px}
 }
-.player .plex-specs {justify-content:start;gap:5px;margin:0 0 12px}
-.player .plex-specs span {background:#12141dc2;border:1px solid #ffffff24;border-radius:8px;color:white;font:500 11px system-ui}
-.cinema strong {font-size:clamp(18px,4vw,22px);text-shadow:0 1px 5px #0008}
-.cinema p {font-size:14px}
-.cinema .plex-progress {margin-top:14px}
-.player .plex-state {margin:12px 0 0;color:#e5e7ee;font-size:10px}
-.player .plex-state b {color:var(--accent)}
-@media(max-width:440px) {
-  .plex-stage .cinema {padding:14px}
-  .player .plex-specs span {font-size:10px}
+@media(max-width:560px) {
+  dialog[open][data-module=plex] {height:min(446px,92svh)}
+  .plex-backdrop.sample:not(.soft) .art {scale:1.55;object-position:center 55%}
+}
+@media(max-height:500px) {
+  dialog[open][data-module=plex] > section {padding-block:0 4px}
+  .plex-carousel,.plex-single {grid-template-rows:minmax(0,1fr) 40px}
 }
 @keyframes plex-level {from {transform:scaleY(.2)} to {transform:scaleY(1)}}
-@property --plex-color {syntax:"<color>";inherits:true;initial-value:#ffbf63}
+@keyframes plex-appear {from {opacity:0}}
 @media(prefers-reduced-motion:no-preference) {
-  dialog[data-view=plex] {transition:background-color .45s,--plex-color .45s}
-  .plex-progress b {transition:width 1s linear}
-  .plex-state .playing em {animation-name:plex-level;animation-duration:.46s;animation-iteration-count:infinite;animation-direction:alternate}
-}
-@media(max-width:460px) {
-  .plex-stage .player footer {font-size:10px;flex-wrap:wrap}
-}
-@media(max-height:500px) {
-  .plex-stage .player {padding:9px}
-  .plex-stage .player :is(.cover,i) {width:17%}
-}
-
-.plex-stage .player > div {max-height:100%;overflow:auto;scrollbar-width:thin}
-.plex-stage .player :is(.plex-state,.plex-specs) {line-height:1.15}
-.plex-stage .player .plex-specs {margin-bottom:8px;gap:4px}
-.plex-stage .player .plex-specs span {padding:3px 5px}
-@media(max-width:500px) {
-  .plex-stage .player {padding:12px}
-  .plex-stage .player .plex-specs span {padding:2px 4px;font-size:10px}
-  .plex-stage .player .plex-state {margin-top:8px}
-}
-
-.plex-stage .player strong {display:block;white-space:nowrap;overflow:auto;scrollbar-width:none}
-@media(prefers-reduced-motion:no-preference) {
-  .plex-stage .player strong {overflow:hidden;white-space:nowrap}
-  .plex-stage .player strong span {display:block;width:max-content}
-}
-
-
-dialog[open] .music .cover{aspect-ratio:1}
-dialog[open][data-view=plex] header{border:0}
-dialog[open] .player{background:transparent;padding-inline:0}
-dialog[open] .player strong{font-size:21px;font-weight:620}
-dialog[open] .plex-controls{margin-top:16px}
-dialog[open] .player .cover{box-shadow:none}
-
-/* Une session seule occupe la place du sélecteur, sans modifier la fenêtre. */
-dialog[open][data-view=plex] {
-  --card-height:230px;
-  /* En-tête 68, pied 60, marges de section 20 et deux traits de 1 px. */
-  --frame-height:150px;
-  --controls-height:56px;
-  height:calc(var(--frame-height) + var(--card-height) + var(--controls-height))
-}
-.plex-single .player {height:calc(var(--card-height) + var(--controls-height))}
-@media(max-width:560px) {
-  dialog[open][data-view=plex] {--frame-height:124px;--card-height:246px}
-}
-@media(max-height:500px) {
-  dialog[open][data-view=plex] {
-    --frame-height:100px;
-    --card-height:clamp(132px,calc(92svh - 166px),202px)
+  html:not([data-motion=off]) dialog[data-view=plex] {transition:--plex-color .45s}
+  html:not([data-motion=off]) .plex-progress b {transition:width 1s linear}
+  html:not([data-motion=off]) .plex-backdrop .art:not([hidden]) {animation:plex-appear .28s ease-out}
+  html:not([data-motion=off]) .plex-state .playing em {
+    animation-name:plex-level;animation-duration:.46s;animation-iteration-count:infinite;animation-direction:alternate
   }
-  dialog[open][data-view=plex] header {padding-block:8px}
-  dialog[open][data-view=plex] .readings {padding-block:7px 12px}
-  dialog[open][data-view=plex] .plex-controls {margin-top:8px}
+  html:not([data-motion=off]) .plex-info :is(strong,.plex-meta) {overflow:hidden}
+  html:not([data-motion=off]) .plex-info :is(strong,.plex-meta) span {display:block;width:max-content}
 }
+@media(prefers-reduced-motion:reduce) {.plex-stage {touch-action:auto}}

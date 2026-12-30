@@ -1,3 +1,30 @@
+import {loadStyle} from '/portal/cache.js';
+
+let sheet;
+export function jacketStyles(owner) {
+  if(!sheet?.isConnected) sheet=loadStyle('/portal/carousel.css',owner);
+}
+
+// Une seule géométrie pour une jaquette de galerie et une lecture Plex.
+// Le canevas de la fiche vient au-dessus de la coque vide, sans réencodage.
+export function jacket(parent,kind) {
+  const part=(owner,name)=>{
+    const node=document.createElement('div');
+    node.className=name;
+    owner.append(node);
+    return node;
+  };
+  if(!sheet?.isConnected) jacketStyles('plex');
+  const poster=part(parent,'poster');
+  poster.dataset.support=kind;
+  if(['bluray','box','album'].includes(kind)) poster.classList.add('disc-case');
+  poster.setAttribute('aria-hidden','true');
+  const frame=part(poster,'support');
+  if(kind==='album') part(frame,'disc');
+  part(frame,'shell');
+  return frame;
+}
+
 // Même échantillonnage pour Plex et les galeries, avant tout pli ou reflet.
 // La clé contient la révision de la fiche et la place du visuel, jamais l’image.
 const tints=new Map();

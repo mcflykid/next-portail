@@ -6,10 +6,13 @@ const color=value=>/^#[0-9a-f]{6}$/i.test(value);
 const id=value=>typeof value==='string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value);
 export const categories=[];
 export const shortcuts=[];
+export let samplePlayers=false;
 
 export function configure(catalog) {
   const clock=catalog.find(m=>m.id==='clock');
   const view=clock?.interface;
+  samplePlayers=view?.apercu_lectures===true && catalog.some(m=>
+    m.id==='plex' && m.url==='https://plex.example.invalid/');
   const settings=view?.apparence;
   if(settings) {
     if(typeof settings.titre==='string' && settings.titre.trim()) {

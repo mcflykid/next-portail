@@ -101,8 +101,63 @@ async function exercise(browser,engine,viewport) {
     await q('dialog[open][data-module=plex] .player').first().waitFor();
     await page.waitForFunction(()=>!document.querySelector('dialog[open]')?.getAnimations().some(a=>a.playState==='running'));
     assert.deepEqual((await page.evaluate(box)).clipped,[],engine+' '+viewport+' Plex · navigation sans défilement');
+    // Le même cadre accueille les flux anonymes et les trois exemples privés de la démo.
+    const bounds=()=>q('dialog[open]').boundingBox();
+    const initial=await bounds();
+    const changeHash=hash=>page.evaluate(hash=>{location.hash=hash},hash);
+    assert.equal(await q('.player canvas, .plex-backdrop canvas').count(),0);
+    await changeHash('plex');
+    const dots=q('.plex-controls button[aria-current]');
+    await dots.nth(2).waitFor({timeout:4000});
+    for(const [i,kind] of ['bluray','box','album','bluray'].entries()) {
+      if(i) await click(q('.plex-controls button').last());
+      await q('.player [data-support="'+kind+'"] .cover:not([hidden])').waitFor();
+      const art=q('dialog > .plex-backdrop .art:not([hidden])');
+      await art.waitFor();
+      const geometry=await page.evaluate(()=>{
+        const frame=document.querySelector('dialog[open]'),b=frame.getBoundingClientRect();
+        const bg=frame.querySelector(':scope > .plex-backdrop').getBoundingClientRect();
+        const axes=['left','top','right','bottom'];
+        const nodes=[...frame.querySelectorAll('section,.plex-stage,.player,.plex-info,.plex-specs,.plex-controls,footer')];
+        return {full:axes.every(key=>Math.abs(b[key]-bg[key])<=1.5),
+          scroll:nodes.filter(n=>n.scrollTop || n.scrollLeft || n.scrollHeight>n.clientHeight+1 || n.scrollWidth>n.clientWidth+1).map(n=>n.className||n.tagName)};
+      });
+      assert.deepEqual(geometry,{full:true,scroll:[]},engine+' '+viewport+' Plex · '+kind);
+      assert.deepEqual(await bounds(),initial,'Cadre de lecture fixe');
+      assert.equal(await q('.player .plex-progress').count(),1);
+      assert.equal(await q('.player .plex-state .playing').count(),1);
+      assert.equal(await q('.player .plex-state em').count(),4);
+      assert.ok(await q('.plex-specs').getByText('Direct Play').count());
+      assert.equal(await q('.player .plex-device').count(),1);
+    }
+    await changeHash('');
+    await q('.player strong').filter({hasText:'Session Plex'}).waitFor();
+    assert.equal(await dots.count(),2);
+    assert.equal(await q('.player canvas, .plex-backdrop canvas, .player .plex-device').count(),0);
+    assert.deepEqual(await bounds(),initial);
+    // Une ancienne fiche peut contenir un titre et des métadonnées très longs.
+    const original=data.plex,version=data.versions.plex;
+    const label='Horizon et les lumières de la ville '.repeat(5);
+    const single=JSON.stringify([{title:label,artist:label,album:label,music:true,audio:'FLAC',
+      cover:requestCover,mode:'direct',duration:179,position:23,bitrate:934}]);
+    const address=origin+'/details-plex.json*';
+    await page.route(address,route=>route.fulfill({body:single,contentType:'application/json'}));
+    data.plex=[{playing:true,paused:false}];
+    data.versions.plex=createHash('sha256').update(single).digest('hex').slice(0,20);
+    const refreshPlayer=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await refreshPlayer();
+    await q('.plex-single .player canvas.cover:not([hidden])').waitFor();
+    assert.deepEqual((await page.evaluate(box)).clipped,[],engine+' '+viewport+' Plex · métadonnées longues');
+    assert.deepEqual(await bounds(),initial,'Disparition du sélecteur sans saut');
+    await page.unroute(address);
+    data.plex=original;
+    data.versions.plex=version;
+    await refreshPlayer();
+    await dots.nth(1).waitFor();
+    assert.deepEqual(await bounds(),initial,'Retour du sélecteur sans saut');
     await page.keyboard.press('Escape');
     await q('dialog[open]').waitFor({state:'hidden'});
+    assert.equal(await q('.plex-backdrop').count(),0);
     assert.ok(await plex.evaluate(e=>document.activeElement===e));
     for(const id of ['cpu','ram','storage','raid','freebox-delta','dsm','dockhand','c411','airvpn','alerts','tautulli','myelectricaldata','seerr','radarr','sonarr','deemix']) {
       const key=q('nav [data-key="'+id+'"]');

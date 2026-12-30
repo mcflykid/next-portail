@@ -1,10 +1,10 @@
 import {content,panel,fit,motion,element,picture} from '/portal/ui.js';
-import {importShared,loadStyle} from '/portal/cache.js';
+import {importShared} from '/portal/cache.js';
 
-const [{artworkColor},{swipe}]=await Promise.all([
+const [{artworkColor,jacket,jacketStyles},{swipe}]=await Promise.all([
   importShared('/portal/artwork.js'),importShared('/portal/swipe.js')
 ]);
-loadStyle('/portal/carousel.css','additions');
+jacketStyles('additions');
 
 const compact=matchMedia('(max-width:700px), (max-width:1024px) and (max-height:600px)');
 const hover=matchMedia('(hover:hover)');
@@ -255,13 +255,7 @@ function caption(slide,{title,subtitle,kind,time}) {
 }
 
 function illustrate(slide,card,entry,key,signal) {
-  const poster=element(slide,'div');
-  poster.className='poster';
-  poster.setAttribute('aria-hidden','true');
-  const support=element(poster,'div');
-  support.className='support';
-  if(card.dataset.support==='album') element(support,'div').className='disc';
-  element(support,'div').className='shell';
+  const support=jacket(slide,card.dataset.support);
   picture(support,entry,'◇',null,(canvas,image)=>{
     if(signal.aborted || !canvas.isConnected) return;
     const color=artworkColor(image,key);

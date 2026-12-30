@@ -178,74 +178,56 @@ dialog[open] .galleries article:only-child {
   box-shadow:inset 1px 0 #ffffff3b,inset 0 1px #ffffff3b,inset -1px 0 #10172766;
 }
 
-/* Boîtier translucide, double charnière et bandeau moulé sans marque. */
-[data-support=bluray] .support {
-  --depth:.058;--left:51.5%;--front:70cqw;
-  height:min(75cqh,calc(var(--front) / var(--ratio)));top:52%;transform:translate(-50%,-50%) skewY(-.85deg);
-  filter:drop-shadow(0 3px 2px #03070e80) drop-shadow(0 9px 10px #02071185);
+/* Projections orthographiques des trois modèles. Le canevas reste entier.
+   Le point central de chaque rendu correspond au centre du papier. */
+.poster.disc-case {
+  overflow:clip;pointer-events:auto;
 }
-[data-support=bluray] .support::before {
-  inset-block:-7.9% -2%;right:101%;transform:none;border-radius:4px 1px 1px 4px;
-  background:linear-gradient(90deg,#09274c,#a4d6ff 12%,#21599a 23%,#0b3468 48%,#4682c6 73%,#102b50);
-  box-shadow:inset 0 1px #b1dbff,inset 0 -2px #165396
+.poster[data-support=bluray] {
+  --model:url(boitier-bluray.webp);--sheet-x:143.01%;--sheet-y:157.95%;--angle:-5.09deg;
+  --bound:75cqw;--paper:.667;--high:76cqh;--pos-x:54%;--pos-y:54%;
 }
-[data-support=bluray] .shell {
-  inset:-8% -2.5% -2%;border-radius:3.7% / 2.4%;
-  background:linear-gradient(90deg,#0e3865,#397ab6 8%,#154d88 35%,#2364a4 73%,#144679 95%,#4597e5);
-  box-shadow:inset 0 1px #c4e6ff,inset 0 3px 2px #99deff63,inset 1px 0 #6cbfff,inset -2px 0 #a9d8ff7a,
-    inset 0 -2px #74bfff7a,0 0 0 1px #092347a6;
+.poster[data-support=box] {
+  --model:url(boitier-dvd.webp);--sheet-x:138.584%;--sheet-y:126.29%;--angle:-3.29deg;
+  --bound:76cqw;--paper:.667;--high:82cqh;--pos-x:55%;--pos-y:51%;
 }
-[data-support=bluray] .shell::before {
-  inset:1% 3% auto;height:5.5%;transform:none;border-radius:3px;
-  background:linear-gradient(110deg,#fff1,transparent 30%,#0427453d 78%,transparent);
-  box-shadow:inset 0 1px #082a4d7a,0 1px #a9daff66;
+.poster[data-support=album] {
+  --model:url(boitier-cd.webp);--sheet-x:167.16%;--sheet-y:129.57%;--angle:-1.89deg;
+  --bound:53cqw;--paper:1;--high:84cqh;--pos-x:36.4%;--pos-y:51%;
 }
-[data-support=bluray] .shell::after {
-  content:"";position:absolute;inset:1% auto 1% .6%;width:1.4%;
-  background:linear-gradient(90deg,#bfe2ffb3,#071938b5 60%,#17355999);
-  border-radius:2px
+.poster.disc-case .support {
+  --ratio:var(--paper);left:var(--pos-x);top:var(--pos-y);
+  height:min(var(--high),calc(var(--bound) / var(--paper)));
+  aspect-ratio:var(--paper);transform:translate(-50%,-50%);
+  filter:drop-shadow(0 3px 2px #03070e80) drop-shadow(0 9px 10px #02071185)
 }
-[data-support=bluray] .support::after {
-  background:linear-gradient(90deg,#14213673,#ceedff42 1%,transparent 4%,transparent 98%,#10305955),
-    linear-gradient(118deg,transparent 4%,#e0f6ff21 17%,#e0f6ff06 23%,transparent 35%);
-  box-shadow:inset 0 1px #d4efff99,inset 0 -1px #041128ad,inset -1px 0 #86c1ff7a
+.poster.disc-case .support::before {content:none}
+.poster.disc-case .shell {background:none}
+.poster.disc-case .shell::before {
+  top:50%;left:50%;width:var(--sheet-x);height:var(--sheet-y);bottom:auto;right:auto;
+  transform-origin:center;transform:translate(-50%,-50%);background:var(--model) center/100% 100% no-repeat
 }
-[data-support=album] .support::after {
-  background:linear-gradient(118deg,#ffffff0c 10%,#ffffff38 21%,#fff1 28%,transparent 32%,#fff1 34%,transparent 42%),
-    linear-gradient(90deg,#0004,#fff3 2%,transparent 5%,transparent 98%,#0002);
+.poster.disc-case .cover {
+  margin:auto;transform:skewY(var(--angle));border-radius:0;
+  width:min(100%,calc(100% * var(--ratio) / var(--paper)));
+  height:min(100%,calc(100% * var(--paper) / var(--ratio)))
 }
-
-/* Fourreau épais, sans inventer de nombre de saisons. */
-[data-support=box] .support {
-  --depth:.265;--left:59%;--front:75cqw;
-  --side:linear-gradient(90deg,#050c1ab5,#ffffff15 10%,#0a142a35 25%,#101a2b80 90%,#030810e6),
-    linear-gradient(10deg,#111a2b,color-mix(in srgb,var(--gallery-tint) 50%,#111827));
-  --top:linear-gradient(#131e2f,#738296 94%,#a7bed8);
+.poster.disc-case .support::after {
+  border-radius:0;transform:skewY(var(--angle));
+  background:linear-gradient(91deg,#0206176b,transparent 1.1%,#fff3 1.55%,#fff0 3.8%,transparent 98%,#e0f0ff28 99%,#0713254f),
+    linear-gradient(117deg,#f2faff05 12%,#f2faff19 18%,#f2faff09 26%,#fff0 47%,#01081713 82%,#fff1 100%);
+  box-shadow:inset 0 1px #e6f4ff4a,inset 0 -1px #020e1a60
 }
-[data-support=box] .support::before {box-shadow:inset 1px 0 #ffffff38,inset 0 1px #ffffff56,inset 0 -2px #060e19ad}
-[data-support=box] .shell::after {
-  content:"";position:absolute;left:99%;inset-block:0;width:4%;
-  background:linear-gradient(90deg,#0d1829 28%,#627891 43%,#172333 60%,#a1afc0 84%,#15222f);
-}
-
-/* Le disque, son ouverture et ses reflets restent visibles à l’arrêt. */
-[data-support=album] .support {
-  --ratio:1;--left:34%;--front:55cqw;--depth:.09;
-  --side:repeating-linear-gradient(90deg,#8495aa66 0 1px,#121822be 1px 2px),#151c25;
-  --top:linear-gradient(#888e96,#f5faff 35%,#4c5766);
-}
+/* Face réfléchissante, zone de lecture et moyeu transparent du CD. */
 [data-support=album] .disc {
   position:absolute;width:96%;aspect-ratio:1;left:68%;top:2%;border-radius:50%;
-  background:radial-gradient(circle,transparent 9%,#394656 9.5%,#f0f8fa 10%,#7c909e 11%,#60697899 12% 17%,
-      #fff9 17.5% 18%,#434d6899 19% 23%,#ebf3ffcc 24%,transparent 25% 63%,#404b6780 64%,#f4fcff84 65%,#323c55 70%),
-    conic-gradient(from 6deg,#c8d3df,#8794b3 6%,#bed3e4 12%,#b5f2ec 15%,#edcb89 18%,#efadd7 21%,#d1d6f1 25%,
-      #f7fbff 32%,#a6b0bd 38%,#7683a1 44%,#cfd9ec 48%,#e0c3fc 52%,#95e8ff 55%,#c9dded 61%,#8c96af 75%,#ceceea 89%,#c8d3df);
+  background:radial-gradient(circle,transparent 9%,#b1bdcba6 9.3%,#ffffffcc 9.8%,#364252b0 10.4%,#7b849595 11.5% 15%,
+      #fff9 15.4% 16%,#515a73a6 16.8% 19.8%,#fff8 20%,#2d374da1 20.7%,#bec8db40 21.3% 23.2%,#fff8 23.6%,transparent 24.5% 66%,
+      #283349a6 66.3%,#f9ffff73 66.8%,#d1d9e3ac 68.6%,#ffffffba 69.3%,#394760 70%),
+    conic-gradient(from 6deg,#c8d3df,#8794b3 6%,#dce4ef 11%,#a1f3ea 14%,#f5e193 16%,#f7b4ca 18%,#d7e0f2 22%,
+      #f7fbff 26%,#9ca8be 34%,#7683a1 43%,#cfd9ec 48%,#dee3ef 59%,#edbbad 62%,#bcf4df 64%,#8bc9ec 65%,#c9dded 67%,#8c96af 75%,#ceceea 89%,#c8d3df);
   mask-image:radial-gradient(circle,transparent 8%,black 9%);
-  box-shadow:inset 0 0 0 1px #e4edfa;
-}
-[data-support=album] .shell {
-  inset:-1% -2%;border:1px solid #cce3fba6;border-radius:2px;
-  background:#243143;box-shadow:inset -2px 0 #edf6ff80,4px 1px 3px #03081278;
+  box-shadow:inset 0 0 0 1px #e4edfa
 }
 
 /* Carton avec filet et charnière, fascicule souple, reliure et tranche illustrée. */

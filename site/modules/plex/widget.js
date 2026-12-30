@@ -1,13 +1,76 @@
-import {portalClock,importShared} from '/portal/cache.js';
-import {motion} from '/portal/ui.js';
-const {artworkColor}=await importShared('/portal/artwork.js');
+import {samplePlayers} from '/portal/preferences.js';
+import {portalClock,importShared,readSheet} from '/portal/cache.js';
+import {fit,motion} from '/portal/ui.js';
+const {artworkColor,jacket}=await importShared('/portal/artwork.js');
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
 export const allowEmpty = true;
 
-export function reading({ d }) {
-  return [d.plex?.length,d.plex?.length===1 && d.playback>0?Math.min(100,100*d.plex[0].position/d.playback):undefined];
+// Le fragment seul n’autorise rien. La simulation gérée, le catalogue factice
+// et les trois images de référence doivent tous être vérifiés.
+const examples=[
+  {group:'Films',hash:'a61d0b5d1bf26b8d3eca99975c7140de2ec8dd63ec5ae88901da26ac347d1421',
+   title:'Horizon',movie:true,year:2026,resolution:'1080p',audio:'AAC',bitrate:6500,
+   duration:6820,position:2538,device:'Apple TV'},
+  {group:'Séries',hash:'c9cff6f8e9f6dcc3db68c226bc80908399003f4f6881f22f340d308a949cb66c',
+   title:'Horizon',series:'Horizon',number:'S01 E01',episode:'La traversée',resolution:'4K',audio:'EAC3',bitrate:12800,
+   duration:3140,position:1751,device:'Téléviseur'},
+  {group:'Albums',hash:'cbca8e877e554426f719c7d8233418815fe5477affb4209a03bdc376f57b4c6b',
+   title:'Fréquence',trackTitle:'Fréquence',music:true,artist:'Aurore du Nord',album:'Horizon',audio:'FLAC',bitrate:932,
+   duration:249,position:76,device:'iPhone'}
+];
+
+async function sampleStreams(version) {
+  const {items}=await readSheet('additions',version,'nouveautes');
+  return Promise.all(examples.map(async({group,hash,device,...entry})=>{
+    const cover=items[group]?.[0]?.cover;
+    if(typeof cover!=='string' || cover.length>100000) throw Error('Aperçu absent');
+    const bytes=Uint8Array.from(atob(cover),c=>c.charCodeAt(0));
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==hash)
+      throw Error('Illustration inattendue');
+    return {...entry,cover,art:cover,playing:true,mode:'direct',demoDevice:device};
+  }));
+}
+
+let preview,observedSession;
+function displayed({x,data,signal,detail,panel}) {
+  if(!samplePlayers || !signal || signal.aborted) return x;
+  const refresh=()=>{
+    if(!signal.aborted && panel.open && panel.dataset.module==='plex') detail('plex');
+  };
+  if(observedSession!==signal) {
+    observedSession=signal;
+    window.addEventListener('hashchange',refresh,{signal});
+  }
+  const version=data.versions?.additions;
+  if(location.hash!=='#plex' || !version || !x?.length || data.stale?.plex!=null ||
+      !x.every(entry=>entry.title==='Session Plex') ||
+      examples.some(({group})=>!data.galleryStatus?.[group]?.at || data.galleryStatus[group].expired)) {
+    preview=null;
+    return x;
+  }
+  const scope=data.catalogScopes?.additions;
+  if(preview?.signal!==signal || preview.version!==version || preview.scope!==scope) {
+    // Une révision change aussi lorsque seuls les horodatages des ajouts
+    // changent. Les trois exemples déjà vérifiés restent alors à leur place.
+    const reuse=preview?.signal===signal && preview.scope===scope ? preview : null;
+    const request=preview={version,scope,signal,streams:reuse?.streams,start:reuse?.start};
+    sampleStreams(version).then(streams=>{
+      if(preview!==request || signal.aborted || location.hash!=='#plex') return;
+      request.streams=streams;
+      request.start??=performance.now();
+      refresh();
+    },()=>{
+      if(preview!==request) return;
+      request.streams=null;
+      refresh();
+    });
+  }
+  if(!preview.streams) return x;
+  const seconds=Math.max(0,Math.floor((performance.now()-preview.start)/1000));
+  return preview.streams.map(item=>({...item,position:(item.position+seconds)%item.duration}));
 }
 
 function navigate(event) {
@@ -24,6 +87,9 @@ let titleObserver, titleStart, activePanel;
 export function onClose() {
   activePanel?.removeEventListener('keydown',navigate);
   activePanel?.style.removeProperty('--plex-color');
+  activePanel?.querySelector(':scope > .plex-backdrop')?.remove();
+  activePanel?.querySelectorAll('.player .plex-meta').forEach(node=>fit.unobserve(node));
+  preview=null;
   activePanel=null;
   titleObserver?.disconnect();
   titleObserver=null;
@@ -59,7 +125,9 @@ function trackTitle(info,text,element) {
 }
 
 export function detailView(context) {
-  const {x,list,line,element,panel,content,ticks} = context;
+  const {list,line,element,panel,content,ticks} = context;
+  const x=displayed(context);
+  if(x!==context.x) context.sampleAt=performance.now();
   const count = x?.length ?? 0;
   panel.removeEventListener('keydown',navigate);
   const focused=document.activeElement?.closest('.plex-controls button');
@@ -85,8 +153,9 @@ export function detailView(context) {
   if(count===1) box.className='plex-single';
   const stage=box.querySelector('.plex-stage') || element(box,'div');
   stage.className='plex-stage';
-  const backdrop=box.querySelector('.plex-backdrop') || element(box,'div');
+  const backdrop=panel.querySelector(':scope > .plex-backdrop') || element(panel,'div');
   backdrop.className='plex-backdrop';
+  backdrop.setAttribute('aria-hidden','true');
   const updates=[];
   const dots=[];
   let counter;
@@ -105,6 +174,7 @@ export function detailView(context) {
       row=renderPlayer(context,list,stream,updates,direction===0?current:null,index);
       stage.replaceChildren(row);
       backdrop.classList.toggle('soft',!!stream.music || !stream.art);
+      backdrop.classList.toggle('sample',!!stream.demoDevice);
       backdrop.replaceChildren(...row.querySelectorAll('canvas.art'));
       row.stale=stale;
     }
@@ -115,7 +185,7 @@ export function detailView(context) {
     if(counter) counter.textContent=(index+1)+' / '+count;
     dots.forEach((dot,i)=>dot.setAttribute('aria-current',String(i===index)));
     if(direction && motion.matches)
-      row.animate([{opacity:.45,transform:'translateX('+Math.sign(direction)*18+'px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
+      row.animate([{opacity:.42},{opacity:1}],{duration:180,easing:'ease-out'});
   }
   if(count>1) {
     box.className='plex-carousel';
@@ -163,7 +233,7 @@ export function detailView(context) {
 function bindGestures(stage,box) {
   let start;
   function scrollsTitle(target) {
-    const title=target.closest?.('strong');
+    const title=target.closest?.('strong,.plex-meta');
     return title && title.scrollWidth>title.clientWidth && getComputedStyle(title).overflowX==='auto';
   }
   function cancel() {
@@ -196,26 +266,34 @@ function bindGestures(stage,box) {
 }
 
 function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds,signal},list,f,ticks,previous,index) {
+  panel.querySelectorAll('.player .plex-meta').forEach(node=>fit.unobserve(node));
   const row = element(list,'article');
   row.className = 'player'+(f.music?' music':'');
-  // Un changement de position ne nécessite pas de décoder les mêmes visuels.
-  const sameArt=previous && previous.cover===f.cover && previous.art===f.art;
-  const poster=sameArt && panel.querySelector('.player .cover:not([hidden])');
+  // Réutiliser la coque entière si seul le relevé change. Une nouvelle
+  // image ne doit jamais repeindre la lecture ou la fenêtre suivante.
+  const kind=entry=>entry.music?'album':entry.series || entry.episode!=null?'box':'bluray';
+  const sameArt=previous && previous.cover===f.cover && previous.art===f.art && kind(previous)===kind(f);
+  const poster=sameArt && panel.querySelector('.player .poster:has(.cover:not([hidden]))');
   const background=sameArt && panel.querySelector('.plex-backdrop .art:not([hidden])');
   if(poster && background) row.append(poster,background);
   else {
     panel.style.removeProperty('--plex-color');
-    const version=data.versions?.plex;
-    picture(row,f,f.music?'♫':'▶',f.art||f.cover,(canvas,image)=>{
-      if(signal?.aborted || !row.isConnected) return;
-      canvas.getContext('2d').drawImage(image,0,0);
-      if(canvas.className===(f.cover?'cover':'art')) {
-        const color=artworkColor(image,version && 'plex:'+version+':'+index);
-        if(color) panel.style.setProperty('--plex-color',color);
-      }
-    });
+    const version=f.demoDevice?data.versions?.additions:data.versions?.plex;
+    if(f.cover || f.art) {
+      const mount=f.cover?jacket(row,kind(f)):row;
+      picture(mount,f,f.music?'♫':'▶',f.art||f.cover,(canvas,image)=>{
+        if(signal?.aborted || !row.isConnected || !canvas.isConnected) return;
+        canvas.getContext('2d').drawImage(image,0,0);
+        if(canvas.className===(f.cover?'cover':'art')) {
+          const color=artworkColor(image,version && 'plex:'+version+':'+index);
+          if(color) panel.style.setProperty('--plex-color',color);
+        }
+      });
+      if(!f.cover) mount.querySelector('i')?.remove();
+    }
   }
   const info = element(row,'div');
+  info.className='plex-info';
   const paused=f.playing!==true || f.paused || f.buffering || data.stale?.plex;
   const state=element(info,'div');
   state.className='plex-state';
@@ -227,8 +305,13 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   state.append(activity);
   trackTitle(info,f.title==='Session Plex' ? 'Session Plex '+(index+1) : f.series || f.trackTitle || f.title || 'Lecture Plex',element);
   const subtitle=f.series?[f.number,f.episode]:[f.artist,f.year];
-  element(info,'p',subtitle.filter(Boolean).join(' · '));
-  if(f.album) element(info,'p',f.album);
+  for(const text of [subtitle.filter(Boolean).join(' · '), f.album]) {
+    if(!text) continue;
+    const field=element(info,'p');
+    field.className='plex-meta';
+    element(field,'span',text);
+    fit.observe(field);
+  }
   const specs=element(info,'div');
   specs.className='plex-specs';
   const rate=f.bitrate?(f.bitrate<1000?f.bitrate+' kbit/s':format(f.bitrate/1000)+' Mbps'):'';
@@ -236,8 +319,9 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   const quality=f.music?(f.audio||f.quality):(f.resolution||f.quality);
   for(const label of [quality?.toLowerCase()==='4k'?'4K':quality,f.range,!f.music&&f.audio,mode,rate])
     if(label) element(specs,'span',label);
-  if(!f.music) row.classList.add('cinema');
-  if(f.cover && (f.movie || f.episode!=null)) row.classList.add('with-poster');
+  if(f.demoDevice && samplePlayers && location.hash==='#plex') {
+    element(info,'p','Démo · '+f.demoDevice).className='plex-device';
+  }
   info.prepend(specs);
   // La validité du relevé ne dépend ni d’une durée ni d’une miniature.
   let progress;
@@ -254,7 +338,7 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     const left=element(times,'span');
     progress=(delta,late)=>{
       if(finish) finish.hidden=late;
-      const position=Math.min(f.duration,f.position+Math.floor(delta));
+      const position=Math.min(f.duration,(f.position??0)+Math.floor(delta));
       fill.style.width=100*position/f.duration+'%';
       track.setAttribute('aria-valuenow',position);
       elapsed.textContent=clock(position);
@@ -279,14 +363,13 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     if(!data.stale?.plex) updates.push(tick);
   };
   row.syncProgress(f,sampleAt,ticks);
-  info.append(state);
+  info.insertBefore(state,info.querySelector('.plex-device'));
   return row;
 }
 
 export const center=true;
 export const related=['playback'];
 export const mergeItems=true;
-export const idleAtZero=true;
 export const useDial=d=>Boolean(d?.plex?.length);
 
 export const validateItem=item=>typeof item.title==='string';

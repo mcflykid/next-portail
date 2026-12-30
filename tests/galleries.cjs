@@ -157,6 +157,7 @@ async function material(c,name) {
     const r=disc?.getBoundingClientRect();
     return {
       format:node.dataset.support,
+      caseImage:getComputedStyle(model.querySelector('.shell'),'::before').backgroundImage,
       tilt:getComputedStyle(model).transform,
       reflection:getComputedStyle(model,'::after').backgroundImage,
       shadow:getComputedStyle(model).filter,
@@ -169,6 +170,16 @@ async function material(c,name) {
     };
   });
   assert.equal(metrics.format,['bluray','box','album','bd','comics','book','manga'][names.indexOf(name)]);
+  const kind={Films:'bluray',Séries:'dvd',Albums:'cd'}[name];
+  if(kind) {
+    const asset='/portal/boitier-'+kind+'.webp';
+    assert.ok(metrics.caseImage.includes(asset),'Boîtier non distribué pour '+name);
+    assert(await c.evaluate(async(_,src)=>{
+      const test=new Image();test.src=src;
+      await test.decode();
+      return test.naturalWidth>=512 && test.naturalHeight>=512;
+    },asset),'Rendu en haute définition');
+  } else assert.ok(!metrics.caseImage.includes('boitier-'));
   assert.notEqual(metrics.tilt,'none');
   assert.match(metrics.reflection,/gradient/);
   assert.match(metrics.shadow,/drop-shadow/);
