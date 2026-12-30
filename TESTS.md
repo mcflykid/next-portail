@@ -78,7 +78,7 @@ T10 exécute les exemples des fiches avec le validateur Rust de l’application,
 
 ### Mesures T1 de la version 0.1.0
 
-Avec Playwright 1.65.1 et le code applicatif eacf1db, la démo historique a donné les valeurs ci-dessous. Les durées sont en millisecondes. Les colonnes indiquent le premier affichage de la grille, la médiane de stabilisation de la fenêtre, le 95e centile de fermeture et celui des intervalles entre images. Jeu JSON de référence de SHA-256 `105f46b5969cecba73ddcc5492647dca5e23f53b3f3041716693353471159744` conservé hors dépôt.
+Avec Playwright 1.65.1 et le code applicatif eacf1db, la démo historique a donné les valeurs ci-dessous au protocole 1, rapport SHA-256 `0ca27faeafa04284ac0b6a3e9515e518579d491ef7a6a56dd22f4d3c171a36cd`. Les durées sont en millisecondes. Les colonnes indiquent le premier affichage de la grille, la médiane de stabilisation de la fenêtre, le 95e centile de fermeture et celui des intervalles entre images. Jeu JSON de référence de SHA-256 `105f46b5969cecba73ddcc5492647dca5e23f53b3f3041716693353471159744` conservé hors dépôt.
 
 | Moteur | Dimensions | Grille | Ouverture | Fermeture | Images |
 |---|---|---:|---:|---:|---:|
@@ -92,6 +92,19 @@ Avec Playwright 1.65.1 et le code applicatif eacf1db, la démo historique a donn
 | Chromium | 320 × 568 | 81 | 272 | 235 | 17 |
 
 La référence compte 83 requêtes initiales par configuration et aucune nouvelle lecture de fiche sur 14 réouvertures. Sur Chromium, ces réouvertures utilisent 589 à 845 ms de thread principal. Après collecte mémoire, elles ajoutent environ 104 à 108 Kio au tas et six nœuds, sans écouteur supplémentaire. WebKit ne donne pas les compteurs CDP.
+
+**Référence retenue pour les écarts.** Le protocole 2 conserve les mêmes JSON et atteste les 112 ressources de l’application historique par SHA-256 `2dfc44abf501ff2e819a73ca564742fef4067ad321429a57d4392277724acb4e`. Utiliser le rapport standard `508d1fbaf4294438bc12a485c0cf139765d39f382915e3324cdf11341dd6651e` et la sonde à froid `0856daaf3aa6b6f8da40e692c9eddbffef11240bca49445d869b8d95e40a486e`. Rejouer par `--compare`. Conserver les seuils précédents.
+
+| Protocole 2 | Dimensions | Grille | Ouverture | Fermeture | Images |
+|---|---|---:|---:|---:|---:|
+| WebKit | 1440 × 910 | 161 | 264 | 231 | 18 |
+| WebKit | 390 × 844 | 97 | 264 | 227 | 17 |
+| WebKit | 844 × 390 | 112 | 267 | 226 | 19 |
+| WebKit | 320 × 568 | 96 | 264 | 229 | 19 |
+| Chromium | 1440 × 910 | 130 | 273 | 218 | 17 |
+| Chromium | 390 × 844 | 82 | 271 | 236 | 17 |
+| Chromium | 844 × 390 | 81 | 270 | 236 | 17 |
+| Chromium | 320 × 568 | 82 | 273 | 236 | 17 |
 
 **Seuils de réexamen avant changement.** Pour un même jeu, moteur, ordre et format, confirmer sur trois passes toute hausse de plus de 50 ms au démarrage, 6 ms sur la médiane du contenu à chaud, 17 ms sur le 95e centile du premier rendu, 25 ms sur la médiane d’ouverture ou le 95e centile de fermeture. Les écarts à chaud entre deux tours de référence atteignent respectivement 5, 13, 20 et 19 ms au 95e centile. Examiner tout 95e centile des intervalles d’image au-dessus de 25 ms, toute hausse de plus de 25 % de temps CPU et toute croissance de tas supérieure à 200 Kio en 14 cycles. Isoler les nouvelles ressources par fonctionnalité. Consigner, corriger ou justifier en revue toute régression confirmée. Aucune perte de focus, de cible ou redemande injustifiée n’est admise. Une donnée indisponible ne permet aucune conclusion de performance.
 

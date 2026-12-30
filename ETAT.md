@@ -13,13 +13,13 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les réservations P1-A de 02, P1-B de 05 et P1-C de 07 sont engagées dans les fichiers de PLAN. Précisions des réservations en cours
+01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les premières écritures P1-A, B et C ont été intégrées. Réservations en cours
 
-- 02 couvre également la visibilité du prédicat de disponibilité dans releases et la péremption des sorties dans Engine::publish.
-- 05 ajoute les scénarios d’intégration et des cadrans. 01 réserve le contrôle du relais Docker dans config.rs et context.rs, les données de démo dans demo.rs et les dépendances du lot P1-D.
-- 07 couvre le chargement dans weather, les styles de panneaux et la recette interaction-reliability. 09 a libéré les sondes de mesure et Safari.
+- 02 reprend F04 et D06 après revue sur `context.rs`, le passage du périmètre dans `catalog.rs`, le renouvellement des tâches dans `engine.rs`, les modules art, export, releases, seerr, services et `tests/catalog_process.rs`.
+- 09 revoit P1-C puis complète les sondes de mesure, de fermeture et Safari. 10 contrôle les correctifs de 09 et les incréments Rust.
+- 03 réserve le schéma versionné dans `src/settings.rs`, `src/settings/`, `config.example.yaml` et `tests/config.rs`, ainsi que la déclaration de settings dans lib.rs. 01 prend en charge SQLite, le répertoire privé, l’intégration des dépendances et la relecture.
 
-**Première action inachevée** — Revoir les correctifs de contrôle de f2edfa4 et le protocole 2, finir P1-A à C puis revalider. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — P1-A2 doit reproduire la perte d’une clé de fournisseur en cours de collecte et la réécriture du périmètre, avant une nouvelle revue. Revoir B à D et les sondes. Poursuivre les essais isolés de persistance et du schéma YAML indépendants. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 ### Complément de reprise
 
@@ -32,3 +32,13 @@ Le banc x86 isolé, doté de son propre noyau, confirme les trois modes minimal,
 La sonde à froid renforcée confirme 11 clics sur la croix, 33 hors cible et 9 fenêtres restées ouvertes sur 44 essais de la référence, avec un déplacement maximal de 312,05 px. Le protocole 2 conserve les octets et les empreintes des données et de l’application séparément. 79 tests Node réussis sur le lot avec ces contrôles.
 
 P1-B, deux refus manquants reproduits puis corrigés sur les seules données de test. Vérifications ciblées `cargo test --locked --lib docker_` réussies pour les URL du relais, la méthode de lecture et les paramètres précis du relevé. La fixture Beszel de démonstration porte maintenant les métadonnées de pagination, sans changement des données affichées.
+
+P1-A sur 294d89b, 131 tests réussis après extraction isolée des fichiers de ce lot à partir de 6c4531b. Contrôles supplémentaires de la transition de journée, de La Havane et des processus séparés pour éviter les effets du verrou de sortie sur Mac. Les 132 tests des répétitions de développement comprenaient également le nouveau contrôle d’autorité de confiance P1-D.
+
+P1-C sur 3e06ed0, douze scénarios ciblés sur deux moteurs. Sur sa copie isolée, la sonde confirme 44 clics directs et retours du focus sur 44, dérive maximale 0 px. La preuve intégrée doit inclure les autres cadrans modifiés et les changements de dépendances.
+
+P1-B sur d8603f2 et 582e478, sept essais d’intégration et sept essais de cadrans, échec avant et succès après. Le rattachement du volume du portail à appdata appartient à P2-B. P1-D sur 4fc73d8, migration des dates et du chargement des autorités de confiance. Audit local strict passé de trois alertes bloquantes à zéro, sur 108 dépendances verrouillées. Revue indépendante à effectuer.
+
+Revue 10 favorable sur les corrections de f2edfa4 et 756fb54 avec deux améliorations des sondes à suivre. Empreintes du protocole 2 recoupées. Avis favorable sur F01, F02, F05 et F10 de 294d89b dans le périmètre Rust. Deux réserves ouvertes. Risque haut sur la restauration d’une ancienne fiche de fournisseur lors d’un changement d’autorisation en cours d’exécution. Risque moyen sur l’acceptation d’une variante de casse du nom du service Docker par la fonction de transport, hors parcours de production actuels.
+
+Recette d’intégration de P1 avant les corrections de revue et avant YAML. Le code de 4fc73d8 avec la vérification étendue passe formatage, compilation, Clippy strict, 147 tests Rust, 88 tests Node, contrôle de 31 manifestes, audits Rust et npm, Gitleaks historique et arbre. Sur les deux moteurs, 30 cadrans, 19 fenêtres, les douze scénarios ciblés et les 44 appuis à froid passent avec le même jeu de démo fonctionnel. Cette exécution ne valide ni une future révision ni Docker sur le candidat.

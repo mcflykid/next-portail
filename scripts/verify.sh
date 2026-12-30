@@ -43,7 +43,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs \
   tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
-  tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs; do
+  tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
+  tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
+  tests/catalog_process.rs tests/integrations.rs; do
   test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
 done
 node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
@@ -60,8 +62,10 @@ if [ "$browser" = 1 ]; then
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    cargo run --locked --quiet -- --demo site "$out" --once
-    node tests/browser.cjs "$out"
+    cargo run --locked --quiet -- --demo site "$out/site" --once
+    node tests/browser.cjs "$out/site"
+    node tests/interaction-reliability.cjs "$out/site"
+    node tests/early-close.cjs "$out/site" "$out/fermeture"
   )
 fi
 if [ "$release" = 1 ]; then
