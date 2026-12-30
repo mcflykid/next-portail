@@ -20,7 +20,7 @@ const {createHash}=require('node:crypto');
 const requestCover=JSON.parse(read('details-requests.json'))[0].cover;
 const requests=Array.from({length:8},(_,i)=>{
   const label='Demande '+(i+1)+' · Le carnet des phares oubliés et le voyage de la jeune étoile parmi les îles du grand archipel de la mer de verre, saison du vent';
-  return {title:i?label.toLocaleUpperCase('fr-FR'):label,series:!!(i%2),status:i<2?'pending':'partial',
+  return {title:i?label.toLocaleUpperCase('fr-FR'):label,series:!!(i%2),status:i===0?'pending':i===1?'processing':'partial',
     percent:i<2?null:54,stalled:i===2,cover:requestCover};
 });
 const demo={fixtures:{timestamp},resolve(url){
@@ -114,40 +114,66 @@ async function exercise(browser,engine,viewport) {
       const size=await check(id);
       const text=async()=>panel.locator('section').textContent();
       assert.doesNotMatch(await text(),/Détails indisponibles|undefined|NaN/);
+      if(id==='seerr') {
+        await panel.locator('.request canvas.cover').first().waitFor();
+        assert.equal(await panel.locator('.request button,.request a,.request[role=button]').count(),0,
+          'Seerr · liste sans bouton Détail ni action superposée');
+        await click(panel.locator('.request strong').first());
+        assert.equal(await panel.locator('.item-detail,[data-command=back]').count(),0,'Seerr · liste seule');
+        assert.ok(await panel.getByRole('link',{name:'Ouvrir Seerr dans un nouvel onglet'}).isVisible());
+        assert.ok(await panel.locator('.readings time').isVisible(),'Seerr · dernier relevé');
+      }
       if(id==='seerr' && viewport==='portrait') {
-        // Une demande raccourcie par la fin d'un incident peut changer de page.
-        const row=panel.locator('[data-entry="2"]');
-        const button=row.locator('button[data-entry-open]');
-        if(!await button.isVisible()) await click(panel.locator('[data-command=next]'));
-        await click(button);
-        assert.equal(await row.locator('.blocked').count(),1);
-        setRequests(requests.map((item,i)=>i===2?{...item,percent:63,stalled:false}:item));
-        data.observed.requests=++data.timestamp;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-        await page.waitForFunction(()=>document.querySelector('.item-detail .request:not([hidden]) .request-status')?.textContent.includes('63'));
+        const rows=panel.locator('.request');
+        assert.deepEqual(await rows.locator('strong').allTextContents(),requests.map(r=>r.title));
+        assert.deepEqual((await rows.locator('.request-status').allTextContents()).slice(0,3),
+          ['En attente','En traitement','Partiellement disponible · 54 %']);
+        const next=panel.locator('[data-command=next]');
+        const prev=panel.locator('[data-command=prev]');
+        const number=async()=>parseInt(await panel.locator('.pager .page-number').textContent(),10);
+        const row=rows.nth(2);
+        if(!await row.isVisible()) await next.press('Enter');
+        assert.ok(await row.getByText('Aucune progression observée depuis 1 h').isVisible());
+        assert.deepEqual(await check('Seerr · blocage'),size);
+        if(await number()===1) await next.press('Enter');
+        assert.equal(await number(),2);
+        // La mise à jour conserve la page et le focus, même si sa composition change.
+        const refresh=async items=>{
+          setRequests(items);
+          data.observed.requests=++data.timestamp;
+          await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+          await page.waitForFunction(stamp=>document.querySelector('dialog .readings time')?.dateTime===stamp,
+            new Date(data.timestamp*1000).toISOString());
+          assert.deepEqual(await check('Seerr · actualisation'),size);
+          assert.equal(await number(),2);
+          assert.ok(await next.evaluate(b=>document.activeElement===b),'Seerr · focus sur la pagination');
+        };
+        await refresh(requests.map((item,i)=>i===2?{...item,percent:63,stalled:false}:item));
+        // Sans le message de blocage, la troisième ligne peut tenir sur la première page.
+        if(!await row.isVisible()) await prev.press('Enter');
+        assert.ok(await row.getByText('63 %').isVisible());
         assert.equal(await row.locator('.blocked').count(),0);
-        await click(panel.locator('[data-command=back]'));
-        assert.deepEqual(await check('Seerr · retour après actualisation'),size);
-        assert.ok(await button.isVisible(),'demande actualisée visible');
-        assert.ok(await button.evaluate(b=>document.activeElement===b),'focus sur la demande actualisée');
-        await click(button);
+        if(await number()===1) await next.press('Enter');
         const inserted={...requests[0],title:'Nouvelle demande'};
         const moved={...requests[2],percent:71,stalled:false};
-        setRequests([inserted,requests[0],requests[1],moved,...requests.slice(3,7)]);
-        data.observed.requests=++data.timestamp;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-        await page.waitForFunction(()=>document.querySelector('[data-entry="3"] .request-status')?.textContent.includes('71'));
-        const current=panel.locator('.item-detail .request:visible strong');
-        assert.deepEqual(await current.allTextContents(),[moved.title],'le détail suit la demande réordonnée');
-        await click(panel.locator('[data-command=back]'));
-        assert.ok(await panel.locator('[data-entry="3"] button').evaluate(b=>document.activeElement===b),'nouvel emplacement retrouvé');
-        await click(panel.locator('[data-entry="3"] button'));
-        setRequests([inserted,requests[0],requests[1],moved,{...moved,percent:75},...requests.slice(4,7)]);
-        data.observed.requests=++data.timestamp;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-        await page.waitForFunction(()=>document.querySelector('[data-entry="4"] .request-status')?.textContent.includes('75'));
-        assert.equal(await panel.locator('.item-detail').count(),0,'aucun choix arbitraire entre deux demandes identiques');
-        assert.deepEqual(await check('Seerr · demandes homonymes'),size);
+        await refresh([inserted,requests[0],requests[1],moved,...requests.slice(3,7)]);
+        assert.equal(await rows.nth(3).locator('strong').textContent(),moved.title);
+        assert.equal(await rows.nth(3).locator('.quantity').textContent(),'71 %');
+        const reordered=[inserted,requests[0],requests[1],moved,{...moved,percent:75},...requests.slice(4,7)];
+        await refresh(reordered);
+        await click(prev);
+        const seen=[];
+        for(let i=1;i<=reordered.length;i++) {
+          assert.equal(await number(),i);
+          assert.deepEqual(await check('Seerr · page '+i),size);
+          seen.push(...await panel.locator('.request:visible').evaluateAll(nodes=>nodes.map(n=>[
+            n.querySelector('strong').textContent,n.querySelector('.quantity')?.textContent??null])));
+          if(await next.isDisabled()) break;
+          await click(next);
+        }
+        assert.deepEqual(seen,reordered.map(r=>[r.title,r.percent==null?null:r.percent+' %']),
+          'Seerr · tous les titres et les progressions des demandes homonymes');
+        assert.ok(await prev.evaluate(b=>document.activeElement===b),'Seerr · retour possible au clavier');
       }
       if(id==='cpu' || id==='ram') {
         assert.equal(await panel.locator('.metric').count(),2);

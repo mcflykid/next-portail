@@ -29,8 +29,6 @@ export function forgetPages(session) {
   state.release?.();
   state.index=0;
   state.compare=false;
-  state.entry=null;
-  state.entryItem=null;
 }
 
 // Mesure au format réel (largeur personnalisée, orientation, police). Les
@@ -102,21 +100,9 @@ export function mountPages(panel,section,session,priorFocus) {
   const rows=direct(section);
   if(!rows.length) return;
   const energy=section.querySelector('.energy-card');
-  const entries=rows.filter(el=>el.dataset.entry!=null);
   const controls=document.createElement('div');
   controls.className='frame-actions';
   if(!tables.length) state.compare=false;
-  // La liste publique n'expose aucun identifiant de demande. Suivre la
-  // combinaison titre/type seulement si elle reste unique dans les deux listes.
-  const matching=key=>entries.filter(el=>el.dataset.item===key);
-  if(state.entry!=null) {
-    const same=matching(state.entryItem);
-    if(same.length===1) state.entry=same[0].dataset.entry;
-    else {
-      state.entry=state.entryItem=null;
-      state.index=state.origin??0;
-    }
-  }
   section.classList.toggle('flow',!energy);
   const periods=tables.length?tableControls(section,tables,state,change):null;
   if(tables.length) section.append(...tables);
@@ -134,27 +120,21 @@ export function mountPages(panel,section,session,priorFocus) {
     observer.disconnect();
     cancelAnimationFrame(frame);
     controls.remove();
-    section.classList.remove('flow','paged','comparing','item-detail');
+    section.classList.remove('flow','paged','comparing');
     state.fit=state.release=null;
   };
   function change(key) {
-    draw(key);
+    draw();
     const target=command(panel,key)??controls.querySelector('button:enabled')??section;
     focus(target);
     if(motion.matches && !document.hidden)
       section.animate([{opacity:.55},{opacity:1}],{duration:145,easing:'ease-out'});
   }
-  function draw(preferred) {
+  function draw() {
     const before=currentKey();
-    const detail=state.entry!=null;
     const comparing=state.compare;
     section.classList.toggle('comparing',comparing);
-    section.classList.toggle('item-detail',detail);
-    for(const row of rows) {
-      row.hidden=comparing?row!==energy:detail && row.dataset.entry!==state.entry;
-      const button=row.querySelector('button[data-entry-open]');
-      if(button) button.hidden=detail;
-    }
+    for(const row of rows) row.hidden=comparing && row!==energy;
     const visible=[];
     if(periods) {
       periods.hidden=!comparing;
@@ -171,16 +151,13 @@ export function mountPages(panel,section,session,priorFocus) {
         if(!table.hidden) visible.push(table);
       }
     }
-    if(!comparing) visible.push(...rows.filter(el=>!el.hidden));
+    if(!comparing) visible.push(...rows);
     controls.replaceChildren();
-    if(comparing || detail) {
+    if(comparing) {
       const back=action(controls,'Retour',()=>{
-        const key=detail?'entry-'+state.entry:'compare';
         state.compare=false;
-        state.entry=null;
-        state.entryItem=null;
         state.index=state.origin??0;
-        change(key);
+        change('compare');
       });
       back.dataset.command='back';
     } else if(tables.length) {
@@ -210,14 +187,6 @@ export function mountPages(panel,section,session,priorFocus) {
       show(Math.min(state.index,pages.length-1));
       pages=partition(section,visible);
       controls.querySelector('.pager')?.remove();
-      // Une alerte qui disparaît, un changement de police ou une rotation
-      // peuvent déplacer la ligne. La retrouver après la coupe définitive.
-      if(!detail && !comparing && entries.length) {
-        const key=preferred??before;
-        const origin=entries.find(row=>'entry-'+row.dataset.entry===key);
-        const index=origin?pages.findIndex(group=>group.includes(origin)):-1;
-        if(index!==-1) state.index=index;
-      }
       show(Math.min(state.index,pages.length-1));
     }
     state.index=Math.min(state.index,pages.length-1);
@@ -232,19 +201,7 @@ export function mountPages(panel,section,session,priorFocus) {
       else if(controls.contains(document.activeElement) || document.activeElement===document.body) focus(section);
     }
   }
-  for(const entry of entries) {
-    const button=entry.querySelector('button[data-entry-open]');
-    if(!button) continue;
-    button.dataset.command='entry-'+entry.dataset.entry;
-    button.onclick=()=>{
-      state.origin=state.index;
-      state.index=0;
-      state.entry=entry.dataset.entry;
-      state.entryItem=matching(entry.dataset.item).length===1?entry.dataset.item:null;
-      change('back');
-    };
-  }
-  draw(priorFocus);
+  draw();
   observer.observe(section);
   if(priorFocus) {
     const next=command(panel,priorFocus);

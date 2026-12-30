@@ -149,16 +149,12 @@ export function legend(parent,[warning,critical],unit='%') {
   return row;
 }
 
-// Une seule image par entrée. Le passage au détail garde les mêmes nœuds,
-// y compris la vignette déjà décodée et le libellé complet.
 export function posterList(parent,entries,picture) {
-  for(const [i,entry] of entries.entries()) {
+  for(const entry of entries) {
     const row=node(parent,'article','request');
-    row.dataset.entry=String(i);
-    row.dataset.item=JSON.stringify([entry.title,entry.subtitle]);
     picture(row,entry.image);
     const info=node(row,'div','poster-info');
-    node(info,'strong',entry.title.length>55?'extended':'',entry.title);
+    node(info,'strong','',entry.title);
     node(info,'p','',entry.subtitle);
     const status=node(info,'span','request-status '+entry.status,entry.label);
     if(Number.isFinite(entry.percent)) {
@@ -166,9 +162,6 @@ export function posterList(parent,entries,picture) {
       node(status,'span','quantity',entry.percent+' %');
     }
     if(entry.warning) node(info,'p','blocked',entry.warning);
-    const open=action(row,'Détail',null);
-    open.setAttribute('aria-label','Détail · '+entry.title);
-    open.dataset.entryOpen='';
   }
 }
 

@@ -205,14 +205,14 @@ dialog[open][data-view=requests] {
     linear-gradient(151deg,#1d2c40,#111b29 80%)!important
 }
 @media(min-width:640px) {
-  dialog[open]:not([data-size=S]) > section.flow:has(.request+.request):not(.item-detail) {
+  dialog[open]:not([data-size=S]) > section.flow:has(.request+.request) {
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;column-gap:20px
   }
   dialog .request:nth-child(2) {border-top:0}
 }
 dialog .request {
   display:flex;align-items:center;gap:18px;padding:12px 0;
-  position:relative;border-color:var(--edge);min-width:0
+  border-color:var(--edge);min-width:0
 }
 dialog .request :is(canvas,i) {width:61px;aspect-ratio:2/3;border-radius:7px;object-fit:cover;flex:none}
 .request i {display:grid;place-items:center;background:#ffffff0b}
@@ -224,20 +224,7 @@ dialog .request :is(canvas,i) {width:61px;aspect-ratio:2/3;border-radius:7px;obj
 .request-status.available {color:#8ef0c2}
 .request-status .quantity {white-space:nowrap}
 .request-status:is(.pending,.partial),.request .blocked {color:#ffce85}
-.request button::after {content:"";position:absolute;inset:0}
-.request button {color:#c6def6;flex:none}
-dialog .flow:has(.request+.request):not(.item-detail) .request {gap:11px}
-dialog .flow:has(.request+.request):not(.item-detail) .request button {
-  position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;
-  background:none;color:transparent;font-size:0;border:0;border-radius:10px
-}
-dialog .request:has(button:enabled:is(:hover,:focus-visible)) {background:#ffffff07}
-dialog .item-detail .request:has(.extended) .poster-info strong {font-size:16px}
-dialog .item-detail .request:has(.extended) {gap:14px}
-dialog .item-detail .request:has(.extended) :is(canvas,i) {width:min(27%,120px)}
-dialog .item-detail .request {border:none;gap:26px}
-dialog .item-detail .request :is(canvas,i) {width:min(36%,185px)}
-.item-detail .request strong {font-size:23px}
+dialog .flow:has(.request+.request) .request {gap:11px}
 @media(max-width:560px),(max-height:500px) {
   dialog .periods {gap:5px;padding:7px 0}
   dialog .comparisons {font-size:12px}
@@ -248,20 +235,12 @@ dialog .item-detail .request :is(canvas,i) {width:min(36%,185px)}
   dialog .request :is(canvas,i) {width:50px}
   .request strong {font-size:14px}
   .request-status {font-size:12px}
-  .request .action {padding:4px 6px;font-size:11.5px}
-  dialog .item-detail .request {gap:14px}
-  dialog .item-detail .request :is(canvas,i) {width:min(35%,120px)}
-  .item-detail .request strong {font-size:18px}
 }
 @media(max-width:355px),(max-height:500px) {
   dialog .periods button {padding:3px 8px;min-height:31px}
   dialog .comparisons {font-size:11px}
   dialog .comparisons caption,.comparisons :is(th,td) {padding-block:3px}
   dialog .frame-actions {gap:3px}
-}
-@media(max-width:420px) and (min-height:590px) {
-  dialog .item-detail .request {flex-direction:column;text-align:center;gap:20px}
-  dialog .item-detail .request :is(canvas,i) {width:min(56%,175px)}
 }
 
 /* Rapport paginé, résumé et groupes de fiches. */
