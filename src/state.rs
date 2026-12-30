@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const DB_NAME: &str = "portail.sqlite3";
-pub const SCHEMA: i64 = 2;
+pub const SCHEMA: i64 = 3;
 const PORTAL: i64 = 0x4e50544c;
 const DAY: i64 = 86_400;
 const RETENTION: i64 = 366 * DAY;
@@ -120,6 +120,9 @@ struct Verified {
     now: i64,
     // Dernière date effectivement atteinte, y compris si l’horloge a reculé.
     latest: i64,
+    // Date civile d'écriture du compteur. Un redémarrage peut se faire
+    // dans un autre fuseau que celui qui a alimenté le dernier point.
+    meter_latest: Option<i64>,
 }
 
 // Une création de processus concurrente peut temporairement hériter du
@@ -234,7 +237,7 @@ fn objects(db: &Connection) -> Result<Vec<Object>> {
 fn verify(db: &Connection, mode: &str, version: i64) -> Result<Verified> {
     let reference = Connection::open_in_memory().map_err(db_error)?;
     reference.execute_batch(V1).map_err(db_error)?;
-    if version == 2 {
+    if version >= 2 {
         reference.execute_batch(V2).map_err(db_error)?;
     }
     if objects(db)? != objects(&reference)? {
@@ -257,9 +260,9 @@ fn verify(db: &Connection, mode: &str, version: i64) -> Result<Verified> {
         return Err("integrity");
     }
     let verified = verify_documents(db, version)?;
-    if version == SCHEMA {
+    if version >= 2 {
         verify_attempts(db, verified.latest)?;
-        verify_measures(db, verified.latest)?;
+        verify_measures(db, &verified, version)?;
     }
     Ok(verified)
 }
@@ -304,8 +307,14 @@ fn schema(db: &mut Connection, mode: &str, creating: bool) -> Result<Verified> {
         )
         .map_err(db_error)?;
         tx.execute_batch(V2).map_err(db_error)?;
+    }
+    if v == 2 {
+        migrate_meter(&tx, &mut verified)?;
+    }
+    if v < SCHEMA {
         tx.pragma_update(None, "user_version", SCHEMA)
             .map_err(db_error)?;
+        verified = verify(&tx, mode, SCHEMA)?;
     }
     verified.data_version = data_version(&tx)?;
     tx.commit().map_err(db_error)?;
@@ -416,7 +425,7 @@ fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
         return Err("integrity");
     }
     let mut linked = i64::from(settings.is_some());
-    let legacy = schema_version == SCHEMA && settings.is_none();
+    let legacy = schema_version >= 2 && settings.is_none();
     let frame = snapshot(db, if legacy { "snapshot-v1" } else { "snapshot" })?;
     if settings.is_some() && frame.is_none() {
         return Err("integrity");
@@ -437,17 +446,31 @@ fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
     let mut latest = now;
     if let Some(bytes) = document(db, "clock", 8, None)? {
         latest = i64::from_be_bytes(bytes.try_into().map_err(|_| "timestamp")?);
-        if latest <= now || schema_version != SCHEMA || settings.is_none() {
+        if latest <= now || schema_version < 2 || settings.is_none() {
             return Err("timestamp");
         }
         linked += 1;
     }
+    let meter_latest = if let Some(bytes) = document(db, "meter-clock", 8, None)? {
+        let at = i64::from_be_bytes(bytes.try_into().map_err(|_| "timestamp")?);
+        if schema_version != SCHEMA
+            || settings.is_none()
+            || !(latest.saturating_sub(12 * 3600)..=latest.saturating_add(14 * 3600)).contains(&at)
+        {
+            return Err("timestamp");
+        }
+        linked += 1;
+        Some(at)
+    } else {
+        None
+    };
     if count != linked {
         return Err("integrity");
     }
     Ok(Verified {
         now,
         latest,
+        meter_latest,
         data_version: data_version(db)?,
     })
 }
@@ -495,13 +518,51 @@ fn first_meter_day(db: &Connection, latest: i64) -> Result<i64> {
     Ok(first_day(latest) - lag)
 }
 
-fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
-    let meter_now = meter_calendar(latest)?;
+// La v2 de développement utilisait des instants Unix. Les dernières
+// copies de travail encodaient déjà chaque midi civil à 12 h UTC.
+// En cas de collision, SQLite annule l'intégralité de la migration.
+fn migrate_meter(tx: &Transaction<'_>, verified: &mut Verified) -> Result<()> {
+    let mut read = tx
+        .prepare("SELECT stamp,value FROM measures WHERE metric='energy' ORDER BY day")
+        .map_err(db_error)?;
+    let previous: Vec<(i64, f64)> = read
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(db_error)?;
+    drop(read);
+    if previous.is_empty() {
+        return Ok(());
+    }
+    let normalized = previous.iter().all(|(at, _)| at.rem_euclid(DAY) == DAY / 2);
+    if !normalized {
+        tx.execute("DELETE FROM measures WHERE metric='energy'", [])
+            .map_err(db_error)?;
+        let mut insert = tx
+            .prepare("INSERT INTO measures(metric,day,stamp,value) VALUES('energy',?1,?2,?3)")
+            .map_err(db_error)?;
+        for (at, value) in previous {
+            let civil = meter_calendar(at)?;
+            insert
+                .execute(params![civil.div_euclid(DAY), civil, value])
+                .map_err(db_error)?;
+        }
+    }
+    let bound = meter_calendar(verified.latest)?;
+    save_document(tx, "meter-clock", &bound.to_be_bytes())?;
+    verified.meter_latest = Some(bound);
+    Ok(())
+}
+
+fn verify_measures(db: &Connection, verified: &Verified, schema_version: i64) -> Result<()> {
+    let latest = verified.latest;
+    let meter_now = verified.meter_latest.unwrap_or(latest);
     let meter_first = first_meter_day(db, meter_now)?;
     let mut query = db
         .prepare("SELECT metric,day,stamp,value FROM measures")
         .map_err(db_error)?;
     let mut rows = query.query([]).map_err(db_error)?;
+    let mut meter = false;
     while let Some(row) = rows.next().map_err(db_error)? {
         let name = row
             .get_ref(0)
@@ -515,6 +576,7 @@ fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
         let day: i64 = row.get(1).map_err(db_error)?;
         let at: i64 = row.get(2).map_err(db_error)?;
         let value: f64 = row.get(3).map_err(db_error)?;
+        meter |= metric == Metric::Energy;
         if !metric.accepts(value)
             || at <= 0
             || at
@@ -533,6 +595,9 @@ fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
         {
             return Err("measure");
         }
+    }
+    if schema_version == SCHEMA && meter != verified.meter_latest.is_some() {
+        return Err("measure");
     }
     Ok(())
 }
@@ -782,7 +847,7 @@ impl State {
         }
         // Un point par jour et par grandeur, aucune copie des séries détaillées Beszel.
         let first = first_day(latest);
-        let meter_latest = meter_calendar(latest)?;
+        let meter_latest = meter_calendar(latest)?.max(previous.meter_latest.unwrap_or(i64::MIN));
         let meter_now = meter_calendar(now)?;
         {
             let mut insert = tx
@@ -820,12 +885,26 @@ impl State {
             [first, meter_first],
         )
         .map_err(db_error)?;
+        let has_meter: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM measures WHERE metric='energy')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if has_meter {
+            save_document(&tx, "meter-clock", &meter_latest.to_be_bytes())?;
+        } else if previous.meter_latest.is_some() {
+            tx.execute("DELETE FROM documents WHERE name='meter-clock'", [])
+                .map_err(db_error)?;
+        }
         verify_attempts(&tx, latest)?;
         self.lock.check(&self.root)?;
         tx.commit().map_err(db_error)?;
         self.verified.set(Verified {
             now,
             latest,
+            meter_latest: has_meter.then_some(meter_latest),
             ..previous
         });
         Ok(())

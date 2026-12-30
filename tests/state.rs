@@ -848,3 +848,141 @@ fn the_eleventh_meter_day_is_counted_in_the_portal_time_zone_even_before_midnigh
         365
     );
 }
+
+#[test]
+fn meter_calendar_restores_between_zones_without_publishing_a_future_reading() {
+    const CHILD: &str = "NEXT_TEST_METER_TRANSFER";
+    let Ok(root) = std::env::var(CHILD) else {
+        for (from, to, instant, lag) in [
+            (
+                "America/New_York",
+                "Europe/Paris",
+                "2026-12-30T23:30:00Z",
+                "11",
+            ),
+            (
+                "Pacific/Kiritimati",
+                "America/New_York",
+                "2026-12-29T11:00:00Z",
+                "1",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            for (step, zone) in [("write", from), ("read", to), ("again", to)] {
+                let output = Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "meter_calendar_restores_between_zones_without_publishing_a_future_reading",
+                    ])
+                    .env_clear()
+                    .env("TZ", zone)
+                    .env(CHILD, dir.path())
+                    .env("INSTANT", instant)
+                    .env("LAG", lag)
+                    .env("STEP", step)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{from}→{to} {step}: {}",
+                    String::from_utf8_lossy(&output.stdout)
+                );
+            }
+        }
+        return;
+    };
+    use jiff::ToSpan;
+    let now = std::env::var("INSTANT")
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_second();
+    let lag = std::env::var("LAG").unwrap().parse::<i32>().unwrap();
+    let root = Path::new(&root);
+    let mut store = State::open(root, true).unwrap();
+    if std::env::var("STEP").unwrap() == "write" {
+        let date = next_portal::date(now).unwrap();
+        let zone = next_portal::config::timezone();
+        let samples = (lag..lag + 366)
+            .map(|d| Measure {
+                metric: Metric::Energy,
+                at: zone
+                    .to_timestamp(date.checked_sub(d.days()).unwrap().at(12, 0, 0, 0))
+                    .unwrap()
+                    .as_second(),
+                value: d as f64,
+            })
+            .collect::<Vec<_>>();
+        store
+            .checkpoint(FIRST, &json!({"timestamp":now}), root, &[], &samples)
+            .unwrap();
+        return;
+    }
+    assert_eq!(store.configuration().unwrap().unwrap(), FIRST);
+    let history = store.history(Metric::Energy, now).unwrap();
+    assert!(history.iter().all(|(at, _)| *at <= now));
+    assert!(history.len() >= 350);
+    let expected = if lag == 1 { 2. } else { 11. };
+    assert_eq!(history.last().unwrap().1, expected);
+    store
+        .checkpoint(FIRST, &json!({"timestamp":now+1}), root, &[], &[])
+        .unwrap();
+}
+
+#[test]
+fn meter_v2_migrates_unix_days_once_and_refuses_a_damaged_anchor() {
+    // Révision de travail V2, avant la normalisation du calendrier.
+    let root = tempfile::tempdir().unwrap();
+    let mut store = State::open(root.path(), true).unwrap();
+    let date = jiff::civil::date(2026, 12, 30);
+    let at = next_portal::config::timezone()
+        .to_timestamp(date.at(12, 0, 0, 0))
+        .unwrap()
+        .as_second();
+    let now = at + 86400;
+    let frame = json!({"timestamp":now});
+    store
+        .checkpoint(FIRST, &frame, root.path(), &[], &[])
+        .unwrap();
+    drop(store);
+    let file = root.path().join(DB_NAME);
+    {
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch("PRAGMA user_version=2; DELETE FROM documents WHERE name='meter-clock'")
+            .unwrap();
+        for d in 0..=365 {
+            let time = at - 86400 * d;
+            db.execute(
+                "INSERT INTO measures(metric,day,stamp,value) VALUES ('energy',?1,?2,?3)",
+                rusqlite::params![time / 86400, time, d as f64],
+            )
+            .unwrap();
+        }
+    }
+    for _ in 0..2 {
+        let store = State::open(root.path(), true).unwrap();
+        assert_eq!(store.configuration().unwrap().unwrap(), FIRST);
+        let points = store.history(Metric::Energy, at).unwrap();
+        assert_eq!(points.len(), 366);
+        assert_eq!(points.last(), Some(&(at, 0.)));
+        assert_eq!(points.first(), Some(&(at - 365 * 86400, 365.)));
+    }
+    let db = Connection::open(&file).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        db.execute(
+            "UPDATE documents SET content=?1 WHERE name='meter-clock'",
+            [(now + 90_000).to_be_bytes()]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let original = fs::read(&file).unwrap();
+    assert!(State::open(root.path(), true).is_err());
+    assert_eq!(fs::read(file).unwrap(), original);
+}

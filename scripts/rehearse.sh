@@ -124,11 +124,11 @@ function snapshot(source,data,dir) {
       'base64 /tmp/header'
     ].join('\n')),'base64');
     check(header.length === 100 && header.subarray(0,16).toString() === 'SQLite format 3\0' &&
-      header.readUInt32BE(60) === 2 && header.readUInt32BE(68) === 0x4e50544c);
+      header.readUInt32BE(60) === 3 && header.readUInt32BE(68) === 0x4e50544c);
   } else {
     check(listing.includes('  ./.next-portal-rust\n') && listing.includes('  ./cadrans.json\n'));
   }
-  return JSON.stringify({format:1,source,schema:modern ? 2 : 0,stack:fingerprint(dir),files:listing});
+  return JSON.stringify({format:1,source,schema:modern ? 3 : 0,stack:fingerprint(dir),files:listing});
 }
 function backup(name,source,data,dir) {
   const manifest = snapshot(source,data,dir);
