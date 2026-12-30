@@ -470,11 +470,11 @@ async function snapshot(cdp) {
   return Object.fromEntries(metrics.filter(m => names.includes(m.name)).map(m => [m.name,m.value]));
 }
 
-async function localPage(browser, demo, viewport, errors, requestStarted) {
+async function localPage(browser, demo, viewport, errors, requestStarted, deviceScaleFactor=1) {
   const [width,height] = viewports[viewport];
   const touch = viewport !== 'desktop';
   const context = await browser.newContext({
-    viewport:{width,height}, hasTouch:touch, isMobile:touch, deviceScaleFactor:1,
+    viewport:{width,height}, hasTouch:touch, isMobile:touch, deviceScaleFactor,
     locale:'fr-FR', timezoneId:'UTC', reducedMotion:'no-preference', serviceWorkers:'block'
   });
   try {

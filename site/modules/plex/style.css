@@ -111,7 +111,8 @@ dialog[open] .player .cover{box-shadow:none}
 /* Une session seule occupe la place du sélecteur, sans modifier la fenêtre. */
 dialog[open][data-view=plex] {
   --card-height:230px;
-  --frame-height:136px;
+  /* En-tête 68, pied 60, marges de section 20 et deux traits de 1 px. */
+  --frame-height:150px;
   --controls-height:56px;
   height:calc(var(--frame-height) + var(--card-height) + var(--controls-height))
 }

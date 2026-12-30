@@ -4,19 +4,24 @@ import {cellOutline} from './backdrop.js';
 import {nav,motion,panel} from './ui.js';
 import {links, services} from './catalog.js';
 
-// Seuls le pictogramme et la lumière intérieure répondent au pointeur.
-// Les cibles des clics et le contour suivent toujours la grille du fond.
+// Les cibles et le tracé du contour restent fixes sous le pointeur.
 function trackPointer(blocked) {
   const fine=matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none)');
-  // Un seul reflet suit la cible. Son tracé réduit laisse le contour intact.
-  const glint=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  // La lumière traverse le trait de la tuile. Le dégradé tourne dans le
+  // repère de son SVG et reprend sa couleur sans dessiner de forme en plus.
+  const glint=document.createElementNS('http://www.w3.org/2000/svg','radialGradient');
+  glint.id='grid-reflection';
   glint.classList.add('grid-glint');
-  glint.setAttribute('viewBox','-52 -58 104 116');
-  glint.setAttribute('aria-hidden','true');
-  glint.innerHTML='<linearGradient id="grid-depth" x2="24%" y2="100%">'+
-    '<stop stop-color="white" stop-opacity=".16"/><stop offset=".48" stop-opacity="0"/>'+
-    '<stop offset="1" stop-opacity=".35"/></linearGradient>'+
-    '<path transform="scale(.95)" pathLength="100" fill="url(#grid-depth)" d="'+cellOutline+'"/>';
+  glint.setAttribute('gradientUnits','userSpaceOnUse');
+  glint.setAttribute('cx','52');
+  glint.setAttribute('cy','0');
+  glint.setAttribute('r','52');
+  glint.innerHTML='<stop stop-color="color-mix(in srgb,currentColor 24%,white)"/>'+
+    '<stop offset=".24" stop-color="color-mix(in srgb,currentColor 37%,white)"/>'+
+    '<stop offset=".52" stop-color="color-mix(in srgb,currentColor 67%,white)"/>'+
+    '<stop offset=".78" stop-color="color-mix(in srgb,currentColor 92%,white)"/>'+
+    '<stop offset="1" stop-color="currentColor"/>'+
+    '<animateTransform attributeName="gradientTransform" type="rotate" from="0" to="360" dur="2.8s" repeatCount="indefinite"/>';
   let lit=new Set(),pending,target,x,y;
   function clear() {
     if(pending) cancelAnimationFrame(pending);
@@ -28,11 +33,9 @@ function trackPointer(blocked) {
   function paint() {
     pending=0;
     if(document.hidden || blocked() || !motion.matches || !nav.contains(target)) return clear();
-    const bubble=target.querySelector('.bubble');
-    if(glint.parentNode!==bubble) {
-      glint.style.color=getComputedStyle(bubble.querySelector('.orbit')).color;
-      bubble.append(glint);
-    }
+    const border=target.querySelector('.orbit svg');
+    if(!border) return clear();
+    if(glint.parentNode!==border) border.append(glint);
     const next=new Map();
     for(const node of nav.querySelectorAll('div:not([hidden]) > :is(a,button)[data-key]:not([hidden])')) {
       const r=node.getBoundingClientRect();

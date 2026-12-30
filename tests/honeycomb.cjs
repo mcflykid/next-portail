@@ -360,31 +360,34 @@ async function proximity(page,settled) {
   const center=await snapshot();
   const glint=page.locator('nav .grid-glint');
   assert.equal(await glint.count(),1,'Un seul reflet au survol');
-  assert(await glint.evaluate(svg=>{
-    const face=svg.closest('[data-key]');
-    const edge=face.querySelector('.orbit path'),line=svg.querySelector('path');
-    const animation=line.getAnimations().find(a=>a.animationName==='grid-glint');
-    if(face.dataset.key!=='bookorbit' || getComputedStyle(svg).pointerEvents!=='none' ||
-       !animation || animation.playState!=='running') return false;
-    const style=getComputedStyle(line);
-    animation.pause();
-    animation.currentTime=0;
-    const start=style.strokeDashoffset;
-    animation.currentTime=animation.effect.getTiming().duration/4;
-    const moved=start!==style.strokeDashoffset;
-    animation.play();
-    if(!moved || style.stroke==='none' || style.strokeDasharray==='none') return false;
-    const matrix=edge.getScreenCTM().inverse().multiply(line.getScreenCTM());
-    const half=parseFloat(style.strokeWidth)/2;
-    for(let i=0;i<60;i++) {
-      const p=line.getPointAtLength(i*line.getTotalLength()/60);
-      for(const [x,y] of [[half,0],[-half,0],[0,half],[0,-half]]) {
-        const q=new DOMPoint(p.x+x,p.y+y).matrixTransform(matrix);
-        if(!edge.isPointInFill(q) || edge.isPointInStroke(q)) return false;
-      }
+  assert(await glint.evaluate(gradient=>{
+    const face=gradient.closest('[data-key]');
+    const edge=face.querySelector('.orbit path'),svg=edge.ownerSVGElement;
+    if(face.dataset.key!=='bookorbit' || gradient.localName!=='radialGradient' ||
+       gradient.ownerSVGElement!==svg || face.querySelectorAll('.orbit path').length!==1 ||
+       face.querySelectorAll('.bubble > svg').length!==0 || getComputedStyle(gradient).pointerEvents!=='none')
+      return false;
+    const style=getComputedStyle(edge);
+    if(!style.stroke.includes('#'+gradient.id) || style.strokeDasharray!=='none' ||
+       edge.hasAttribute('transform') || +parseFloat(style.strokeWidth)!==2.55) return false;
+    const stops=[...gradient.querySelectorAll('stop')].map(n=>getComputedStyle(n).stopColor);
+    if(new Set(stops).size<4 || stops.at(-1)!==style.color) return false;
+    const transform=()=>gradient.gradientTransform.animVal.getItem(0).matrix;
+    const duration=gradient.querySelector('animateTransform').getSimpleDuration();
+    const at=svg.getCurrentTime();
+    svg.pauseAnimations();
+    try {
+      svg.setCurrentTime(0);
+      const a=transform().a;
+      svg.setCurrentTime(duration/4);
+      const b=transform().b;
+      svg.setCurrentTime(duration);
+      return Math.abs(a-1)<.01 && Math.abs(b-1)<.01 && Math.abs(transform().a-a)<.01;
+    }finally{
+      svg.setCurrentTime(at);
+      svg.unpauseAnimations();
     }
-    return true;
-  }),'Segment lumineux mobile intérieur au contour');
+  }),'Seule la couleur du contour unique doit évoluer, sans second trait');
   const fixed=state=>{
     for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
   };
@@ -412,7 +415,7 @@ async function proximity(page,settled) {
     document.dispatchEvent(new Event('visibilitychange'));
   })]);
   await page.mouse.move(book.x,book.y);
-  await glint.waitFor();
+  await glint.waitFor({state:'attached'});
   await page.mouse.move(1,1);
   await glint.waitFor({state:'detached'});
   await page.mouse.move(rest.clock.x,rest.clock.y);

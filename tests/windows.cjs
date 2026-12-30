@@ -96,6 +96,14 @@ async function exercise(browser,engine,viewport) {
       ?{body:'{"timestamp":',contentType:'application/json'}
       :{json:data,headers:{Date:new Date(data.timestamp*1000).toUTCString()}}));
     await page.goto(origin+'/');
+    const plex=q('nav [data-key=plex][aria-haspopup]');
+    await click(plex.locator('.bubble'));
+    await q('dialog[open][data-module=plex] .player').first().waitFor();
+    await page.waitForFunction(()=>!document.querySelector('dialog[open]')?.getAnimations().some(a=>a.playState==='running'));
+    assert.deepEqual((await page.evaluate(box)).clipped,[],engine+' '+viewport+' Plex · navigation sans défilement');
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    assert.ok(await plex.evaluate(e=>document.activeElement===e));
     for(const id of ['cpu','ram','storage','raid','freebox-delta','dsm','dockhand','c411','airvpn','alerts','tautulli','myelectricaldata','seerr','radarr','sonarr','deemix']) {
       const key=q('nav [data-key="'+id+'"]');
       await click(key.locator('.bubble'));
@@ -213,7 +221,7 @@ async function exercise(browser,engine,viewport) {
       assert.ok(await key.evaluate(e=>document.activeElement===e),id+' · retour clavier');
     }
     assert.deepEqual(errors,[]);
-    console.log(engine,viewport,'16 fenêtres, navigation et mesures vérifiées');
+    console.log(engine,viewport,'17 fenêtres, navigation et mesures vérifiées');
   } finally {await context.close()}
 }
 

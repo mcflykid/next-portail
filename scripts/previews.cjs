@@ -21,11 +21,11 @@ function check(ok,message='Projection de démonstration non conforme') {
 // comprises. Toute nouvelle variante exige une revue des données publiables.
 // Les champs qui dépendent du cycle sont contrôlés séparément ci-dessous.
 const fingerprints={
-  cadrans:'4316929e85d6d2b537b5285d7a4c1069b61da764427d9d0a9263f0d8c80bc809',
+  cadrans:'7dae2878257ab01b7c6ed1ec818284eab1f5c350f411903c40e7386a71d7d2f5',
   'details-downloads':'e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840',
   'details-plex':'a0b09267e96891b46de1bdf131635dc1daede5478c845b2b9ffeeae7c1998d3c',
   'details-releases':'b8a283f5463cd7a8843efa3d87af9ac9c942b8213c51c6a79d749e09d939a26d',
-  'details-requests':'b489875a2b541b11cea739c84cc8281ced09667690b7d4d6e9cea31cd89d9530',
+  'details-requests':'b4769f94c4df2a251825771a72377c1ae72927d8636387fc9b23e2c3e0a0b272',
   meteo:'20ebc125c467a5dc2dbc41116324d993b3a8264a0d599b815eeb8bad16e04dce',
   nouveautes:'ad5bdd402ce054c3eb6ced7beb1de903f42f33c07fcc0e213331344f470eced5'
 };
@@ -153,7 +153,9 @@ function validateData(read) {
   }
   for(const key in d.observed)d.observed[key]=near(d.observed[key]);
   for(const state of Object.values(d.galleryStatus))state.at=near(state.at);
-  for(const points of [d.freebox.history,d.system.history,d.system.temperatures])
+  check(same(d.freebox,{down:80000,up:600,bandwidth_down:8000000000,bandwidth_up:700000000,uptime:200000,missed:2}));
+  check(gallery.Films.some(item=>item.cover===values['details-requests'][0].cover));
+  for(const points of [d.system.history,d.system.temperatures])
     points[0][0]=near(points[0][0]);
   d.airvpn.since=near(d.airvpn.since,-800);
   check(Number.isSafeInteger(d.dsm.latency)&&d.dsm.latency>=0&&d.dsm.latency<=500);
@@ -188,7 +190,7 @@ function geometry(root) {
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
   for(let node=walker.nextNode();node;node=walker.nextNode()){
     const el=node.parentElement;
-    if(!node.data.trim()||el.closest('svg,details:not([open]) > :not(summary)')||
+    if(!node.data.trim()||el.closest('svg')||
       !parseFloat(getComputedStyle(el).fontSize))continue;
     const range=document.createRange();
     range.selectNodeContents(node);
@@ -259,11 +261,11 @@ async function settle(root,label) {
 
 async function capture(browser,demo,format,images) {
   const errors=[];
-  const {page,context,touch}=await localPage(browser,demo,format,errors,()=>{});
-  async function save(name,clip){
-    const png=await page.screenshot({clip,type:'png'});
+  const {page,context,touch}=await localPage(browser,demo,format,errors,()=>{},format==='desktop'?2:1);
+  async function save(name,clip,scale=1){
+    const png=await page.screenshot({clip,type:'png',scale:scale===2?'device':'css'});
     const {width,height}=clip??page.viewportSize();
-    check(png.readUInt32BE(16)===width&&png.readUInt32BE(20)===height,'Capture tronquée');
+    check(png.readUInt32BE(16)===width*scale&&png.readUInt32BE(20)===height*scale,'Capture tronquée');
     check(!images.has(name)&&!errors.length&&page.url()===origin+'/'&&context.pages().length===1,
       'Échec de la visite locale');
     images.set(name,png);
@@ -272,9 +274,10 @@ async function capture(browser,demo,format,images) {
     await context.addInitScript(()=>{
       // Aucune lecture système ni demande de permission. En cas de défaut
       // d'un gestionnaire, bloquer également la navigation native du lien.
-      Object.defineProperty(window,'speechSynthesis',{value:undefined});
       Object.defineProperty(navigator,'mediaDevices',{value:undefined});
       const blocked=()=>{throw Error('Action interdite')};
+      for(const key of ['speechSynthesis','SpeechSynthesisUtterance'])
+        Object.defineProperty(window,key,{get:blocked});
       if(window.Notification){
         Notification.requestPermission=blocked;
         window.Notification=new Proxy(Notification,{construct:blocked});
@@ -302,15 +305,16 @@ async function capture(browser,demo,format,images) {
       'Cadran périmé ou rôle inattendu');
     if(!touch){
       await save('dashboard.png');
-      // Utiliser le zoom du portail pour isoler chaque raccourci et l'horloge.
-      await page.setViewportSize({width:2048,height:2100});
-      for(let i=0;i<10;i++)await page.keyboard.press('+');
-      await settle(grid,'Grille agrandie');
+      // Isoler les onze tuiles sans fiche à la densité native de la capture.
+      await page.setViewportSize({width:1820,height:1480});
+      await settle(grid,'Grille de référence');
       for(const {id,panel} of buttons){
         if(panel)continue;
         const area=await grid.locator('[data-key="'+id+'"] .bubble').boundingBox();
-        check(area.width>=200&&area.height>=180,'Zoom insuffisant');
-        const clip=frame(area,4);
+        check(area.width*2>=200&&area.height*2>=180,'Résolution insuffisante');
+        const clip={x:Math.round(area.x+area.width/2-75),y:Math.round(area.y+area.height/2-83.5),width:150,height:167};
+        check(clip.x<=area.x&&clip.y<=area.y&&clip.x+clip.width>=area.x+area.width&&
+          clip.y+clip.height>=area.y+area.height,'Tuile partiellement cadrée');
         // Une page en quinconce peut montrer des fragments de titre dans les coins.
         const clean=await grid.evaluate((nav,{id,clip})=>[...nav.querySelectorAll('[data-key]')]
           .filter(n=>n.dataset.key!==id).every(n=>{
@@ -320,14 +324,13 @@ async function capture(browser,demo,format,images) {
               r.right<=clip.x || r.left>=clip.x+clip.width);
           }),{id,clip});
         check(clean,'Titre voisin dans la capture de '+id);
-        await save('previews/'+id+'.png',clip);
+        await save('previews/'+id+'.png',clip,2);
       }
-      await page.keyboard.press('0');
       const [width,height]=viewports.desktop;
       await page.setViewportSize({width,height});
       await settle(grid,'Retour à la grille');
     }
-    const covers={bookorbit:4,radarr:1,sonarr:1,deemix:1,releases:1};
+    const covers={bookorbit:4,radarr:1,sonarr:1,deemix:1,releases:1,seerr:1};
     for(const {id,panel} of buttons){
       if(!panel||(touch&&id!=='weather'))continue;
       const button=grid.locator('[data-key="'+id+'"][aria-haspopup=dialog]');

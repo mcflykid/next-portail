@@ -110,6 +110,10 @@ test('Caddy accepte chaque élément du cœur et refuse les autres chemins du po
   const line=text.match(/^\s*path_regexp public (\S+)$/m);
   assert.ok(line,'Règle explicite de la projection publique');
   const allowed=new RegExp(line[1]);
+  // Le nom peut être autorisé alors que le module ne fournit plus de feuille.
+  // Dans ce cas, garder les règles de réponse du site jusqu'au 404 explicite.
+  assert.ok(allowed.test('/modules/tautulli/style.css'));
+  assert.match(text,/file_server @portal\s*\{\s*pass_thru\s*\}\s*respond 404/);
   const files=fs.readdirSync('site/portal').sort();
   const served=new Set([...fs.readFileSync('src/engine.rs','utf8')
     .matchAll(/^\s+"portal\/([a-z0-9._-]+)",$/gm)].map(m=>m[1]));
