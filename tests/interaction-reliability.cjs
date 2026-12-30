@@ -148,6 +148,185 @@ async function revokedBooks(page,{index}) {
   } finally { gate.resolve(); }
 }
 
+const weatherURL=origin+'/meteo.json';
+function weatherSample(index) {
+  const sample=JSON.parse(read('meteo.json'));
+  sample.temp=31;
+  sample.celebration='Fête témoin';
+  sample.hours[0].rain=87;
+  sample.hours[0].time=index.timestamp+600;
+  sample.sun={[sample.date]:[index.timestamp-1800,index.timestamp+3600]};
+  index.weatherRevision=revision(sample);
+  index.catalogScopes={...index.catalogScopes,weather:'1122334455667788'};
+  index.status={...index.status,weather:{state:'fresh',attempt:index.timestamp,lastSuccess:index.timestamp}};
+  return sample;
+}
+
+async function openWeather(page) {
+  await page.goto(origin+'/');
+  const dial=page.locator('nav.ready [data-key=weather]');
+  await dial.click();
+  await page.locator('dialog .weather-now strong').filter({hasText:'31°'}).waitFor();
+  assert.match(await dial.getAttribute('aria-description'),/87 %/);
+  assert.match(await page.locator('dialog section').textContent(),/Fête témoin/);
+  return dial;
+}
+
+async function noWeather(page,dial) {
+  assert.equal(await dial.locator('b').textContent(),'—');
+  assert.equal(await dial.getAttribute('aria-label'),'Météo, indisponible');
+  assert.equal(await dial.getAttribute('aria-description'),null);
+  assert.equal(await dial.getAttribute('title'),'');
+  assert.equal(await dial.evaluate(b=>b.classList.contains('rain-soon')),false);
+  assert.equal(await page.locator('dialog .weather-now,dialog .hours,dialog [data-solar]').count(),0);
+  assert.doesNotMatch(await page.locator('dialog section').textContent(),/Fête témoin|Dernier relevé/);
+}
+
+async function withdrawWeather(page,index) {
+  delete index.catalogScopes.weather;
+  delete index.weatherRevision;
+  delete index.observed.weather;
+  index.status.weather={state:'unconfigured',attempt:null,lastSuccess:null};
+  // Ce second cadran confirme que le nouvel index est appliqué, même en cas de régression météo.
+  index.vpn='stopped';
+  await refresh(page);
+  await page.locator('nav [data-key=airvpn][aria-label$="Arrêté"]').waitFor({state:'attached'});
+}
+
+async function revokedWeather(page,{index}) {
+  const sample=weatherSample(index);
+  let requests=0;
+  await page.route(weatherURL,route=>{
+    requests++;
+    return route.fulfill({json:sample});
+  });
+  const dial=await openWeather(page);
+  const freshness=page.locator('dialog header .freshness');
+  await withdrawWeather(page,index);
+  await noWeather(page,dial);
+  const unavailable=page.getByText('Météo indisponible',{exact:true});
+  await unavailable.waitFor();
+  const withdrawn=await freshness.textContent();
+  await dismiss(page);
+  assert(await dial.evaluate(b=>b===document.activeElement));
+  await dial.click();
+  await unavailable.waitFor();
+  assert.equal(requests,1);
+  // La même révision peut être autorisée de nouveau, après une nouvelle lecture.
+  index.catalogScopes.weather='8877665544332211';
+  index.weatherRevision=revision(sample);
+  index.observed.weather=index.timestamp;
+  index.status.weather={state:'fresh',attempt:index.timestamp,lastSuccess:index.timestamp};
+  await refresh(page);
+  await page.locator('dialog .weather-now').waitFor();
+  assert.equal(requests,2);
+  assert.deepEqual([withdrawn,await freshness.textContent()],['Non configuré','']);
+}
+
+async function lateWeather(page,{index}) {
+  const sample=weatherSample(index);
+  const gate=Promise.withResolvers();
+  await page.route(weatherURL,async route=>{
+    await gate.promise;
+    await route.fulfill({json:sample});
+  });
+  try {
+    const pending=page.waitForRequest(weatherURL);
+    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+    const dial=page.locator('nav.ready [data-key=weather]');
+    await dial.click();
+    const request=await pending;
+    await page.getByText(/Chargement des prévisions/).waitFor();
+    await withdrawWeather(page,index);
+    gate.resolve();
+    assert.equal((await request.response())?.status(),undefined,'La lecture retirée doit être annulée');
+    await page.getByText('Météo indisponible',{exact:true}).waitFor();
+    await noWeather(page,dial);
+  } finally { gate.resolve(); }
+}
+
+async function outageWeather(page,{index}) {
+  const sample=weatherSample(index);
+  let available=true;
+  await page.route(weatherURL,route=>route.fulfill(available?{json:sample}:{status:503}));
+  const dial=await openWeather(page);
+  available=false;
+  index.weatherRevision=revision({...sample,temp:32});
+  const failed=page.waitForResponse(weatherURL);
+  await refresh(page);
+  const response=await failed;
+  assert.equal(response.status(),503);
+  await response.finished();
+  assert.equal(await dial.locator('b').textContent(),'31°');
+  assert.equal(await page.locator('dialog .weather-now strong').textContent(),'31°');
+}
+
+async function rotatedWeather(page,{index}) {
+  const sample=weatherSample(index);
+  const gate=Promise.withResolvers();
+  let requests=0;
+  await page.route(weatherURL,async route=>{
+    if(++requests===1) return route.fulfill({json:sample});
+    await gate.promise;
+    await route.fulfill({status:503});
+  });
+  try {
+    const dial=await openWeather(page);
+    // Même empreinte annoncée, mais autre origine. Effacer dès l'index.
+    index.catalogScopes.weather='8877665544332211';
+    const next=page.waitForRequest(weatherURL);
+    await refresh(page);
+    await next;
+    await noWeather(page,dial);
+    gate.resolve();
+    await page.getByText('Météo indisponible',{exact:true}).waitFor();
+    await noWeather(page,dial);
+    assert.equal(requests,2);
+  } finally { gate.resolve(); }
+}
+
+async function legacyWeather(page,{index}) {
+  const sample=weatherSample(index);
+  delete index.catalogScopes;
+  delete index.status;
+  await page.route(weatherURL,route=>route.fulfill({json:sample}));
+  const dial=await openWeather(page);
+  sample.temp=32;
+  index.weatherRevision=revision(sample);
+  await refresh(page);
+  await page.locator('dialog .weather-now strong').filter({hasText:'32°'}).waitFor();
+  assert.equal(await dial.locator('b').textContent(),'32°');
+}
+
+async function retiredWeather(page,state) {
+  const sample=weatherSample(state.index);
+  await page.route(weatherURL,route=>route.fulfill({json:sample}));
+  const dial=await openWeather(page);
+  await dismiss(page);
+  await page.locator('nav.ready [data-key=cpu]').click();
+  const close=page.locator('dialog[open][data-module=cpu] header button');
+  await close.focus();
+  const neighbors=()=>dial.evaluate(b=>[...b.parentElement.children].filter(n=>n!==b)
+    .map(n=>n.getBoundingClientRect().x));
+  const before=await neighbors();
+  const catalog=state.catalog;
+  state.catalog=catalog.replace(/^weather .*\n/m,'');
+  await refresh(page);
+  await page.locator('link[href*="/modules/weather/"]').waitFor({state:'detached'});
+  assert.equal(await page.locator('dialog[open][data-module=cpu] .chart').count(),2);
+  await dial.waitFor({state:'hidden'});
+  assert.equal(await dial.filter({hasText:'31°'}).count(),0);
+  assert.equal(await page.locator('nav [data-key=weather][aria-description]').count(),0);
+  assert.deepEqual(await neighbors(),before);
+  assert(await close.evaluate(b=>b===document.activeElement));
+  state.catalog=catalog;
+  const reset=page.waitForEvent('framenavigated');
+  await page.keyboard.press('Escape');
+  await reset;
+  await dial.click();
+  await page.locator('dialog .weather-now strong').filter({hasText:'31°'}).waitFor();
+}
+
 async function calendar(page, state) {
   const {index, catalog} = state;
   const [day] = JSON.parse(read('details-releases.json'))[0];
@@ -363,7 +542,8 @@ for (const engine of ['webkit','chromium']) {
   test(engine, async t => {
     const browser = await playwright[engine].launch();
     try {
-      for (const run of [galleries,revokedBooks,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
+      for (const run of [galleries,revokedBooks,revokedWeather,lateWeather,outageWeather,rotatedWeather,legacyWeather,
+        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }

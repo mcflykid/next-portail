@@ -210,6 +210,8 @@ nav .bubble .monogram {
 }
 nav .caption {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 nav div[hidden],#pages[hidden],#actions[hidden] {display:none}
+/* Garder la place d'un cadran retiré jusqu'à la fermeture de la fenêtre. */
+nav div > [hidden] {visibility:hidden}
 nav .offset::before {content:"";width:var(--step)}
 nav div.sparse > *,nav .sparse.offset::before {width:min(calc(95vw / var(--columns)),210px)}
 nav div.sparse .caption {

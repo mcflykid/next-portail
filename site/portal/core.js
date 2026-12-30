@@ -335,7 +335,12 @@ function render(d) {
     if(JSON.stringify(prior?.[id])!==JSON.stringify(data.catalogScopes?.[id])) delete retained[id];
   reconcileSheets(retained);
   if (!selected) syncCenter(data);
-  if (selected && !widgets.get(selected.dataset.key)?.refresh && !closing && !document.hidden) display(selected.dataset.key);
+  if(selected && !closing && !document.hidden) {
+    const id=selected.dataset.key;
+    // Les fenêtres autonomes gèrent leur contenu. Leur état vient de l'index.
+    if(widgets.get(id)?.refresh) updateFooter(id);
+    else display(id);
+  }
 }
 // La panne du navigateur ne doit jamais renouveler un relevé déjà ancien.
 function validSamples(source,now,offline=false) {

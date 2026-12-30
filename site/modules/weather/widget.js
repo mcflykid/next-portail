@@ -227,17 +227,30 @@ function renderWeather() {
   b.setAttribute('aria-label','Météo, '+(stale?'indisponible':degree(weather.temp)+', '+sky(current)[1]));
 
 }
-let weatherTimer, indexRevision, notify;
+let weatherTimer, indexRevision, indexScope, notify;
 function awaitingForecast() {
   return !!weatherRequest || (!!indexRevision && !nextWeather);
 }
 export function onIndex(index) {
   const revision=index?.weatherRevision;
-  if(!notify || !revision || revision===indexRevision) return;
+  const scope=index?.catalogScopes?.weather;
+  if(!notify || (revision===indexRevision && scope===indexScope)) return;
+  // Une nouvelle origine peut publier les mêmes octets. Seule une mise à
+  // jour de la même origine peut conserver le dernier relevé en cas de panne.
+  const revoked=!revision || scope!==indexScope;
   indexRevision=revision;
+  indexScope=scope;
   cancelWeather();
   nextWeather=0;
-  scheduleWeather(notify);
+  if(revoked) {
+    weather=null;
+    renderWeather();
+    notify();
+  }
+  if(revision) scheduleWeather(notify);
+}
+export function onRetire(id) {
+  if(id==='weather') onIndex({});
 }
 function scheduleWeather(onChange) {
   clearTimeout(weatherTimer);
