@@ -6,6 +6,12 @@
 
 La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée sans fusion. La 0.3.0 remplace la 0.2.0. Ne pas reprendre l’envoi ou la publication de la version intermédiaire. La branche `develop/portail-0.3` part de `9a808aeec1ee27541e1a4a4bf700335299b74c4c`. La branche 0.2 et une archive Git complète vérifiée conservent cet état. La référence de retour reste `v0.1.0`, `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`.
 
+**E1 et E2 · contrôles avant livraison.** Le contrôle avant envoi de `3d1a7c4` a réussi. La [PR nº 6](https://github.com/mcflykid/next-portail/pull/6) a été ouverte. Sa première vérification distante, encore en file, a été annulée dès que l’essai de migration a signalé un écart. La référence à vérifier est désormais la dernière révision de la PR. Distinguer à la reprise la fusion, le tag, la publication de l’image, la mise en service et la validation fonctionnelle. Les preuves d’exploitation restent privées.
+
+- Sur `260d4a3`, les choix explicites de bibliothèques et les refus de renommages sont couverts par 13 tests de configuration, 21 tests de persistance et 391 tests de bibliothèque Rust réussis. Format, compilation de toutes les cibles et Clippy strict conformes. Le test SQLite de 02, adapté par 01, vérifie les deux sens du changement, à chaud et après redémarrage, même lors d’une panne.
+- Sur `f72d9d3`, le retrait du paramètre de décor préparé par 06 maintient les 105 opérations comparées. Les 72 parcours de galerie dans WebKit et Chromium ont réussi sur les deux modes de démonstration. La vérification des dépendances, de l’historique et des fichiers a réussi.
+- Avant publication, consigner les résultats de la recette complète sur la nouvelle révision, des contrôles de la forge et de la restauration. Avant installation, rapprocher la version, les empreintes des plateformes et la référence stable, puis vérifier les autorisations et l’état du service. Le [jalon 0.3.0](https://github.com/mcflykid/next-portail/milestone/2) reste ouvert jusqu’au bilan du [suivi de livraison](https://github.com/mcflykid/next-portail/issues/4).
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -17,11 +23,7 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 ## Réservations et prochaine action
 
-- E2 · 01 intègre le retrait isolé proposé par 06 dans `site/portal/ui.js`, `site/portal/carousel.js`, `site/modules/plex/widget.js` et sa preuve dans `docs/audit-0.3.md`. Aucune modification du rendu ou de la composition.
-
-- E1 · 01 réserve également `src/modules/export.rs` et `tests/appdata.rs` pour la reprise des fiches. 02 a préparé sur copie le test de reprise SQLite pour relecture et intégration par 01.
-
-- E1 · 01 réserve le couplage strict des noms BookOrbit avec les identifiants privés, `src/settings.rs`, `src/origins.rs`, `src/modules/additions/connector.rs`, `src/public.rs`, `tests/config.rs`, les seules initialisations Rust touchées, `config.example.yaml`, les notices correspondantes et le suivi. L’essai de migration a été refusé avant toute écriture. Conserver les quatre rubriques publiques sans inférence de nom. Revue indépendante par 10 avant envoi.
+- E1 et E2 · lots relus par 10. Les sources et tests sont libérés. 01 tient les six documents de suivi pendant la préparation de la livraison. Aucune autre réservation active.
 
 - E · 01 a consigné l’accord et les preuves de la recette locale. `ETAT.md` libéré. À chaque reprise, rapprocher la branche, la demande de fusion, les contrôles, les images publiées et le service qui s’exécute avant de poursuivre.
 

@@ -28,6 +28,10 @@ La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche d
 | D7 | D6 | Survol de grille, courbe de météo, calendrier vide et maquettes comparatives | Interactions stables, relevés fidèles et accord sur l’apparence des fenêtres |
 | D8 | Maquettes D7 arbitrées | Grille, bibliothèque, fenêtres, projection Freebox et Seedbox, audit des retraits | Horloge et couleurs des seuils validées. Périmètre gelé. Vérifier les parcours, le reflet, les boîtiers, le cadre Plex et la confidentialité. Joindre les preuves du dernier lot à la décision visuelle |
 | E | D8 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante et vérification de restauration. Publier puis installer après accord et réussite des contrôles. Conserver la pile de démonstration, la compilation et le tunnel |
+| E1 | Préparation de la migration | Vérification des noms BookOrbit | Déclarer la paire exacte, refuser une paire concurrente et invalider les données anciennes à chaud et au redémarrage. Vérifier la disponibilité des autres galeries |
+| E2 | Revue des références | Dernier retrait de code inutilisé | Contrôler les appels de couverture et les décors indépendants sur les deux modes de démonstration |
+| E3 | E1 et E2 intégrés et relus | [PR de livraison](https://github.com/mcflykid/next-portail/pull/6) et [publication](CONTRIBUTING.md#publier-une-version) | Rapprocher les preuves de la révision, du tag, des sources et des deux images. Conserver les références de retour et vérifier la restauration |
+| E4 | Version publiée et installation autorisée | Exploitation et stabilisation | Comparer chaque collecte, la projection publique et les interactions avant et après redémarrage du portail. Reproduire sur copie les défauts confirmés et publier un correctif distinct si nécessaire. Conserver les preuves privées et la pile de développement |
 
 ## Historique des lots 0.2.0
 
