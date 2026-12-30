@@ -18,9 +18,9 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 **Première action à la reprise** — recouper branche, réservations, écarts et dernières preuves de la 0.3.0. Procéder par différences sur un banc de développement isolé. Ne jamais modifier les références stables, lancer une publication ni utiliser la pile de production pendant ces essais.
 
 - 01 coordonne et réserve les six documents de suivi, les versions, le câblage Rust de configuration et publication, les déclarations de fichiers, la grille, la géométrie, le rendu des tuiles, les widgets et l’intégration des tests. La partie exploitation demeure privée.
-- 03 réserve `src/personal_art.rs` et ses tests internes pour la lecture et la validation des ressources personnelles.
-- 05 réserve `site/portal/complications.js` et `tests/complications.test.mjs` pour les libellés, chiffres et états vérifiés.
-- 07 réserve `site/portal/backdrop.js` et `site/portal/backdrop.css` pour le fond et ses deux mouvements.
+- 03 a remis le décodeur de ressources personnelles. 01 a intégré les options `apparence.animation_fond`, `apparence.image_fond` et la projection privée vers les seules ressources actives. Les deux tests d’intégration ont échoué avant ajout de la configuration, puis celui de bascule avant câblage au catalogue. Après intégration, 8 tests du lecteur et 36 tests de configuration, stockage, projection et désactivation réussissent. Formatage et Clippy strict sur toutes les cibles conformes. Relecture indépendante à effectuer.
+- 05 a remis les libellés, chiffres et états vérifiés. Les 15 tests ciblés passent. Le lot privé de choix d’icônes n’écrit rien dans le dépôt.
+- 07 a remis les deux fichiers de fond (Pulse et balayage). Nouvelle réservation de `tests/honeycomb.cjs` pour la vérification géométrique de la grille intégrée.
 - 10 effectue la revue indépendante des changements et des adaptations de recette. Les inscriptions 0.2.0 ci-dessous sont historiques.
 
 ## Historique de la préparation 0.2.0

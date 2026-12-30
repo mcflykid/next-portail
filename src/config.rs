@@ -142,7 +142,14 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
                 }
             }
             if id == "clock" {
-                spec["interface"] = json!({"apparence":settings.apparence,
+                // Le nom source du fond reste dans la configuration privée.
+                let a = &settings.apparence;
+                let appearance = json!({
+                    "titre":a.titre, "theme":a.theme, "fond":a.fond, "accent":a.accent,
+                    "flou_px":a.flou_px, "espacement_px":a.espacement_px,
+                    "animations":a.animations, "animation_fond":a.animation_fond
+                });
+                spec["interface"] = json!({"apparence":appearance,
                     "categories":settings.categories,"raccourcis":settings.raccourcis});
             }
         }

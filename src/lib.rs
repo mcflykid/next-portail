@@ -11,6 +11,7 @@ mod files;
 pub mod journal;
 mod notifications;
 mod origins;
+mod personal_art;
 mod providers;
 mod public;
 mod publish;

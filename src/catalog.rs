@@ -24,10 +24,56 @@ pub struct Task {
 }
 pub type Plan = BTreeMap<&'static str, Task>;
 type Signature = Vec<(String, u64, i64, i64, u64)>;
+// Le nom d’origine reste privé. Seuls les fichiers associés à un module
+// visible ou au fond choisi peuvent provoquer un nouveau décodage.
+fn art_signature(ctx: &Context, id: &str) -> Signature {
+    let (Some(root), Some(settings)) = (&ctx.appdata, &ctx.settings) else {
+        return Vec::new();
+    };
+    if !settings.modules.iter().any(|m| m.id == id) {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    let mut watch = |dir: &str, name: &str| {
+        let folder = root.join(dir);
+        if folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && let Ok(m) = folder.join(name).symlink_metadata()
+            && m.is_file()
+            && m.nlink() == 1
+        {
+            result.push((
+                format!("{dir}/{name}"),
+                m.ino(),
+                m.ctime(),
+                m.ctime_nsec(),
+                m.len(),
+            ));
+        }
+    };
+    for ext in ["svg", "png", "webp"] {
+        watch("icons", &format!("{id}.{ext}"))
+    }
+    if id == "clock"
+        && let Some(name) = &settings.apparence.image_fond
+    {
+        watch("backgrounds", name);
+    }
+    result
+}
+
+#[derive(Clone)]
+struct Entry {
+    signature: Signature,
+    personal: Signature,
+    files: Vec<String>,
+    spec: Value,
+    encoded: String,
+}
+
 #[derive(Default)]
 pub struct Catalog {
     warnings: BTreeMap<String, &'static str>,
-    entries: BTreeMap<String, (Signature, Value, String)>,
+    entries: BTreeMap<String, Entry>,
 }
 fn valid(id: &str) -> bool {
     !id.is_empty()
@@ -47,6 +93,13 @@ fn asset(name: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
         })
 }
+fn projected_asset(name: &str) -> bool {
+    asset(name)
+        || name
+            .strip_prefix("background-")
+            .and_then(|s| s.strip_suffix(".jpg"))
+            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
 fn entries(path: &Path) -> Result<Vec<String>> {
     fs::read_dir(path)
         .map_err(|_| "directory")?
@@ -60,9 +113,9 @@ fn project(
     dir: &Path,
     id: &str,
     out: &mut Output,
-    prior: Option<&(Signature, Value, String)>,
+    prior: Option<&Entry>,
     ctx: &Context,
-) -> Result<(Signature, Value, String)> {
+) -> Result<Entry> {
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("invalid");
     }
@@ -85,16 +138,17 @@ fn project(
     }
     sig.sort();
     let target = out.root.join("modules").join(id);
-    if let Some((old, spec, encoded)) = prior
-        && *old == sig
+    let personal = art_signature(ctx, id);
+    if let Some(old) = prior
+        && old.signature == sig
+        && old.personal == personal
         && target.symlink_metadata().is_ok_and(|m| m.is_dir())
-        && out.unchanged(&target.join("module.json"))
-        && sig.iter().all(|(name, ..)| {
-            !matches!(name.as_str(), "widget.js" | "style.css") && spec["icon"] != name.as_str()
-                || out.unchanged(&target.join(name))
-        })
+        && old
+            .files
+            .iter()
+            .all(|name| out.unchanged(&target.join(name)))
     {
-        return Ok((sig, spec.clone(), encoded.clone()));
+        return Ok(old.clone());
     }
     let mut spec: Value =
         serde_json::from_slice(&read(&dir.join("module.json"), 24576)?).map_err(|_| "invalid")?;
@@ -172,7 +226,7 @@ fn project(
     for name in &files {
         let bytes = read(&dir.join(name), 2097152)?;
         digest.update(&bytes);
-        staged.push((name, bytes));
+        staged.push(((*name).to_owned(), bytes));
     }
     for (name, ino, sec, nanos, len) in &sig {
         let m = dir.join(name).symlink_metadata().map_err(|_| "missing")?;
@@ -180,19 +234,46 @@ fn project(
             return Err("read");
         }
     }
+    if !personal.is_empty()
+        && let (Some(root), Some(settings)) = (&ctx.appdata, &ctx.settings)
+    {
+        let mut append = |key: &str, stem: &str, art: crate::personal_art::Art| -> Result<()> {
+            let hash = format!("{:x}", Sha256::digest(&art.bytes));
+            let name = format!("{stem}-{}.{}", &hash[..16], art.ext);
+            if staged.iter().any(|(file, _)| file == &name) {
+                return Err("invalid");
+            }
+            public[key] = json!(&name);
+            digest.update(&art.bytes);
+            staged.push((name, art.bytes));
+            Ok(())
+        };
+        if let Some(art) = crate::personal_art::icon(root, id) {
+            append("customIcon", "custom", art)?;
+        }
+        if id == "clock"
+            && let Some(file) = &settings.apparence.image_fond
+            && let Some(art) = crate::personal_art::background(root, file)
+        {
+            append("background", "background", art)?;
+        }
+    }
+    if !personal.is_empty() && personal != art_signature(ctx, id) {
+        return Err("read");
+    }
+    let mut owned: Vec<String> = staged.iter().map(|(name, _)| name.clone()).collect();
+    owned.push("module.json".to_string());
     directory(&target)?;
     let mut retired = Vec::new();
     for old in entries(&target)? {
-        if old == "module.json" || files.contains(&old.as_str()) {
+        if owned.contains(&old) {
             continue;
         }
         // Sur un volume insensible à la casse, Output::write pourrait réutiliser
         // un alias identique, puis le nettoyage supprimerait le fichier attendu.
-        if old.eq_ignore_ascii_case("module.json")
-            || files.iter().any(|name| name.eq_ignore_ascii_case(&old))
-        {
+        if owned.iter().any(|name| name.eq_ignore_ascii_case(&old)) {
             out.remove(&format!("modules/{id}/{old}"))?;
-        } else if asset(&old) {
+        } else if projected_asset(&old) {
             retired.push(old);
         }
     }
@@ -208,21 +289,25 @@ fn project(
     for old in retired {
         out.remove(&format!("modules/{id}/{old}"))?
     }
-    Ok((sig, spec, STANDARD.encode(public.to_string())))
+    Ok(Entry {
+        signature: sig,
+        personal,
+        files: owned,
+        spec,
+        encoded: STANDARD.encode(public.to_string()),
+    })
 }
 impl Catalog {
     pub(crate) fn public_files(&self) -> Vec<String> {
-        let mut files = Vec::new();
-        for (id, (signature, spec, _)) in &self.entries {
-            for (file, ..) in signature {
-                if matches!(file.as_str(), "module.json" | "style.css" | "widget.js")
-                    || spec["icon"] == file.as_str()
-                {
-                    files.push(format!("modules/{id}/{file}"));
-                }
-            }
-        }
-        files
+        self.entries
+            .iter()
+            .flat_map(|(id, entry)| {
+                entry
+                    .files
+                    .iter()
+                    .map(move |file| format!("modules/{id}/{file}"))
+            })
+            .collect()
     }
 
     pub fn invalidate(&mut self) {
@@ -259,14 +344,16 @@ impl Catalog {
                 Err("invalid" | "missing" | "read") => continue,
                 Err(e) => return Err(e),
             };
-            text.push_str(&format!("{id} {}\n", item.2));
+            text.push_str(&format!("{id} {}\n", item.encoded));
             next.insert(id, item);
         }
         // Les deux cadrans intégrés portent le calendrier, le thème et la météo.
         // Un retrait de leurs fichiers n’est jamais une désactivation volontaire.
         if ctx.appdata.is_some() {
             for id in ["clock", "weather"] {
-                let (signature, spec, _) = next.get(id).ok_or("native module")?;
+                let Entry {
+                    signature, spec, ..
+                } = next.get(id).ok_or("native module")?;
                 if spec["dial"][0] != id
                     || !["widget.js", "style.css"].iter().all(|required| {
                         signature
@@ -287,7 +374,7 @@ impl Catalog {
             if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 continue;
             }
-            for filename in entries(&dir)?.into_iter().filter(|s| asset(s)) {
+            for filename in entries(&dir)?.into_iter().filter(|s| projected_asset(s)) {
                 out.remove(&format!("modules/{id}/{filename}"))?
             }
             if entries(&dir)?.is_empty() {
@@ -300,7 +387,7 @@ impl Catalog {
         ctx.capture_poster_scope();
         let mut plan = Plan::new();
         for p in PLUGINS {
-            let Some((_, spec, _)) = self.entries.get(p.id) else {
+            let Some(Entry { spec, .. }) = self.entries.get(p.id) else {
                 continue;
             };
             let Some(sources) = spec["sources"].as_array() else {

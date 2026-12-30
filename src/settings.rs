@@ -41,10 +41,35 @@ pub struct Appearance {
     pub titre: String,
     pub theme: Theme,
     pub fond: String,
+    #[serde(default, deserialize_with = "background_mode")]
+    pub animation_fond: Background,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub image_fond: Option<String>,
     pub accent: String,
     pub flou_px: u8,
     pub espacement_px: u8,
     pub animations: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    #[default]
+    Pulse,
+    Balayage,
+    Fixe,
+}
+
+fn background_mode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Background, D::Error> {
+    Ok(match serde_json::Value::deserialize(de)?.as_str() {
+        Some("balayage") => Background::Balayage,
+        Some("fixe") => Background::Fixe,
+        _ => Background::Pulse,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +317,8 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "titre",
         "theme",
         "fond",
+        "animation_fond",
+        "image_fond",
         "accent",
         "flou_px",
         "espacement_px",
@@ -436,6 +463,13 @@ impl Settings {
         let a = &self.apparence;
         check(label(&a.titre), &appearance, "titre")?;
         check(color(&a.fond), &appearance, "fond")?;
+        check(
+            a.image_fond
+                .as_deref()
+                .is_none_or(crate::personal_art::valid_background_name),
+            &appearance,
+            "image_fond",
+        )?;
         check(color(&a.accent), &appearance, "accent")?;
         check(a.flou_px <= 64, &appearance, "flou_px")?;
         check(a.espacement_px <= 64, &appearance, "espacement_px")?;

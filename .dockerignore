@@ -178,6 +178,7 @@
 !src/notifications/facts.rs
 !src/notifications/tests.rs
 !src/origins.rs
+!src/personal_art.rs
 !src/providers.rs
 !src/providers/budget.rs
 !src/providers/config.rs
