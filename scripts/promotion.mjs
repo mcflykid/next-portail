@@ -220,17 +220,21 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     requireValid(!current || current.digest === manifest.digest, 'Tag déjà attribué ' + ref);
     return !current;
   }
-  async function checkRelease() {
+  async function checkRelease(initial = false) {
     requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
+    // Un téléchargement complet a pu laisser le temps à une autre publication
+    // de déplacer un tag. Relire le registre avant toute écriture.
+    if (initial) await missing(next.version, index);
     for (const [ref, manifest] of targets) {
-      requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
+      if (initial) await missing(ref, manifest);
+      else requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
     }
     await readChildren(client, await readIndex(), next.platforms);
     await checkPrevious(client, previous, next);
   }
   await missing(next.version, index);
   for (const [ref, manifest] of targets) await missing(ref, manifest);
-  requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
+  await checkRelease(true);
   for (const [ref, manifest] of targets) {
     if (await missing(ref, manifest)) await client.write(ref, manifest);
   }

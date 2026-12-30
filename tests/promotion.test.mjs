@@ -331,6 +331,17 @@ test('aucune écriture en l’absence du vérificateur de la source', async () =
   assert.deepEqual(f.writes, []);
 });
 
+for (const alias of [candidate, 'latest', previous.version, next.version]) {
+  test('aucune écriture si le téléchargement des sources coïncide avec un changement de ' + alias, async () => {
+    const f = fixture();
+    await assert.rejects(promote(f.client, previous, next, candidate, proof(), async () => {
+      f.tags.set(alias, index(alias===candidate || alias===next.version ? previous.platforms : next.platforms));
+      return true;
+    }));
+    assert.deepEqual(f.writes, []);
+  });
+}
+
 for (const attempt of [1, 2, 3]) {
   test('contrôle de source négatif au passage ' + attempt, async () => {
     const f = fixture();

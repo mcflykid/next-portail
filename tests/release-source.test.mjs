@@ -67,20 +67,33 @@ test('la garde lie le tag léger et la publication au téléchargement anonyme',
   assert.equal(f.calls.filter(c=>c.url===api+'/releases/tags/'+tag).length,2);
 });
 
-test('la source est relue par identifiant avant chaque alias même si ses octets sont déjà vérifiés',async()=>{
+test('la source et ses octets sont relus avant chaque groupe de tags',async()=>{
   const f=fixture();
   f.redirect=null;
-  f.release.prerelease=false;
   f.headers={'content-length':String(tar.length)};
   const verifier=await make(f);
   assert.equal(await verifier.check(),true);
   assert.equal(await verifier.check(),true);
-  assert.equal(f.calls.filter(c=>c.url===download).length,1);
-  assert.equal(f.calls.filter(c=>c.url===api+'/git/ref/tags/'+tag).length,3);
-  assert.equal(f.calls.filter(c=>c.url===api+'/releases/tags/'+tag).length,3);
+  assert.equal(f.calls.filter(c=>c.url===download).length,2);
+  assert.equal(f.calls.filter(c=>c.url===api+'/git/ref/tags/'+tag).length,4);
+  assert.equal(f.calls.filter(c=>c.url===api+'/releases/tags/'+tag).length,4);
   f.asset.id++;
   await assert.rejects(verifier.check());
 });
+
+for(const [reason,alter] of [
+  ['perte de lecture anonyme',f=>{f.status=403;}],
+  ['modification à taille constante',f=>{f.tar=Buffer.alloc(tar.length);}],
+  ['promotion prématurée',f=>{f.release.prerelease=false;}],
+]) {
+  test('après un premier succès, refuser toute '+reason,async()=>{
+    const f=fixture();
+    const verifier=await make(f);
+    assert.equal(await verifier.check(),true);
+    alter(f);
+    await assert.rejects(verifier.check(),/Source publique/);
+  });
+}
 
 test('un tag annoté doit désigner la révision contrôlée',async()=>{
   const f=fixture();
@@ -116,7 +129,13 @@ for(const [reason,alter] of [
   }],
   ['brouillon',f=>{f.release.draft=true;}],
   ['état de brouillon inconnu',f=>{delete f.release.draft;}],
+  ['publication déjà stable',f=>{f.release.prerelease=false;}],
+  ['statut de préversion absent',f=>{delete f.release.prerelease;}],
+  ['statut de préversion ambigu',f=>{f.release.prerelease='true';}],
   ['date absente',f=>{f.release.published_at=null;}],
+  ['date incomplète',f=>{f.release.published_at='2026';}],
+  ['jour impossible',f=>{f.release.published_at='2026-02-29T12:00:00Z';}],
+  ['date non UTC',f=>{f.release.published_at='2026-01-21T12:00:00+02:00';}],
   ['mauvaise URL publique',f=>{f.release.html_url=web+'/other';}],
   ['identifiant ambigu',f=>{f.release.id=101.2;}],
   ['tag distant différent',f=>{f.release.tag_name='v0.1.0';}],

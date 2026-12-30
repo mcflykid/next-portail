@@ -29,7 +29,8 @@ async function body(response,limit,consume) {
 }
 
 async function verifyBytes(url,request,archive) {
-  const options = {headers:{'accept-encoding':'identity'},redirect:'manual',signal:AbortSignal.timeout(120000)};
+  const options = {headers:{'accept-encoding':'identity','cache-control':'no-cache'},
+    redirect:'manual',signal:AbortSignal.timeout(120000)};
   let response = await request(url,options);
   if ([301,302,303,307,308].includes(response.status)) {
     await response.body?.cancel();
@@ -72,9 +73,11 @@ export function createVerifier(env,request=fetch,archive=source) {
     }
     check(object.type === 'commit' && object.sha === GITHUB_SHA);
     const release = await get('/releases/tags/'+tag);
+    const published = release.published_at;
     check(positive(release.id) && release.tag_name === tag && release.draft === false &&
-      release.html_url === web+'/releases/tag/'+tag && typeof release.published_at === 'string' &&
-      Number.isFinite(Date.parse(release.published_at)) && Array.isArray(release.assets));
+      release.prerelease === true && release.html_url === web+'/releases/tag/'+tag &&
+      typeof published === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(published) &&
+      new Date(published).toISOString() === published.replace('Z','.000Z') && Array.isArray(release.assets));
     const matches = release.assets.filter(a=>a.name===archive.name);
     const [asset] = matches;
     check(matches.length === 1 && positive(asset.id) && asset.state === 'uploaded' &&
@@ -89,12 +92,11 @@ export function createVerifier(env,request=fetch,archive=source) {
       if (!pin) check(typeof SOURCE_PIN === 'string' && /^[1-9]\d*:[1-9]\d*$/.test(SOURCE_PIN));
       const identity = await identify();
       if (!pin) check(identity === SOURCE_PIN);
-      if (verified === undefined) {
-        await verifyBytes(url,request,archive);
-        check(await identify() === identity);
-        verified = identity;
-      }
-      check(identity === verified);
+      if (verified !== undefined) check(identity === verified);
+      // La disponibilité anonyme peut changer sans modification du tag ni de l’API.
+      await verifyBytes(url,request,archive);
+      check(await identify() === identity);
+      verified = identity;
       return pin ? identity : true;
     } catch {
       // Ne pas reprendre de message de transport ou d’URL signée dans la sortie.
