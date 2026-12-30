@@ -170,3 +170,14 @@ Après correction, les 21 tests de mesure et les 32 scénarios WebKit et Chromiu
 Avec la démo isolée, `node tests/interaction-reliability.cjs "$OUT"` vérifie aussi le cas `lostAnimationSignal` sur WebKit et Chromium. Le test retient les notifications des deux premières animations de BookOrbit. Les effets du navigateur s’exécutent réellement. Vérifier la libération de l’ouverture, la fermeture sous 900 ms, le contenu retiré, le focus rendu au cadran et la réouverture avant livraison des anciennes notifications.
 
 Sur la base `1a4bcaf`, les deux moteurs ont expiré à 900 ms pendant la fermeture. En vérifiant aussi la fin de l’ouverture avant de cliquer, le même défaut apparaît dès cette étape. Après correction, les 32 contrôles d’interactions passent, dont les deux cas ajoutés, sans omission. Le journal de cette passe locale a pour SHA-256 `3935c06767b15a6ddeed4e2d757f47c7daf9bfe249fb1feb2fb9ea182fe42ba4`.
+
+### Contrôles navigateur répartis en intégration continue
+
+Depuis la racine, `sh scripts/verify.sh --browser --security` et `sh scripts/verify.sh --release` conservent toutes les épreuves sur une machine. Pour reproduire la répartition des [contrôles GitHub](.github/workflows/check.yml) avec la même version verrouillée de Playwright, utiliser les commandes suivantes.
+
+| Environnement | Commandes | Résultat requis |
+|---|---|---|
+| Ubuntu 24.04 | `sh scripts/verify.sh --security` puis `sh scripts/browser.sh source` | Vérifications générales, démo historique et 32 contrôles d’interactions sur WebKit et Chromium. |
+| macOS 26 | `sh scripts/browser.sh animations` | Appuis à froid et en mouvement, actualisations, clavier, personnalisation, galeries, projections publiques, comparaisons, Alertes et mesures animées sur les deux moteurs. |
+
+`node --test tests/verify.test.mjs` compare les appels des deux groupes avec ceux de la commande complète, contrôle leur caractère obligatoire et provoque des échecs avant et après génération des démonstrations. Sur une copie isolée, retirer la dépendance de la distribution envers la tâche macOS, rendre cette tâche conditionnelle ou supprimer le second essai de fermeture en mouvement entraîne trois refus distincts.

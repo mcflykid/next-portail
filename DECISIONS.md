@@ -83,3 +83,11 @@ Le protocole `dismiss/3` attend la fin effective des animations de la grille ava
 Sur WebKit 27.2 sous Ubuntu 24.04, un clic direct sur la croix a laissé BookOrbit ouverte. La classe `closing` était encore présente alors que l’animation de 200 ms indiquait `finished` à 904 ms. Le rendu continuait. Une interruption du minuteur du pilote ne suffit donc pas à expliquer ce cas.
 
 La fenêtre attend toujours la promesse de fin de son animation. Après deux fois la durée prévue, elle termine elle-même le nettoyage si cette promesse n’a pas abouti. La minuterie de secours est supprimée quand l’animation se termine normalement. Une ancienne ouverture ne peut nettoyer que sa propre animation. Les durées de 240 ms à l’aller et 200 ms au retour, la réduction des animations et les critères de mesure restent inchangés.
+
+## 2026-12-30 · Mesurer les animations sur macOS en intégration continue
+
+Le contrôle Linux a permis de déceler le problème de fin d’animation traité dans `fe95174`. Il reste obligatoire pour la démo historique à 30 cadrans et les essais de fiabilité, y compris le cas où WebKit perd une notification. Les contrôles de Rust, de JavaScript, des dépendances, de Compose et des deux images natives restent sur Linux.
+
+Pour mesurer une fermeture pendant les 240 ms du mouvement, il faut pouvoir observer plusieurs trames dans ce délai. Sur Ubuntu 24.04 sans accélération graphique, une interruption de 306 ms a été mesurée pendant un appui piloté de 120 ms. Attendre la fin du fondu, utiliser un écran virtuel ou changer de moteur de rendu logiciel n’a pas donné de cadence fiable. Ces essais de diagnostic n’ont modifié aucun seuil.
+
+La seconde tâche obligatoire utilise le [banc macOS standard de GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) et les deux moteurs de Playwright. [Playwright recommande macOS](https://playwright.dev/docs/browsers#webkit) pour approcher le comportement de Safari. Le même script conserve les 19 appels aux recettes navigateur dans leur ordre local, sans réessai ni changement des chronométrages. Les démonstrations sont générées sur place. Aucun dossier de données ne transite entre les machines. Les deux tâches doivent réussir avant la distribution des images et lors de la publication.

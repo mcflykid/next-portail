@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 // Les binaires factices n'ont ni réseau ni identifiants. Le script exercé est le vrai.
-function fixture(t, failure = '', {dual=false, hook=false, cwd=process.cwd()}={}) {
+function fixture(t, failure = '', {dual=false, hook=false, browsers=false, cwd=process.cwd()}={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'next-guard-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const temp = path.join(root, 'sorties de test');
@@ -327,13 +327,14 @@ case "$name $1" in
       case "$1" in version|compose) exit 0 ;; esac
     fi
     exit 27 ;;
-  'sh -n') exec /bin/sh "$@" ;;
+  'sh -n'|'sh scripts/browser.sh') exec /bin/sh "$@" ;;
 esac
 exit 0
 `, {mode: 0o700});
   }
   return (...args) => {
-    const run = spawnSync('/bin/sh', [hook?'.githooks/pre-push':'scripts/verify.sh', ...args], {
+    const entry = hook ? '.githooks/pre-push' : browsers ? 'scripts/browser.sh' : 'scripts/verify.sh';
+    const run = spawnSync('/bin/sh', [entry, ...args], {
       cwd,
       input:hook ? 'refs/tags/v0.2.0 ' + 'c'.repeat(40) + ' refs/tags/v0.2.0 ' + '0'.repeat(40) + '\n' : '',
       env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
@@ -386,6 +387,36 @@ for (const [failure, code] of [
     }
   });
 }
+
+test('les deux tâches navigateur réunies exécutent exactement la recette locale',t=>{
+  function calls(result) {
+    assert.equal(result.code,0,result.err);
+    assert.deepEqual(result.files,['sentinelle']);
+    const dir = result.trace.match(/^cargo run --locked --quiet -- --demo site (.+)\/site --once$/m)[1];
+    return result.trace.replaceAll(dir,'OUT').split('\n').filter(line=>
+      line.startsWith('node tests/') && !line.startsWith('node tests/examples.cjs '));
+  }
+  const reference=calls(fixture(t)('--browser'));
+  const linux=calls(fixture(t,'',{browsers:true})('source'));
+  const mac=calls(fixture(t,'',{browsers:true})('animations'));
+  assert.deepEqual(linux,['node tests/browser.cjs OUT/site','node tests/interaction-reliability.cjs OUT/site']);
+  assert.deepEqual([...linux,...mac],reference);
+  assert.deepEqual(reference.map(line=>line.split(' ')[1].slice(6,-4)),[
+    'browser','interaction-reliability','early-close','moving-close','measure-interactions','measure-interactions',
+    'personalization','galleries','managed','managed-mutations','browser','galleries','comparisons',
+    'activate-alerts','managed','managed-mutations','alerts','moving-close','measure'
+  ]);
+});
+
+test('chaque tâche navigateur refuse les échecs et nettoie sa démonstration',t=>{
+  for (const [part,failure,code] of [
+    ['source','interactions',28],['animations','dismiss',30],['animations','t8',60],['inconnu','',2]
+  ]) {
+    const result=fixture(t,failure,{browsers:true})(part);
+    assert.equal(result.code,code,result.err);
+    assert.deepEqual(result.files,['sentinelle']);
+  }
+});
 
 test('une option de vérification inconnue est bloquante', t => {
   const result = fixture(t)('--browzer');
@@ -563,6 +594,21 @@ function inOrder(source,steps) {
     index=found+step.length;
   }
 }
+test('la distribution et la publication exigent les deux contrôles navigateur',()=>{
+  const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
+  const linux=job(workflow,'source'),mac=job(workflow,'animations');
+  for (const part of [linux,mac]) {
+    assert.doesNotMatch(part,/^\s*if:|continue-on-error|\|\|/m);
+    inOrder(part,['rustup toolchain install 1.101.0','npm ci --ignore-scripts','playwright install','chromium webkit']);
+  }
+  inOrder(linux,['runs-on: ubuntu-24.04','sh scripts/verify.sh --security','sh scripts/browser.sh source']);
+  inOrder(mac,['runs-on: macos-26','sh scripts/browser.sh animations']);
+  assert.match(job(workflow,'distribution'),/^    needs: \[source, animations\]$/m);
+  const release=fs.readFileSync('.github/workflows/release.yml','utf8');
+  inOrder(job(release,'checks'),['uses: ./.github/workflows/check.yml','release: true']);
+  assert.match(job(release,'native'),/^    needs: \[guard, checks\]$/m);
+});
+
 for (const [file,task] of [['check','distribution'],['release','native']]) {
   test('CI native · épreuve et inventaire de la même image · '+file,()=>{
     const workflow=fs.readFileSync('.github/workflows/'+file+'.yml','utf8');
