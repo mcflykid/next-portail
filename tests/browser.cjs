@@ -9,6 +9,7 @@ assert.equal(fs.readFileSync(path.join(root, '.next-portal-rust'), 'utf8'), 'iso
 const groups = {
   radarr: ['Films'], sonarr: ['Séries'], bookorbit: ['BD', 'Comics', 'Livres', 'Manga'], deemix: ['Albums']
 };
+const calendarDays = {'2026-01-01':2,'2026-12-31':3};
 
 async function weatherCurve(page) {
   const chart=page.locator('dialog .hours');
@@ -46,10 +47,6 @@ async function weatherCurve(page) {
 async function tautulliCalendar(page) {
   const box=page.locator('dialog .watch-history');
   await box.waitFor();
-  await page.evaluate(async()=>{
-    const {renderDetail}=await import('/portal/details.js');
-    renderDetail('tautulli',{tautulli:{'2026-01-01':2,'2026-12-31':3}});
-  });
   // En 2026 les deux semestres commencent et finissent au milieu d'une semaine.
   const grids=box.locator('.watch-days');
   assert.deepEqual(await grids.evaluateAll(items=>items.map(grid=>grid.childElementCount)),[27*7,27*7]);
@@ -71,6 +68,13 @@ async function tautulliCalendar(page) {
   const detail=box.locator('.watch-summary span').first();
   const first=box.locator('button[data-date="2026-01-01"]');
   assert.equal(await detail.innerText(),'Record · 3 lectures');
+  if(page.viewportSize().width===390) {
+    // Un relevé peut arriver entre l’ouverture et le premier survol.
+    const next=page.waitForResponse(r=>r.url()==='https://mock.test/cadrans.json');
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    const response=await next;
+    assert.deepEqual((await response.json()).tautulli,calendarDays);
+  }
   await first.hover();
   assert.equal(await detail.innerText(),'1 janvier 2026 · 2 lectures');
   await page.mouse.move(1,1);
@@ -95,6 +99,7 @@ async function check(name) {
       for(const key of ['any','timeout']) Object.defineProperty(AbortSignal,key,{value:undefined});
       Object.defineProperty(AbortSignal.prototype,'throwIfAborted',{value:undefined});
     });
+    let testingCalendar=true;
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
       const file = path.resolve(root, url.pathname.slice(1) || 'index.html');
@@ -104,8 +109,15 @@ async function check(name) {
       // Chaque moteur doit lire le même relevé, même si les fenêtres ou le
       // contrôle précédent ont pris plus de 90 secondes.
       if(url.pathname==='/cadrans.json') {
-        const {timestamp}=JSON.parse(fs.readFileSync(file));
-        return route.fulfill({path:file,headers:{Date:new Date(timestamp*1000).toUTCString()}});
+        const index=JSON.parse(fs.readFileSync(file));
+        const headers={Date:new Date(index.timestamp*1000).toUTCString()};
+        // Fournir les deux jours dès la première lecture et à chaque reprise.
+        // Une injection dans le DOM disparaîtrait au prochain relevé.
+        if(testingCalendar) {
+          assert(index.tautulli && Object.keys(index.tautulli).length);
+          return route.fulfill({json:{...index,tautulli:calendarDays},headers});
+        }
+        return route.fulfill({path:file,headers});
       }
       return route.fulfill({path:file});
     });
@@ -217,6 +229,7 @@ async function check(name) {
       }
       console.log(name,width,'30 cadrans, 19 fenêtres');
     }
+    testingCalendar=false;
     await page.setViewportSize({width:320,height:350});
     await page.mouse.move(160,160);
     await page.mouse.wheel(0,200);
