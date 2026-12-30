@@ -30,7 +30,7 @@ struct Request {
 }
 
 struct Response {
-    body: Value,
+    body: Vec<u8>,
     remaining: Option<u64>,
 }
 

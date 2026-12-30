@@ -494,6 +494,28 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn a_backward_clock_does_not_repeat_the_same_incident_in_any_lane() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.silence_s = 200;
+    s.alertes.regroupement_s = 0;
+    let mut state = Value::Null;
+    let mut last = Value::Null;
+    for t in [1000, 1030, 990, 1020, 1040, 1060] {
+        let (mut worker, _) = simulation();
+        let current = vpn(t, "stopped", &s, &last);
+        let next = worker.prepare(t, &current, &json!([]), &state, &s, true);
+        assert_eq!(worker.queued.len(), usize::from(t == 1030), "{t}");
+        assert_eq!(next["notice"]["at"] == t, t == 1030, "{t}");
+        if t < 1030 {
+            assert!(next["notice"].is_null());
+        }
+        state = next;
+        last = current;
+    }
+}
+
+#[test]
 fn muting_recovery_does_not_cancel_the_previous_critical_silence() {
     let mut s = settings();
     s.alertes.canaux = vec![Channel::Ntfy];
@@ -611,4 +633,55 @@ fn regression_disappearing_budget_must_not_erase_channel_silence() {
         queued.push(worker.queued.len());
     }
     assert_eq!(queued, vec![1, 0, 0]);
+}
+
+#[test]
+fn a_brief_relapse_or_an_unannounced_recovery_does_not_end_the_silence() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    s.alertes.silence_s = 200;
+    for relapse in [
+        &[
+            (1080, "stopped"),
+            (1090, "healthy"),
+            (1100, "stopped"),
+            (1130, "stopped"),
+        ][..],
+        &[
+            (1052, "stopped"),
+            (1082, "stopped"),
+            (1083, "healthy"),
+            (1113, "healthy"),
+            (1115, "stopped"),
+            (1145, "stopped"),
+        ][..],
+    ] {
+        let mut last = Value::Null;
+        let mut previous = Value::Null;
+        for &(t, status) in [
+            (970, "stopped"),
+            (1000, "stopped"),
+            (1020, "healthy"),
+            (1050, "healthy"),
+        ]
+        .iter()
+        .chain(relapse)
+        .chain(&[(1199, "stopped"), (1200, "stopped")])
+        {
+            // Le délai se conserve aussi quand le processus redémarre.
+            let (mut worker, _) = simulation();
+            let current = vpn(t, status, &s, &last);
+            let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+            let expected = match t {
+                1000 | 1200 => Some("critical"),
+                1050 => Some("recovery"),
+                _ => None,
+            };
+            assert_eq!(worker.queued.len(), usize::from(expected.is_some()), "{t}");
+            assert_eq!(state["notice"]["kind"].as_str(), expected, "{t}");
+            previous = serde_json::from_str(&state.to_string()).unwrap();
+            last = current;
+        }
+    }
 }

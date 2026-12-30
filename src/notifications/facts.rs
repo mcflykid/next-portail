@@ -34,6 +34,10 @@ const SOURCES: &[(&str, &str, &str)] = &[
     ("portal_free", "storage", "Stockage du portail"),
 ];
 
+pub(super) fn sources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    SOURCES.iter().copied()
+}
+
 pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause> {
     if result["report"]["updatedAt"] != now
         || !result["report"]["validUntil"]
@@ -44,7 +48,7 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
     }
     let events = result["events"].as_array().map_or(&[][..], Vec::as_slice);
     let mut causes = Vec::new();
-    for &(key, module, label) in SOURCES {
+    for (key, module, label) in sources() {
         if !settings.modules.iter().any(|m| m.id == module) {
             continue;
         }

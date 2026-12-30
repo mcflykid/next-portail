@@ -125,29 +125,32 @@ impl Lane {
     ) -> Vec<&'a str> {
         let mut pending = Vec::new();
         let mut first = now;
-        // Une estimation peut passer sous le seuil dès réception du coût
-        // mesuré. Ne pas oublier aussitôt la tentative de notification.
-        if !browser {
-            for key in [
-                "budget-global",
-                "budget-openai",
-                "budget-openrouter",
-                "budget-anthropic",
-                "budget-deepseek",
-                "budget-local",
-                "quota-global",
-                "balance-deepseek",
-            ] {
-                if let Ok(track) = Track::deserialize(&previous[key])
-                    && (1..=now).contains(&track.first)
-                    && track.sent.values().any(|&(since, at)| {
-                        (1..=now).contains(&at)
-                            && (0..=at).contains(&since)
-                            && now - at < i64::from(rules.silence_s)
-                    })
-                {
-                    self.0.insert(key.to_owned(), track);
-                }
+        // Une mesure normale entre deux épisodes, ou un coût révisé
+        // à la baisse, n'annule pas la période de silence. Une ancienne
+        // piste ne permet jamais à elle seule un nouvel envoi.
+        let financial = [
+            "budget-global",
+            "budget-openai",
+            "budget-openrouter",
+            "budget-anthropic",
+            "budget-deepseek",
+            "budget-local",
+            "quota-global",
+            "balance-deepseek",
+        ];
+        let keys = facts::sources()
+            .map(|(key, _, _)| key)
+            .chain(financial.into_iter().filter(|_| !browser));
+        for key in keys {
+            if let Ok(track) = Track::deserialize(&previous[key])
+                && (1..=now).contains(&track.first)
+                && track.sent.values().any(|&(since, at)| {
+                    (1..=now).contains(&at)
+                        && (0..=at).contains(&since)
+                        && now - at < i64::from(rules.silence_s)
+                })
+            {
+                self.0.insert(key.to_owned(), track);
             }
         }
         for cause in causes {
@@ -252,6 +255,12 @@ impl Notifications {
         let Ok(timestamp) = Timestamp::from_second(now) else {
             return Value::Null;
         };
+        // Pendant un recul de l'horloge, geler les réservations privées.
+        // Le rapport public est toujours recalculé sur les mesures actuelles.
+        if previous["observedAt"].as_i64().is_some_and(|at| at > now) {
+            return json!({"observedAt":previous["observedAt"],
+                "browser":previous["browser"],"channels":previous["channels"]});
+        }
         let rules = &settings.alertes;
         let local = timestamp.to_zoned_datetime(self.zone.clone());
         let time = format!("{:02}:{:02}", local.hour(), local.minute());
@@ -265,7 +274,7 @@ impl Notifications {
         let mut causes = facts::public(now, result, settings);
         let mut browser = Lane::default();
         browser.prepare(&previous["browser"], &causes, now, rules, !quiet, true);
-        let mut state = json!({"browser":browser,"channels":{}});
+        let mut state = json!({"browser":browser,"channels":{},"observedAt":now});
         if !quiet && let Some(signal) = browser.signal(&causes, now) {
             state["notice"] = signal;
         }

@@ -92,6 +92,53 @@ pub(super) struct Receipt {
     pub balance: Option<Balance>,
 }
 
+// Conserver la décimale du message d'origine. En virgule flottante,
+// 0.000123 multiplié par un million peut dépasser 123 et bloquer à tort
+// toutes les réservations suivantes. Un coût partiel s'arrondit au-dessus.
+fn micro_usd(body: &[u8]) -> Option<u64> {
+    #[derive(serde::Deserialize)]
+    struct Wire<'a> {
+        #[serde(borrow)]
+        usage: Fees<'a>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Fees<'a> {
+        #[serde(borrow)]
+        cost: &'a serde_json::value::RawValue,
+    }
+    let response: Wire<'_> = serde_json::from_slice(body).ok()?;
+    let raw = response.usage.cost.get();
+    // RawValue a déjà vérifié la syntaxe JSON. Seuls les nombres
+    // positifs ou nuls sont admissibles.
+    if !raw.as_bytes().first()?.is_ascii_digit() {
+        return None;
+    }
+    let (mantissa, power) = match raw.split_once(['e', 'E']) {
+        None => (raw, 0),
+        Some((m, e)) => (
+            m,
+            e.parse::<i32>().unwrap_or(if e.starts_with('-') {
+                i32::MIN
+            } else {
+                i32::MAX
+            }),
+        ),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let shift = (whole.len() as i32 + 6).saturating_add(power).max(0) as usize;
+    let (kept, rest) = digits.split_at(shift.min(digits.len()));
+    let integer = kept.bytes().fold(0u64, |n, d| {
+        n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+    });
+    let factor = 10_u64.saturating_pow((shift - kept.len()) as u32);
+    Some(
+        integer
+            .saturating_mul(factor)
+            .saturating_add(u64::from(rest.bytes().any(|d| d != b'0'))),
+    )
+}
+
 pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt {
     let send = |url: &str, body: Option<Value>| {
         let time = job.deadline.checked_duration_since(Instant::now())?;
@@ -118,16 +165,17 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
     // Seul OpenRouter indique directement le montant débité en USD. Les
     // compteurs de jetons et le solde d'un compte ne sont pas un prix payé.
     let measured = if job.provider.id == Id::OpenRouter {
-        reply.body["usage"]["cost"]
-            .as_f64()
-            .filter(|n| n.is_finite() && *n >= 0.)
-            .map(|usd| (usd * 1_000_000.).ceil() as u64)
+        micro_usd(&reply.body)
     } else {
         None
     };
     let balance = if job.balance && job.provider.id == Id::DeepSeek {
-        send("https://api.deepseek.com/user/balance", None)
-            .and_then(|response| Balance::read(&response.body, job.booking.at))
+        send("https://api.deepseek.com/user/balance", None).and_then(|response| {
+            Balance::read(
+                &serde_json::from_slice(&response.body).ok()?,
+                job.booking.at,
+            )
+        })
     } else {
         None
     };
@@ -137,7 +185,9 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
         remaining: reply.remaining,
         balance,
         selection: if Instant::now() <= job.deadline && !cancel.load(Ordering::Acquire) {
-            selection(job.provider.id, &reply.body)
+            serde_json::from_slice(&reply.body)
+                .ok()
+                .and_then(|value| selection(job.provider.id, &value))
         } else {
             None
         },
@@ -209,7 +259,7 @@ pub(super) fn network(request: Request, timeout: Duration) -> Option<Response> {
         return None;
     }
     Some(Response {
-        body: serde_json::from_slice(&bytes).ok()?,
+        body: bytes,
         remaining,
     })
 }
@@ -217,6 +267,27 @@ pub(super) fn network(request: Request, timeout: Duration) -> Option<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn price_keeps_all_digits_and_rounds_up_only_nonzero_remainders() {
+        for (price, expected) in [
+            ("0.000123000000000000000000", Some(123)),
+            ("0.000123000000000000000001", Some(124)),
+            ("1.23e-4", Some(123)),
+            ("123E-6", Some(123)),
+            ("0.002e+2", Some(200000)),
+            ("2e-50", Some(1)),
+            ("0e+50", Some(0)),
+            ("2e+60", Some(u64::MAX)),
+            ("-1", None),
+            ("null", None),
+            ("true", None),
+            (r#""0.000123""#, None),
+        ] {
+            let body = format!(r#"{{"usage":{{"cost":{price}}}}}"#);
+            assert_eq!(micro_usd(body.as_bytes()), expected, "{price}");
+        }
+        assert_eq!(micro_usd(br#"{"usage":{"cost":1,"cost":2}}"#), None);
+    }
     #[test]
     fn local_resolution_must_only_return_private_addresses() {
         let public = "192.0.2.17:81".parse().unwrap();

@@ -52,9 +52,17 @@ fn settings(order: &str) -> BTreeMap<String, String> {
 fn reply(text: &str) -> Option<Response> {
     Some(Response {
         body: json!({"choices":[{"finish_reason":"stop",
-            "message":{"role":"assistant","content":text}}]}),
+            "message":{"role":"assistant","content":text}}]})
+        .to_string()
+        .into_bytes(),
         remaining: Some(29),
     })
+}
+
+fn set_usage(reply: &mut Response, usage: Value) {
+    let mut body: Value = serde_json::from_slice(&reply.body).unwrap();
+    body["usage"] = usage;
+    reply.body = serde_json::to_vec(&body).unwrap();
 }
 
 struct Bench {
@@ -313,7 +321,7 @@ fn free_local_is_explicit_private_and_has_no_paid_fallback() {
 fn anthropic_uses_messages_and_rejects_truncated_replies() {
     let message = |stop| {
         Some(Response {
-            body: json!({"role":"assistant","content":[{"type":"text","text":PICK}],"stop_reason":stop}),
+            body: json!({"role":"assistant","content":[{"type":"text","text":PICK}],"stop_reason":stop}).to_string().into_bytes(),
             remaining: Some(20),
         })
     };
@@ -335,7 +343,7 @@ fn anthropic_uses_messages_and_rejects_truncated_replies() {
 fn a_measured_fee_is_distinct_from_an_estimate_and_overrun_halts_paid_requests() {
     let charged = |n| {
         let mut response = reply(PICK).unwrap();
-        response.body["usage"] = json!({"cost":n,"total_tokens":812});
+        set_usage(&mut response, json!({"cost":n,"total_tokens":812}));
         Some(response)
     };
     let env = settings("openrouter,openai");
@@ -379,7 +387,7 @@ fn deepseek_balance_requires_explicit_double_reservation_and_stays_private() {
         let response = Some(Response {
             body: json!({
                 "is_available":true,"balance_infos":[{"currency":"USD","total_balance":"17.345","granted_balance":"marqueur-prive"}]
-            }),
+            }).to_string().into_bytes(),
             remaining: None,
         });
         let mut b = Bench::new(env, vec![reply(PICK), response]);
@@ -539,7 +547,7 @@ fn late_reply_cannot_reappear_after_change_or_withdrawal_but_fees_remain() {
                 .recv_timeout(Duration::from_secs(2))
                 .ok()?;
             let mut answer = reply(PICK)?;
-            answer.body["usage"] = json!({"cost":0.000075});
+            set_usage(&mut answer, json!({"cost":0.000075}));
             Some(answer)
         });
         b.tick(NOW, &facts(1), true);
@@ -646,7 +654,9 @@ fn every_critical_observation_is_required_and_no_plain_text_is_copied() {
             Some(Response {
                 body: json!({"role":"assistant","stop_reason":"end_turn","content":[
                     {"type":"text","text":r#"{"indices":[1,0],"relations":["meme_niveau"]}"#}
-                ]}),
+                ]})
+                .to_string()
+                .into_bytes(),
                 remaining: None,
             }),
         ],
@@ -722,7 +732,7 @@ fn budget_notices_keep_estimates_separate_from_observed_fees() {
     env.insert("PORTAL_AI_OPENAI_MONTHLY_MICRO_USD".into(), "100".into());
     env.insert("PORTAL_AI_DAILY_REQUESTS".into(), "2".into());
     let mut first = reply("sélection invalide").unwrap();
-    first.body["usage"] = json!({"cost":0.00008});
+    set_usage(&mut first, json!({"cost":0.00008}));
     let mut b = Bench::new(env, vec![Some(first), reply(PICK)]);
     b.settle(NOW, &facts(1));
     assert_eq!(b.calls(), 2);
@@ -752,7 +762,9 @@ fn balance_disappears_after_a_day_or_on_clock_rollback() {
         env.insert("PORTAL_AI_DEEPSEEK_BALANCE".into(), "1".into());
         let response = Some(Response {
             body: json!({"is_available":false,
-                        "balance_infos":[{"currency":"CNY","total_balance":"-1.25"}]}),
+                        "balance_infos":[{"currency":"CNY","total_balance":"-1.25"}]})
+            .to_string()
+            .into_bytes(),
             remaining: None,
         });
         let mut b = Bench::new(env, vec![reply(PICK), response]);
@@ -915,7 +927,7 @@ pub(crate) fn regression_budget_lifecycle() -> Vec<(i64, Value)> {
         "100".into(),
     );
     let mut zero = reply(PICK).unwrap();
-    zero.body["usage"] = json!({"cost":0.0});
+    set_usage(&mut zero, json!({"cost":0.0}));
     let mut b = Bench::new(env, vec![Some(zero)]);
     let data = facts(1);
     let mut series = Vec::new();
@@ -1060,5 +1072,31 @@ fn a_recovery_alone_cannot_replace_the_main_warning_or_an_uncertain_report() {
         b.settle(NOW + 30, &back);
         assert_eq!(b.calls(), usize::from(level == "ok"), "{level}");
         assert_eq!(b.saved["summary"].is_string(), level == "ok");
+    }
+}
+
+#[test]
+fn an_exact_microdollar_amount_does_not_falsely_block_the_next_request() {
+    for (dollars, micro, allowed) in [
+        (0.000123, 123, true),
+        (0.0001231, 124, false),
+        (0.00000001, 1, true),
+        (0.000001, 1, true),
+        (0., 0, true),
+    ] {
+        let mut env = settings("openrouter");
+        env.insert("PORTAL_AI_OPENROUTER_MAX_MICRO_USD".into(), "123".into());
+        let mut response = reply(PICK).unwrap();
+        set_usage(&mut response, json!({"cost":dollars,"total_tokens":812}));
+        let mut b = Bench::new(env, vec![Some(response)]);
+        b.settle(NOW, &facts(1));
+        assert_eq!(
+            b.saved["accounting"]["providers"]["openrouter"]["measured"], micro,
+            "{dollars}"
+        );
+        let mut next = facts(2);
+        next["facts"][0]["text"] = json!("Le RAID est indisponible.");
+        b.settle(NOW + 70, &next);
+        assert_eq!(b.calls(), 1 + usize::from(allowed));
     }
 }
