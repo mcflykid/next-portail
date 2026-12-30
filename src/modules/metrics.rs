@@ -77,7 +77,11 @@ fn temperature(stats: &Value) -> Option<f64> {
 }
 pub fn current(ctx: &Context) -> Result<Value> {
     let _guard = ctx.samples.lock().map_err(|_| "unavailable")?;
-    if let Some(v) = ctx.cache_get("system_sample") {
+    // Un lecteur de volumes peut avoir alimenté le cache avant l’ajout d’un cadran.
+    let owners = [ctx.owns("system", "cpu"), ctx.owns("system", "ram")];
+    if let Some(v) = ctx.cache_get("system_sample")
+        && v.get("owners").is_none_or(|scope| scope == &json!(owners))
+    {
         return Ok(v);
     }
     // Une panne doit être mutualisée au même titre que le relevé, sans le remplacer.
@@ -91,13 +95,13 @@ pub fn current(ctx: &Context) -> Result<Value> {
             _ => "unavailable",
         });
     }
-    let result = fetch_current(ctx);
+    let result = fetch_current(ctx, owners);
     if let Err(reason) = result {
         ctx.cache_put("system_sample:failure", json!(reason), 2);
     }
     result
 }
-fn fetch_current(ctx: &Context) -> Result<Value> {
+fn fetch_current(ctx: &Context, owners: [bool; 2]) -> Result<Value> {
     let mut systems = inventory(ctx, "systems", "")?;
     match ctx.env("BESZEL_SYSTEM_ID") {
         Ok(id) => systems.retain(|v| v["id"] == id),
@@ -132,20 +136,35 @@ fn fetch_current(ctx: &Context) -> Result<Value> {
         return Err("unavailable");
     }
     let stats = parse(&latest["stats"])?;
-    let info = parse(&system["info"])?;
-    let total = number(&stats["m"])?;
-    let used = number(&stats["mu"])?;
-    let mut data = json!({"cpu":number(&info["cpu"])?.round_ties_even() as i64,"ram":number(&info["mp"])?.round_ties_even() as i64,
-    "total":total,"used":used,"free":(total-used).max(0.)});
-    if let Some(t) = temperature(&stats) {
-        data["temp"] = json!(t.round_ties_even() as i64)
+    let [cpu, ram] = owners;
+    let mut data = json!({});
+    if cpu || ram {
+        let info = parse(&system["info"])?;
+        if cpu {
+            data["cpu"] = json!(number(&info["cpu"])?.round_ties_even() as i64);
+            if let Some(t) = temperature(&stats) {
+                data["temp"] = json!(t.round_ties_even() as i64);
+            }
+        }
+        if ram {
+            let total = number(&stats["m"])?;
+            let used = number(&stats["mu"])?;
+            data["ram"] = json!(number(&info["mp"])?.round_ties_even() as i64);
+            data["total"] = json!(total);
+            data["used"] = json!(used);
+            data["free"] = json!((total - used).max(0.));
+        }
     }
-    let result = json!({"system":data,"query":query,"stats":stats,"created":created});
+    let result =
+        json!({"system":data,"owners":owners,"query":query,"stats":stats,"created":created});
     ctx.cache_put("system_sample", result.clone(), 2);
     Ok(result)
 }
 
 pub fn sample(ctx: &Context) -> Result<Value> {
+    if !ctx.owns("system", "cpu") {
+        return current(ctx);
+    }
     // L'historique thermique est facultatif et indépendant du relevé de stockage.
     let _guard = ctx.thermal.lock().map_err(|_| "unavailable")?;
     let mut result = current(ctx)?;

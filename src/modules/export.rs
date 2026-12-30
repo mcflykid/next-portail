@@ -48,6 +48,7 @@ pub fn projection_only(key: &str, old: &std::collections::BTreeSet<String>, ctx:
     let ids = match key {
         "services" => ["dockhand", "airvpn"],
         "volumes" => ["raid", "storage"],
+        "system" => ["cpu", "ram"],
         _ => return false,
     };
     ids.iter().all(|id| !ctx.enabled(id) || old.contains(*id))
@@ -84,6 +85,7 @@ pub fn release(ctx: &Context, key: &str, plan: &crate::catalog::Plan) {
         "system" | "volumes" if !plan.contains_key("system") && !plan.contains_key("volumes") => {
             &["system_sample", "beszel_token"]
         }
+        "system" => &["system_sample"],
         "requests" => &["seerr_"],
         "bookorbit" => &["bookorbit_"],
         "dsm" => &["dsm_"],
@@ -202,6 +204,18 @@ fn gallery_owner(name: &str) -> Option<(&'static str, &'static str)> {
 // Un changement de génération annule la collecte sans effacer les autres propriétaires.
 pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
     match key {
+        "system" => {
+            let Some(map) = fields.get_mut(key).and_then(Value::as_object_mut) else {
+                return false;
+            };
+            // La courbe commune est reconstruite par finish_system à chaque publication.
+            map.retain(|name, _| match name.as_str() {
+                "cpu" | "temp" | "temperatures" | "hours" => ctx.owns("system", "cpu"),
+                "ram" | "total" | "used" | "free" => ctx.owns("system", "ram"),
+                _ => false,
+            });
+            fields[key]["cpu"].is_number() || fields[key]["ram"].is_number()
+        }
         "additions" => {
             let keep = |s: &str| {
                 gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
@@ -373,6 +387,10 @@ impl Assets {
         Ok(revision)
     }
     pub fn restore(&mut self, ctx: &Context, key: &str, old: &Value) -> Option<(i64, Value)> {
+        // Les anciens instantanés mélangeaient les deux titulaires sans trace du retrait.
+        if key == "system" && old.get("_cpuHistoryFrom").is_none() {
+            return None;
+        }
         if key == "bookorbit" && old["_bookScope"].as_str()? != book_scope(ctx)? {
             return None;
         }
@@ -467,7 +485,8 @@ impl Assets {
                     }
                 }
                 if v.as_object()?.is_empty()
-                    || (matches!(key, "volumes" | "services") && !retain_fields(key, ctx, &mut v))
+                    || (matches!(key, "volumes" | "services" | "system")
+                        && !retain_fields(key, ctx, &mut v))
                 {
                     return None;
                 }
@@ -584,6 +603,54 @@ fn hide(data: &mut Value, fields: &[&str]) {
         }
     }
 }
+fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
+    let observed = data["observed"]["system"].as_i64();
+    let at = observed
+        .or_else(|| data["stale"]["system"].as_i64())
+        .unwrap_or(now);
+    // Beszel peut renvoyer quatre heures de températures à chaque interruption.
+    // La borne privée reste active après reprise et ne suit pas les pannes.
+    // Un premier démarrage sans instantané accepte la fenêtre initiale.
+    let previous = old.get("_cpuHistoryFrom");
+    let from = previous.and_then(Value::as_i64).unwrap_or_else(|| {
+        if old.get("timestamp").is_some() {
+            observed.unwrap_or(now)
+        } else {
+            0
+        }
+    });
+    if ctx.owns("system", "cpu") {
+        data["_cpuHistoryFrom"] = json!(from);
+    } else if ctx.owns("system", "ram") || previous.is_some() {
+        data["_cpuHistoryFrom"] = Value::Null;
+    }
+    if !data["system"].is_object() {
+        return;
+    }
+    if !retain_fields("system", ctx, data) {
+        hide(data, &["system"]);
+        return;
+    }
+    let system = &mut data["system"];
+    if let Some(points) = system.get_mut("temperatures").and_then(Value::as_array_mut) {
+        points.retain(|row| row[0].as_i64().is_some_and(|t| t >= from));
+    }
+    let mut history = if previous.is_some() {
+        crate::public::system_history(
+            ctx,
+            &old["system"]["history"],
+            at.saturating_sub(14_400)..=at,
+        )
+    } else {
+        Vec::new()
+    };
+    if let Some(t) = observed {
+        history.retain(|row| row[0].as_i64().is_some_and(|s| s / 30 < t / 30));
+        history.push(json!([t, system["cpu"], system["ram"]]));
+    }
+    history.drain(..history.len().saturating_sub(480));
+    system["history"] = Value::Array(history);
+}
 pub fn finish(
     assets: &mut Assets,
     ctx: &Context,
@@ -624,19 +691,7 @@ pub fn finish(
     if !ctx.owns("volumes", "storage") {
         hide(data, &["storage"])
     }
-    if let Some(t) = data["observed"]["system"].as_i64() {
-        data["system"]["history"] = points(
-            &old["system"]["history"],
-            t,
-            14400,
-            480,
-            30,
-            &data["system"]["cpu"],
-            &data["system"]["ram"],
-        );
-    } else if data["system"].is_object() {
-        data["system"]["history"] = old["system"]["history"].clone()
-    }
+    finish_system(ctx, data, old, now);
     if let Some(t) = data["observed"]["downloads"].as_i64() {
         let sum = rows(&data["downloads"])?
             .iter()

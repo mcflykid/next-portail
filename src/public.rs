@@ -58,7 +58,6 @@ fn chart(
                 {
                     return None;
                 }
-                // Le graphique mémoire lit toujours la troisième colonne.
                 Some(Value::Array(
                     values
                         .iter()
@@ -73,6 +72,38 @@ fn chart(
             })
             .collect(),
     );
+}
+
+// Une colonne vide marque une période sans ce cadran. Conserver les indices
+// CPU et RAM et ne garder une ligne que si une mesure autorisée subsiste.
+pub(crate) fn system_history(
+    ctx: &Context,
+    history: &Value,
+    times: RangeInclusive<i64>,
+) -> Vec<Value> {
+    let cpu = ctx.owns("system", "cpu");
+    let ram = ctx.owns("system", "ram");
+    history
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let [stamp, load, memory] = row.as_array()?.as_slice() else {
+                return None;
+            };
+            if !times.contains(&stamp.as_i64()?)
+                || ![load, memory].iter().all(|v| v.is_number() || v.is_null())
+            {
+                return None;
+            }
+            match (cpu && load.is_number(), ram && memory.is_number()) {
+                (true, true) => Some(row.clone()),
+                (true, false) => Some(json!([stamp, load, null])),
+                (false, true) => Some(json!([stamp, null, memory])),
+                (false, false) => None,
+            }
+        })
+        .collect()
 }
 
 fn system(ctx: &Context, frame: &Value, out: &mut Value) {
@@ -93,7 +124,9 @@ fn system(ctx: &Context, frame: &Value, out: &mut Value) {
     if cpu {
         chart(source, &mut measures, "temperatures", &[true, true], &times);
     }
-    chart(source, &mut measures, "history", &[true, cpu, ram], &times);
+    if source["history"].is_array() {
+        measures["history"] = Value::Array(system_history(ctx, &source["history"], times));
+    }
     out["system"] = measures;
 }
 
