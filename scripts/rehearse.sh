@@ -1,11 +1,14 @@
 #!/bin/sh
 # Banc éphémère, sans accès aux volumes existants, sans réseau ni téléchargement.
 set -eu
-[ "$#" = 1 ] || exit 2
+[ "$#" = 2 ] || exit 2
 case "$1" in ''|-*) exit 2 ;; esac
+case "$2" in sha256:*) hex=${2#sha256:} ;; *) exit 2 ;; esac
+case "$hex" in *[!0123456789abcdef]*) exit 2 ;; esac
+[ "${#hex}" = 64 ] || exit 2
 : "${DOCKER_CONTEXT:?Banc Docker isolé explicite requis}"
 umask 077
-exec node - "$1" <<'NODE'
+exec node - "$1" "$2" <<'NODE'
 const fs = require('node:fs');
 const {join,resolve} = require('node:path');
 const {tmpdir} = require('node:os');
@@ -23,7 +26,7 @@ for (const key of ['PATH','HOME','DOCKER_CONFIG','DOCKER_CONTEXT','DOCKER_DEFAUL
 }
 const volumes = new Set();
 const stackFiles = ['.env','compose.yaml'];
-let phase = 'référence', root, running, candidate, previous, platform;
+let phase = 'référence', root, running, pending, candidate, previous, prior, platform;
 function check(condition) {
   if (!condition) throw Error();
 }
@@ -44,37 +47,87 @@ function image(ref,expected) {
   platform = env.DOCKER_DEFAULT_PLATFORM ||= 'linux/'+arch;
   check(platform === 'linux/'+arch && digest(item.Id));
   const descriptor = item.Descriptor;
+  if (descriptor) check(descriptor.digest === item.Id);
   if (descriptor?.platform) {
     check(descriptor.platform.architecture === arch && descriptor.platform.os === 'linux');
   }
+  const labels = item.Config.Labels ?? {};
   if (expected) {
-    const labels = item.Config.Labels;
     check(item.RepoDigests.includes(ref) && labels['org.opencontainers.image.revision'] === expected.revision &&
       labels['org.opencontainers.image.version'] === expected.version && digest(expected.platforms[arch]));
     if (descriptor) check(descriptor.digest === expected.platforms[arch]);
   }
-  return {ref,id:item.Id,manifest:descriptor?.digest ?? null,platform};
+  const release = hash(JSON.stringify([labels['org.opencontainers.image.revision'], labels['org.opencontainers.image.version']]));
+  return {ref,id:item.Id,manifest:descriptor?.digest ?? null,platform,release};
+}
+function checkImages() {
+  for (const [source,expected] of [[candidate,undefined],[previous,prior]]) {
+    const actual = image(source.ref,expected);
+    check(actual.id === source.id && actual.manifest === source.manifest && actual.release === source.release);
+  }
+}
+function container(ref) {
+  const found = JSON.parse(docker(['inspect','--type','container',ref]));
+  const [item] = found;
+  check(found.length === 1 && /^[0-9a-f]{64}$/.test(item.Id) &&
+    (ref === project+'-app' || item.Id === ref) && item.Config.Labels['next-portail.test'] === id);
+  return item;
+}
+function checkIdentity(item,source) {
+  // Docker 29 peut conserver l’index dans Image pour la référence tirée par
+  // empreinte. Seul le descripteur enfant prouve alors la plateforme choisie.
+  const manifest = item.ImageManifestDescriptor;
+  if (manifest) check(manifest.digest === source.manifest);
+  check(item.Image === source.id ||
+    (source === previous && manifest && item.Image === prior.digest));
+}
+function checkVolume(name) {
+  const found = JSON.parse(docker(['volume','inspect',name]));
+  const [item] = found;
+  check(found.length === 1 && item.Name === name && item.Driver === 'local' && item.Labels['next-portail.test'] === id);
 }
 function volume() {
   const name = docker(['volume','create','--driver','local','--label',label]);
   check(/^[0-9a-f]{64}$/.test(name) && !volumes.has(name));
   volumes.add(name);
+  checkVolume(name);
   return name;
 }
 // Les deux emplacements proviennent de l’image, appartiennent à 1000:1000 et
 // ne sont montés que dans les auxiliaires courts du banc. La source est en lecture seule.
 function files(from,to,command) {
   check(volumes.has(from) && (!to || (volumes.has(to) && to !== from)));
+  checkVolume(from);
+  if (to) checkVolume(to);
   const target = to ? ['--mount','type=volume,source='+to+',target=/out'] : [];
-  return docker(['run','--rm','--pull=never','--network','none','--read-only','--cap-drop=ALL',
+  const result = invoke(['create','--label',label,'--pull=never','--network','none','--read-only','--cap-drop=ALL',
     '--security-opt=no-new-privileges','--user','1000:1000','--pids-limit=64','--memory=128m',
     '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777',
     '--mount','type=volume,source='+from+',target=/appdata,readonly',...target,
     '--entrypoint','sh',candidate.id,'-eu','-c','cd /appdata\n'+command]);
+  const helper = result.stdout?.trim();
+  check(/^[0-9a-f]{64}$/.test(helper));
+  pending = helper;
+  check(result.status === 0);
+  const created = container(helper);
+  pending = undefined;
+  try {
+    checkIdentity(created,candidate);
+    check(created.Mounts.some(m=>m.Name === from && m.Destination === '/appdata' && m.RW === false) &&
+      (!to || created.Mounts.some(m=>m.Name === to && m.Destination === '/out' && m.RW === true)) &&
+      created.Mounts.every(m=>m.Type === 'tmpfs' || (m.Type === 'volume' && (m.Name === from || (to && m.Name === to)))));
+    const output = docker(['start','--attach',helper]);
+    const finished = container(helper);
+    checkIdentity(finished,candidate);
+    check(finished.State.Status === 'exited' && finished.State.ExitCode === 0);
+    return output;
+  } finally {
+    docker(['rm','-f','-v',helper]);
+  }
 }
 function copy(from,selection='.') {
   const dest = volume();
-  files(from,dest,'test -z "$(ls -A /out)"\ncp -a '+selection+' /out/');
+  files(from,dest,'entries=$(ls -A /out)\ntest -z "$entries"\ncp -a '+selection+' /out/');
   return dest;
 }
 function inventory(data) {
@@ -118,8 +171,10 @@ function snapshot(source,data,dir) {
     check(listing.split('\n').map(line=>line.slice(66)).join() === './.portal.lock,./config.yaml,./portail.sqlite3');
     // En-tête SQLite, user_version (60) et application_id (68), en ordre réseau.
     const header = Buffer.from(files(data,null,[
-      'test "$(stat -c %a config.yaml)" = 600',
-      'test "$(stat -c %a portail.sqlite3)" = 600',
+      'mode=$(stat -c %a config.yaml)',
+      'test "$mode" = 600',
+      'mode=$(stat -c %a portail.sqlite3)',
+      'test "$mode" = 600',
       'head -c 100 portail.sqlite3 > /tmp/header',
       'base64 /tmp/header'
     ].join('\n')),'base64');
@@ -194,6 +249,8 @@ function stop() {
 }
 function start(source,data,dir,restored=false) {
   check(volumes.has(data) && !running);
+  checkImages();
+  checkVolume(data);
   const modern = source === candidate;
   const service = render(dir);
   const target = modern ? '/appdata' : '/out';
@@ -203,27 +260,24 @@ function start(source,data,dir,restored=false) {
   delete service.networks;
   delete service.ports;
   const name = project+'-app';
-  Object.assign(service,{container_name:name,image:source.ref,pull_policy:'never',network_mode:'none',
+  Object.assign(service,{container_name:name,image:modern ? candidate.id : previous.ref,pull_policy:'never',network_mode:'none',
     restart:'no',volumes:['copy:'+target],labels:{'next-portail.test':id}});
   service.environment.PLEX_API = secret;
   if (modern && restored) service.environment.PORTAL_MODULES = 'clock';
   const compose = {services:{'next-portail':service},volumes:{copy:{external:true,name:data}}};
   const created = invoke(['compose','--env-file',join(dir,'.env'),'-p',project,'-f','-',
     'up','--pull','never','--no-build','--detach'],JSON.stringify(compose));
-  const [container] = JSON.parse(docker(['inspect',name]));
-  check(container.Config.Labels['next-portail.test'] === id);
-  running = container.Id;
-  const host = container.HostConfig;
-  check(created.status === 0 && container.Config.User === '1000:1000' && host.ReadonlyRootfs &&
+  pending = name;
+  const app = container(name);
+  pending = undefined;
+  running = app.Id;
+  const host = app.HostConfig;
+  check(created.status === 0 && app.Config.User === '1000:1000' && host.ReadonlyRootfs &&
     host.NetworkMode === 'none' && !host.Privileged && host.CapDrop.join() === 'ALL' &&
     host.SecurityOpt.some(opt=>/^no-new-privileges[:=]true$/.test(opt)) &&
-    container.Mounts.some(m=>m.Destination === target && m.Name === data && m.RW) &&
-    container.Mounts.every(m=>m.Name === data || m.Type === 'tmpfs'));
-  if (source.manifest && container.ImageManifestDescriptor) {
-    check(container.ImageManifestDescriptor.digest === source.manifest);
-  } else {
-    check(container.Image === source.id);
-  }
+    app.Mounts.some(m=>m.Destination === target && m.Name === data && m.RW) &&
+    app.Mounts.every(m=>m.Name === data || m.Type === 'tmpfs'));
+  checkIdentity(app,source);
   let tries = 0;
   while (invoke(['exec',running,'portal-start','--health']).status !== 0) {
     check(++tries < 20);
@@ -243,13 +297,16 @@ function start(source,data,dir,restored=false) {
   }
   const logs = invoke(['logs',running]);
   check(logs.status === 0 && !(logs.stdout+logs.stderr).includes(secret));
+  checkIdentity(container(running),source);
   stop();
+  checkImages();
 }
 function rehearse() {
-  const prior = JSON.parse(fs.readFileSync('scripts/previous-release.json','utf8'));
+  prior = JSON.parse(fs.readFileSync('scripts/previous-release.json','utf8'));
   check(prior.image === 'ghcr.io/mcflykid/next-portail' && prior.version === '0.1.0' &&
     digest(prior.digest) && /^[0-9a-f]{40}$/.test(prior.revision));
   candidate = image(process.argv[2]);
+  check(candidate.id === process.argv[3]);
   previous = image(prior.image+'@'+prior.digest,prior);
   check(candidate.id !== previous.id);
   root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'next-reprise-')));
@@ -309,12 +366,25 @@ function rehearse() {
   start(previous,rollback.data,rollback.dir);
   check(snapshot(previous,oldData,oldDir) === inspect(old));
   check(snapshot(candidate,modernData,dir) === inspect(current));
+  checkImages();
 }
 function cleanup() {
   let failed = false;
+  // Si la première inspection a échoué, ne retirer que le conteneur exact du banc.
+  if (pending) {
+    try {
+      const byName = pending === project+'-app';
+      const filter = byName ? 'name=^/'+pending+'$' : 'id='+pending;
+      const found = docker(['ps','--all','--quiet','--no-trunc','--filter',filter,'--filter','label='+label]);
+      if (found) {
+        check(/^[0-9a-f]{64}$/.test(found) && (byName || found === pending));
+        docker(['rm','-f','-v',found]);
+      }
+    } catch { failed = true; }
+  }
   try { stop(); } catch { failed = true; }
   for (const name of volumes) {
-    try { docker(['volume','rm',name]); } catch { failed = true; }
+    try { checkVolume(name); docker(['volume','rm',name]); } catch { failed = true; }
   }
   if (root) fs.rmSync(root,{recursive:true});
   check(!failed);

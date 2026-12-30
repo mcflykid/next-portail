@@ -1,11 +1,36 @@
 #!/bin/sh
 set -eu
-[ "$#" = 1 ] || exit 2
-image=${1:?image}
-case "$image" in -*) exit 2 ;; esac
+[ "$#" = 2 ] || exit 2
+image=$1
+case "$image" in ''|-*) exit 2 ;; esac
+candidate=$2
+case "$candidate" in sha256:*) hex=${candidate#sha256:} ;; *) exit 2 ;; esac
+valid_id() {
+  case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
+  test "${#1}" = 64
+}
+valid_id "$hex" || exit 2
 : "${DOCKER_CONTEXT:?Banc Docker isolé explicite requis}"
 unset DOCKER_HOST
-candidate=$(docker image inspect --format '{{.Id}}' "$image")
+check_image() {
+  actual=$(docker image inspect --format '{{.Id}}' "$image")
+  test "$actual" = "$candidate"
+}
+check_container() {
+  details=$(docker inspect --type container "$1")
+  printf '%s' "$details" | node -e '
+    try {
+      const [id,expected] = process.argv.slice(1);
+      const records = JSON.parse(require("node:fs").readFileSync(0));
+      const [item] = records;
+      if (records.length !== 1 || item.Id !== id || item.Image !== expected ||
+          (item.ImageManifestDescriptor && item.ImageManifestDescriptor.digest !== expected)) {
+        process.exitCode = 1;
+      }
+    } catch { process.exitCode = 1; }
+  ' "$1" "$candidate"
+}
+check_image
 id=
 probe_id=
 cleanup() {
@@ -17,12 +42,15 @@ trap 'exit 1' HUP INT TERM
 # Un dossier dont les droits sont trop ouverts doit échouer avant la collecte.
 # Ne pas prendre un plantage quelconque pour une preuve de ce refus.
 for rights in 0755 0777; do
-  probe_id=$(docker run --pull=never -d --read-only --network none --cap-drop=ALL \
+  created=$(docker run --pull=never -d --read-only --network none --cap-drop=ALL \
     --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
     --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
     --tmpfs "/appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=$rights" \
-    "$image" --network)
+    "$candidate" --network)
+  valid_id "$created"
+  probe_id=$created
+  check_container "$probe_id"
   i=0
   while :; do
     probe_state=$(docker inspect --format '{{.State.Status}}' "$probe_id")
@@ -38,8 +66,10 @@ for rights in 0755 0777; do
     *'Vérifiez les montages privés'*) ;;
     *) exit 1 ;;
   esac
+  check_container "$probe_id"
   docker rm "$probe_id" >/dev/null
   probe_id=
+  check_image
 done
 echo 'Dossiers 0755 et 0777 refusés.'
 for mode in minimal partial demo; do
@@ -50,15 +80,16 @@ for mode in minimal partial demo; do
     partial) modules=clock,github,cpu; expected=4 ;;
     demo) set -- --demo; expected=31 ;;
   esac
-  id=$(docker run --pull=never --rm -d --read-only --network none --cap-drop=ALL \
+  created=$(docker run --pull=never --rm -d --read-only --network none --cap-drop=ALL \
     --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
     --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
     --tmpfs /appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700 \
     -e PORTAL_APPDATA=/tmp/forbidden -e PLEX_API=private-sentinel-test \
-    -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$image" "$@")
-  running_image=$(docker inspect --format '{{.Image}}' "$id")
-  test "$running_image" = "$candidate"
+    -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$candidate" "$@")
+  valid_id "$created"
+  id=$created
+  check_container "$id"
   i=0
   until docker exec "$id" portal-start --health >/dev/null 2>&1; do
     i=$((i + 1))
@@ -66,16 +97,20 @@ for mode in minimal partial demo; do
     sleep 1
   done
   docker exec -i "$id" sh -eu -s -- "$expected" "$mode" <<'PROBES'
-test "$(id -u):$(id -g)" = 1000:1000
+uid=$(id -u)
+gid=$(id -g)
+test "$uid:$gid" = 1000:1000
 for cmd in cargo rustc python python3 node; do if command -v "$cmd"; then exit 1; fi; done
 test ! -e /var/run/docker.sock
 test ! -e /tmp/forbidden
 test -L /out/current
-test "$(stat -c '%a' /out)" = 700
+permissions=$(stat -c '%a' /out)
+test "$permissions" = 700
 for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock; do
   test -f "$file"
   test -s "$file" || test "$file" = /appdata/.portal.lock
-  test "$(stat -c '%u:%g:%a' "$file")" = 1000:1000:600
+  permissions=$(stat -c '%u:%g:%a' "$file")
+  test "$permissions" = 1000:1000:600
 done
 get() { wget -q -T 2 -O - "http://127.0.0.1:8080/$1"; }
 probe() {
@@ -104,7 +139,8 @@ for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml p
 done
 get icons/next.svg >/dev/null
 get portal/modules.txt >/tmp/registry
-test "$(wc -l </tmp/registry)" -eq "$(($1 + 1))"
+lines=$(wc -l </tmp/registry)
+test "$lines" -eq "$(($1 + 1))"
 cd /out/current || exit 1
 find . -type f > /tmp/list
 while IFS= read -r file; do
@@ -152,7 +188,9 @@ try {
   process.exitCode = 1;
 }
 CHECK
+  check_container "$id"
   docker stop -t 10 "$id" >/dev/null
   id=
+  check_image
   echo "$mode OK"
 done
