@@ -128,6 +128,9 @@ for (const format of ['classic','containerd','oci']) {
     assert.equal(result.layers, 11);
     assert.equal(result.arch, format === 'oci' ? 'amd64' : 'arm64');
     assert.match(result.config,/^sha256:[0-9a-f]{64}$/);
+    if (format === 'classic') assert.equal(result.manifest,undefined);
+    else assert.match(result.manifest.digest,/^sha256:[0-9a-f]{64}$/);
+    assert.equal(result.labels['org.opencontainers.image.title'],'Next Portail');
     assert.throws(() => scanImage(image), /Caddy/);
   });
 }
@@ -187,6 +190,9 @@ for (const [reason, edit, format] of [
   ['mentions de Caddy à la place du recueil Rust', {files:p => { p[5][6].data=p[5][5].data; }}],
   ['mentions de Go tronquées', {files:p => { p[5][5].data=p[5][5].data.subarray(0,-1); }}],
   ['droits des notices hérités du poste local', {files:p => { p[5][4].mode=0o600; }}],
+  ['dossier des notices sans droit de traversée', {files:p => {
+    p[5].unshift(file('usr/share/licenses/next-portail/',Buffer.alloc(0),0o644,0,'5'));
+  }}],
   ['script du site exécutable', {files:p => { p[4][0].mode=0o755; }}],
   ['témoin embarqué dans le binaire', {files:p => p[0][0].data.write(marker,32)}],
   ['jeton factice dans le binaire', {files:p => {
@@ -216,6 +222,13 @@ for (const [reason, edit, format] of [
   ['flux gzip concaténé', {saved:s => { s[7]=Buffer.concat([gzipSync(''),s[7]]); }}],
   ['CRC gzip corrompu', {saved:s => { s[7][s[7].length-8]^=1; }}],
   ['type de compression mensonger', {manifest:m => { m.layers[3].mediaType=oci+'layer.v1.tar'; }}],
+  ['variante de configuration étrangère', {config:c => { c.variant='v1'; }}],
+  ['variante de plateforme étrangère', {index:i => {
+    i.manifests[0].platform={os:'linux',architecture:'arm64',variant:'v1'};
+  }}],
+  ['informations de plateforme supplémentaires', {index:i => {
+    i.manifests[0].platform={os:'linux',architecture:'arm64',extra:'x'};
+  }}],
   ['annotation OCI inconnue', {index:i => { i.manifests[0].annotations.chemin='interne'; }}],
   ['inventaire supplémentaire dans le manifeste OCI', {manifest:m => { m.subject=m.config; }}],
   ['annotation de couche inconnue', {manifest:m => { m.layers[5].annotations={habituel:'non'}; }}],

@@ -141,10 +141,15 @@ function single(items) {
   return items[0];
 }
 
+function compatible(arch,variant) {
+  return variant === undefined || variant === (arch === 'arm64' ? 'v8' : 'v1');
+}
+
 function configuration(config) {
   const {architecture,os,rootfs,history,config:run} = config;
   check(only(config,['architecture','os','variant','config','created','rootfs','history']) &&
-    os === 'linux' && ['arm64','amd64'].includes(architecture), 'plateforme ou métadonnées inattendues');
+    os === 'linux' && ['arm64','amd64'].includes(architecture) && compatible(architecture,config.variant),
+    'plateforme ou métadonnées inattendues');
   check(only(rootfs,['type','diff_ids']) && rootfs.type === 'layers' &&
     Array.isArray(rootfs.diff_ids) && rootfs.diff_ids.length === 11 &&
     Array.isArray(history) && history.every(h => only(h,['created','created_by','comment','empty_layer']) &&
@@ -254,8 +259,9 @@ function inventory(files) {
   const config = json(configBytes);
   const arch = configuration(config);
   const annotation = ref?.annotations?.['config.digest'];
-  check((annotation === undefined || digest === annotation) && (!ref?.platform ||
-    (ref.platform.os === 'linux' && ref.platform.architecture === arch)), 'descripteur contradictoire');
+  check((annotation === undefined || digest === annotation) && (ref?.platform === undefined ||
+    (only(ref.platform,['os','architecture','variant']) && ref.platform.os === 'linux' &&
+      ref.platform.architecture === arch && compatible(arch,ref.platform.variant))), 'descripteur contradictoire');
   const ids = config.rootfs.diff_ids;
   const paths = names?.Layers ?? manifest.layers.map(descriptorPath);
   const saved = paths.map((path,i) => {
@@ -269,7 +275,7 @@ function inventory(files) {
       source.mediaType === manifest.layers[i].mediaType, 'source de couche incohérente');
   }
   check(files.size === 0, 'membre hors inventaire');
-  return {arch,ids,digest,saved};
+  return {arch,ids,digest,saved,ref,labels:config.config.Labels};
 }
 
 function source(path) {
@@ -329,7 +335,7 @@ function projectLayer(bytes, expected, arch) {
 export function scanImage(bytes, trusted=caddy) {
   try {
     check(bytes.length <= limit, 'archive trop grande');
-    const {arch,ids,digest,saved} = inventory(tar(bytes));
+    const {arch,ids,digest,saved,ref,labels} = inventory(tar(bytes));
     check(hash(JSON.stringify(ids.slice(0,5))) === trusted[arch], 'base Caddy différente');
     const expected = project();
     let budget = limit;
@@ -341,14 +347,14 @@ export function scanImage(bytes, trusted=caddy) {
       // compris. Vérifier chaque ajout séparément, sans appliquer les suppressions.
       if (i >= 5) projectLayer(layer,expected[i-5],arch);
     }
-    return {arch,layers:saved.length,config:digest};
+    return {arch,layers:saved.length,config:digest,manifest:ref,labels};
   } catch (error) {
     if (error instanceof ImageError) throw error;
     throw new ImageError('archive illisible ou incompatible');
   }
 }
 
-function readArchive(path) {
+export function readArchive(path) {
   const fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
