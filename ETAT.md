@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier noyau vérifié sur copie locale `bae5a94`. Le rapport doit encore être raccordé. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier noyau vérifié sur copie locale `478ae9f` (278 tests Rust). Le raccordement au portail reste à geler. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,11 +13,11 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-**Première action inachevée** — renforcer les contre-épreuves de la publication gérée et relier le rapport public à la configuration et au point de reprise privé. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — vérifier le gel conjoint du rapport et de son cadran puis intégrer les comparaisons, les notifications et les budgets privés. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 - 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
-- 05 garde le lot de corrections sur `site/modules/additions/widget.js`, `site/portal/{core,swipe}.js` et `tests/galleries.cjs`. 07 prendra `site/modules/alerts/` et `tests/alerts.cjs` dès libération. 01 conserve l’enregistrement du module.
-- 02 garde `src/providers.rs` et `src/providers/` pour l’IA strictement facultative. 03 prendra ensuite les notifications privées. 10 revoit indépendamment les quatre lots de 2088ab0 à bae5a94 inclus dans le diff. 09 a rendu son avis et reprendra la sonde de fermeture.
+- 07 garde l’interface Alertes et le contrôle de retrait dans le cœur et les fiches. 09 revoit les publications et les galeries, puis corrige la mesure des premières trames indépendamment de la sonde à froid.
+- 02 a libéré les fournisseurs. 03 garde les canaux privés et le signal optionnel des notifications sur le navigateur. 10 a terminé la revue de 07fb528 à bae5a94, les contre-épreuves sont consignées en fin de journal.
 - Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
 ### Complément de reprise
@@ -91,3 +91,21 @@ Arm64 isolé. Après correction Linux de 07fb528, l’image d’essai du périm�
 51529e1. Deux régressions initiales sur l’exposition des métadonnées des jaquettes. Nouvelle vérification des octets décompressés et réencodage des seuls pixels bornés, 251 tests Rust réussis, Clippy strict et audit des 141 dépendances propres sur le verrou. Les six révisions des fiches de démo correspondent à leur contenu.
 
 bae5a94. 20 cas supplémentaires de synthèse locale (dont les dix premiers en échec avant développement). 271 tests Rust réussis sur copie, Clippy strict, 31 manifestes, 199 fichiers inventoriés. Ce lot ne publie encore aucun bilan. 09 a confirmé 44/44 changements avant relâchement, 32/32 trajectoires et les 16 cas de fiabilité sur le jeu public de 78858a9 et 2088ab0. Trois corrections en cours après revue. Sur un jeu brut, une ouverture ne progressait pas encore à la troisième trame. BD seule est annoncée partielle à tort. La sonde de publication laisse passer trois mutations interdites sur copie, une rubrique inconnue, un marqueur dans un manifeste encodé et un fichier imbriqué supplémentaire.
+
+701ac6e. Six altérations du véritable site géré passaient avec un code nul. Après correction les six échouent avant copie, le site intact passe. Le contrôle F11 simulé a donné 0 au lieu de 34 puis les 22 tests ciblés ont réussi. Relecture à suivre. c85cfee, gel de 05 revérifié. Les douze réserves reproduites dont BD seule passent sur les deux moteurs, 34 scénarios de galeries, 16 de fiabilité, 8 configurations de personnalisation, 112 captures de démo sur le lot.
+
+10 valide les correctifs 27d5618 et 51529e1. Réserve sur 07fb528, un dossier privé monté en 0755 ou 0777 restait accepté par le lanceur. 01 reprend `portal-start`, `scripts/smoke.sh`, le banc Bind et la reprise. 07 réserve `site/modules/alerts/{module.json,style.css,widget.js}` et `tests/alerts.cjs`. 01 reprend les fichiers Rust de 04 et leur raccordement.
+
+07 prend aussi `site/portal/{core,details,modules}.js` si nécessaire pour invalider immédiatement un accès retiré. 01 réserve les corrections P3-A de `src/report*` et les mesures de `src/runtime.rs` avec leur historique.
+
+03 réserve `src/notifications.rs` et `src/notifications/` pour les canaux, la temporisation et la reprise, exclusivement sur des simulations. 01 conserve Cargo, les variables et l’intégration. Les réglages de notification restent privés. Seul un signal de notification générique peut accompagner le bilan pour un navigateur ayant opté pour les avis.
+
+20627b2. L’essai réel a d’abord échoué car le lanceur acceptait 0755. Le nouveau lot sur les sources Docker de 07fb528 a bien refusé les modes 0755 et 0777, réussi les trois profils, le passage de 0.1.0, les deux restaurations et le retour. Le montage Compose d’un dossier 0700 réel dans la VM a rendu les deux natifs et les fichiers privés en 0600. Seul le répertoire de test du banc (44 Kio) a été effacé, ainsi que l’étiquette, le réseau et le conteneur créés, sans aucun volume résiduel. Cette preuve ne vaut pas pour l’image de livraison.
+
+478ae9f a reproduit et corrigé sept cas après les réserves de 10 dont six contre-épreuves indépendantes. Température non datée, incident dont la mesure devient absente, couverture réduite, interruption connue de collecte ou de saturation malgré le graphique et informations partielles de conteneurs. Progression RAID limitée aux opérations et pourcentages publics valides. 278 tests Rust, Clippy strict et les 26 essais indépendants rejoués sur la bibliothèque corrigée. Avis indépendant sur le correctif à obtenir.
+
+09 reprend en priorité la revue de 701ac6e et c85cfee et la mesure sur `tests/measure-interactions.cjs` et `tests/measure.test.cjs`. 01 réserve `src/settings.rs` pour la cohérence du YAML avec ses exemples commentés, `src/providers*` après gel et `tests/activate-alerts.cjs`, `tests/managed.cjs`, `tests/verify.test.mjs` et `scripts/verify.sh` pour la seconde démonstration isolée.
+
+Le raccordement P3-A en cours part de 478ae9f. Les trois essais du collecteur ont échoué sur la copie initiale puis réussi, dont perte du stockage temporaire et import limité du début de l’incident. Autres défauts reproduits sur le texte nominal et sur l’indentation des exemples YAML du fichier généré. Après correction, 283 tests Rust, Clippy strict et 32 manifestes sur la copie du lot. Deux nouvelles erreurs simulées d’activation et de recette ne bloquaient pas la vérification. La copie isolée corrigée passe les 24 contrôles Node, les deux démonstrations du collecteur et les six rejets de mutation. Sur l’arbre de travail intermédiaire, le contrôle d’inventaire refuse les fichiers des deux lots de fournisseurs et de notifications encore non intégrés, comme prévu. La recette intégrée et les revues restent à faire.
+
+01 réserve `src/comparisons.rs` avec `src/lib.rs`, `src/state.rs` et les essais de comparaison pour D16. Le prochain lot de 05 portera sur le rendu des seuls écarts publiables dans les fiches concernées.
