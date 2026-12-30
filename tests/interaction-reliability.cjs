@@ -105,6 +105,49 @@ async function galleries(page, state) {
   } finally { second.resolve(); }
 }
 
+// Le même YAML peut perdre l’autorisation côté BookOrbit. Plex publie encore
+// des films. Le navigateur doit retirer immédiatement l’ancienne fiche commune.
+async function revokedBooks(page,{index}) {
+  const name=origin+'/nouveautes.json?*';
+  const gate=Promise.withResolvers();
+  let active=true;
+  const previous=JSON.parse(read('nouveautes.json'));
+  previous.BD=[{title:'Ouvrage retiré',stamp:index.timestamp-18,ref:'1234567890abcdeffedc'}];
+  const next={Films:previous.Films};
+  index.versions.additions=revision(previous);
+  index.catalogScopes={...index.catalogScopes,additions:'aabbccddeeff1122'};
+  index.galleryStatus={BD:{at:index.timestamp-18},Films:{at:index.timestamp-12}};
+  await page.route(name,async route=>{
+    if(active) return route.fulfill({json:previous});
+    await gate.promise;
+    await route.fulfill({status:503});
+  });
+  const old=page.getByText('Ouvrage retiré',{exact:true});
+  try {
+    await page.goto(origin+'/');
+    await page.locator('nav.ready [data-key=bookorbit]').click();
+    await old.waitFor();
+    active=false;
+    delete index.galleryStatus.BD;
+    index.versions.additions=revision(next);
+    index.catalogScopes.additions='1122334455667788';
+    const requested=page.waitForRequest(name);
+    await refresh(page);
+    await requested;
+    assert.equal(await old.count(),0,'ancien ouvrage encore visible pendant la lecture');
+    assert.equal(await page.locator('dialog .slide').count(),0);
+    gate.resolve();
+    await page.getByText(/Chargement impossible/).waitFor();
+    assert.equal(await old.count(),0,'retour à une fiche dont l’autorisation est révoquée');
+    await dismiss(page);
+    await page.unroute(name);
+    await page.route(name,route=>route.fulfill({json:next}));
+    await page.locator('nav.ready [data-key=radarr]').click();
+    await page.locator('dialog .slide').first().waitFor();
+    assert.equal(await old.count(),0);
+  } finally { gate.resolve(); }
+}
+
 async function calendar(page, state) {
   const {index, catalog} = state;
   const [day] = JSON.parse(read('details-releases.json'))[0];
@@ -320,7 +363,7 @@ for (const engine of ['webkit','chromium']) {
   test(engine, async t => {
     const browser = await playwright[engine].launch();
     try {
-      for (const run of [galleries,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
+      for (const run of [galleries,revokedBooks,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }

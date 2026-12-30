@@ -38,6 +38,8 @@ case "$name $1" in
     if test "$FAILURE" = personalization; then exit 31; fi ;;
   'node tests/galleries.cjs')
     if test "$FAILURE" = galleries; then exit 32; fi ;;
+  'node tests/managed.cjs')
+    if test "$FAILURE" = managed; then exit 33; fi ;;
   'cargo clippy')
     if test "$FAILURE" = clippy; then exit 26; fi ;;
   'git status')
@@ -79,7 +81,7 @@ exit 0
 }
 
 for (const [failure, code] of [['', 0], ['generation', 24], ['browser', 25],
-  ['interactions', 28], ['early', 29], ['updates',30], ['dismiss',30], ['signal', 143], ['personalization',31], ['galleries',32]]) {
+  ['interactions', 28], ['early', 29], ['updates',30], ['dismiss',30], ['signal', 143], ['personalization',31], ['galleries',32], ['managed',33]]) {
   test('F11, le répertoire isolé est nettoyé après ' + (failure || 'succès'), t => {
     const result = fixture(t, failure)('--browser');
     assert.match(result.trace, /cargo run /);
