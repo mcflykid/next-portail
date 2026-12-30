@@ -24,13 +24,20 @@ for rights in 0755 0777; do
     --tmpfs "/appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=$rights" \
     "$image" --network)
   i=0
-  until [ "$(docker inspect --format '{{.State.Status}}' "$probe_id")" = exited ]; do
+  while :; do
+    probe_state=$(docker inspect --format '{{.State.Status}}' "$probe_id")
+    [ "$probe_state" != exited ] || break
     i=$((i + 1))
     [ "$i" -lt 4 ] || { echo "Dossier non privé accepté ($rights)." >&2; exit 1; }
     sleep 1
   done
-  test "$(docker inspect --format '{{.State.ExitCode}}' "$probe_id")" = 1
-  docker logs "$probe_id" 2>&1 | grep -q 'Vérifiez les montages privés'
+  probe_code=$(docker inspect --format '{{.State.ExitCode}}' "$probe_id")
+  test "$probe_code" = 1
+  probe_logs=$(docker logs "$probe_id" 2>&1)
+  case "$probe_logs" in
+    *'Vérifiez les montages privés'*) ;;
+    *) exit 1 ;;
+  esac
   docker rm "$probe_id" >/dev/null
   probe_id=
 done
@@ -50,7 +57,8 @@ for mode in minimal partial demo; do
     --tmpfs /appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700 \
     -e PORTAL_APPDATA=/tmp/forbidden -e PLEX_API=private-sentinel-test \
     -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$image" "$@")
-  test "$(docker inspect --format '{{.Image}}' "$id")" = "$candidate"
+  running_image=$(docker inspect --format '{{.Image}}' "$id")
+  test "$running_image" = "$candidate"
   i=0
   until docker exec "$id" portal-start --health >/dev/null 2>&1; do
     i=$((i + 1))
