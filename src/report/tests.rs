@@ -704,3 +704,73 @@ fn two_raid_symptoms_with_the_same_level_cannot_confirm_each_other() {
         assert_eq!(confirmed["events"][0]["since"], 1060);
     }
 }
+
+#[test]
+fn one_transient_raid_change_must_not_erase_a_prior_incident() {
+    let settings = config(&["raid"]);
+    for interim in ["degraded", "busy", "offline"] {
+        let mut result = Value::Null;
+        for (t, state) in [
+            (1000, "degraded"),
+            (1060, "degraded"),
+            (1090, interim),
+            (1120, "healthy"),
+            (1180, "healthy"),
+        ] {
+            let mut p = fresh("raid", "raid", t);
+            p["raid"] = json!(state);
+            p["disks"] = json!([{"slot":1,"state":"sync","ok":true}]);
+            result = build(&p, &settings, &result);
+            if t == 1060 {
+                assert_eq!(result["report"]["level"], "critical");
+            }
+            if t == 1090 {
+                assert_eq!(result["events"], json!([]));
+                if interim != "degraded" {
+                    assert_eq!(result["report"]["incidents"][0]["since"], 1090);
+                    assert_eq!(result["report"]["level"], "warning");
+                }
+            }
+            if t == 1120 {
+                assert_eq!(result["report"]["level"], "warning", "{interim}");
+                assert!(
+                    result["report"]["recoveries"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
+                assert_eq!(result["report"]["incidents"][0]["since"], 1000);
+            }
+        }
+        assert_eq!(result["events"][0]["kind"], "recovery");
+        assert_eq!(result["events"][0]["since"], 1000);
+    }
+}
+
+#[test]
+fn the_start_of_a_raid_check_never_dates_a_reconstruction() {
+    let settings = config(&["raid"]);
+    let mut result = Value::Null;
+    for (t, action, percent) in [
+        (1000, "check", 99),
+        (1060, "recover", 1),
+        (1120, "recover", 9),
+    ] {
+        let mut p = fresh("raid", "raid", t);
+        p["raid"] = json!("busy");
+        p["operation"] = json!({"action":action,"percent":percent});
+        p["disks"] = json!([{"slot":1,"state":"sync","ok":true}]);
+        result = build(&p, &settings, &result);
+        if t == 1060 {
+            assert_eq!(result["report"]["incidents"][0]["since"], 1060);
+            assert!(result["events"].as_array().unwrap().is_empty());
+        }
+    }
+    assert_eq!(result["events"][0]["since"], 1060);
+    assert!(
+        result["report"]["incidents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("reconstruction")
+    );
+}

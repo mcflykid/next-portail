@@ -114,6 +114,11 @@ enum RaidSignal {
     Offline,
     Degraded,
     Busy,
+    Check,
+    Recover,
+    Repair,
+    Resync,
+    Reshape,
     Warning,
 }
 
@@ -138,6 +143,8 @@ struct Trace {
     interrupted: bool,
     #[serde(default)]
     raid_signal: Option<RaidSignal>,
+    #[serde(default)]
+    confirmed_raid: Option<RaidSignal>,
 }
 impl Trace {
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
@@ -187,16 +194,23 @@ impl Trace {
         let current = match public["raid"].as_str() {
             Some("degraded") => RaidSignal::Degraded,
             Some("offline") => RaidSignal::Offline,
-            Some("busy") => RaidSignal::Busy,
+            Some("busy") => match public["operation"]["action"].as_str() {
+                Some("check") => RaidSignal::Check,
+                Some("recover") => RaidSignal::Recover,
+                Some("repair") => RaidSignal::Repair,
+                Some("resync") => RaidSignal::Resync,
+                Some("reshape") => RaidSignal::Reshape,
+                _ => RaidSignal::Busy,
+            },
             Some("warning") => RaidSignal::Warning,
             _ => return,
         };
         if self.raid_signal != Some(current) {
-            *self = Self {
-                policy: self.policy,
-                raid_signal: Some(current),
-                ..Self::default()
-            };
+            // Garder l’obligation de confirmer le retour d’un incident
+            // ouvert jusqu’à la confirmation du nouveau symptôme.
+            self.started = None;
+            self.legacy_since = None;
+            self.raid_signal = Some(current);
         }
     }
 
@@ -280,16 +294,21 @@ impl Trace {
         }
         if row.level >= Warning {
             self.recovered = None;
-            let confirmed = self.active == row.level
+            let same = self.confirmed_raid == self.raid_signal;
+            let confirmed = (same && self.active == row.level)
                 || (fresh && at - start >= i64::from(s.alertes.confirmation_s));
             if confirmed {
+                if !same {
+                    self.since = None;
+                    self.confirmed_raid = self.raid_signal;
+                }
                 let since = *self.since.get_or_insert(
                     self.legacy_since
                         .take()
                         .filter(|t| *t > 0 && *t <= start)
                         .unwrap_or(start),
                 );
-                if self.active < row.level {
+                if !same || self.active < row.level {
                     events.push(json!({"code":row.code,"kind":"open","level":row.level,
                         "at":at,"since":since,"text":row.fact}));
                 }
@@ -315,6 +334,8 @@ impl Trace {
                 self.slots.clear();
                 self.since = None;
                 self.active = Level::Ok;
+                self.confirmed_raid = None;
+                self.raid_signal = None;
             } else {
                 row.level = Warning;
                 row.fact.push_str(" Le rétablissement reste à confirmer.");
