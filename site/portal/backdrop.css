@@ -41,7 +41,7 @@ html[data-theme=clair] #portal-backdrop {background:#9da4ae}
   html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=pulse]::before {
     animation:portal-pulse 7s ease-in-out infinite;
   }
-  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=balayage]::before {
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop:is([data-mode=balayage],[data-mode=balayage_libre])::before {
     inset:0;
     margin:0;
     width:auto;
@@ -49,9 +49,17 @@ html[data-theme=clair] #portal-backdrop {background:#9da4ae}
     opacity:.92;
     background:radial-gradient(ellipse closest-side,
       #ffcd67, #fcaa36de 25%, #ee831b80 49%, #d662101c 78%, transparent);
+  }
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=balayage]::before {
     /* Deux axes décalés d'un quart de tour, sans arrêt dans les angles. */
     animation:portal-east 10s ease-in-out -17.5s infinite alternate,
               portal-south 10s ease-in-out -2.5s infinite alternate;
+  }
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=balayage_libre]::before {
+    /* Les allers-retours de 24 et 18 s se rejoignent après 72 s.
+       Les changements de sens des deux axes restent espacés d’au moins 1,5 s. */
+    animation:portal-east 12s ease-in-out -21s infinite alternate,
+              portal-south 9s ease-in-out -1.5s infinite alternate;
   }
   html:not([data-motion=off]) #portal-backdrop[data-paused][data-mode]::before {
     animation-play-state:paused;

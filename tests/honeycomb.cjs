@@ -270,7 +270,8 @@ async function appearance(browser) {
       .map(a=>a.animationName+' '+a.playState).sort());
     assert.deepEqual(active,names.map(name=>name+' '+state));
   };
-  const modes={pulse:['portal-pulse'],balayage:['portal-east','portal-south'],fixe:[]};
+  const sweep=['portal-east','portal-south'];
+  const modes={pulse:['portal-pulse'],balayage:sweep,balayage_libre:sweep,fixe:[]};
   const native=async (mode,material)=>{
     assert.equal(await layer.getAttribute('data-mode'),mode);
     assert.equal(await layer.getAttribute('data-material'),material);
@@ -304,17 +305,36 @@ async function appearance(browser) {
     await native('fixe','plastique');
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
+    await fragment('carbone/balayage_libre');
+    await native('fixe','plastique');
     await fragment('');
     await visit('pulse','plastique',undefined,undefined,true);
     await fragment('metal_texture');
     await native('pulse','metal_texture');
     await fragment('metal_brosse/balayage');
     await native('balayage','metal_brosse');
+    await fragment('carbone');
+    await native('pulse','carbone');
+    await fragment('carbone/balayage_libre');
+    await native('balayage_libre','carbone');
+    const axes=await layer.evaluate(n=>n.getAnimations({subtree:true}).map(a=>{
+      const {duration,direction,iterations}=a.effect.getTiming();
+      return {duration,direction,continuous:iterations===Infinity};
+    }));
+    assert(axes.every(a=>a.continuous && a.direction==='alternate' && a.duration>0));
+    assert.notEqual(axes[0].duration,axes[1].duration,'Le balayage libre varie sa trajectoire');
+    await page.evaluate(()=>{document.documentElement.dataset.motion='off'});
+    await motion([]);
+    await page.evaluate(()=>{delete document.documentElement.dataset.motion});
+    await native('balayage_libre','carbone');
     await fragment('inconnu');
     await native('pulse','plastique');
     await fragment('');
     await visit('pulse','metal_brosse',icon,background,true);
     await fragment('metal_texture/balayage');
+    await picture(photo,photoURL);
+    await motion([]);
+    await fragment('carbone/balayage_libre');
     await picture(photo,photoURL);
     await motion([]);
     await fragment('');
@@ -324,7 +344,7 @@ async function appearance(browser) {
     await native('pulse','plastique');
     await picture(logo,builtin);
     assert.deepEqual(errors,[]);
-    for(const material of ['plastique','metal_brosse','metal_texture']) {
+    for(const material of ['plastique','metal_brosse','metal_texture','carbone']) {
       for(const [mode,names] of Object.entries(modes)) {
         await visit(mode,material);
         await native(mode,material);

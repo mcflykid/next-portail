@@ -142,12 +142,12 @@ La bordure par défaut est violette pour un service du serveur, rouge pour le r�
 
 ## Fonds et icônes personnels
 
-Dans `apparence`, choisissez séparément la matière des hexagones décoratifs et le mouvement de la lumière dans les rainures. Les six combinaisons animées sont incluses dans l’image Docker.
+Dans `apparence`, choisissez séparément la matière des hexagones décoratifs et le mouvement de la lumière dans les rainures. Les douze combinaisons animées sont incluses dans l’image Docker.
 
 | Réglage | Valeur par défaut | Autres valeurs |
 |---|---|---|
-| `matiere_fond` | `plastique` pour le graphite lisse | `metal_brosse` pour des stries fines ou `metal_texture` pour un grain plus marqué |
-| `animation_fond` | `pulse` pour le halo qui varie doucement | `balayage` pour déplacer la lumière en continu ou `fixe` pour la figer |
+| `matiere_fond` | `plastique` pour le graphite lisse | `metal_brosse` pour des stries fines, `metal_texture` pour un léger grain ou `carbone` pour un tissage sombre |
+| `animation_fond` | `pulse` pour le halo qui varie doucement | `balayage` pour le trajet circulaire, `balayage_libre` pour un trajet qui varie ou `fixe` pour une lumière immobile |
 
 Une valeur absente ou inconnue reprend le défaut du seul réglage concerné. Le portail suspend l’animation dans un onglet masqué. Le réglage `animations: false` et la réduction des animations du système la désactivent. La matière ne change ni les cartes ni leurs couleurs.
 

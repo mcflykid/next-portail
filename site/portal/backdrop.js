@@ -9,10 +9,10 @@ function makeBackdrop() {
   layer.setAttribute('aria-hidden','true');
   layer.innerHTML=`<svg width="100%" height="100%" focusable="false">
     <defs>
-      <linearGradient id="plate-face" x1=".35" y1="0" x2=".65" y2="1">
-        <stop stop-color="#23262b"/>
-        <stop offset=".45" stop-color="#1d2025"/>
-        <stop offset="1" stop-color="#191c20"/>
+      <linearGradient id="plate-face" x1=".32" y1=".025" x2=".68" y2=".975">
+        <stop stop-color="#25282d"/>
+        <stop offset=".39" stop-color="#1d2025"/>
+        <stop offset="1" stop-color="#181b1f"/>
       </linearGradient>
       <linearGradient id="plate-edge" x1="0" y1="0" x2="0" y2="1">
         <stop stop-color="#393d43"/>
@@ -25,18 +25,27 @@ function makeBackdrop() {
     </defs>
     <g id="plate-mesh"></g>
   </svg>`;
-  const row=layer.querySelector('#plate-row');
+  const lines=layer.querySelector('#plate-row');
   const mesh=layer.querySelector('#plate-mesh');
+  // Les quatre quadrants de la même image contiennent des faces différentes.
+  // Les répartir en quinconce évite de répéter la même rayure à chaque case.
+  const layout=['013210232103','231032013012','302103120321','120321301230',
+    '203102032301','310230310213','021303212013'];
   // WebKit arrondit chaque répétition d'un <pattern> à pas fractionnaire.
   // Placer les rangées en unités entières, puis ajuster la plaque d'un bloc.
   function align({x,y,step,pitch}) {
     if(![x,y,step,pitch].every(Number.isFinite) || step<1 || pitch<1) return;
     const columns=Math.ceil(innerWidth/step)+3;
     const rows=Math.ceil(innerHeight/pitch)+4;
-    if(row.childElementCount!==columns) row.innerHTML=Array.from({length:columns},
-      (_,i)=>`<use href="#plate-cell" x="${110*i}"/>`).join('');
+    if(lines.firstElementChild?.childElementCount!==columns) {
+      lines.innerHTML=layout.map((order,line)=>{
+        const cells=Array.from({length:columns},(_,i)=>
+          `<use href="#plate-cell" x="${110*i}" fill="url(#plate-tile-${order[i%order.length]})"/>`);
+        return `<g id="plate-line-${line}">${cells.join('')}</g>`;
+      }).join('');
+    }
     if(mesh.childElementCount!==rows) mesh.innerHTML=Array.from({length:rows},
-      (_,i)=>`<use href="#plate-row" x="${55*(i%2)}" y="${95*i}"/>`).join('');
+      (_,i)=>`<use href="#plate-line-${i%layout.length}" x="${55*(i%2)}" y="${95*i}"/>`).join('');
     const left=x%step-step, top=y%(2*pitch)-2*pitch;
     mesh.setAttribute('transform',`translate(${left} ${top}) scale(${step/110} ${pitch/95})`);
   }
@@ -50,25 +59,30 @@ function makeBackdrop() {
 
 const textures=new Map([
   ['metal_brosse','/portal/metal-brosse.png'],
-  ['metal_texture','/portal/metal-texture.png']
+  ['metal_texture','/portal/metal-texture.png'],
+  ['carbone','/portal/carbone.png']
 ]);
 
 // L’image opaque remplit le tracé existant. Les rainures, l’éclairage et
 // les cartes sont sur d’autres couches. Aucun calcul de pixels à l’ouverture.
 function nativePlate(layer,mode,material) {
-  layer.dataset.mode=['fixe','balayage'].includes(mode)?mode:'pulse';
+  layer.dataset.mode=['fixe','balayage','balayage_libre'].includes(mode)?mode:'pulse';
   const file=textures.get(material);
   if(!file) return;
   const defs=layer.querySelector('defs');
-  defs.insertAdjacentHTML('beforeend',`<pattern id="plate-material" patternUnits="userSpaceOnUse"
-    x="-60" y="-60" width="120" height="120" viewBox="0 0 192 192">
-    <image width="192" height="192" />
+  const tiles=[0,1,2,3].map(i=>`<pattern id="plate-tile-${i}" patternUnits="userSpaceOnUse"
+    x="-60" y="-60" width="120" height="120" viewBox="${i%2*176} ${i>1?176:0} 176 176">
+    <use href="#plate-sample"/>
   </pattern>`);
-  const sample=defs.querySelector('#plate-material image');
+  defs.insertAdjacentHTML('beforeend',`<g id="plate-material">
+    <image id="plate-sample" width="352" height="352"/>${tiles.join('')}
+  </g>`);
+  const sample=defs.querySelector('#plate-sample');
   return new Promise(resolve=>{
     sample.onload=()=>{
       if(sample.isConnected) {
-        defs.querySelector('#plate-cell').setAttribute('fill','url(#plate-material)');
+        // Le tracé hérite de sa case uniquement lorsque l’image est lisible.
+        defs.querySelector('#plate-cell').removeAttribute('fill');
         layer.dataset.material=material;
       }
       resolve();

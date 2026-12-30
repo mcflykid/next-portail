@@ -53,16 +53,18 @@ test('la liste Docker exclut les données privées et contient chaque source req
   assert.notEqual(checkInventory().status,0);
 });
 
-test('les deux matières locales sont prêtes et ne permettent aucun autre PNG du fond',t=>{
+test('les trois matières en image sont prêtes et ne permettent aucun autre PNG du fond',t=>{
   const {root,checkInventory}=inventory(t);
   const dir=path.join(root,'site/portal');
   const list=path.join(root,'.dockerignore');
   const manifest=fs.readFileSync(list,'utf8');
-  for(const name of ['metal-brosse.png','metal-texture.png']) {
+  for(const name of ['metal-brosse.png','metal-texture.png','carbone.png']) {
     const file=path.join(dir,name);
     const bytes=fs.readFileSync(file);
     assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     assert(bytes.length<=65536);
+    assert.equal(bytes.readUInt32BE(16),352,'largeur des quatre échantillons');
+    assert.equal(bytes.readUInt32BE(20),352,'hauteur des quatre échantillons');
     fs.writeFileSync(file,'invalide');
     assert.notEqual(checkInventory().status,0,'texture altérée');
     fs.writeFileSync(file,bytes);

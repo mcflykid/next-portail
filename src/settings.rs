@@ -58,17 +58,19 @@ pub struct Appearance {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Background {
     #[default]
     Pulse,
     Balayage,
+    BalayageLibre,
     Fixe,
 }
 
 fn background_mode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Background, D::Error> {
     Ok(match serde_json::Value::deserialize(de)?.as_str() {
         Some("balayage") => Background::Balayage,
+        Some("balayage_libre") => Background::BalayageLibre,
         Some("fixe") => Background::Fixe,
         _ => Background::Pulse,
     })
@@ -81,6 +83,7 @@ pub enum BackgroundMaterial {
     Plastique,
     MetalBrosse,
     MetalTexture,
+    Carbone,
 }
 
 fn background_material<'de, D: serde::Deserializer<'de>>(
@@ -89,6 +92,7 @@ fn background_material<'de, D: serde::Deserializer<'de>>(
     Ok(match serde_json::Value::deserialize(de)?.as_str() {
         Some("metal_brosse") => BackgroundMaterial::MetalBrosse,
         Some("metal_texture") => BackgroundMaterial::MetalTexture,
+        Some("carbone") => BackgroundMaterial::Carbone,
         _ => BackgroundMaterial::Plastique,
     })
 }

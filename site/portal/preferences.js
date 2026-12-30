@@ -29,7 +29,7 @@ export function configure(catalog) {
   // En démo uniquement, comparer les fonds sans toucher au YAML ni aux cartes.
   function background() {
     const choice=preview
-      ? /^#(plastique|metal_brosse|metal_texture)(?:\/(pulse|balayage|fixe))?$/.exec(location.hash)
+      ? /^#(plastique|metal_brosse|metal_texture|carbone)(?:\/(pulse|balayage|balayage_libre|fixe))?$/.exec(location.hash)
       : null;
     installBackdrop({
       mode:choice?.[2]??settings?.animation_fond,

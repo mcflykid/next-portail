@@ -50,6 +50,7 @@ fn local_http_contract() {
         "portal/backdrop.css",
         "portal/backdrop.js",
         "portal/cache.js",
+        "portal/carbone.png",
         "portal/catalog.js",
         "portal/complications.js",
         "portal/core.js",

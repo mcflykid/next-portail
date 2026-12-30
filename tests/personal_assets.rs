@@ -26,6 +26,8 @@ fn config_keeps_the_old_color_and_defaults_unknown_backgrounds_to_pulse() {
         ("", "pulse"),
         ("fixe", "fixe"),
         ("balayage", "balayage"),
+        ("balayage_libre", "balayage_libre"),
+        ("balayagelibre", "pulse"),
         ("futur", "pulse"),
         ("true", "pulse"),
     ] {
@@ -35,9 +37,10 @@ fn config_keeps_the_old_color_and_defaults_unknown_backgrounds_to_pulse() {
             format!("  animation_fond: {given}\n")
         };
         let cfg = appdata::validate(settings(&line).as_bytes()).unwrap();
-        let data = serde_json::to_value(cfg.apparence).unwrap();
+        let data = serde_json::to_value(&cfg.apparence).unwrap();
         assert_eq!(data["fond"], "#101522");
-        assert_eq!(data["animation_fond"].as_str().unwrap_or("pulse"), want);
+        assert_eq!(data["animation_fond"], want, "{given}");
+        assert!(appdata::validate(cfg.to_yaml().unwrap().as_bytes()).unwrap() == cfg);
     }
     for bad in [
         "../secret.png",
@@ -60,6 +63,8 @@ fn background_material_normalizes_old_and_unknown_values_without_changing_other_
         ("plastique", "plastique"),
         ("metal_brosse", "metal_brosse"),
         ("metal_texture", "metal_texture"),
+        ("carbone", "carbone"),
+        ("Carbone", "plastique"),
         ("Metal_Brosse", "plastique"),
         ("inconnu-prive", "plastique"),
         ("true", "plastique"),
@@ -152,6 +157,21 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     assert!(public_logo.is_file() && bg.is_file());
     assert_ne!(fs::read(&public_logo).unwrap(), original);
     assert!(!live.join("modules/plex").exists());
+    let carbon = yaml
+        .replace("metal_brosse", "carbone")
+        .replace("balayage", "balayage_libre");
+    fs::write(&file, carbon).unwrap();
+    scan(&mut engine);
+    let changed = read(&live, "clock");
+    let appearance = &changed["interface"]["apparence"];
+    assert_eq!(appearance["matiere_fond"], "carbone");
+    assert_eq!(appearance["animation_fond"], "balayage_libre");
+    assert_eq!(changed["background"], clock["background"]);
+    assert!(bg.is_file());
+    assert!(!changed.to_string().contains("confidentiel"));
+    fs::write(&file, &yaml).unwrap();
+    scan(&mut engine);
+    assert_eq!(read(&live, "clock"), clock);
     fs::write(&icon, svg.replace("red", "blue")).unwrap();
     scan(&mut engine);
     let updated = read(&live, "github");

@@ -64,6 +64,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/backdrop.css",
     "portal/backdrop.js",
     "portal/cache.js",
+    "portal/carbone.png",
     "portal/catalog.js",
     "portal/complications.js",
     "portal/core.js",

@@ -1,4 +1,6 @@
-use next_portal::settings::{Background, Diagnostic, EXAMPLE, Module, Settings, Size, Theme};
+use next_portal::settings::{
+    Background, BackgroundMaterial, Diagnostic, EXAMPLE, Module, Settings, Size, Theme,
+};
 use std::collections::BTreeSet;
 
 const VALID: &str = r##"version: 1
@@ -76,6 +78,10 @@ fn first_install_needs_no_api_or_channel() {
         settings.apparence.animation_fond,
         Background::Pulse
     ));
+    assert!(matches!(
+        settings.apparence.matiere_fond,
+        BackgroundMaterial::Plastique
+    ));
     assert!(settings.apparence.image_fond.is_none());
 }
 
@@ -87,6 +93,10 @@ fn existing_automatic_theme_keeps_its_choice_without_new_background_fields() {
     assert!(matches!(
         settings.apparence.animation_fond,
         Background::Pulse
+    ));
+    assert!(matches!(
+        settings.apparence.matiere_fond,
+        BackgroundMaterial::Plastique
     ));
     assert!(settings.apparence.image_fond.is_none());
     assert!(!settings.apparence.animations);

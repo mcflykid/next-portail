@@ -143,3 +143,9 @@ Les icônes de l’installation sont séparées des fichiers distribués. L’ho
 Le choix de matière reste indépendant du mouvement. Le plastique conserve le dégradé vectoriel initial. Deux textures originales opaques de 192 × 192 pixels sont préparées hors ligne et intégrées à la distribution. Seule la matière retenue est chargée. La géométrie, le contour et la lumière derrière la plaque sont communs. Un fond personnel valide remplace toute la plaque et ses effets.
 
 Le paramètre `apercu_matieres` est produit uniquement en démonstration gérée. Un fragment local au navigateur permet alors de comparer les matières sur une même grille, sans modifier la configuration. Les installations connectées et les fonds personnels ignorent ces fragments. Un choix absent ou inconnu conserve le réglage du fichier. Les textures entrent dans le même délai de présentation que les autres images.
+
+## 2026-12-30 · Affiner le relief en démonstration
+
+Le retour visuel conserve les dimensions des cartes et les trajectoires de Pulse et du Balayage. Le brossé doit varier selon la face. Le métal texturé garde un relief fin, moins contrasté. Le carbone et le Balayage libre restent à valider. Chaque matière en image réunit quatre échantillons opaques dans un seul PNG de 352 × 352 pixels. Le portail sélectionne ces échantillons au moyen de motifs SVG, sans bruit calculé à l’ouverture. Le plastique conserve son dégradé et une lumière rasante discrète. Un réglage inconnu revient au défaut de ce seul champ.
+
+Le Balayage libre réutilise la lumière sous les faces. Ses deux déplacements durent 24 et 18 secondes aller-retour, avec des changements de sens décalés. La trajectoire complète se répète au bout de 72 secondes. Les icônes personnalisées appartiennent à chaque installation et ne font pas partie des ressources du projet.

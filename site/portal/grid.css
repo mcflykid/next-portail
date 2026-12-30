@@ -61,11 +61,16 @@ nav :is(.dial,.face) > :is(img,svg) {
 nav :is(.dial,.face):has(b:not(:empty)) > :is(img,svg) {width:29%;height:26%;top:32%}
 /* Ajuster les marges optiques des logos sans étirer leur dessin.
    Le même facteur s’applique avec ou sans indicateur. */
-nav [data-key=beszel] {--logo-scale:.84}
+nav [data-key=beszel] {--logo-scale:.714}
 nav [data-key=freshrss] {--logo-scale:1.09}
 nav :is([data-key=airvpn],[data-key=posterizarr],[data-key=prowlarr]) {--logo-scale:1.02}
 nav [data-key=dsm] {--logo-scale:.95}
-nav :is([data-key=c411-site],[data-key=cloudflare]) {--logo-scale:1.22}
+nav [data-key=c411-site] {--logo-scale:1.22}
+nav [data-key=cloudflare] {--logo-scale:.94}
+nav [data-key=bookorbit] img[src*="/custom-"] {
+  padding:1.85%;--logo-scale:1.08;
+  background:radial-gradient(circle closest-side,#15142e 92%,#605697 95% 98%,transparent);
+}
 nav [data-key=freebox-delta] {--logo-scale:1.13}
 nav :is([data-key=radarr],[data-key=deemix],[data-key=dockhand]) {--logo-scale:1.06}
 nav .bubble img[src*="/custom-"] {scale:var(--logo-scale,1)}
