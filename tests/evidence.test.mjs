@@ -30,7 +30,7 @@ function images(classic=false) {
 for (const classic of [true,false]) {
   test('recoupe l’archive et le constructeur ' + (classic?'classique':'OCI'),async()=>{
     const {imageProof} = await import('../scripts/evidence.mjs');
-    assert.deepEqual(imageProof(images(classic)),{id:classic?config:digest,config,layers:11});
+    assert.deepEqual(imageProof(images(classic)),{id:classic?config:digest,config,layers:11,binary_layer:'sha256:'+'5'.repeat(64)});
   });
 }
 for (const [label,mutate] of [
@@ -94,6 +94,8 @@ for (const [label,mutate] of [
   ['autre manifeste',f=>{f.output[1].manifest_path+='.other';}],
   ['exécutable absent du résultat',f=>{f.output[1].filenames=[];}],
   ['profil de test',f=>{f.output[1].profile.test=true;}],
+  ['liste des membres remplacée par une chaîne',f=>{f.meta.workspace_members='local-autre';}],
+  ['cible remplacée par un objet',f=>{f.output[1].target.kind={0:'bin',length:1};}],
   ['autre paquet',f=>{f.output[1].package_id='other';}],
   ['librairie',f=>{f.output[1].target.kind=['lib'];}],
   ['autre binaire',f=>{f.output[1].target.name='essai';}],

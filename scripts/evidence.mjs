@@ -31,7 +31,8 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
       if (other) check(manifest.mediaType === other.mediaType && manifest.size === other.size);
     }
   }
-  return {id,config,layers:scan.layers};
+  // La sixième couche contient exclusivement le binaire du collecteur.
+  return {id,config,layers:scan.layers,binary_layer:scan.ids[5]};
 }
 
 const read = file => JSON.parse(readFileSync(file,'utf8'));
@@ -39,7 +40,8 @@ function application(file) {
   const data = read(file);
   check(typeof data.resolve?.root === 'string' && data.resolve.root.trim().length);
   const found = data.packages.filter(pkg => pkg.id === data.resolve.root);
-  check(found.length === 1 && data.workspace_members.includes(found[0].id) && found[0].name === 'next-portal');
+  check(found.length === 1 && Array.isArray(data.workspace_members) &&
+    data.workspace_members.includes(found[0].id) && found[0].name === 'next-portal');
   releaseURL(found[0].version);
   return found[0];
 }
@@ -50,7 +52,8 @@ function binary(metadata,output) {
   check(records.at(-1)?.reason === 'build-finished' && records.at(-1).success === true &&
     !records.slice(0,-1).some(row=>row.reason === 'build-finished'));
   const programs = records.filter(row => row.reason === 'compiler-artifact' && row.package_id === pkg.id &&
-    row.target.name === pkg.name && row.target.kind.length === 1 && row.target.kind[0] === 'bin');
+    row.target.name === pkg.name && Array.isArray(row.target.kind) &&
+    row.target.kind.length === 1 && row.target.kind[0] === 'bin');
   check(programs.length === 1);
   const {executable:file,profile,filenames,manifest_path:manifest} = programs[0];
   check(profile?.test === false && Array.isArray(filenames) && filenames.includes(file) &&
