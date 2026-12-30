@@ -241,3 +241,28 @@ fn diagnostics_identify_the_field_and_line_without_echoing_input() {
         assert!(!format!("{err:?} {err}").contains("prive"));
     }
 }
+
+#[test]
+fn the_optional_recovery_notice_switch_requires_an_explicit_boolean() {
+    let get = |value: &str| {
+        VALID.replace(
+            "retablissement_s: 60",
+            &format!("retablissement_s: 60\n  avis_retablissement: {value}"),
+        )
+    };
+    for value in ["true", "false"] {
+        let options = parse(&get(value)).unwrap();
+        let reloaded = options.to_yaml().unwrap();
+        assert!(
+            reloaded
+                .lines()
+                .any(|s| s.trim() == format!("avis_retablissement: {value}"))
+        );
+        assert!(parse(&reloaded).unwrap() == options);
+    }
+    let previous = parse(VALID).unwrap().to_yaml().unwrap();
+    assert!(previous.contains("avis_retablissement: true"));
+    for invalid in ["", "falsee", "null", "0", "[]", "{}", "\"true\""] {
+        assert!(parse(&get(invalid)).is_err(), "unexpected value {invalid}");
+    }
+}

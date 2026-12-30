@@ -199,10 +199,16 @@ pub struct Alerts {
     pub seuils: Vec<Threshold>,
     pub confirmation_s: u32,
     pub retablissement_s: u32,
+    #[serde(default = "enabled")]
+    pub avis_retablissement: bool,
     pub regroupement_s: u32,
     pub silence_s: u32,
     pub plages_silencieuses: Vec<QuietHours>,
     pub canaux: Vec<Channel>,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +296,7 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "canaux",
         "confirmation_s",
         "retablissement_s",
+        "avis_retablissement",
         "regroupement_s",
         "silence_s",
         "id",

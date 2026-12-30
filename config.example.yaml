@@ -48,6 +48,8 @@
 # plages_silencieuses: [{debut: "23:00", fin: "07:30"}]
 # Les durées sont en secondes. confirmation_s et retablissement_s valent
 # au moins une seconde. regroupement_s et silence_s acceptent aussi zéro.
+# avis_retablissement permet de couper les avis de retour à la normale
+# sans retirer ce renseignement du bilan. Aucun canal privé par défaut.
 # Canaux possibles avec autorisation privée dans .env
 # telegram, discord, ntfy, smtp, webhook. La liste vide désactive les envois.
 
@@ -71,6 +73,7 @@ alertes:
   seuils: []
   confirmation_s: 120
   retablissement_s: 120
+  avis_retablissement: true
   regroupement_s: 300
   silence_s: 3600
   plages_silencieuses: []
