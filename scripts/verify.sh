@@ -46,7 +46,7 @@ for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.te
   tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/moving-close.cjs tests/journal.rs \
   tests/media.test.mjs tests/sbom.test.mjs tests/inventory.test.mjs tests/ownership.rs tests/provenance.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs tests/visibility.rs \
-  tests/personal_assets.rs tests/complications.test.mjs tests/rotation.test.mjs \
+  tests/personal_assets.rs tests/complications.test.mjs tests/honeycomb.cjs tests/rotation.test.mjs \
   tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
   test -f "$suite" && test ! -L "$suite" && test -s "$suite" || {
     echo "Suite obligatoire absente ou invalide · $suite" >&2

@@ -29,6 +29,9 @@ function decode(line) {
         !['lan','server','web'].includes(m.access) || typeof m.name !== 'string' || !m.name.trim() ||
         typeof m.icon !== 'string' || !/^[a-z0-9_-]+\.(png|svg)$/.test(m.icon)) return;
   } else if (!m.dial) return;
+  if (typeof m.customIcon !== 'string' || !/^custom-[a-f0-9]{16}\.(png|svg)$/.test(m.customIcon)) delete m.customIcon;
+  if (id !== 'clock' || typeof m.background !== 'string' ||
+      !/^background-[a-f0-9]{16}\.(png|jpg)$/.test(m.background)) delete m.background;
   return { ...m, id };
 }
 

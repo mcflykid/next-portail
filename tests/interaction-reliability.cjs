@@ -64,7 +64,8 @@ async function galleries(page, state) {
     await page.locator('nav.ready').waitFor();
     const links = [];
     for (const id of groups) {
-      const link = page.locator('nav a').filter({hasText:new RegExp('^'+id+'$','i')});
+      const link = page.locator('nav a[data-key="'+id+'"]');
+      assert.equal((await link.locator('.caption').innerText()).toLowerCase(),id);
       assert.equal(await link.getAttribute('aria-haspopup'), null);
       links.push(await link.elementHandle());
     }
@@ -188,9 +189,11 @@ async function withdrawWeather(page,index) {
   delete index.observed.weather;
   index.status.weather={state:'unconfigured',attempt:null,lastSuccess:null};
   // Ce second cadran confirme que le nouvel index est appliqué, même en cas de régression météo.
+  index.system.cpu=53;
   index.vpn='stopped';
   await refresh(page);
-  await page.locator('nav [data-key=airvpn][aria-label$="Arrêté"]').waitFor({state:'attached'});
+  await page.locator('nav [data-key=cpu] b').filter({hasText:'53 %'}).waitFor({state:'attached'});
+  assert.doesNotMatch(await page.locator('nav [data-key=airvpn]').getAttribute('aria-label'),/Arrêté|Gluetun/);
 }
 
 async function revokedWeather(page,{index}) {
@@ -484,11 +487,10 @@ async function plex(page, {index}) {
   const [movie] = JSON.parse(read('details-plex.json'));
   let rows;
   function streams(count, extra={}) {
-    rows = Array.from({length:count},(_,i)=>({...movie,streamRef:String(i),...extra}));
-    index.plex = rows.map(()=>({position:25,paused:false}));
+    rows = Array.from({length:count},()=>({...movie}));
+    index.plex = rows.map(()=>({playing:!extra.buffering,paused:false,buffering:false,...extra}));
     index.versions.plex = revision(rows);
-    if (count===1) index.playback = movie.duration;
-    else delete index.playback;
+    delete index.playback;
   }
   await page.route(origin+'/details-plex.json?*',route=>route.fulfill({json:rows}));
   streams(10);
@@ -504,13 +506,28 @@ async function plex(page, {index}) {
   await refresh(page);
   await page.locator('.plex-controls span').filter({hasText:'2 / 11'}).waitFor();
   assert(await buttons.last().evaluate(b=>b===document.activeElement));
+  // Le retrait des titres et durées ne doit pas prolonger la lecture.
+  streams(1);
+  index.observed.plex=index.timestamp-70;
+  await refresh(page);
+  await page.locator('.plex-state').filter({hasText:'Relevé ancien'}).waitFor();
+  assert.equal(await page.locator('.player .playing,.player .plex-progress').count(),0);
+  assert.equal(await dial.locator('b').count(),0);
+  index.observed.plex=index.timestamp;
+  await refresh(page);
+  await page.locator('.plex-state').filter({hasText:'En lecture'}).waitFor();
+  assert.equal(await dial.locator('b').textContent(),'1 lecture');
   streams(1,{buffering:true});
   await refresh(page);
   await page.locator('.plex-state').filter({hasText:'Chargement'}).waitFor();
   assert(await page.locator('dialog header button').evaluate(b=>b===document.activeElement));
-  assert.match(await dial.getAttribute('aria-label'), /\d+ %/);
-  streams(1);
-  index.plex[0].paused = true;
+  assert.equal(await dial.getAttribute('aria-label'),'Plex');
+  assert.equal(await dial.locator('b').count(),0);
+  streams(1,{playing:false});
+  await refresh(page);
+  await page.locator('.plex-state').filter({hasText:'État inconnu'}).waitFor();
+  assert.equal(await dial.locator('b').count(),0);
+  streams(1,{playing:false,paused:true});
   await refresh(page);
   await page.getByText('En pause').waitFor();
   index.stale.plex = index.timestamp-70;

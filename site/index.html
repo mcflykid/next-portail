@@ -7,18 +7,17 @@
   <title>Next Portail</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/icons/next.svg">
   <link rel="stylesheet" href="portal/grid.css">
+  <link rel="stylesheet" href="portal/backdrop.css">
   <link rel="stylesheet" href="portal/panels.css">
   <script type="module" src="portal/core.js"></script>
 </head>
 <body>
-  <header>
-    <div><img src="icons/next.svg" alt="" width="44" height="36"><span id="brand">Next Portail</span></div>
-    <div id="pages" role="navigation" aria-label="Pages" hidden>
-      <button type="button" aria-label="Page précédente">‹</button>
-      <span aria-live="polite" aria-atomic="true"></span><small></small>
-      <button type="button" aria-label="Page suivante">›</button>
-    </div>
-  </header>
+  <span id="brand" hidden>Next Portail</span>
+  <div id="pages" role="navigation" aria-label="Pages" hidden>
+    <button type="button" aria-label="Page précédente">‹</button>
+    <span aria-live="polite" aria-atomic="true"></span><small></small>
+    <button type="button" aria-label="Page suivante">›</button>
+  </div>
   <main>
     <nav aria-label="Applications"></nav>
     <noscript>Activez JavaScript pour afficher les applications.</noscript>

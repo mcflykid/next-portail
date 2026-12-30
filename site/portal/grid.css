@@ -1,137 +1,108 @@
 :root {
-  color-scheme: dark;
-  --bg: #0b0e14;
-  --ink: #f6f7fb;
-  --size:calc(var(--base-size)*1.15);
-  --step: min(13.8vw, 15svh, 115px);
-  --pitch:min(calc(var(--step)*.866),calc(12.9svh - 8px));
-  --base-size:min(71px,calc(var(--pitch)*.70));
-  font: 400 14px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color-scheme:dark;
+  --bg:#0b0e14;--ink:#f6f7fb;--edge:rgb(255 255 255 / .08);
+  --accent:#65dccc;--spacing:8px;--blur:0px;--surface:#182331;--hint:#adbdcc;
+  font:400 14px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;
 }
-* {box-sizing: border-box}
+html[data-theme=clair] {
+  color-scheme:light;--ink:#172333;--hint:#44576c;--surface:#fbfdff;--edge:#17345421
+}
+* {box-sizing:border-box}
 body {
-  margin: 0;
-  color: var(--ink);
-  background: var(--bg);
-  height: 100svh;
-  display: flex;
-  flex-direction: column;
+  margin:0;color:var(--ink);background:var(--bg);height:100svh;height:100dvh;
+  display:flex;flex-direction:column;font-variant-numeric:tabular-nums
 }
-html{--edge:rgb(255 255 255 / .08)}
-body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-body:before {
-  position:fixed;content:"";inset:0;pointer-events:none;
-  background:radial-gradient(ellipse 62% 80% at 48% 42%,#20444d 0%,#132930 48%,#101b21 71%,#0d1116 100%);
+button {font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;appearance:none}
+:focus-visible {outline:3px solid currentColor;outline-offset:4px}
+main {
+  flex:1;min-height:0;position:relative;display:flex;z-index:1;overflow:auto;
+  scrollbar-width:none;text-align:center;overscroll-behavior:contain
 }
-body:after{position:fixed;content:"";inset:0;pointer-events:none;background-image:url('./grain.svg');opacity:.022}
-main{position:relative}
-body>header{pointer-events:none;width:100%;padding:24px 32px 0;font-size:24px;letter-spacing:-.7px}
-body>header img{width:34px;height:auto;aspect-ratio:44/36;object-fit:cover}
-@media(max-width:999px){body>header{padding:14px 18px 4px}}
-header, header div, nav div {display: flex; align-items: center}
-header {padding: min(2.8vw, 4svh) 2.8vw 0; font-size: 28px; font-weight: 700}
-header div {gap: 9px}
-main {flex:1;display:flex;overflow:auto;scrollbar-width:none; padding: 1.4svh 0 3.2svh; text-align: center}
-nav {display:grid;flex:none;margin:auto;  touch-action: pan-x pan-y;user-select:none;-webkit-user-select:none}
-body>header {justify-content:space-between;flex:none;z-index:3}
-nav :is(a,button):hover {z-index:2}
-nav div {
-  justify-content: center;
-  align-items: stretch;
+main::-webkit-scrollbar {display:none}
+nav {
+  --step:110px;--pitch:95.263px;
+  --size:calc(var(--step)*104/110 - clamp(-2px, var(--spacing) - 8px, var(--step)*.12));
+  --height:calc(var(--size)*116/104);
+  --cell:calc(var(--step)*1.15470054);
+  display:flex;flex-direction:column;flex:none;margin:auto;
+  width:calc(var(--columns)*var(--step));padding-block:calc((var(--cell) - var(--pitch))/2);
+  touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;
+  color:#f8f9fa;line-height:1.08
 }
-nav div > * {
-  position: relative;
-  width: var(--step);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  color: inherit;
-  text-decoration: none;
-  overflow-wrap: anywhere;
+nav.zoomed {touch-action:pan-x pan-y}
+nav > div {height:var(--pitch);display:flex;align-items:center;justify-content:center;flex:none}
+nav > div.offset {padding-left:var(--step)}
+nav > div[hidden],#pages[hidden],#actions[hidden] {display:none}
+nav > div > [hidden] {visibility:hidden}
+nav > div > [data-key] {
+  position:relative;display:grid;place-items:center;flex:none;width:var(--step);height:var(--cell);
+  padding:0;margin:0;font:inherit;color:inherit;text-decoration:none;text-align:center;
+  /* Les coins transparents ne doivent jamais intercepter le clic d’un voisin. */
+  clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+  -webkit-tap-highlight-color:transparent;outline:0
 }
-.caption {translate:0 calc(var(--size)*(var(--shift,0) + var(--lift,0)*.5));display: block; max-width: 100%; padding-inline: 1px; text-wrap: balance}
-nav .bubble {
-  position: relative;
-  width: var(--size);
-  aspect-ratio: 1;
-  margin: 0 auto clamp(5px, .7svh, 7px);
-  pointer-events: none;
-  transform-origin: 50% 50%;
-
-  translate:0 calc(var(--size)*var(--shift,0));
-  --zoom:calc(1 + var(--lift,0));
-  transform: scale(var(--zoom));
+.bubble {position:relative;width:var(--size);height:var(--height);display:block;isolation:isolate;pointer-events:none}
+nav .orbit,nav .orbit svg,nav .dial,nav .face {
+  position:absolute;display:block;inset:0;width:100%;height:100%
 }
-nav .face {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  inset: 6.5%;
-  background: #000;
-  border-radius: 50%;
-  overflow: hidden;
+nav .orbit {color:var(--module-color,#5199fb);z-index:-1}
+nav [data-access=lan] .orbit {color:var(--module-color,#fa5861)}
+nav [data-access=server] .orbit,nav [data-key=releases] .orbit {color:var(--module-color,#aa72ff)}
+nav [data-access=web] .orbit {color:var(--module-color,#5199fb)}
+nav .dial,nav .face {
+  color:var(--hi);display:flex;align-items:center;justify-content:center;
+  font-size:calc(var(--size)*.24);font-weight:650;letter-spacing:-.03em
 }
-nav .face img {
-  border-radius: 50%;
-  width: 68%;
-  height: 68%;
-  object-fit: contain;
-  box-sizing: border-box;
+nav .monogram {color:var(--module-color);padding-bottom:17%}
+nav :is(.dial,.face) > :is(img,svg) {
+  position:absolute;left:50%;top:41%;translate:-50% -50%;
+  width:39%;height:35%;object-fit:contain;display:block
 }
-:focus-visible {outline: 3px solid currentColor; outline-offset: 4px; border-radius: 14px}
-nav a:active .face {filter: brightness(.88)}
-
-button {font:inherit; color:inherit; background:none; border:0; cursor:pointer; padding:0; appearance:none}
-nav {font-size:clamp(10px,calc(var(--step)*.12),13px);line-height:1.15;letter-spacing:-.02em}
-nav div {min-height:var(--pitch);padding-bottom:clamp(10px,1.5svh,16px)}
-nav div:last-child {padding-bottom:0}
-nav .caption {padding-inline:3px}
-@media(min-width:1000px) {
-  body>header {position:absolute;top:0;left:0}
-  main {padding-block:1svh}
-  nav div > * {width:min(11vw,calc(var(--step)*1.07))}
+nav :is(.dial,.face):has(b:not(:empty)) > :is(img,svg) {width:29%;height:26%;top:32%}
+nav .dial:has(img:not([hidden])) > svg,nav .bubble img[hidden] {display:none}
+nav .dial > svg {width:41%;height:37%;top:32%}
+nav .dial:has(b:not(:empty)) > svg {width:38%;height:34%}
+nav .bubble b {
+  position:absolute;left:2%;width:96%;top:56%;translate:0 -50%;
+  color:#f5f6f7;font-size:min(21px,calc(var(--size)*.132));
+  font-weight:520;letter-spacing:-.03em;white-space:nowrap;line-height:1.04
 }
-@media(max-height:820px) {main {padding-block:1svh}}
-nav .bubble {flex:none;margin-bottom:5px}
-nav :is(a,button):hover {z-index:1}
-.dial {position:absolute;inset:0;border-radius:50%;color:var(--hi)}
-.dial svg {position:absolute;width:43%;top:13%;left:28.5%}
-.dial b {position:absolute;inset:56% 0 auto;font-size:max(11px,calc(var(--size)*.19));letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-@media(max-width:365px),(max-height:620px) {
-  nav .dial svg {width:37%;left:31.5%;top:12%}
-  nav .dial b {top:48%;letter-spacing:-.05em}
-  nav .caption {white-space:nowrap;letter-spacing:-.04em}
+nav .bubble b.long {font-size:min(18px,calc(var(--size)*.117))}
+nav .bubble b small {
+  display:block;font-size:.73em;color:#d4d7de;letter-spacing:.01em;font-weight:470
 }
-@media(max-width:739px),(max-height:680px) {
-  header {padding:9px 16px 0;font-size:21px}
-  header img {width:32px}
-  main {padding:1svh 0}
+nav .bubble b:has(small) {top:52%;line-height:1.16;font-size:calc(var(--size)*.123)}
+nav .face:has(b small) > img {top:28%;width:23%;height:20%}
+nav [data-tone=good] b {color:#58dfa1}
+nav [data-tone=warning] b {color:#ffab50}
+nav [data-tone=error] b {color:#ff616e}
+nav [data-tone=unknown] b,nav .unknown b {color:#acb3bc}
+nav .caption {
+  display:block;position:absolute;top:66%;left:9%;width:82%;
+  font-size:clamp(8px,calc(var(--size)*.105),15px);font-weight:430;line-height:1.04;
+  color:#c2c6cd;letter-spacing:-.03em;text-wrap:balance;overflow-wrap:anywhere
 }
-@media(max-width:600px) and (orientation:portrait) {
-  header {justify-content:space-between}
-  nav {font-size:clamp(10.5px,2.95vw,13px);letter-spacing:-.035em}
-  :root {--step:min(19.6vw,12svh);--pitch:min(calc(var(--step)*1.06),calc(10.65svh - 5px));--base-size:min(71px,calc(var(--pitch)*.72))}
+nav [data-key=myelectricaldata] .caption {font-size:clamp(8px,calc(var(--size)*.095),14px)}
+nav .bubble:has(.monogram) .caption {font-size:min(13px,calc(var(--size)*.086))}
+@media (hover:hover) {
+  nav :is(a,button):hover .orbit path {fill:#11141a;stroke-width:3}
+  nav :is(a,button):hover .caption {color:white}
 }
-@media(max-height:530px) and (orientation:landscape) {
-  :root {--step:min(10.8vw,21svh);--pitch:calc(19svh - 7px);--base-size:min(71px,calc(var(--pitch)*.7),calc(var(--step)*.72))}
-  header {font-size:18px;padding-top:4px}
-  header img {width:28px}
+nav [data-key]:focus-visible .orbit path {stroke:#fff;stroke-width:3.65;fill:#16202e}
+nav [data-key]:active .orbit path {fill:#182334}
+nav [data-key]:focus-visible .caption {color:white;text-decoration:underline;text-underline-offset:.14em}
+@media (forced-colors:active) {
+  nav [data-key] .orbit path {fill:Canvas;stroke:CanvasText}
+  nav [data-key]:focus-visible .orbit path {stroke:Highlight}
 }
-@property --part {syntax:"<percentage>";inherits:true;initial-value:0%}
 @property --hi {syntax:"<color>";inherits:true;initial-value:#92a0b0}
-nav {touch-action:pan-x pan-y; width:max-content; margin:auto}
-nav button {transition:--part .7s ease, --hi .45s ease}
-@media(prefers-reduced-motion:reduce) {nav button {transition:none}}
-body:has(dialog[open]) > :is(header,main) {filter:none;opacity:0}
-@media(max-width:365px),(max-height:620px) {
-  :root {--base-size:min(calc(var(--pitch)*.65),calc(var(--step)*.7))}
-  nav .bubble {margin-bottom:4px}
+body:has(dialog[open]) > :is(#pages,main) {opacity:0}
+#pages {
+  position:fixed;top:max(env(safe-area-inset-top),4px);left:50%;translate:-50% 0;
+  display:flex;align-items:center;z-index:3;max-width:96vw;
 }
-.stale .dial {outline:2px dashed #ffbf63;outline-offset:2px}
-nav .idle .dial {opacity:.59;filter:saturate(.55)}
-nav .idle:is(:hover,:focus-visible) .dial {opacity:1;filter:none}
-.stale .bubble::after {content:"";position:absolute;top:-4%;right:-6%;width:clamp(13px,28%,20px);aspect-ratio:1;border-radius:50%;
-  background:linear-gradient(#402906,#402906) 50% 30%/2px 32% no-repeat,linear-gradient(35deg,transparent 37%,#402906 38% 60%,transparent 61%) 71% 64%/36% 34% no-repeat,#ffbf63;box-shadow:0 0 0 2px var(--bg)}
+#pages button:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+#pages span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 
 /* Cadre commun des fenêtres du portail. */
 dialog {
@@ -157,76 +128,6 @@ nav.loading * {transition:none!important;animation:none!important}
   @keyframes grid-in {from {opacity:0} to {opacity:1}}
 }
 
-nav .caption{color:#ebeff5;font-weight:510;letter-spacing:-.016em}
-nav .bubble{border-radius:50%;background:#000;isolation:isolate}
-nav .bubble .dial,nav .bubble .face{background:transparent!important;box-shadow:none!important;animation:none!important}
-nav .bubble .face{inset:6.5%}
-nav .face img {aspect-ratio:1;object-fit:cover;filter:saturate(.84)}
-nav .bubble .orbit,nav .orbit svg{position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:50%}
-nav .bubble .orbit{pointer-events:none;color:var(--hi);filter:saturate(.82)}
-nav [data-access=lan] .orbit{color:#ff6967}
-nav [data-access=server] .orbit{color:#ba96ff}
-nav [data-access=web] .orbit{color:#6293ff}
-nav .bubble b{font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-@media(prefers-reduced-motion:no-preference){
-@media (hover:hover) {
-  nav button:hover .dial::after {content:"";position:absolute;inset:0;border-radius:inherit;
-    background:radial-gradient(circle at var(--glint-x,50%) var(--glint-y,25%),#ffffff37,transparent 58%)}
-}
-nav :is(a,button):active .bubble{transform:scale(.97)}
-}
-
-/* La circonférence vaut 2π × 48,675 dans le repère SVG de 100 unités. */
-nav a .orbit {--part:100%}
-nav .orbit circle:last-child {stroke-dasharray:calc(var(--part)*3.05834) 306}
-
-/* Le fond reste lisible quelle que soit la couleur choisie. Les cadrans
-   gardent leur face noire et leurs couleurs propres dans les deux thèmes. */
-:root {--accent:#65dccc;--spacing:8px;--blur:0px;--surface:#182331;--hint:#adbdcc}
-html:not([data-theme]) body>header {visibility:hidden}
-body:before {
-  background:radial-gradient(ellipse 66% 82% at 50% 34%,
-    color-mix(in srgb,var(--accent) 16%,transparent),transparent 82%),
-    color-mix(in srgb,var(--bg) 78%,#070b13)
-}
-html[data-theme=clair] {
-  color-scheme:light;--ink:#172333;--hint:#44576c;--surface:#fbfdff;--edge:#17345421
-}
-html[data-theme=clair] body:before {
-  background:radial-gradient(ellipse at 50% 8%,#fff9,transparent 67%),
-    linear-gradient(140deg,color-mix(in srgb,var(--accent) 12%,#fff),color-mix(in srgb,var(--bg) 9%,#fff))
-}
-html[data-theme=clair] nav .caption {color:#132338}
-html[data-theme=clair] .bubble {box-shadow:0 3px 8px #13233817}
-nav .bubble {color:#fff}
-nav [data-key] .orbit {color:var(--module-color,var(--hi))}
-nav [data-access=lan] .orbit {color:var(--module-color,#ff6967)}
-nav [data-access=server] .orbit {color:var(--module-color,#ba96ff)}
-nav [data-access=web] .orbit {color:var(--module-color,#6293ff)}
-nav [data-key].tinted .orbit {color:var(--module-color)}
-nav .bubble .monogram {
-  background:color-mix(in srgb,var(--module-color) 20%,#050913)!important;
-  color:var(--module-color);font-size:calc(var(--size)*.36);font-weight:620;letter-spacing:-.05em
-}
-nav .caption {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-nav div[hidden],#pages[hidden],#actions[hidden] {display:none}
-/* Garder la place d'un cadran retiré jusqu'à la fermeture de la fenêtre. */
-nav div > [hidden] {visibility:hidden}
-nav .offset::before {content:"";width:var(--step)}
-nav div.sparse > *,nav .sparse.offset::before {width:min(calc(95vw / var(--columns)),210px)}
-nav div.sparse .caption {
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
-  white-space:normal;text-wrap:balance;padding-inline:4px;line-height:1.35;
-  font-size:clamp(12px,3vw,14px);margin-top:5px
-}
-nav {touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
-nav.zoomed {touch-action:pan-x pan-y}
-nav :is(button,a,[tabindex]):focus-visible,#pages button:focus-visible {
-  outline:2px solid var(--accent);outline-offset:1px
-}
-body>header {width:100%;box-sizing:border-box;gap:12px;z-index:2;min-width:0}
-body>header>div:first-child {min-width:0}
-#brand,#pages span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #pages {
   flex:none;pointer-events:auto;gap:4px;padding:3px;border-radius:26px;
   border:1px solid var(--edge);background:color-mix(in srgb,var(--surface) 72%,transparent);
@@ -251,48 +152,7 @@ body>header>div:first-child {min-width:0}
 }
 #actions :focus-visible {outline:1px solid var(--accent);outline-offset:-1px}
 #actions p {color:var(--hint);font-size:13px;margin:10px 13px}
-@media(min-width:1000px) {
-  nav div > * {width:min(11vw,calc(var(--step) + var(--spacing)))}
-}
-@media(max-width:999px) {
-  body>header {height:52px;padding:6px 16px;font-size:20px}
-  body>header img {width:30px}
-  #pages {gap:0;padding:1px;font-size:12px}
-  #pages button {width:34px;height:34px}
-  #pages span {max-width:25vw;padding:0 6px 0 2px}
-}
-@media(max-width:600px) and (orientation:portrait),(max-height:530px) and (orientation:landscape) {
-  :root {
-    --step:min(19.8vw,calc(17.5vw + var(--spacing)));
-    --pitch:clamp(54px,calc((100svh - 68px) / 9),98px);
-    --size:min(calc(var(--step)*.82),calc(var(--pitch) - 17px - min(var(--spacing),12px)))
-  }
-  main {padding:6px 0 8px}
-  nav div {padding-bottom:0}
-  nav .bubble {margin-bottom:3px}
-  nav .caption {letter-spacing:-.025em;font-size:clamp(10px,calc(var(--step)*.145),12px)}
-  nav .dial b {font-size:clamp(9px,calc(var(--size)*.205),13px)}
-}
-@media(max-height:530px) and (orientation:landscape) {
-  :root {
-    --step:min(10.85vw,calc(9vw + var(--spacing)));
-    --pitch:clamp(53px,calc((100svh - 68px) / 5),88px)
-  }
-}
-@media(max-width:360px) {
-  body>header {padding-inline:10px;font-size:17px;gap:6px}
-  body>header>div:first-child {gap:5px}
-  body>header img {width:24px}
-  nav div :is([data-key=freebox-delta],[data-key=homebridge]) .caption {font-size:9px;padding-inline:0}
-  nav div [data-key=myelectricaldata] .caption {max-width:calc(var(--step) + 3px);white-space:nowrap}
-  :root {--size:min(calc(var(--step)*.8),calc(var(--pitch) - 16px - min(var(--spacing),6px)))}
-}
-@media(max-width:500px) {
-  body>header:has(#pages:not([hidden])) #brand {
-    font-size:clamp(14px,4.2vw,17px);line-height:1.12;white-space:normal;
-    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere
-  }
-}
+
 html[data-motion=off] *,html[data-motion=off] ::before,html[data-motion=off] ::after,
 html[data-motion=off] dialog::backdrop {animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce) {

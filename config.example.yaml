@@ -67,7 +67,7 @@
 version: 1
 apparence:
   titre: "Next Portail"
-  theme: auto
+  theme: sombre
   fond: "#101522"
   accent: "#93dbff"
   flou_px: 12

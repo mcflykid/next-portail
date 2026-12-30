@@ -30,14 +30,6 @@
   .player strong {font-size:17px}
   .player div div span {font-size:10px;padding:2px 4px}
 }
-nav img[src$="plex.svg"] {opacity: 0}
-nav span:has(> img[src$="plex.svg"])::before {
-  content: "";
-  position: absolute;
-  inset: 18%;
-  background: linear-gradient(135deg,#e99600,#ffce38);
-  mask: url(./plex.svg) center / contain no-repeat;
-}
 dialog[data-view=plex] {
   --accent:var(--plex-color,#ffbf63);
   background:linear-gradient(150deg,#121a27c9,#0d1622f7 85%),var(--accent);
@@ -108,15 +100,12 @@ dialog[data-view=plex] {
   .plex-stage .player strong span {display:block;width:max-content}
 }
 
-nav button[data-key=plex]:not(.stale) .dial {--hi:#bd91ff}
-nav button[data-key=plex]:not(.stale) .dial svg {color:#ffc64b}
 
 dialog[open] .music .cover{aspect-ratio:1}
 dialog[open][data-view=plex] header{border:0}
 dialog[open] .player{background:transparent;padding-inline:0}
 dialog[open] .player strong{font-size:21px;font-weight:620}
 dialog[open] .plex-controls{margin-top:16px}
-nav [data-key=plex] .orbit{color:#ba96ff}
 dialog[open] .player .cover{box-shadow:none}
 
 /* Une session seule occupe la place du sélecteur, sans modifier la fenêtre. */

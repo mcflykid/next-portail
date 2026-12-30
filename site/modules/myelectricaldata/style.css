@@ -60,11 +60,6 @@ dialog .energy-bar{--h:108px;width:100%;background:none;font:inherit;color:inher
 }
 .energy-card.refreshed .energy-bar :is(i,b) {animation:none}
 
-nav [data-key=myelectricaldata] .face img {border-radius:0}
-nav [data-key=myelectricaldata] .caption {font-size:min(1em,calc(var(--step)*.111));letter-spacing:-.04em;padding:0;white-space:nowrap}
-@media(max-width:600px) and (orientation:portrait) {
-  nav [data-key=myelectricaldata] .caption {font-size:clamp(8px,2.4vw,11px);white-space:normal;overflow-wrap:anywhere;line-height:1.04}
-}
 
 dialog[open] .energy-bar i{box-shadow:none;filter:saturate(.8)}
 dialog[open] .energy-card{background:#ffffff09}

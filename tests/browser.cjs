@@ -26,6 +26,12 @@ async function check(name) {
       if (url.origin !== 'https://mock.test' || !file.startsWith(root + path.sep) || !fs.existsSync(file)) {
         return route.abort();
       }
+      // Chaque moteur doit lire le même relevé, même si les fenêtres ou le
+      // contrôle précédent ont pris plus de 90 secondes.
+      if(url.pathname==='/cadrans.json') {
+        const {timestamp}=JSON.parse(fs.readFileSync(file));
+        return route.fulfill({path:file,headers:{Date:new Date(timestamp*1000).toUTCString()}});
+      }
       return route.fulfill({path:file});
     });
     await page.goto('https://mock.test/');
@@ -34,16 +40,44 @@ async function check(name) {
       if(width===390) await q('nav [data-key=cpu]').focus();
       await page.setViewportSize({width,height:width===1440?910:width===390?844:568});
       await page.waitForFunction(n => document.querySelectorAll('nav>div').length===n, width>500?7:9);
-      if(width===390) assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'cpu');
+      if(width===390) {
+        assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'cpu');
+      }
+      // Le focus revient à la dernière fenêtre fermée. Contrôler sa mise
+      // en évidence, puis la couleur normale après sortie de la tuile.
+      await page.mouse.move(1,1);
+      assert(await page.evaluate(()=>{
+        const focused=document.querySelector('nav [data-key]:focus-visible');
+        const visible=!focused || getComputedStyle(focused.querySelector('.orbit path')).stroke==='rgb(255, 255, 255)';
+        document.activeElement?.blur();
+        return visible;
+      }));
       await q('nav.ready').waitFor();
       assert.equal(await q('nav .bubble').count(),30);
       assert.equal(await q('nav .orbit').count(),30);
       assert.equal(await q('nav [aria-haspopup]').count(),19);
       assert.equal(await q('nav [data-key=alerts],nav [data-key=additions]').count(),0);
-      assert(await q('nav .orbit svg').evaluateAll(nodes => nodes.every(node =>
-        node.getAttribute('stroke-width')==='2.55' && Math.abs(+node.firstElementChild.getAttribute('r')+1.275-49.95)<1e-10)));
-      assert(await q('nav .bubble').evaluateAll(nodes => nodes.every(node =>
-        getComputedStyle(node).backgroundColor==='rgb(0, 0, 0)')));
+      assert(await q('nav .bubble').evaluateAll(nodes => {
+        // Tracé de référence indépendant du fond, côtés à ±50,1 et congés de rayon 11.
+        const tokens=d=>d?.match(/[a-z]|-?[\d.]+/gi)?.join(' ');
+        const shape=tokens('M-5.5 -54.7a11 11 0 0 1 11 0l39.1 22.575a11 11 0 0 1 5.5 9.525'+
+          'v45.2a11 11 0 0 1-5.5 9.525L5.5 54.7a11 11 0 0 1-11 0l-39.1-22.575'+
+          'a11 11 0 0 1-5.5-9.525v-45.2a11 11 0 0 1 5.5-9.525Z');
+        return nodes.every(node=>{
+          const box=node.getBoundingClientRect();
+          const svg=node.querySelector('.orbit > svg');
+          const face=svg?.firstElementChild;
+          if(!face?.matches('path') || svg.childElementCount!==1 || svg.parentElement.childElementCount!==1) return false;
+          const style=getComputedStyle(face), painted=face.getBoundingClientRect();
+          return box.width>0 && Math.abs(box.width-box.height*104/116)<1 &&
+            svg.getAttribute('viewBox')==='-52 -58 104 116' && svg.getAttribute('stroke')==='currentColor' &&
+            svg.getAttribute('stroke-width')==='2.55' && Math.abs(parseFloat(style.strokeWidth)-2.55)<1e-10 &&
+            tokens(face.getAttribute('d'))===shape && face.getAttribute('fill')==='#000' &&
+            painted.width>0 && painted.height>0 && face.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+            style.stroke===style.color && +style.strokeOpacity>0 && style.opacity==='1' &&
+            style.fill==='rgb(0, 0, 0)' && style.fillOpacity==='1';
+        });
+      }),'Une face hexagonale noire et un seul contour visible par tuile');
       for (const dial of await q('nav [aria-haspopup]').all()) {
         const id = await dial.getAttribute('data-key');
         await dial.click();
@@ -58,7 +92,15 @@ async function check(name) {
           await q('dialog article footer button:last-child').first().click();
           assert.match(await q('dialog .slide').first().innerText(),/Horizon 1/);
         }
-        if (id==='plex') await q('dialog').getByText('Horizon',{exact:true}).first().waitFor();
+        if (id==='plex') {
+          await q('dialog').getByText('Session Plex 1',{exact:true}).first().waitFor();
+          assert.doesNotMatch(await q('dialog').innerText(),/Horizon|Artiste|2026/);
+          assert.equal(await q('.player canvas,.player [role=progressbar]').count(),0);
+          assert.match(await q('.plex-state').textContent(),/en lecture/i);
+          await q('.plex-controls button').last().click();
+          await q('dialog').getByText('Session Plex 2',{exact:true}).waitFor();
+          assert.match(await q('.plex-state').textContent(),/en pause/i);
+        }
         assert.doesNotMatch(await q('dialog').innerText(),/impossible|Détails indisponibles/i,id);
         assert(await q('dialog section').evaluate(e => e.scrollWidth<=e.clientWidth+1),id);
         const close = q('dialog header button[aria-label=Fermer]');
@@ -311,13 +353,15 @@ async function check(name) {
     // Deux spectateurs du même film, puis une inversion de l'ordre des sessions.
     const snapshot=JSON.parse(fs.readFileSync(path.join(root,'cadrans.json')));
     const [movie]=JSON.parse(fs.readFileSync(path.join(root,'details-plex.json')));
-    const sessions=['a','b'].map(streamRef=>({...movie,streamRef,title:'Horizon '.repeat(24)}));
+    // Une ancienne fiche est émulée ici, jamais publiée par le démonstrateur.
+    snapshot.plex.forEach((s,i)=>{s.position=i?0:12});
+    const sessions=['a','b'].map(streamRef=>({...movie,streamRef,duration:60,title:'Horizon '.repeat(24)}));
     let attempts=0;
     await page.route('**/details-plex.json?*',route=>route.fulfill({json:++attempts<=2?[]:sessions}));
     await page.route('**/cadrans.json',route=>{
       snapshot.timestamp=snapshot.observed.plex=Math.floor(Date.now()/1000);
       snapshot.versions.plex=createHash('sha256').update(JSON.stringify(sessions)).digest('hex').slice(0,20);
-      return route.fulfill({json:snapshot});
+      return route.fulfill({json:snapshot,headers:{Date:new Date(snapshot.timestamp*1000).toUTCString()}});
     });
     await q('nav [data-key=plex]').click();
     await q('dialog .player').waitFor();
@@ -394,7 +438,8 @@ async function check(name) {
     await q('nav.ready').waitFor();
     assert.equal(await q('nav .bubble').count(),29);
     for(const id of Object.keys(groups)) {
-      const link=q('nav a').filter({hasText:new RegExp('^'+id+'$','i')});
+      const link=q('nav a[data-key="'+id+'"]');
+      assert.equal((await link.locator('.caption').innerText()).toLowerCase(),id);
       assert.equal(await link.count(),1);
       assert(await link.getAttribute('href'));
       assert.equal(await link.getAttribute('aria-haspopup'),null);
@@ -430,7 +475,7 @@ async function check(name) {
     snapshot.timestamp=before;
     snapshot.observed.plex=before-3550;
     snapshot.plex[0].position+=3;
-    await page.route('**/cadrans.json',route=>route.fulfill({json:snapshot}));
+    await page.route('**/cadrans.json',route=>route.fulfill({json:snapshot,headers:{Date:new Date(snapshot.timestamp*1000).toUTCString()}}));
     await refresh();
     await page.waitForFunction(n=>document.querySelector('.player')?.stream.position===n,snapshot.plex[0].position);
     snapshot.versions.plex='e'.repeat(20);

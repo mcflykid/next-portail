@@ -190,7 +190,7 @@ fn hot_reload_changes_one_generation_and_rejects_mixed_edits() {
     assert_eq!(catalog(root), initial);
     assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
     let next=config("Clairière","  - {id: github, categorie: accueil, ordre: 1, taille: L, couleur: \"#fefedd\", lien: \"https://example.invalid/\"}\n")
-        .replace("theme: auto","theme: clair").replace("animations: true","animations: false")
+        .replace("theme: sombre","theme: clair").replace("animations: true","animations: false")
         .replace("seuils: []","seuils: [{mesure: cpu, avertissement: 70, critique: 90}]")
         .replace("raccourcis: []","raccourcis: [{id: aide, nom: Aide, categorie: accueil, ordre: 3, url: 'https://help.example.invalid/'}]");
     fs::write(&path, next).unwrap();

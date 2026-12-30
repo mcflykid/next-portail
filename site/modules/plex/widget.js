@@ -223,7 +223,8 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   meter.setAttribute('aria-hidden','true');
   for(let i=0;i<4;i++) element(meter,'em');
   if(!paused) meter.className='playing';
-  state.append(data.stale?.plex?'Relevé ancien':f.paused?'En pause':f.buffering?'Chargement':f.playing===true?'En lecture':'État inconnu');
+  const activity=f.paused?'En pause':f.buffering?'Chargement':f.playing===true?'En lecture':'État inconnu';
+  state.append(activity);
   trackTitle(info,f.title==='Session Plex' ? 'Session Plex '+(index+1) : f.series || f.trackTitle || f.title || 'Lecture Plex',element);
   const subtitle=f.series?[f.number,f.episode]:[f.artist,f.year];
   element(info,'p',subtitle.filter(Boolean).join(' · '));
@@ -238,6 +239,8 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   if(!f.music) row.classList.add('cinema');
   if(f.cover && (f.movie || f.episode!=null)) row.classList.add('with-poster');
   info.prepend(specs);
+  // La validité du relevé ne dépend ni d’une durée ni d’une miniature.
+  let progress;
   if(f.duration) {
     const track=element(info,'aside');
     track.className='plex-progress';
@@ -249,16 +252,8 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     const elapsed=element(times,'span');
     const finish=!f.music&&!paused?element(times,'span'):null;
     const left=element(times,'span');
-    const tick=()=>{
-      const age=Math.max(0,(performance.now()-sampleAt)/1000);
-      const budget=Math.min(1800,refreshSeconds ?? 30)+60;
-      const delta=paused?0:Math.min(budget,age);
-      if(!paused) {
-        const late=age>budget;
-        meter.classList.toggle('playing',!late);
-        state.lastChild.nodeValue=late?'Relevé ancien':'En lecture';
-        if(finish) finish.hidden=late;
-      }
+    progress=(delta,late)=>{
+      if(finish) finish.hidden=late;
       const position=Math.min(f.duration,f.position+Math.floor(delta));
       fill.style.width=100*position/f.duration+'%';
       track.setAttribute('aria-valuenow',position);
@@ -266,15 +261,24 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
       left.textContent='−'+clock(f.duration-position);
       if(finish && !finish.hidden) finish.textContent='Fin à '+new Date(portalClock.now()+(f.duration-position)*1000).toLocaleTimeString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris'),hour:'2-digit',minute:'2-digit'});
     };
-    row.syncProgress=(stream,at,updates,seconds=refreshSeconds)=>{
-      refreshSeconds=seconds;
-      f=stream;
-      sampleAt=at;
-      tick();
-      if(!paused) updates.push(tick);
-    };
-    row.syncProgress(f,sampleAt,ticks);
   }
+  const tick=()=>{
+    const age=Math.max(0,(performance.now()-sampleAt)/1000);
+    const budget=Math.min(1800,refreshSeconds ?? 30)+60;
+    const late=Boolean(data.stale?.plex) || age>budget;
+    meter.classList.toggle('playing',!paused && !late);
+    const label=late?'Relevé ancien':activity;
+    if(state.lastChild.nodeValue!==label) state.lastChild.nodeValue=label;
+    progress?.(paused?0:Math.min(budget,age),late);
+  };
+  row.syncProgress=(stream,at,updates,seconds=refreshSeconds)=>{
+    refreshSeconds=seconds;
+    f=stream;
+    sampleAt=at;
+    tick();
+    if(!data.stale?.plex) updates.push(tick);
+  };
+  row.syncProgress(f,sampleAt,ticks);
   info.append(state);
   return row;
 }

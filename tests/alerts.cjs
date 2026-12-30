@@ -132,15 +132,16 @@ async function geometry(page) {
       overflow:Math.max(main.scrollHeight-main.clientHeight,main.scrollWidth-main.clientWidth),
       fits:nodes.every(node=>{
         const bubble=node.querySelector('.bubble').getBoundingClientRect();
-        return Math.abs(bubble.width-bubble.height)<1 && bubble.top>=0 && bubble.left>=0
-          && bubble.right<=innerWidth+1 && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1;
+        return Math.abs(bubble.width-bubble.height*104/116)<1 && bubble.top>=0 && bubble.left>=0
+          && bubble.right<=innerWidth+1 && bubble.bottom<=innerHeight+1
+          && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1;
       })};
   });
   assert.equal(result.keys.length,31);
   assert.equal(new Set(result.keys).size,31);
   assert.equal(result.keys.at(-1),'alerts');
   assert.match(result.pair,/\bclock plex\b/);
-  assert(result.fits && result.overflow<=1,'Grille ronde sans débordement');
+  assert(result.fits && result.overflow<=1,'Grille hexagonale sans débordement');
   assert.equal(await page.locator(dial).count(),1);
   assert.equal(await page.locator(dial+' .caption').innerText(),'Alertes');
   assert.equal(await page.locator(dial).getAttribute('aria-haspopup'),'dialog');
@@ -171,17 +172,29 @@ async function level(page,expected) {
   assert.equal(await button.evaluate(n=>n.getAnimations({subtree:true}).length),0);
   if(page.viewportSize().width===320) {
     const {gap,label}=await button.evaluate(n=>{
-      const box=n.querySelector('.bubble').getBoundingClientRect();
+      const face=n.querySelector('.orbit > svg > path');
       const range=document.createRange();
       range.selectNodeContents(n.querySelector('b'));
       const text=range.getBoundingClientRect();
-      const x=(box.left+box.right)/2;
-      const y=(text.top+text.bottom-box.top-box.bottom)/2;
-      const edge=Math.hypot(Math.max(x-text.left,text.right-x),y);
-      // Rayon intérieur de l’anneau du cœur, au milieu de la ligne.
-      return {gap:box.width*(48.675-2.55/2)/100-edge,label:range.toString()};
+      // Aux deux bouts de la ligne, élargir le trait sans modifier le SVG.
+      // Le premier contact tient compte des pans inclinés et des arrondis.
+      const matrix=face.getScreenCTM();
+      const outline=new Path2D();
+      outline.addPath(new Path2D(face.getAttribute('d')),matrix);
+      const ctx=document.createElement('canvas').getContext('2d');
+      const stroke=parseFloat(getComputedStyle(face).strokeWidth)*Math.hypot(matrix.a,matrix.b);
+      const y=(text.top+text.bottom)/2;
+      const ends=[text.left,text.right];
+      let gap=0,upper=face.getBoundingClientRect().width;
+      if(ends.every(x=>ctx.isPointInPath(outline,x,y))) for(let i=0;i<20;i++) {
+        const mid=(gap+upper)/2;
+        ctx.lineWidth=stroke+2*mid;
+        if(ends.some(x=>ctx.isPointInStroke(outline,x,y))) upper=mid;
+        else gap=mid;
+      }
+      return {gap,label:range.toString()};
     });
-    assert(gap>=1,'Laisser 1 px entre « '+label+' » et l’anneau à 320 px, marge mesurée '+gap.toFixed(2)+' px');
+    assert(gap>=1,'Laisser 1 px entre « '+label+' » et le contour à 320 px, marge mesurée '+gap.toFixed(2)+' px');
   }
 }
 async function visitors(browser,name) {

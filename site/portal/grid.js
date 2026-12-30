@@ -1,20 +1,21 @@
 import {widgets} from './modules.js';
 import { arrangePages } from './layout.js';
+import {cellOutline} from './backdrop.js';
 import {nav,motion,panel} from './ui.js';
 import {links, services} from './catalog.js';
 
 export function initGrid(dials) {
-  // Un anneau par cadran, y compris les raccourcis temporairement masqués.
-  for(const item of [...dials,...links]) {
+  function frame(item) {
+    const bubble=item.firstElementChild;
     const orbit=document.createElement('span');
     orbit.className='orbit';
-    orbit.innerHTML='<svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="2.55" aria-hidden="true">'+
-      '<circle cx="50" cy="50" r="48.675" opacity=".18"/>'+
-      '<circle cx="50" cy="50" r="48.675" stroke-linecap="round" transform="rotate(-90 50 50)"/></svg>';
-    item.firstElementChild.append(orbit);
+    orbit.innerHTML='<svg viewBox="-52 -58 104 116" stroke="currentColor" stroke-width="2.55" aria-hidden="true">'+
+      '<path fill="#000" d="'+cellOutline+'"/></svg>';
+    bubble.append(orbit,item.querySelector('.caption'));
   }
+  for(const item of [...dials,...links]) frame(item);
   let centerId, shortcut, dial, center;
-  const items = [...dials,...links];
+  const viewport=nav.parentElement;
   const portrait = matchMedia('(max-width: 600px) and (orientation: portrait)');
   const short = matchMedia('(max-height: 530px) and (orientation: landscape)');
   const pager=document.querySelector('#pages');
@@ -22,6 +23,39 @@ export function initGrid(dials) {
   const [back,next]=pager.querySelectorAll('button');
   const storageKey='portail.page';
   let pages=[],page=0,saved;
+  // Les six voisins sont à la même distance. Une seule échelle pour toutes
+  // les rangées, y compris les pages qui comptent moins de 31 tuiles.
+  let pending;
+  function geometry() {
+    pending=0;
+    const row=pages[page]?.rows[0];
+    if(!row) return;
+    const box=row.firstElementChild.getBoundingClientRect();
+    const pitch=row.getBoundingClientRect().height;
+    if(!box.width || !pitch) return;
+    window.dispatchEvent(new CustomEvent('portal-geometry',{detail:{
+      x:box.left+box.width/2,y:box.top+box.height/2,step:box.width,pitch
+    }}));
+  }
+  function alignPlate() {
+    if(!pending) pending=requestAnimationFrame(geometry);
+  }
+  function resize() {
+    const group=pages[page];
+    if(!group) return;
+    const {columns,rows}=group;
+    const height=viewport.clientHeight-(pager.hidden ? 0 : 2*(pager.offsetHeight+6));
+    const maxWidth=(viewport.clientWidth-8)/columns;
+    const margin=innerWidth>=700 && height>=650 ? Math.round(height*.072) : 8;
+    const maxHeight=(height-margin)/((rows.length-1)*Math.sqrt(3)/2+2/Math.sqrt(3));
+    const cap=columns<=3 && rows.length<=3 ? 208 : 154;
+    // Réserver un défilement uniquement aux fenêtres exceptionnellement basses.
+    const step=Math.min(cap,maxWidth,Math.max(56,maxHeight));
+    nav.style.setProperty('--columns',columns);
+    nav.style.setProperty('--step',step+'px');
+    nav.style.setProperty('--pitch',(step*Math.sqrt(3)/2)+'px');
+    alignPlate();
+  }
   try {saved=localStorage.getItem(storageKey)} catch {}
   function showPage(index,manual=false) {
     if(!pages[index]) return;
@@ -38,12 +72,12 @@ export function initGrid(dials) {
     back.disabled=page===0;
     next.disabled=page===pages.length-1;
     nav.setAttribute('aria-label',pages.length>1?pages[page].name:'Applications');
+    resize();
     if(!manual) return;
     try {localStorage.setItem(storageKey,saved)} catch {}
-    rest();
     viewport.scrollTo(0,0);
     if(motion.matches && direction) nav.animate([
-      {opacity:.55,transform:'translateX('+direction*32+'px)'},{opacity:1,transform:'none'}
+      {opacity:.45},{opacity:1}
     ],{duration:180,easing:'ease-out'});
     dials.forEach(align);
     if(moveFocus) nav.querySelector('div:not([hidden]) > :is(button,a)')?.focus({preventScroll:true});
@@ -68,17 +102,15 @@ export function initGrid(dials) {
     if(!pages.length) pager.hidden=true;
     for(const group of pages) {
       const {rows}=group;
-      const last=rows.length-1;
-      const offset=last>0 && rows[last-1].length%2===rows[last].length%2;
-      const sparse=rows.length<=3 && rows.every(r=>r.length<=3) && rows.flat().some(n=>n.querySelector('.monogram'));
-      const columns=Math.max(...rows.map(r=>r.length),rows[last].length+Number(offset));
+      const mid=Math.floor(rows.length/2);
+      group.columns=0;
       group.rows=rows.map((nodes,i)=>{
         const row=document.createElement('div');
-        if(i===last && offset) row.classList.add('offset');
-        if(sparse) {
-          row.classList.add('sparse');
-          row.style.setProperty('--columns',columns);
-        }
+        // Une ligne de même parité que sa voisine doit être décalée.
+        // La rangée centrale conserve l’axe de l’horloge et de Plex.
+        const offset=(nodes.length-rows[mid].length+i-mid)%2!==0;
+        if(offset) row.classList.add('offset');
+        group.columns=Math.max(group.columns,nodes.length+Number(offset));
         row.append(...nodes);
         return row;
       });
@@ -93,10 +125,12 @@ export function initGrid(dials) {
     }
   }
   portrait.onchange = short.onchange = arrange;
+  new ResizeObserver(resize).observe(viewport);
+  viewport.addEventListener('scroll',alignPlate,{passive:true});
+  window.addEventListener('resize',resize);
   arrange();
 
-  // La lune occupe 45 unités sur 64, trait compris. Centrer chaque
-  // dessin dans ce même carré sans déformer les symboles non circulaires.
+  // Normaliser le dessin de chaque pictogramme sans l’étirer.
   function align(button) {
     const svg=button.querySelector('.dial svg');
     if(!svg?.isConnected || widgets.get(button.dataset.key)?.dynamicSymbol) return;
@@ -111,7 +145,6 @@ export function initGrid(dials) {
 
   // Le zoom reste local à la grille. Les fenêtres conservent leurs dimensions.
   let magnification=1, initialZoom=1, span=0;
-  const viewport=nav.parentElement;
   function zoomTo(value,x=innerWidth/2,y=innerHeight/2) {
     const before=nav.getBoundingClientRect();
     const scale=Math.min(2,Math.max(.75,value));
@@ -123,7 +156,7 @@ export function initGrid(dials) {
     if(scale<=1)viewport.scrollTo(0,0);
     else viewport.scrollBy(after.left-x+(x-before.left)*after.width/before.width,
                          after.top-y+(y-before.top)*after.height/before.height);
-    rest();
+    alignPlate();
   }
   const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
   let wheelTime=-Infinity,wheelX=0,turned=false;
@@ -198,80 +231,7 @@ export function initGrid(dials) {
     if(event.key==='0'||event.key==='Escape') zoomTo(1);
     if(event.key==='+' || event.key==='-') zoomTo(magnification+(event.key==='+' ? .1:-.1));
   });
-  // Les centres sont mesurés sur les liens fixes, jamais sur les icônes animées.
-  const bubbles = items.map(item => item.firstElementChild);
-  const levels = bubbles.map(() => 0);
-  let frame = 0;
-  let last = 0;
-  const targets = bubbles.map(() => 0);
-  const offsets = bubbles.map(()=>0), shifts=bubbles.map(()=>0);
-  let point;
-
-  function animate(now) {
-    const blend = motion.matches ? 1 - Math.exp(-Math.min(now - last, 32) / 64) : 1;
-    last = now;
-    // Un seul calcul des cibles par déplacement, avant les écritures de style.
-    if (point && bubbles.length) {
-      const first=items.findIndex(item=>item.isConnected && !item.parentElement.hidden);
-      if(first<0) { frame=0; point=null; return; }
-      const radius = bubbles[first].getBoundingClientRect().width / (1+levels[first]) / 2;
-      let glint;
-      items.forEach((item,i)=>{
-        const {left,top,width}=item.getBoundingClientRect();
-        if(!width) {
-          targets[i]=offsets[i]=0;
-          return;
-        }
-        const dx = (left + width / 2 - point.x) / width;
-        const dy = (top + radius - point.y) / width;
-        const distance=dx*dx+dy*dy;
-        const lift=distance<4 ? .35*Math.exp(-1.24*distance) : 0;
-        targets[i]=lift;
-        // Écarter les rangées voisines sans déplacer leur zone de clic.
-        offsets[i]=Math.sign(dy)*Math.min(1,Math.abs(dy)*1.8)*.21*Math.exp(-.6*dx*dx-.22*dy*dy);
-        if(item.matches('button:hover')) glint={item,dx,dy};
-      });
-      if(glint) {
-        glint.item.style.setProperty('--glint-x',(50-100*glint.dx)+'%');
-        glint.item.style.setProperty('--glint-y',(50-100*glint.dy)+'%');
-      }
-      point = null;
-    }
-    let pending = false;
-    targets.forEach((target,i)=>{
-      if (target === levels[i] && offsets[i]===shifts[i]) return;
-      const gap=offsets[i]-shifts[i];
-      if(Math.abs(gap)>.0005){shifts[i]+=gap*blend;pending=true}
-      else shifts[i]=offsets[i];
-      const delta = target - levels[i];
-      if (Math.abs(delta) > .0005) {
-        levels[i] += delta * blend;
-        pending = true;
-      } else {
-        levels[i] = target;
-      }
-      const value=levels[i].toFixed(4);
-      const style=items[i].style;
-      const shift=shifts[i].toFixed(4);
-      if(style.getPropertyValue('--shift')!==shift) style.setProperty('--shift',shift);
-      if ((style.getPropertyValue('--lift') || '0.0000')!==value) style.setProperty('--lift',value);
-    });
-    frame = pending ? requestAnimationFrame(animate) : 0;
-  }
-
-  function follow(event) {
-    if (!motion.matches || !event.isPrimary || span || panel.open) return;
-    point = {x: event.clientX, y: event.clientY};
-    if (!frame) frame = requestAnimationFrame(animate);
-  }
-
-  function rest() {
-    point = null;
-    targets.fill(0);
-    offsets.fill(0);
-    if (!frame) frame = requestAnimationFrame(animate);
-  }
-
+  // Le survol ne déplace ni le contenu ni la zone d’activation.
   let drag;
   nav.addEventListener('click',event=>{
     if(drag?.moved && event.detail){event.preventDefault();event.stopPropagation()}
@@ -281,47 +241,33 @@ export function initGrid(dials) {
     if(drag && event.buttons===1) {
       const dx=drag.x-event.clientX,dy=drag.y-event.clientY;
       if(drag.moved||Math.hypot(dx,dy)>6) {
-        if(!drag.moved){nav.setPointerCapture(event.pointerId);rest()}
+        if(!drag.moved) nav.setPointerCapture(event.pointerId);
         drag.moved=true;
         viewport.scrollTo(drag.left+dx,drag.top+dy);
         return;
       }
     }
-    if (event.pointerType === 'mouse' || event.buttons) follow(event);
   };
   nav.onpointerdown=event=>{
     drag=event.pointerType==='mouse' && magnification>1 && event.button===0 ?
       {x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop}:null;
-    follow(event);
   };
   nav.ondragstart=event=>{if(drag)event.preventDefault()};
-  nav.onpointerup = event => { if (event.pointerType !== 'mouse'||drag?.moved) rest(); };
-  nav.onpointerleave = nav.onpointercancel = rest;
-  nav.onfocusin = event => { if (event.target.matches(':focus-visible')) rest(); };
-  motion.onchange = rest;
-  window.addEventListener('blur', rest);
-  document.addEventListener('visibilitychange', rest);
-  window.addEventListener('resize', rest);
-  viewport.addEventListener('scroll', rest, {passive:true});
+  nav.onpointercancel=()=>{drag=null};
   function syncCenter(data) {
     const active=widgets.get(centerId)?.useDial?.(data);
     const next = active ? dial : shortcut;
     if (!next || next === center) return;
     const focused = document.activeElement === center;
-    const i = items.indexOf(next);
     center.replaceWith(next);
     center = next;
-    levels[i] = targets[i] = shifts[i] = offsets[i] = 0;
-    next.style.removeProperty('--lift');
-    next.style.removeProperty('--shift');
     if (focused) next.focus({ preventScroll: true });
   }
   function replaceDial(i,button) {
-    button.firstElementChild.append(dials[i].querySelector('.orbit'));
-    dials[i]=items[i]=button;
-    bubbles[i]=button.firstElementChild;
+    frame(button);
+    dials[i]=button;
     arrange();
     align(button);
   }
-  return {rest,syncCenter,replaceDial,reveal};
+  return {syncCenter,replaceDial,reveal};
 }

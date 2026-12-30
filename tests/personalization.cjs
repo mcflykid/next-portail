@@ -55,7 +55,7 @@ async function geometry(page,count) {
       const r=node.querySelector('.bubble').getBoundingClientRect();
       keys[node.dataset.key ?? node.querySelector('.caption').textContent]={x:r.x+r.width/2,y:r.y+r.height/2,size:r.width,
         fits:r.top>=0 && r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 &&
-          Math.abs(r.width-r.height)<1 && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1};
+          Math.abs(r.width-r.height*104/116)<1 && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1};
     }
     return {keys,overflow:main.scrollHeight-main.clientHeight,horizontal:main.scrollWidth-main.clientWidth,
       width:innerWidth,height:innerHeight,rows:document.querySelectorAll('nav > div:not([hidden])').length};

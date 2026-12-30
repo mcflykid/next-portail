@@ -1,0 +1,69 @@
+#portal-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:0;
+  pointer-events:none;
+  overflow:hidden;
+  background:color-mix(in srgb,var(--bg,#090b0e) 65%,#000);
+}
+#portal-backdrop svg, #portal-backdrop img {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+}
+#portal-backdrop[data-mode=image] svg, #portal-backdrop img[hidden] {display:none}
+#portal-backdrop[data-mode=image]::before {content:none}
+
+html[data-theme=clair] #plate-face stop:nth-child(1) {stop-color:#e4e6ea}
+html[data-theme=clair] #plate-face stop:nth-child(2) {stop-color:#d3d7dd}
+html[data-theme=clair] #plate-face stop:nth-child(3) {stop-color:#c5cbd4}
+html[data-theme=clair] #plate-edge stop {stop-color:#afb7c2}
+html[data-theme=clair] #portal-backdrop {background:#9da4ae}
+
+/* La plaque SVG reste immobile. Seule la lumière sous les rainures bouge. */
+#portal-backdrop::before {
+  content:"";
+  position:absolute;
+  inset:50% auto auto 50%;
+  margin:-50vmax 0 0 -50vmax;
+  width:100vmax;
+  height:100vmax;
+  background:radial-gradient(circle closest-side,
+    #a34a0c4d, #e57b1970 29%, #ffc55b 54%, #f3922594 68%, #b853101c 86%, transparent);
+  transform:scale(1.25);
+  opacity:.64;
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion=off]) #portal-backdrop[data-mode=pulse]::before {
+    animation:portal-pulse 7s ease-in-out infinite;
+  }
+  html:not([data-motion=off]) #portal-backdrop[data-mode=balayage]::before {
+    inset:0;
+    margin:0;
+    width:auto;
+    height:auto;
+    opacity:.92;
+    background:radial-gradient(ellipse closest-side,
+      #ffcd67, #fcaa36de 25%, #ee831b80 49%, #d662101c 78%, transparent);
+    /* Deux axes décalés d'un quart de tour, sans arrêt dans les angles. */
+    animation:portal-east 10s ease-in-out -17.5s infinite alternate,
+              portal-south 10s ease-in-out -2.5s infinite alternate;
+  }
+  html:not([data-motion=off]) #portal-backdrop[data-paused][data-mode]::before {
+    animation-play-state:paused;
+  }
+}
+@keyframes portal-pulse {
+  0%,100% {transform:scale(.34);opacity:.48}
+  50% {transform:scale(1.95);opacity:.96}
+}
+@keyframes portal-east {
+  from {translate:50% 0}
+  to {translate:-50% 0}
+}
+@keyframes portal-south {
+  from {transform:translateY(-50%)}
+  to {transform:translateY(50%)}
+}

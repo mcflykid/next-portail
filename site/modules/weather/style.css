@@ -130,15 +130,11 @@
 @media (prefers-reduced-motion:no-preference) {
   nav button[data-key=weather] {transition:--solar 1s linear, --hi .45s ease}
 }
-[data-key=weather] .dial {
-  background:radial-gradient(closest-side,#101722 86%,transparent 89%),
-    conic-gradient(var(--solar,#93dbff) var(--part),#374457 0);
+.rain-soon .dial::before {
+  content:"";position:absolute;right:24%;top:26%;width:7%;aspect-ratio:1;
+  background:#68caff;border-radius:0 50% 50%;rotate:45deg
 }
-body {background-color:color-mix(in srgb,var(--sky,#26354f) 7%,var(--bg))}
-.rain-soon .dial::before {content:"";position:absolute;right:5%;top:5%;width:17%;aspect-ratio:1;
-  background:#68caff;border-radius:0 50% 50%;rotate:45deg;box-shadow:0 0 0 2px var(--bg)}
-
-nav [data-key=weather] .orbit{color:var(--solar)}
+nav [data-key=weather] .orbit{color:var(--module-color,var(--solar))}
 dialog[open][data-view=weather]{background:radial-gradient(ellipse 75% 53% at 82% 17%,#526c99a6,transparent),linear-gradient(171deg,#172746,#1b304d 44%,#101b2c 82%)!important}
 dialog[open][data-view=weather]:has([data-day=true]){background:radial-gradient(ellipse 78% 53% at 85% 13%,#75bce0a6,transparent),linear-gradient(155deg,#254569,#274a6d 38%,#142436 87%)!important}
 dialog[open][data-view=weather] header{border:none;position:relative;z-index:3}

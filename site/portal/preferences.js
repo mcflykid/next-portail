@@ -1,3 +1,4 @@
+import {installBackdrop} from './backdrop.js';
 // Ce module ne lit que les champs publics du catalogue déjà chargé.
 const root=document.documentElement;
 const light=matchMedia('(prefers-color-scheme: light)');
@@ -7,7 +8,8 @@ export const categories=[];
 export const shortcuts=[];
 
 export function configure(catalog) {
-  const view=catalog.find(m=>m.id==='clock')?.interface;
+  const clock=catalog.find(m=>m.id==='clock');
+  const view=clock?.interface;
   const settings=view?.apparence;
   if(settings) {
     if(typeof settings.titre==='string' && settings.titre.trim()) {
@@ -22,6 +24,7 @@ export function configure(catalog) {
     }
     if(settings.animations===false) root.dataset.motion='off';
   }
+  installBackdrop({mode:settings?.animation_fond,image:clock?.background && '/modules/clock/'+clock.background});
   function theme() {
     root.dataset.theme=settings?.theme==='clair' || (settings?.theme==='auto' && light.matches)?'clair':'sombre';
   }

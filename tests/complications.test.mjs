@@ -34,6 +34,9 @@ test('Plex compte seulement les lectures actives vérifiables sans titre ni comp
     [{playing:true, paused:true}], [{playing:true, buffering:true}], [{playing:'true', paused:false}]]) {
     assert.equal(read('plex', {...data, plex}), null);
   }
+  assert.equal(read('plex', {...data, observed:{plex:timestamp-70}}), null);
+  assert.deepEqual(complication('plex', {...data,timestamp,observed:{plex:timestamp-70}},
+    now,'Europe/Paris',120), normal('1 lecture'));
   for (const extra of [{stale:{plex:timestamp}}, {offline:true}, {observed:{}}, {status:{plex:{state:'partial'}}}]) {
     assert.equal(read('plex', {...data, ...extra}), null);
   }

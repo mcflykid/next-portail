@@ -1,15 +1,5 @@
-/* L’anneau conserve la couleur de l’état, même si le cadran a un accent personnalisé. */
-nav button[data-key=alerts] {transition:none}
-nav button[data-key=alerts] .bubble .orbit {color:var(--hi)}
-nav button[data-key=alerts] .dial b {
-  font-size:clamp(8px,calc(var(--size)*.17),14px);top:55%;letter-spacing:-.03em
-}
-nav button[data-key=alerts] .dial svg {width:52%;top:7%;left:24%}
-@media(max-width:365px),(max-height:620px) {
-  nav button[data-key=alerts] .dial b {top:49%;letter-spacing:-.045em}
-  nav button[data-key=alerts][data-level=unknown] .dial b {transform:scaleX(.88)}
-  nav button[data-key=alerts] .dial svg {top:4%;width:48%;left:26%}
-}
+/* La synthèse d’Alertes conserve sa couleur lors de l’expiration du rapport. */
+nav button[data-key=alerts] .bubble .orbit, nav button[data-key=alerts] .dial b {color:var(--hi)}
 
 dialog[open][data-module=alerts] {max-height:min(710px,91svh)}
 dialog[open][data-module=alerts] > section {container-type:inline-size}

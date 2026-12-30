@@ -3,8 +3,35 @@ import { retryLogo } from './cache.js';
 import {shortcuts,personalize} from './preferences.js';
 const services = [...modules.filter(m => m.url),...shortcuts];
 const definitions = modules.filter(m => m.dial).map(m => m.dial);
+// Une image personnelle défaillante laisse la ressource intégrée disponible.
+// La forme du nom public est vérifiée au chargement du catalogue.
+export function addLogo(face,{id,icon,customIcon,name}) {
+  const logo=new Image();
+  logo.alt='';
+  const builtin=icon && '/modules/'+id+'/'+icon;
+  const fallback=document.createTextNode((name || id).slice(0,2).toUpperCase());
+  let personal=Boolean(customIcon);
+  logo.hidden=true;
+  logo.onerror=()=>{
+    if(personal && builtin) {
+      personal=false;
+      logo.src=builtin;
+      return;
+    }
+    logo.hidden=true;
+    if(!face.querySelector('svg')) face.prepend(fallback);
+    retryLogo(id,logo);
+  };
+  logo.onload=()=>{
+    fallback.remove();
+    logo.hidden=false;
+  };
+  face.append(logo);
+  logo.src=personal ? '/modules/'+id+'/'+customIcon : builtin;
+}
+
 const links = services.map(service => {
-  const {id,name,url,icon,access:group}=service;
+  const {id,name,url,access:group}=service;
   const item = document.createElement('a');
   personalize(item,service);
   item.href = url;
@@ -21,22 +48,7 @@ const links = services.map(service => {
     const hue=[...id].reduce((n,c)=>(n*31+c.charCodeAt(0)*137)%360,0);
     face.classList.add('monogram');
     item.style.setProperty('--module-color','hsl('+hue+' 80% 75%)');
-  } else {
-    const logo = new Image();
-    logo.alt = '';
-    const fallback=document.createTextNode(name.slice(0,2).toUpperCase());
-    logo.onerror=()=>{
-      logo.style.display='none';
-      face.prepend(fallback);
-      retryLogo(id,logo);
-    };
-    logo.onload=()=>{
-      fallback.remove();
-      logo.style.removeProperty('display');
-    };
-    logo.src='/modules/'+id+'/'+icon;
-    face.append(logo);
-  }
+  } else addLogo(face,service);
   bubble.append(face);
   item.append(bubble);
   const label = document.createElement('span');

@@ -1,16 +1,13 @@
-nav [data-key=c411] .face[data-direction] {background:#101722;color:#73e8bf}
-nav [data-key=c411] .face[data-direction=up] {color:#ff9292}
+nav [data-key=c411] .face[data-direction] {color:#73e8bf}
+nav [data-key=c411] .face[data-direction=up] {color:#ff737b}
 nav [data-key=c411] .face[data-direction] img {display:none}
 nav [data-key=c411] .face[data-direction]::before {
-  content:"";position:absolute;width:34.75%;height:34.75%;top:14.8%;background:currentColor;
+  content:"";position:absolute;width:27%;aspect-ratio:1;top:18%;left:36.5%;background:currentColor;
   clip-path:polygon(43% 0,57% 0,57% 73%,83% 47%,93% 57%,50% 100%,7% 57%,17% 47%,43% 73%);
 }
 nav [data-key=c411] .face[data-direction=up]::before {transform:rotate(180deg)}
-nav [data-key=c411] .face b {position:absolute;top:56.9%;font-size:max(11px,calc(var(--size)*.19));font-variant-numeric:tabular-nums}
-@media(max-width:365px),(max-height:620px){
-  nav [data-key=c411] .face[data-direction]::before {width:29.9%;height:29.9%;top:12.65%}
-  nav [data-key=c411] .face b {top:47.7%}
-}
+nav [data-key=c411] .face[data-direction=up] b::after {content:" up"}
+nav [data-key=c411] .face[data-direction=down] b::after {content:" down"}
 [data-view=c411] .overview {border:1px solid #ffffff0f;border-radius:17px;padding:16px;background:linear-gradient(130deg,color-mix(in srgb,var(--accent) 10%,#142333),#17202f)}
 [data-view=c411] .overview>div, [data-view=c411] article:not(.overview) {display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;font-size:13px}
 [data-view=c411] .overview>div+div {margin-top:13px}

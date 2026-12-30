@@ -1,7 +1,7 @@
 import { modules, widgets, watchWidgets } from './modules.js';
 import {readPortal,readSheet,reconcileSheets,suspendSheets,portalClock} from './cache.js';
 import {readingTime} from './media.js';
-import {definitions, links, services} from './catalog.js';
+import {definitions, links, services, addLogo} from './catalog.js';
 import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
 import {renderDials} from './indicators.js';
@@ -232,12 +232,17 @@ panel.querySelector('button').onclick = dismiss;
 panel.oncancel = event => {event.preventDefault(); dismiss()};
 panel.onclick = event => {if(event.target === panel) dismiss()};
 
-function makeDial([id,name,,shape]) {
+function makeDial([id,name,color,shape]) {
   const passive=widgets.get(id)?.passive;
   const button = document.createElement(passive?'span':'button');
-  personalize(button,modules.find(m=>m.id===id));
+  const source=modules.find(m=>m.id===id);
+  personalize(button,source);
+  button.style.setProperty('--hi',color);
+  if(source.access) button.dataset.access=source.access;
   button.innerHTML = '<span class="bubble"><span class="dial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg><b></b></span></span><span class="caption">'+name+'</span>';
-  if(!widgets.has(id) && modules.find(m=>m.id===id)?.assets?.includes('widget.js')) {
+  if(id==='ram') button.querySelector('.caption').textContent='RAM libre';
+  if(id!=='clock' && (source.icon || source.customIcon)) addLogo(button.querySelector('.dial'),source);
+  if(!widgets.has(id) && source.assets?.includes('widget.js')) {
     button.dataset.key=id;
     button.hidden=true;
   } else if(passive) {
@@ -288,7 +293,6 @@ function present(button,id,name) {
   const startTime=document.timeline.currentTime;
   session=viewSession();
   selected = button;
-  rest();
   panel.dataset.module=id;
   const spec=modules.find(m=>m.id===id);
   panel.dataset.size=['S','M','L','XL'].includes(spec?.size)?spec.size:'';
@@ -330,7 +334,7 @@ function present(button,id,name) {
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
 });
-const { rest, syncCenter, replaceDial, reveal } = initGrid(dials);
+const { syncCenter, replaceDial, reveal } = initGrid(dials);
 installMenu(refresh,()=>data);
 function render(d) {
   const prior=data.catalogScopes;

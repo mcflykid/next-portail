@@ -171,7 +171,7 @@ const sources = {
 
 // now est exprimé en millisecondes, les horodatages du collecteur en secondes.
 // null laisse le logo seul. Seule la consommation porte un second libellé de date.
-export function complication(id, data, now = Date.now(), zone = 'Europe/Paris') {
+export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', refreshSeconds = 5) {
   if (!data || !data.timestamp || typeof id !== 'string') return null;
   const seconds = Math.floor(now/1000);
   if (id === 'bookorbit' || Object.hasOwn(plexGroups, id)) return gallery(data, id, seconds, zone);
@@ -194,7 +194,8 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris') 
       return day(data.observed.releases, zone) === today ? quantity(data.releases?.count, 'sortie') : check;
     }
     case 'plex': {
-      if (!Array.isArray(data.plex)) return null;
+      const budget=Number.isInteger(refreshSeconds) ? Math.min(1800,Math.max(5,refreshSeconds))+60 : 65;
+      if (!Array.isArray(data.plex) || seconds-data.observed.plex>budget) return null;
       const n = data.plex.filter(p => p?.playing === true && p.paused === false && p.buffering === false).length;
       return n>0 ? quantity(n, 'lecture') : null;
     }

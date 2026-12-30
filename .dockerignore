@@ -36,7 +36,6 @@
 !site/modules/bookorbit/widget.js
 !site/modules/c411-site/c411-site.svg
 !site/modules/c411-site/module.json
-!site/modules/c411-site/style.css
 !site/modules/c411/c411.svg
 !site/modules/c411/module.json
 !site/modules/c411/style.css
@@ -46,7 +45,6 @@
 !site/modules/clock/widget.js
 !site/modules/cloudflare/cloudflare.svg
 !site/modules/cloudflare/module.json
-!site/modules/cloudflare/style.css
 !site/modules/cpu/module.json
 !site/modules/cpu/style.css
 !site/modules/cpu/widget.js
@@ -55,7 +53,6 @@
 !site/modules/deemix/widget.js
 !site/modules/dockhand/dockhand.svg
 !site/modules/dockhand/module.json
-!site/modules/dockhand/style.css
 !site/modules/dockhand/widget.js
 !site/modules/dsm/dsm.svg
 !site/modules/dsm/module.json
@@ -67,12 +64,10 @@
 !site/modules/freebox-delta/widget.js
 !site/modules/freetv/freetv.svg
 !site/modules/freetv/module.json
-!site/modules/freetv/style.css
 !site/modules/freshrss/freshrss.svg
 !site/modules/freshrss/module.json
 !site/modules/github/github.svg
 !site/modules/github/module.json
-!site/modules/github/style.css
 !site/modules/homebridge/homebridge.svg
 !site/modules/homebridge/module.json
 !site/modules/myelectricaldata/module.json
@@ -116,11 +111,13 @@
 !site/modules/weather/style.css
 !site/modules/weather/widget.js
 !site/portal/artwork.js
+!site/portal/backdrop.css
+!site/portal/backdrop.js
 !site/portal/cache.js
 !site/portal/catalog.js
+!site/portal/complications.js
 !site/portal/core.js
 !site/portal/details.js
-!site/portal/grain.svg
 !site/portal/grid.css
 !site/portal/grid.js
 !site/portal/indicators.js

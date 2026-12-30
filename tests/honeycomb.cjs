@@ -1,0 +1,246 @@
+'use strict';
+// node tests/honeycomb.cjs DEMO_PUBLIQUE_AVEC_ALERTES
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const playwright = require('playwright');
+const {localPage,origin} = require('./measure.cjs');
+
+const root=fs.realpathSync(process.argv[2]);
+const read=name=>fs.readFileSync(path.join(root,name),'utf8');
+assert.equal(read('.next-portal-rust'),'isolated');
+const files=new Map();
+for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
+  if(!entry.isFile() || entry.name.startsWith('.')) continue;
+  const file=path.join(entry.parentPath,entry.name);
+  files.set('/'+path.relative(root,file),file);
+}
+const {timestamp}=JSON.parse(read('cadrans.json'));
+const demo={fixtures:{timestamp},resolve(url) {
+  const target=new URL(url);
+  if(target.origin===origin) return files.get(target.pathname==='/'?'/index.html':target.pathname);
+}};
+const [header,...catalog]=read('portal/modules.txt').trimEnd().split('\n');
+const expected=catalog.map(line=>line.split(' ')[0]).filter(id=>id!=='additions').sort();
+assert.equal(header,'catalog-v1');
+assert.equal(expected.length,31);
+assert.equal(new Set(expected).size,31);
+assert(expected.includes('alerts') && expected.includes('clock') && expected.includes('bookorbit'));
+
+// Mesurer les faces peintes. Les rectangles englobants de deux hexagones
+// voisins peuvent se croiser dans leurs coins sans recouvrement des faces.
+function geometry(compact) {
+  const main=document.querySelector('main');
+  const limit=main.getBoundingClientRect();
+  const check=(ok,message)=>{if(!ok) throw Error(message)};
+  const near=(a,b,label)=>check(Math.abs(a-b)<=1,label+' · '+a+' au lieu de '+b);
+  const visible=node=>node?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  for(const area of [document.documentElement,document.body,main]) {
+    check(area.scrollWidth<=area.clientWidth+1,'Défilement horizontal de '+area.tagName);
+    if(area===main && compact && area.scrollHeight>area.clientHeight+1) {
+      check(['auto','scroll'].includes(getComputedStyle(main).overflowY),'Grille inaccessible');
+    } else check(area.scrollHeight<=area.clientHeight+1,'Défilement vertical de '+area.tagName);
+  }
+  const start=main.scrollTop;
+  let captionY;
+  const rows=[...document.querySelectorAll('nav > div:not([hidden])')].map(row=>{
+    if(compact) row.querySelector('.bubble')?.scrollIntoView({block:'nearest',behavior:'instant'});
+    return [...row.querySelectorAll(':scope > [data-key]')].map(node=>{
+      const id=node.dataset.key;
+      const face=node.querySelector('.bubble');
+      check(visible(node) && visible(face),id+' masqué');
+      const r=face.getBoundingClientRect();
+      const x=r.left+r.width/2, y=r.top+r.height/2;
+      check(Math.abs(r.width/r.height-.895)<=.02,id+' · rapport largeur/hauteur '+r.width/r.height);
+      check(r.left>=Math.max(0,limit.left)-1 && r.right<=Math.min(innerWidth,limit.right)+1 &&
+        r.top>=Math.max(0,limit.top)-1 && r.bottom<=Math.min(innerHeight,limit.bottom)+1,id+' hors cadre');
+      check(document.elementFromPoint(x,y)?.closest('[data-key]')===node,id+' · centre inaccessible');
+      const paths=node.querySelectorAll('.orbit svg path');
+      check(node.querySelectorAll('.orbit').length===1 && paths.length===1 &&
+        visible(paths[0]) && paths[0].getTotalLength()>0 && getComputedStyle(paths[0]).stroke!=='none',
+        id+' · contour unique absent');
+      if(id!=='clock') {
+        check(node.matches('button:enabled,a[href]') && !node.closest('[inert]'),id+' · cible inactive');
+        const title=node.querySelector('.caption');
+        check(visible(title) && title.innerText.trim(),id+' · titre absent');
+        const t=title.getBoundingClientRect();
+        near(t.left+t.width/2,x,id+' · centrage du titre');
+        near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+        check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
+          title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
+        const range=document.createRange();
+        range.selectNodeContents(title);
+        check(new Set([...range.getClientRects()].map(line=>line.top)).size<=2,id+' · plus de deux lignes');
+      }
+      return {id,x,y:y+main.scrollTop,w:r.width,h:r.height};
+    }).sort((a,b)=>a.x-b.x);
+  });
+  main.scrollTop=start;
+  const tiles=rows.flat();
+  const pair=rows.find(row=>row.length>1);
+  check(rows.length>1 && rows.every(row=>row.length) && pair,'Rangées manquantes');
+  const step=pair[1].x-pair[0].x;
+  for(const [i,row] of rows.entries()) {
+    for(const [j,tile] of row.entries()) {
+      near(tile.w,tiles[0].w,tile.id+' · largeur');
+      near(tile.h,tiles[0].h,tile.id+' · hauteur');
+      near(tile.x-row[0].x,j*step,tile.id+' · pas horizontal');
+      near(tile.y,row[0].y,tile.id+' · rangée');
+    }
+    if(!i) continue;
+    const previous=rows[i-1][0];
+    near(row[0].y-previous.y,step*Math.sqrt(3)/2,'Pas vertical');
+    near(Math.abs(row[0].x-previous.x)%step,step/2,'Décalage des rangées');
+  }
+  for(const [i,a] of tiles.entries()) for(const b of tiles.slice(i+1)) {
+    const dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);
+    const w=(a.w+b.w)/2,h=(a.h+b.h)/2;
+    check(dx>=w-1 || dy>=h*(1-dx/(2*w))-1,a.id+' recouvre '+b.id);
+  }
+  return tiles.map(tile=>tile.id).sort();
+}
+
+function positions() {
+  const offset=document.querySelector('main').scrollTop;
+  return [...document.querySelectorAll('nav > div:not([hidden]) > [data-key] .bubble')].map(face=>{
+    const r=face.getBoundingClientRect();
+    return [r.left,r.top+offset,r.width,r.height];
+  });
+}
+
+async function exercise(browser,width,height) {
+  const errors=[];
+  const {page,context}=await localPage(browser,demo,width>=1344?'desktop':'portrait',errors,()=>{});
+  const settled=()=>page.waitForFunction(()=>!document.querySelector('nav').getAnimations({subtree:true})
+    .some(a=>Number.isFinite(a.effect.getComputedTiming().endTime) && (a.pending || a.playState==='running')));
+  try {
+    await page.setViewportSize({width,height});
+    await page.goto(origin+'/');
+    await page.locator('nav.ready').waitFor();
+    await settled();
+    assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+    assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
+    const before=await page.evaluate(positions);
+    const book=page.locator('nav [data-key=bookorbit]');
+    for(const target of [page.locator('nav [data-key=alerts]'),book]) {
+      await target.hover();
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      assert.deepEqual(await page.evaluate(positions),before,'Glissement au survol');
+      await settled();
+      assert.deepEqual(await page.evaluate(positions),before,'Déplacement après survol');
+    }
+    await book.focus();
+    assert(await book.evaluate(n=>document.activeElement===n),'Focus initial BookOrbit');
+    await page.keyboard.press('Enter');
+    const dialog=page.locator('dialog[open][data-module=bookorbit]');
+    await dialog.locator('.slide').first().waitFor();
+    assert(await dialog.evaluate(n=>n.contains(document.activeElement)),'Focus dans la fenêtre');
+    await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').waitFor({state:'hidden'});
+    assert(await book.evaluate(n=>document.activeElement===n),'Retour du focus BookOrbit');
+    assert.deepEqual(errors,[]);
+  } finally {await context.close()}
+}
+
+// Seules les réponses de la démo en mémoire changent. Les noms simulés
+// respectent le format versionné des deux ressources publiées par Rust.
+async function appearance(browser) {
+  const errors=[],missing=[];
+  const {page,context}=await localPage(browser,demo,'desktop',errors,()=>{});
+  const icon='custom-0011223344556677.svg',background='background-0123456789abcdef.png';
+  const logoURL=origin+'/modules/github/'+icon,photoURL=origin+'/modules/clock/'+background;
+  const builtin=origin+'/modules/github/'+JSON.parse(read('modules/github/module.json')).icon;
+  const logo=page.locator('nav [data-key=github] img');
+  const layer=page.locator('#portal-backdrop');
+  const photo=layer.locator('img');
+  let body,absent=false;
+  async function visit(mode,customIcon,wallpaper) {
+    body=[header,...catalog.map(line=>{
+      const [id,encoded]=line.split(' ');
+      if(id!=='clock' && id!=='github') return line;
+      const spec=JSON.parse(Buffer.from(encoded,'base64'));
+      if(id==='clock') {
+        spec.interface.apparence.animation_fond=mode;
+        spec.background=wallpaper;
+      } else spec.customIcon=customIcon;
+      return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
+    })].join('\n')+'\n';
+    await page.goto(origin+'/');
+    await page.locator('nav.ready').waitFor();
+  }
+  const motion=async (names,state='running')=>{
+    const active=await layer.evaluate(n=>n.getAnimations({subtree:true})
+      .map(a=>a.animationName+' '+a.playState).sort());
+    assert.deepEqual(active,names.map(name=>name+' '+state));
+  };
+  const picture=async (image,url)=>{
+    await image.waitFor();
+    assert.equal(await image.evaluate(n=>n.complete && n.naturalWidth>0 && n.currentSrc),url);
+  };
+  try {
+    await page.route(origin+'/portal/modules.txt',r=>r.fulfill({body,contentType:'text/plain'}));
+    const assets=new Map([
+      [logoURL,{contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"><rect width="7" height="7" fill="#fd0"/></svg>'}],
+      [photoURL,{contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWOUU9L8z8PNygAACDwBhgF9YwoAAAAASUVORK5CYII=','base64')}]
+    ]);
+    for(const [url,response] of assets) await page.route(url,r=>{
+      if(!absent) return r.fulfill(response);
+      missing.push(url);
+      return r.fulfill({status:404,body:''});
+    });
+    for(const [mode,names] of [['pulse',['portal-pulse']],['balayage',['portal-east','portal-south']]]) {
+      await visit(mode);
+      await motion(names);
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await motion(names,'paused');
+      await Promise.all([page.waitForResponse(origin+'/portal/modules.txt'),page.evaluate(()=>{
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      })]);
+      await motion(names);
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await motion([]);
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      await motion(names);
+    }
+    await visit('fixe');
+    await motion([]);
+    assert(await layer.locator('svg').isVisible());
+    await visit('inconnu','https://fixture.invalid/'+icon,'//fixture.invalid/'+background);
+    await motion(['portal-pulse']);
+    await picture(logo,builtin);
+    assert.equal(await photo.count(),0);
+    await visit('pulse',icon,background);
+    await picture(logo,logoURL);
+    await picture(photo,photoURL);
+    await motion([]);
+    assert.deepEqual(errors,[]);
+    absent=true;
+    await visit('balayage',icon,background);
+    await picture(logo,builtin);
+    await photo.waitFor({state:'detached'});
+    assert(await layer.locator('svg').isVisible());
+    await motion(['portal-east','portal-south']);
+    assert.deepEqual(missing.sort(),[...assets.keys()].sort());
+    // Les moteurs peuvent signaler les deux 404 simulées dans la console.
+    assert(errors.length<=missing.length && errors.every(e=>/^error Failed to load resource:.*404/.test(e)),
+      'Erreur en dehors des deux images manquantes');
+  } finally {await context.close()}
+}
+
+(async()=>{
+  for(const engine of ['chromium','webkit']) {
+    const browser=await playwright[engine].launch();
+    try {
+      console.log(engine,'· mouvements et images personnelles');
+      await appearance(browser);
+      for(const [width,height] of [[1344,756],[1440,900],[820,1180],[1180,820],[390,844],[320,568],[844,390]]) {
+        console.log(engine,width+'×'+height,'· 31 alvéoles et BookOrbit');
+        await exercise(browser,width,height);
+      }
+    } finally {await browser.close()}
+  }
+})().catch(error=>{console.error(error);process.exitCode=1});

@@ -21,9 +21,9 @@ function check(ok,message='Projection de démonstration non conforme') {
 // comprises. Toute nouvelle variante exige une revue des données publiables.
 // Les champs qui dépendent du cycle sont contrôlés séparément ci-dessous.
 const fingerprints={
-  cadrans:'4efc0583f9f21cd56fdc9d0cb410d362a1bf37bdcb9886aa615ea703945f6140',
+  cadrans:'4316929e85d6d2b537b5285d7a4c1069b61da764427d9d0a9263f0d8c80bc809',
   'details-downloads':'e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840',
-  'details-plex':'4eafa233325088821f097b52f9ba2cce75acf9e87a720a909630b36b9557d278',
+  'details-plex':'a0b09267e96891b46de1bdf131635dc1daede5478c845b2b9ffeeae7c1998d3c',
   'details-releases':'b8a283f5463cd7a8843efa3d87af9ac9c942b8213c51c6a79d749e09d939a26d',
   'details-requests':'b489875a2b541b11cea739c84cc8281ced09667690b7d4d6e9cea31cd89d9530',
   meteo:'20ebc125c467a5dc2dbc41116324d993b3a8264a0d599b815eeb8bad16e04dce',
@@ -90,7 +90,7 @@ function application(read) {
     if(id==='alerts') Object.assign(spec,{order:31,portrait:31,short:31,size:'L',placement:{order:31}});
     if(id==='clock') spec.interface={
       apparence:{accent:'#93dbff',animations:true,espacement_px:8,flou_px:12,
-        fond:'#101522',theme:'auto',titre:'Next Portail'},
+        fond:'#101522',theme:'sombre',titre:'Next Portail',animation_fond:'pulse'},
       categories:[{id:'accueil',nom:'Accueil',ordre:1}],raccourcis:[]
     };
     spec.assets=['widget.js','style.css'].filter(file=>exists(path.join(site,dir,file)));
@@ -203,9 +203,22 @@ function geometry(root) {
     }
   }
   if(root.matches('nav')){
-    const parts=[...root.querySelectorAll('.bubble,.caption')].map(box);
-    if(parts.length!==62||parts.some((r,i)=>!r.width||!inside(r,bounds)||
-      parts.slice(i+1).some(other=>overlap(r,other))))return 'grille incomplète ou superposée';
+    // Une alvéole contient son titre. Les coins des rectangles englobants
+    // se croisent normalement, mais jamais les faces des hexagones.
+    const cells=[...root.querySelectorAll('.bubble')];
+    const parts=cells.map(box);
+    if(parts.length!==31 || cells.some((node,i)=>{
+      const rect=parts[i],label=node.querySelector('.caption');
+      if(!label || !rect.width || !inside(rect,bounds) || Math.abs(rect.width-rect.height*104/116)>1 ||
+          node.querySelectorAll('.orbit svg path').length!==1)return true;
+      if(node.closest('[data-key]').dataset.key==='clock'){
+        if(node.querySelectorAll('.dial text').length!==2 || box(label).height)return true;
+      }else if(!label.innerText || !box(label).width || !inside(box(label),rect))return true;
+      return parts.slice(i+1).some(other=>{
+        const dx=Math.abs(rect.x-other.x),dy=Math.abs(rect.y-other.y);
+        return dx<rect.width-1 && dy<rect.height*(1-dx/(2*rect.width))-1;
+      });
+    }))return 'grille incomplète ou superposée';
   }else{
     const body=root.querySelector('section');
     if(body.scrollHeight>body.clientHeight+1||body.scrollWidth>body.clientWidth+1)
@@ -286,7 +299,7 @@ async function capture(browser,demo,format,images) {
     if(!touch){
       await save('dashboard.png');
       // Utiliser le zoom du portail pour isoler chaque raccourci et l'horloge.
-      await page.setViewportSize({width:1920,height:1860});
+      await page.setViewportSize({width:2048,height:2100});
       for(let i=0;i<10;i++)await page.keyboard.press('+');
       await settle(grid,'Grille agrandie');
       for(const {id,panel} of buttons){
@@ -300,7 +313,7 @@ async function capture(browser,demo,format,images) {
       await page.setViewportSize({width,height});
       await settle(grid,'Retour à la grille');
     }
-    const covers={bookorbit:4,radarr:1,sonarr:1,deemix:1,plex:1,releases:1};
+    const covers={bookorbit:4,radarr:1,sonarr:1,deemix:1,releases:1};
     for(const {id,panel} of buttons){
       if(!panel||(touch&&id!=='weather'))continue;
       const button=grid.locator('[data-key="'+id+'"][aria-haspopup=dialog]');
@@ -313,6 +326,10 @@ async function capture(browser,demo,format,images) {
       await sheet.locator('> section > *').first().waitFor();
       if(id==='weather')await sheet.locator('.hours > [aria-label]').nth(7).waitFor();
       if(id==='alerts')await sheet.locator('.alerts-intro[data-level=ok]').waitFor();
+      if(id==='plex'){
+        await sheet.locator('.player strong').filter({hasText:'Session Plex 1'}).waitFor();
+        check(!await sheet.locator('canvas,.plex-progress,.plex-specs span').count(),'Fiche Plex non anonyme');
+      }
       if(covers[id])await sheet.locator('canvas.cover:visible,canvas.release-cover:visible')
         .nth(covers[id]-1).waitFor();
       await settle(sheet,id);

@@ -17,13 +17,3 @@
   .request strong {font-size:15px}
   .request p {font-size:13px}
 }
-nav [data-key=seerr] .face:has(b) {background:#101722}
-nav [data-key=seerr] .face:has(b) img {position:absolute;width:34.75%;height:34.75%;top:14.8%}
-nav [data-key=seerr] .face b {position:absolute;top:56.9%;color:#cfadff;font-size:max(11px,calc(var(--size)*.19));font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:no-preference) {
-  nav [data-key=seerr] .face img {transition:width .2s,height .2s}
-}
-@media(max-width:365px),(max-height:620px) {
-  nav [data-key=seerr] .face:has(b) img {width:29.9%;height:29.9%;top:12.65%}
-  nav [data-key=seerr] .face b {top:47.7%}
-}

@@ -41,5 +41,6 @@ PORTAL_APPDATA="$out/appdata-alerts" cargo run --locked --quiet -- --demo site "
 node tests/managed.cjs "$out/managed-alerts" "$out/public-alerts" --alerts
 node tests/managed-mutations.cjs "$out/managed-alerts" --alerts
 node tests/alerts.cjs "$out/public-alerts" "$out/alertes"
+node tests/honeycomb.cjs "$out/public-alerts"
 node tests/moving-close.cjs "$out/public-alerts" "$out/croix-alertes"
 node tests/measure.cjs "$out/public-alerts" "$out/mesures-alertes" --alerts

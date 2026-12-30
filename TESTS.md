@@ -46,7 +46,7 @@ Exécuter `sh scripts/security-tools.sh` puis `sh scripts/verify.sh --browser --
 | F10 | Icône absente, casse du nom ou extension différente. Valider sur système sensible à la casse et via les chemins réellement servis par Caddy. |
 | F11 | Succès, panne de génération, échec navigateur et signal. Restaurer le code de sortie et supprimer uniquement le temporaire de l’essai. |
 
-Vérifier également la provenance de chaque volume sur montages distincts et communs. Distinguer le tunnel absent, inconnu, au démarrage ou défaillant de la simple session AirVPN. Pour Plex essayer repos, activité, pause, chargement, erreur de collecte, ancienneté, flux multiples réordonnés et fin. Anneau sur durée unique connue, points jusqu’à dix, compteur ensuite, même session consultée, focus et grille stables. Ne jamais fabriquer une panne en l’absence de lecture.
+Vérifier également la provenance de chaque volume sur montages distincts et communs. Distinguer le tunnel absent, inconnu, au démarrage ou défaillant de la simple session AirVPN. Pour Plex essayer repos, activité, pause, chargement, erreur de collecte, ancienneté, flux multiples réordonnés et fin. Compter uniquement les lectures attestées. Conserver les points jusqu’à dix sessions, le compteur ensuite et le rang consulté sans diffuser d’identifiant. Le focus et la grille restent stables. Ne jamais fabriquer une panne en l’absence de lecture.
 
 ## T4 · État durable et rechargement
 
@@ -200,6 +200,12 @@ Comparer les résultats à données égales sur les deux moteurs et sur le banc 
 
 ## 0.3.0 · Sessions Plex et reprise
 
-Les nouveaux tests `plex_privacy` distinguent lecture, pause, chargement, cas inconnus, ambiguïtés et ancienne sortie à reprendre. Tous deux échouaient avant correction. Les trois contrôles de publication interrompue, six de provenance et un de reprise attendaient encore un titre ou une position privée. Ils vérifient maintenant le contenu exact anonyme, les dates, les états et les effectifs. Les 51 cas ciblés de bibliothèque et 41 d’intégration passent avec `cargo test --locked --offline --lib -- publish::tests:: modules::plex:: modules::export:: public:: sheets::` puis `cargo test --locked --offline --test provenance --test recovery --test transport --test appdata --test personal_assets`. Formatage et Clippy strict sur toutes les cibles conformes.
+Les nouveaux tests `plex_privacy` distinguent lecture, pause, chargement, cas inconnus, ambiguïtés et ancienne sortie à reprendre. Les deux premières reproductions ont échoué avant correction. Un troisième cas contrôle le rechargement. Les trois contrôles de publication interrompue, six de provenance et un de reprise attendaient encore un titre ou une position privée. Ils vérifient maintenant le contenu exact anonyme, les dates, les états et les effectifs. Les 51 cas ciblés de bibliothèque et 41 d’intégration passent avec `cargo test --locked --offline --lib -- publish::tests:: modules::plex:: modules::export:: public:: sheets::` puis `cargo test --locked --offline --test provenance --test recovery --test transport --test appdata --test personal_assets`. Formatage et Clippy strict sur toutes les cibles conformes.
 
 `node --test tests/rotation.test.mjs tests/complications.test.mjs` vérifie 45 cas, dont le rejet d’une preuve de rotation divulguant des titres ou un profil. `sh -n scripts/rotation.sh` vérifie la syntaxe. Le test des quatorze transitions dans Docker reste distinct de la simulation Node.
+
+## Contrôles de disposition et de fraîcheur
+
+`node tests/honeycomb.cjs "$DEMO_ALERTES"` vérifie sept dimensions sur Chromium et WebKit. Il contrôle notamment les 31 tuiles, leur décalage, le rapport de forme 104/116, le point de clic, la bordure, le repos après survol, BookOrbit, les trois modes de fond et les replis. Utiliser une démonstration isolée générée par `scripts/browser.sh`. Les scénarios de personnalisation conservent les essais d’ordre, de fractionnement, de zoom, de bascule et de rotation. La vérification visuelle au repos s’effectue après contrôle distinct du focus visible.
+
+Les interactions attendent le relevé CPU pour dater l’application d’un index, car AirVPN affiche désormais le logo seul. L’indicateur de fraîcheur est contrôlé avec une horloge déterministe. Une lecture Plex sans durée et âgée de 70 secondes à la cadence de cinq secondes doit disparaître de la grille et ne plus être indiquée en cours dans le détail. Les vues de la documentation utilisent uniquement les ressources redistribuables.
