@@ -31,21 +31,31 @@ function makeBackdrop() {
   // Les répartir en quinconce évite de répéter la même rayure à chaque case.
   const layout=['013210232103','231032013012','302103120321','120321301230',
     '203102032301','310230310213','021303212013'];
+  const wrap=(index,length)=>(index%length+length)%length;
+  let firstColumn, firstRow;
   // WebKit arrondit chaque répétition d'un <pattern> à pas fractionnaire.
   // Placer les rangées en unités entières, puis ajuster la plaque d'un bloc.
   function align({x,y,step,pitch}) {
     if(![x,y,step,pitch].every(Number.isFinite) || step<1 || pitch<1) return;
     const columns=Math.ceil(innerWidth/step)+3;
     const rows=Math.ceil(innerHeight/pitch)+4;
-    if(lines.firstElementChild?.childElementCount!==columns) {
+    // Le modulo de la translation retire des colonnes et des paires de
+    // rangées entières. Garder leur indice dans le choix de l’échantillon.
+    const column=-Math.trunc(x/step);
+    const row=-2*Math.trunc(y/(2*pitch));
+    if(lines.firstElementChild?.childElementCount!==columns || column!==firstColumn) {
+      firstColumn=column;
       lines.innerHTML=layout.map((order,line)=>{
         const cells=Array.from({length:columns},(_,i)=>
-          `<use href="#plate-cell" x="${110*i}" fill="url(#plate-tile-${order[i%order.length]})"/>`);
+          `<use href="#plate-cell" x="${110*i}" fill="url(#plate-tile-${order[wrap(i+column,order.length)]})"/>`);
         return `<g id="plate-line-${line}">${cells.join('')}</g>`;
       }).join('');
     }
-    if(mesh.childElementCount!==rows) mesh.innerHTML=Array.from({length:rows},
-      (_,i)=>`<use href="#plate-line-${i%layout.length}" x="${55*(i%2)}" y="${95*i}"/>`).join('');
+    if(mesh.childElementCount!==rows || row!==firstRow) {
+      firstRow=row;
+      mesh.innerHTML=Array.from({length:rows},(_,i)=>
+        `<use href="#plate-line-${wrap(i+row,layout.length)}" x="${55*(i%2)}" y="${95*i}"/>`).join('');
+    }
     const left=x%step-step, top=y%(2*pitch)-2*pitch;
     mesh.setAttribute('transform',`translate(${left} ${top}) scale(${step/110} ${pitch/95})`);
   }

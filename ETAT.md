@@ -70,6 +70,14 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - 07 a vérifié la trajectoire sur copie à texture de substitution. Les 721 points par moteur et par format confirment un raccord de 0 px. Les trois modes antérieurs conservent leurs valeurs aux 21 points de contrôle. 01 a repris la vérification avec les PNG définitifs sur WebKit et Chromium, deux tailles et 31 cartes. Géométrie constante, aucun pixel variable dans la zone centrale des cartes synchronisées, aucun mouvement mesuré sur les faces intérieures. Le grain a été affiné et les reflets du brossé varient selon la face. Un écart maximal de quatre niveaux sur un pixel de bord anticrénelé a été isolé en portrait sous Chromium lors du changement de matière. Les trois PNG totalisent 147 217 octets. L’icône de télévision intégrée conserve son dessin à échelle réduite. Les fichiers de marque personnels restent absents de l’image et du dépôt.
 - Revoir le lot sur son identifiant Git, vérifier la pile Linux et soumettre les douze combinaisons animées. Pas de mise en production ni de nouvelle galerie de publication avant accord sur l’apparence. Les signatures et le favicon du projet sont présentés séparément.
 
+- **Revue D4 `b5ea5f5`.** 10 a vérifié le dossier `5870d2f60c09dd8bf58ef64f6e09cf1c56597b6e20c52c5369532004919ca1b1`. Avis favorable sur le lot avec risque de changement d’échantillon au passage d’un pas pendant un redimensionnement. 01 réserve le contrôle limité à cet écart dans `tests/honeycomb.cjs` et `site/portal/backdrop.js`. L’exécutable de développement est prêt et réutilisable pour une correction graphique.
+
+- **Identité b2 validée avec les trois signatures et le favicon.** Aucune retouche du N. 03 réserve `README.md`, `README.fr.md`, `docs/identite/` et `tests/examples.cjs` pour les signatures Next Portail. 01 réserve `site/index.html`, `site/icons/next.svg`, les fichiers d’intégration de grille, de thème, leurs contrôles et les notes de livraison. 07 vérifie le lot de transmission séparé en lecture seule. La production, les autres dépôts et les publications restent hors périmètre.
+
+- 03 réserve aussi `tests/examples.test.mjs` pour vérifier dans les copies de contrôle la présence obligatoire et l’intégrité des deux signatures du projet.
+
+- Décalage de matière confirmé dans les deux axes sur `b5ea5f5` par Chromium et WebKit. Quand la largeur passe de 1 231 à 1 233 px ou la hauteur de 1 332 à 1 336 px, l’échantillon changeait de case. Après report des indices de rangée et de colonne, les quatre reproductions passent, ainsi que les 8 démarrages, les 14 parcours et les variantes de démonstration. La géométrie demeure inchangée.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

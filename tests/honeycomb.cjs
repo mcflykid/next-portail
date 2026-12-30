@@ -236,6 +236,44 @@ async function exercise(browser,width,height) {
   } finally {await context.close()}
 }
 
+// Une texture appartient à une position dans la plaque. La ranger hors
+// champ lors du redimensionnement ne doit pas échanger le grain des voisines.
+async function stableMaterial(page) {
+  const anchors=async (width,height)=>{
+    await page.setViewportSize({width,height});
+    return page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const row=document.querySelector('nav > div:not([hidden])');
+      const box=row.firstElementChild.getBoundingClientRect();
+      const mesh=document.querySelector('#plate-mesh');
+      const transform=mesh.getScreenCTM();
+      const points={};
+      for(const line of mesh.children) {
+        const tiles=document.querySelector(line.getAttribute('href')).children;
+        for(const cell of tiles) {
+          const x=transform.e+transform.a*(line.x.baseVal.value+cell.x.baseVal.value);
+          const y=transform.f+transform.d*line.y.baseVal.value;
+          if(x<0||y<0||x>innerWidth||y>innerHeight) continue;
+          const i=Math.round((x-box.left-box.width/2)*2/box.width);
+          const j=Math.round((y-box.top-box.height/2)/row.getBoundingClientRect().height);
+          points[i+','+j]=cell.getAttribute('fill');
+        }
+      }
+      return points;
+    });
+  };
+  const old=page.viewportSize();
+  try {
+    for(const [w,h,dw,dh] of [[1231,1100,2,0],[1233,1332,0,4]]) {
+      const before=await anchors(w,h);
+      const after=await anchors(w+dw,h+dh);
+      const both=Object.keys(before).filter(key=>Object.hasOwn(after,key));
+      assert(both.length>=20 && new Set(both.map(key=>before[key])).size===4);
+      for(const key of both) assert.equal(after[key],before[key],'Déplacement de la matière en '+key);
+    }
+  } finally {await page.setViewportSize(old)}
+}
+
 // Seules les réponses de la démo en mémoire changent. Les noms simulés
 // respectent le format versionné des deux ressources publiées par Rust.
 async function appearance(browser) {
@@ -313,6 +351,7 @@ async function appearance(browser) {
     await native('pulse','metal_texture');
     await fragment('metal_brosse/balayage');
     await native('balayage','metal_brosse');
+    await stableMaterial(page);
     await fragment('carbone');
     await native('pulse','carbone');
     await fragment('carbone/balayage_libre');
