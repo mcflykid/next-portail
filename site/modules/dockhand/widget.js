@@ -3,13 +3,14 @@ export const showReading=true;
 export const allowEmpty=true;
 
 function updates(data) {
-  return Number.isInteger(data.docker_updates) && !data.stale?.docker_updates
-    ? data.docker_updates : null;
+  const count=data.docker_updates;
+  return Number.isSafeInteger(count) && count>=0 && data.stale?.docker_updates==null
+    ? count : null;
 }
 
 function label(count) {
   if(count==null) return 'Mises à jour indisponibles';
-  if(!count) return 'Tout est à jour';
+  if(!count) return 'Aucune mise à jour signalée';
   return count+(count===1?' mise à jour':' mises à jour');
 }
 
@@ -34,18 +35,25 @@ export const readingSource='maintenance';
 export const secondarySources=['docker_updates'];
 
 export function detailView({x,data,highlight}) {
-  const total=x?.total;
-  const count=updates(data);
-  const healthy=x?.running-(x?.unhealthy ?? 0);
-  const known=Number.isInteger(total) && total>0 && Number.isInteger(healthy) && healthy>=0 && healthy<=total;
-  const ready=known && count!=null && count>=0 && count<=total;
-  function metric(text,part,issues,critical,warning) {
-    const color=part==null || data.stale?.maintenance ? '#bac5d2'
+  const {total,running,unhealthy}=x ?? {};
+  const known=[total,running,unhealthy].every(Number.isSafeInteger) &&
+    total>0 && running<=total && unhealthy>=0 && unhealthy<=running;
+  const healthy=known?running-unhealthy:null;
+  function metric(text,info,part,issues,critical,warning) {
+    const color=issues==null ? '#bac5d2'
       : issues===0 ? '#74e3c2' : issues>=critical ? '#ff9292' : warning;
-    highlight(text,null,part).style.setProperty('--hi',color);
+    highlight(text,info,part).style.setProperty('--hi',color);
   }
+  const stale=data.stale?.maintenance!=null;
   metric(known?healthy+' sur '+total+' opérationnels':'État indisponible',
-    known?100*healthy/total:null,total-healthy,3,'#ffda65');
-  metric(ready?count+' sur '+total+' à mettre à jour':'Mises à jour indisponibles',
-    ready?100*count/total:null,count,5,'#ffab60');
+    stale?'Relais Docker · Relevé ancien':'Relais Docker',
+    known?100*healthy/total:null,known && !stale?total-healthy:null,3,'#ffda65');
+  // Le cumul Dockhand couvre plusieurs environnements, sans total de même périmètre.
+  const count=updates(data);
+  const stamp=data.observed?.docker_updates;
+  const info=data.stale?.docker_updates!=null?'Relevé ancien':
+    Number.isFinite(stamp)?new Date(stamp*1000).toLocaleTimeString('fr-FR',{
+      hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
+    }):'';
+  metric(label(count),info?'Dockhand · '+info:'Dockhand',null,count,5,'#ffab60');
 }

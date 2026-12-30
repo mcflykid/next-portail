@@ -3,9 +3,9 @@ export const showReading = true;
 
 export function detailView({ x, data, line, highlight }) {
   const size=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:1})+' Gio';
-  for(const [name,v] of storageVolumes(x)) {
-    if(!v){line(name,'Mesure indisponible');continue}
-    const row=highlight(name+' · '+v.percent.toLocaleString('fr-FR')+' %',
+  for(const [,v,source] of storageVolumes(x)) {
+    if(!v){line(source,'Mesure indisponible');continue}
+    const row=highlight(source+' · '+v.percent.toLocaleString('fr-FR')+' %',
       size(v.used)+' utilisés sur '+size(v.total),v.percent);
     // Du turquoise au vert, puis orange à 85 % et rouge dès 95 %.
     const hue=v.percent<=50?165-.9*v.percent:Math.max(0,(95-v.percent)*120/45);
@@ -16,21 +16,30 @@ export function detailView({ x, data, line, highlight }) {
 }
 
 export function storageVolumes(s) {
-  return [['Système',s?.root],['Home',s?.home],['Data',s?.data??(s?.percent!=null?s:null)]];
+  // Les trois capacités locales sont arrondies séparément au centième de Gio.
+  const volume=v=>v && [v.total,v.used,v.free,v.percent].every(Number.isFinite) &&
+    v.total>0 && v.used>=0 && v.free>=0 && v.used<=v.total && v.free<=v.total &&
+    v.used+v.free<=v.total+.02 && v.percent>=0 && v.percent<=100 ? v : null;
+  const local=s?.shared===true ?
+    [['Local',volume(s.root),'Conteneur et portail · volume commun']] :
+    [['Conteneur',volume(s?.root),'Racine du conteneur'],
+     ['Portail',volume(s?.home),'Données du portail']];
+  return [...local,['Hôte',volume(s?.data),'Volume de l’hôte suivi par Beszel']];
 }
 let volumeIndex=0,volumeTimer;
 export function dialView({button, d, panel, usageColor}) {
   const storage=d.storage;
   clearInterval(volumeTimer);
   const volumes=storageVolumes(storage);
+  volumeIndex%=volumes.length;
   function show() {
-    const [label,v]=volumes[volumeIndex];
+    const [label,v,source]=volumes[volumeIndex];
     const value=v?Math.round(v.percent)+'%':'—';
     button.querySelector('.caption').textContent=label;
     button.querySelector('b').textContent=value;
     button.style.setProperty('--part',(v?.percent??0)+'%');
     button.style.setProperty('--hi',!v?'#97a5b4':usageColor(v.percent));
-    button.setAttribute('aria-label','Stockage, '+label+', '+(v?value:'indisponible')+(button.title?', '+button.title:''));
+    button.setAttribute('aria-label','Stockage, '+source+', '+(v?value:'indisponible')+(button.title?', '+button.title:''));
   }
   show();
   if(storage&&!document.hidden)volumeTimer=setInterval(()=>{

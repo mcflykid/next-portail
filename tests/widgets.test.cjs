@@ -1,0 +1,122 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+
+const maintenance = {running: 9, unhealthy: 1, total: 10};
+function dockhandRows(widget, data) {
+  const rows = [];
+  widget.detailView({
+    x: data.maintenance, data,
+    highlight(title, info, percent) {
+      rows.push({title, info, percent});
+      return {style: {setProperty() {}}};
+    }
+  });
+  return rows;
+}
+
+test('F09 les mises à jour Dockhand restent indépendantes du total du relais', async () => {
+  const widget = await import('../site/modules/dockhand/widget.js');
+  for (const docker_updates of [7, 17]) {
+    const [containers, updates] = dockhandRows(widget, {maintenance, docker_updates});
+    assert.match(containers.title, /8 sur 10/);
+    assert.equal(containers.percent, 80);
+    assert.match(updates.title, new RegExp('^' + docker_updates + ' mises à jour'));
+    assert.doesNotMatch(updates.title, /sur|%/);
+    assert.ok(updates.percent == null);
+  }
+  const [inventory, current] = dockhandRows(widget, {docker_updates: 1});
+  assert.match(inventory.title, /indisponible/i);
+  assert.match(current.title, /^1 mise à jour/);
+  assert.ok(current.percent == null);
+});
+
+test('Dockhand écarte les sources invalides ou anciennes indépendamment', async () => {
+  const widget = await import('../site/modules/dockhand/widget.js');
+  for (const x of [{...maintenance, running:'9'}, {...maintenance, running:11},
+      {...maintenance, unhealthy:-1}, {...maintenance, unhealthy:undefined}]) {
+    assert.ok(dockhandRows(widget, {maintenance:x})[0].percent == null);
+  }
+  for (const data of [{docker_updates: -1}, {docker_updates: '1'}, {docker_updates: 1.1},
+      {docker_updates: Number.MAX_SAFE_INTEGER+1}, {docker_updates: 1, stale:{docker_updates:0}}]) {
+    const [containers, updates] = dockhandRows(widget, {maintenance, ...data});
+    assert.equal(containers.percent, 80);
+    assert.match(updates.title, /indisponible|ancien/i);
+  }
+  const [, updates] = dockhandRows(widget, {maintenance, docker_updates: 2, stale:{maintenance:100}});
+  assert.match(updates.title, /^2 mises à jour/);
+});
+
+test('Dockhand date son propre relevé, indépendamment du relais', async t => {
+  const widget = await import('../site/modules/dockhand/widget.js');
+  globalThis.document = {documentElement:{dataset:{zone:'UTC'}}};
+  t.after(()=>{delete globalThis.document});
+  const [, updates] = dockhandRows(widget, {maintenance, docker_updates:0,
+    observed:{maintenance:7200, docker_updates:3660}});
+  assert.match(updates.info, /Dockhand.*01:01/);
+  assert.doesNotMatch(updates.title, /indisponible/i);
+  assert.ok(updates.percent == null);
+});
+
+function tunnelRows(widget, data) {
+  const texts = [];
+  widget.detailView({
+    data, x:data.vpn, rate:String, format:String, line:(...args)=>texts.push(...args),
+    element(parent, tag, value) {
+      if(value) texts.push(value);
+      return {style:{setProperty() {}}};
+    },
+  });
+  return texts;
+}
+
+test('AirVPN ne déduit jamais la santé du tunnel de la seule session du compte', async () => {
+  const widget = await import('../site/modules/airvpn/widget.js');
+  for (const [vpn, expected, stale] of [
+    [undefined, 'Indisponible'], ['unknown', 'Inconnu'], ['unexpected', 'Inconnu'],
+    ['healthy', 'Inconnu', {vpn:0}], ['starting', 'Démarrage'],
+    ['unhealthy', 'Erreur'], ['healthy', 'Actif'],
+  ]) {
+    const data = {vpn, stale, timestamp:120, location:{country:'France'},
+      airvpn:{matched:true, since:60, days:5, download:2, upload:1, received:20, sent:10}};
+    let aria;
+    widget.iconView({data, link:{setAttribute(name, value) {if(name==='aria-label') aria=value}}});
+    assert.equal(aria.split(' · ').at(-1), expected);
+    const texts = tunnelRows(widget, data);
+    assert.ok(texts.includes(expected));
+    assert.equal(texts.includes('Sortie'), expected === 'Actif');
+    assert.equal(texts.includes('Trafic de la session'), expected === 'Actif');
+    assert.ok(texts.includes('Abonnement'));
+  }
+});
+
+test('AirVPN ne fabrique ni trafic, ni débit, ni échéance en cas de compte incomplet', async () => {
+  const widget = await import('../site/modules/airvpn/widget.js');
+  const data = {vpn:'healthy', timestamp:120, airvpn:{matched:true, since:60, download:-1, upload:0}};
+  const texts = tunnelRows(widget, data);
+  assert.equal(texts[texts.indexOf('Débit actuel')+1], 'Indisponible');
+  assert.equal(texts[texts.indexOf('Abonnement')+1], 'Indisponible');
+  assert.ok(!texts.includes('Trafic de la session'));
+  const stale = tunnelRows(widget, {...data, stale:{airvpn:0}});
+  assert.ok(stale.includes('Relevé ancien'));
+  assert.ok(!stale.some(t=>t.includes('Session depuis')));
+});
+
+test('Stockage distingue les mesures du conteneur, du portail et de Beszel', async () => {
+  const {storageVolumes} = await import('../site/modules/storage/widget.js');
+  const volume = {percent:50, total:10, used:5, free:5};
+  const distinct = storageVolumes({root:volume, home:volume, data:volume, shared:false});
+  assert.deepEqual(distinct.map(([name])=>name), ['Conteneur','Portail','Hôte']);
+  const common = storageVolumes({root:volume, home:null, shared:true, data:volume});
+  assert.equal(common.length, 2);
+  assert.match(common[0][2], /conteneur.*portail/i);
+  assert.equal(common[1][0], 'Hôte');
+  assert.match(common[1][2], /Beszel/);
+});
+
+test('Stockage laisse une mesure absente ou incohérente indisponible', async () => {
+  const {storageVolumes} = await import('../site/modules/storage/widget.js');
+  for(const data of [null, {percent:20}, {percent:'20',total:10,used:2,free:8},
+      {percent:120,total:10,used:12,free:-2}, {percent:80,total:10,used:8,free:6}]) {
+    assert.ok(storageVolumes({data})[2][1] == null);
+  }
+});

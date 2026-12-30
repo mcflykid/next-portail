@@ -5,10 +5,12 @@ export const showReading=true;
 export const allowEmpty=true;
 
 function state(data) {
-  if(!data.vpn || data.stale?.vpn) return ['Inconnu','#aab9cf','État indisponible'];
+  if(data.stale?.vpn!=null) return ['Inconnu','#aab9cf','Relevé ancien'];
+  if(data.vpn==null) return ['Indisponible','#aab9cf','État indisponible'];
   if(data.vpn==='healthy') return ['Actif','#73e8bf','Connexion protégée'];
   if(data.vpn==='starting') return ['Démarrage','#ffcf65','Connexion en cours'];
-  return ['Erreur','#ff9292','Protection non confirmée'];
+  if(data.vpn==='unhealthy') return ['Erreur','#ff9292','Protection non confirmée'];
+  return ['Inconnu','#aab9cf','Santé du tunnel inconnue'];
 }
 export function iconView({link,data}) {
   const [label]=state(data);
@@ -16,7 +18,7 @@ export function iconView({link,data}) {
 }
 
 export function detailView({list,x,data,element,line,format,rate}) {
-  const account=data.stale?.airvpn ? null : data.airvpn;
+  const account=data.stale?.airvpn!=null ? null : data.airvpn;
   const [label,color,text]=state(data);
   const card=element(list,'article');
   card.className='overview';
@@ -27,28 +29,30 @@ export function detailView({list,x,data,element,line,format,rate}) {
   const main=element(card,'div');
   main.className='tunnel';
   const shield=element(main,'span');
-  const ok=x==='healthy' && !data.stale?.vpn;
+  const ok=x==='healthy' && data.stale?.vpn==null;
   shield.innerHTML='<svg viewBox="0 0 100 100" fill="none" stroke="currentColor"><circle cx="50" cy="50" r="47" opacity=".28"/><circle cx="50" cy="50" r="39" opacity=".5" stroke-dasharray="2 5"/><path d="M50 20 75 30V48Q75 67 50 81Q25 67 25 48V30Z" stroke-width="3" fill="currentColor" fill-opacity=".08"/><path d="'+(ok?'M38 49 47 58 63 41':'M50 36V51M50 60V61')+'" stroke-width="4" stroke-linecap="round"/></svg>';
   const description=element(main,'span');
   element(description,'strong',text);
-  if(ok && account?.matched && account.since<=data.timestamp) {
+  if(ok && account?.matched===true && Number.isSafeInteger(account.since) && account.since>=0 && account.since<=data.timestamp) {
     const mins=Math.floor((data.timestamp-account.since)/60);
     element(description,'small','Session depuis '+Math.floor(mins/60)+' h '+mins%60+' min');
   }
   if(ok) {
-    const place=data.stale?.location?null:data.location;
+    const place=data.stale?.location!=null?null:data.location;
     mapLocation(list,place);
     line('Sortie',place?.country?formatLocation(place):'Indisponible');
   }
-  if(!account) return void line('Compte AirVPN',data.stale?.airvpn?'Relevé ancien':'Indisponible');
-  const current=ok && account.matched &&
-    Number.isFinite(account.download) && Number.isFinite(account.upload);
+  if(!account) return void line('Compte AirVPN',data.stale?.airvpn!=null?'Relevé ancien':'Indisponible');
+  const matched=ok && account.matched===true;
+  const measured=n=>Number.isSafeInteger(n) && n>=0;
+  const current=matched && measured(account.download) && measured(account.upload);
   line('Débit actuel',current?'↓ '+rate(account.download)+' · ↑ '+rate(account.upload):'Indisponible');
-  if(ok && account.matched) {
+  if(matched && measured(account.received) && measured(account.sent)) {
     const size=n=>n>=1e9?format(n/1e9)+' Go':format(n/1e6)+' Mo';
     line('Trafic de la session','↓ '+size(account.received)+' · ↑ '+size(account.sent));
   }
-  line('Abonnement',account.days>0?account.days+' j restants':account.days===0?'Échéance aujourd’hui':'Expiré');
+  line('Abonnement',!Number.isSafeInteger(account.days)?'Indisponible':
+    account.days>0?account.days+' j restants':account.days===0?'Échéance aujourd’hui':'Expiré');
 }
 
 let lastCountry, region;
