@@ -74,7 +74,7 @@ Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes.
 
 ### Désactiver un module
 
-En version 0.2.0, ajoutez `afficher: false` à l’entrée du module facultatif dans la liste `modules` de `config.yaml`. Par exemple, la ligne `- {id: cpu, categorie: accueil, taille: L, afficher: false}` désactive le cadran CPU. Pour le réactiver, passez à `afficher: true` ou retirez le champ. Horloge et Météo restent obligatoires.
+Ajoutez `afficher: false` à l’entrée du module facultatif dans la liste `modules` de `config.yaml`. Par exemple, la ligne `- {id: cpu, categorie: accueil, taille: L, afficher: false}` désactive le cadran CPU. Pour le réactiver, passez à `afficher: true` ou retirez le champ. Horloge et Météo restent obligatoires.
 
 Le module désactivé ne présente plus d’icône, ne publie plus de données et arrête ses collectes propres. Les sources partagées restent actives si un autre module en a besoin, comme Beszel pour la RAM. La désactivation ne supprime ni le dossier du module ni les clés de `.env`. La validation porte toujours sur toute la configuration, y compris les réglages du module désactivé.
 
@@ -108,6 +108,8 @@ apparence:
   flou_px: 12
   espacement_px: 8
   animations: true
+  animation_fond: pulse
+  # image_fond: graphite.jpg
 categories:
   - {id: accueil, nom: Accueil, ordre: 1}
   - {id: outils, nom: Outils, ordre: 2}
@@ -134,6 +136,23 @@ alertes:
 - Les identifiants utilisent des minuscules non accentuées, des chiffres et des tirets, sans tiret initial. Gardez un identifiant unique par module ou raccourci. Les liens HTTP(S) sont publics, sans identifiant de connexion, jeton, requête ni fragment. Limitez chaque segment du chemin à 32 caractères simples.
 - Utilisez des ordres positifs distincts pour les catégories et, dans chaque catégorie, pour chaque format. `portrait` et `compact` reprennent `ordre` quand ils sont omis. Sans rang explicite, un module garde son emplacement usuel.
 - Retirer une entrée de `modules` arrête ses collectes propres. Les sources communes restent actives pour leurs autres utilisateurs. Un raccourci indépendant affiche des initiales et n’interroge aucun service.
+
+La bordure par défaut est violette pour un service du serveur, rouge pour le réseau local et bleue pour une destination Internet. Les cadrans natifs conservent leurs couleurs. Le champ `couleur` permet d’adapter une bordure à votre installation. L’état indiqué au centre dépend de la dernière mesure disponible. Un simple lien ne suffit pas pour afficher « Sain ». Le titre tient sur deux lignes. Si un nom de raccourci est trop long, un appui prolongé ou Maj + F10 donne le nom complet.
+
+## Fonds et icônes personnels
+
+Dans `apparence`, `animation_fond: pulse` fait varier la lumière des rainures. Choisissez `balayage` pour la déplacer en continu ou `fixe` pour la figer. Une valeur inconnue ou absente donne `pulse`. Le portail suspend l’animation dans un onglet masqué. Le réglage `animations: false` et la réduction des animations du système la désactivent.
+
+Dans le dossier de données monté sur `/appdata`, créez si nécessaire les deux sous-dossiers ci-dessous. Conservez les droits de lecture du compte `1000:1000`. Fournissez des fichiers ordinaires sans lien symbolique ou lien physique. Utilisez des images dont vous pouvez autoriser l’affichage public.
+
+| Dossier | Exemple | Formats et limites |
+|---|---|---|
+| `icons/` | `plex.svg` | Identifiant du module en minuscules. Le portail essaie SVG simple (256 Kio), puis PNG et WebP fixes (1 Mio, 1 024 pixels par côté). |
+| `backgrounds/` | `graphite.jpg` | JPEG, PNG ou WebP fixe de 4 Mio au plus, au maximum 2 560 pixels par côté et 2 560 000 pixels en tout. |
+
+Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace le motif. Pour le retrouver, retirez le réglage ou le fichier.
+
+Le portail reconstruit les images avant de les servir. Les formats animés, les scripts, les références externes des SVG et les images qui dépassent les limites après conversion sont refusés. Si le dessin est trop complexe, exportez une version PNG. Une icône absente ou invalide laisse la place à la suivante ou à l’originale. Le remplacement ne demande ni reconstruction du conteneur ni téléchargement. Gardez les originaux dans votre sauvegarde du dossier de données.
 
 ## Fenêtres et gestes
 

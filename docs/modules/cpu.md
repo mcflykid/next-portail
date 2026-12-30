@@ -8,7 +8,7 @@ Repérez une hausse de charge et voyez si elle coïncide avec une montée de tem
 
 ## Sur la grille
 
-La charge en pourcentage alterne avec la température toutes les 5 s quand la sonde répond. Les deux courbes couvrent jusqu’à quatre heures, avec moyennes, maxima et heures des derniers points. Parcourez les valeurs au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La température en °C apparaît à côté de la charge en pourcentage si la sonde répond. Dans la fenêtre, les deux courbes couvrent jusqu’à quatre heures, avec moyennes, maxima et heures des derniers points. Parcourez les valeurs au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 

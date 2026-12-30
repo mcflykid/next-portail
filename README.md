@@ -2,7 +2,7 @@
 
 # Next Portail
 
-Check the free space on your NAS, browse this morning’s new films, or see when the rain will start. Next Portail arranges your services around a clock. Tap a dial for the latest readings or follow a shortcut to the service.
+Check the free space on your NAS, browse this morning’s new films, or see when the rain will start. Next Portail arranges your services in a honeycomb around a clock. Tap a tile for the latest readings or follow a shortcut to the service.
 
 [Try it locally](#installation) · [31 modules](#modules) · [Guide in French](docs/guide.md) · [Releases](https://github.com/mcflykid/next-portail/releases) · [Docker image](https://github.com/mcflykid/next-portail/pkgs/container/next-portail)
 
@@ -41,7 +41,9 @@ Open [the local dashboard](http://127.0.0.1:8080). The demo shows 30 icons with 
 
 To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Clock and Weather appear even without API access. Add public shortcuts or modules in `config.yaml`. Keep credentials and collection URLs in `.env`.
 
-In version 0.2.0, add `afficher: false` to an optional module’s entry in `config.yaml` to [disable it without losing its settings](docs/guide.md#désactiver-un-module).
+Add `afficher: false` to an optional module’s entry in `config.yaml` to [disable it without losing its settings](docs/guide.md#désactiver-un-module).
+
+[Choose a background animation and your own icons](docs/guide.md#fonds-et-icônes-personnels). Images in the data directory survive upgrades.
 
 ## Modules
 

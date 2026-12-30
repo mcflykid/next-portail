@@ -9,15 +9,15 @@ const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {inflateSync} = require('node:zlib');
 
-// 33 captures revues sur ea85aa7. Une régénération du manifeste seule ne vaut pas revue.
-const approved = 'd106879a8bf2b73e5f6df2819fcc1f17f7650163c3a3ca5a41a3bab8f5a3747a';
+// 33 captures vérifiées sur la démo en alvéoles de b0ed0e8. Une régénération du manifeste seule ne vaut pas revue.
+const approved = 'f325d6c9a5ed21ca369488b353a9177744ae6ef7d2c927b590538c9bc8aa867c';
 const dimensions = {
   'docs/dashboard.png': '1440x910', 'docs/weather.png': '390x844',
-  agregarr: '270x225', airvpn: '638x766', alerts: '808x466', beszel: '270x225', bookorbit: '884x802',
-  c411: '638x468', 'c411-site': '270x225', clock: '270x226', cloudflare: '270x225', cpu: '968x312',
-  deemix: '638x502', dockhand: '638x416', dsm: '638x512', 'freebox-delta': '638x512', freetv: '270x225',
-  freshrss: '270x225', github: '270x225', homebridge: '270x225', myelectricaldata: '638x582', plex: '638x470',
-  posterizarr: '270x225', prowlarr: '270x225', radarr: '638x502', raid: '638x326', ram: '638x346',
+  agregarr: '300x334', airvpn: '638x766', alerts: '808x466', beszel: '300x333', bookorbit: '884x802',
+  c411: '638x468', 'c411-site': '300x334', clock: '300x334', cloudflare: '300x334', cpu: '968x312',
+  deemix: '638x502', dockhand: '638x416', dsm: '638x512', 'freebox-delta': '638x512', freetv: '300x334',
+  freshrss: '300x334', github: '300x333', homebridge: '300x334', myelectricaldata: '638x582', plex: '638x470',
+  posterizarr: '300x334', prowlarr: '300x333', radarr: '638x502', raid: '638x326', ram: '638x346',
   releases: '638x398', seerr: '638x302', sonarr: '638x502', storage: '638x610', tautulli: '638x472', weather: '638x616'
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

@@ -8,7 +8,7 @@ Feuilletez les derniers albums de votre bibliothèque Plex. Le raccourci conserv
 
 ## Sur la grille
 
-La fenêtre montre jusqu’à six albums distincts, avec pochette et disque partiellement visible, titre, artiste, année, date d’ajout et compteur du jour si disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La grille compte les albums distincts ajoutés aujourd’hui dans Plex. Sans ajout, le logo reste seul. Ce nombre ne renseigne pas sur la santé de Deemix. La fenêtre montre jusqu’à six albums distincts, avec pochette et disque partiellement visible, titre, artiste, année, date d’ajout et compteur du jour si disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

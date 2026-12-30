@@ -2,7 +2,7 @@
 
 # Next Portail
 
-L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. Next Portail rassemble vos services autour d’une horloge. Touchez un cadran pour consulter le détail et gardez vos raccourcis à portée de main.
+L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. Next Portail rassemble vos services en alvéoles autour d’une horloge. Touchez une tuile pour consulter le détail et gardez vos raccourcis à portée de main.
 
 [Essayer en local](#installation) · [31 modules](#modules) · [Guide](docs/guide.md) · [Versions](https://github.com/mcflykid/next-portail/releases) · [Image Docker](https://github.com/mcflykid/next-portail/pkgs/container/next-portail)
 
@@ -41,7 +41,9 @@ Ouvrez [le portail local](http://127.0.0.1:8080). La démo présente 30 icônes 
 
 Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
-En version 0.2.0, ajoutez `afficher: false` à l’entrée d’un module facultatif dans `config.yaml` pour [le désactiver sans perdre ses réglages](docs/guide.md#désactiver-un-module).
+Ajoutez `afficher: false` à l’entrée d’un module facultatif dans `config.yaml` pour [le désactiver sans perdre ses réglages](docs/guide.md#désactiver-un-module).
+
+Choisissez [l’animation du fond et vos icônes](docs/guide.md#fonds-et-icônes-personnels). Les images placées dans le dossier de données survivent aux mises à jour.
 
 ## Modules
 

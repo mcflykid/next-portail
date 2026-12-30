@@ -1,7 +1,10 @@
 # Historique
 
-## 0.2.0
+## 0.3.0
 
+- La grille en alvéoles remplace les icônes rondes. Les bordures indiquent la catégorie et les états s’appuient sur les relevés. Les raccourcis sans mesure affichent uniquement leur logo et leur nom.
+- Trois modes de fond et des images personnelles persistantes. Le retrait d’une icône rétablit celle du portail. Les préférences de réduction des animations restent prioritaires.
+- Le compteur Plex ne retient que les lectures récentes confirmées. La fenêtre distingue les sessions sans publier de titre, d’image ou d’identifiant de lecture.
 - Personnalisation des cadrans, des pages, des raccourcis et des fenêtres depuis un [fichier YAML](config.example.yaml). Utilisez `afficher: false` pour désactiver un module facultatif sans perdre ses réglages. Rechargement après validation, restauration de la dernière configuration valide et persistance de l’historique dans SQLite.
 - Nouveau cadran facultatif [Alertes](docs/modules/alerts.md). Le bilan public en français distingue incidents, rétablissements et données insuffisantes. La synthèse locale fonctionne sans clé. Le classement assisté et les notifications privées sont désactivés par défaut.
 - Galeries à défilement contrôlable, conservation de la sélection, couvertures et teintes par collection. BookOrbit réunit quatre catégories de lecture avec des gestes séparés pour les ouvrages et les onglets.

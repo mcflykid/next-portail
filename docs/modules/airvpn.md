@@ -8,7 +8,7 @@ Vérifiez si Gluetun confirme la protection du tunnel. Une session AirVPN ouvert
 
 ## Sur la grille
 
-Le nom accessible de l’icône et le bouclier de la fenêtre indiquent l’état du tunnel. Un inventaire valide peut signaler un conteneur absent, arrêté, en démarrage, sain ou en erreur. Une santé non renseignée ou un relevé ancien laisse l’état inconnu. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+Cliquez sur le logo ou touchez-le pour consulter l’état du tunnel près du bouclier dans la fenêtre. Un inventaire valide peut signaler un conteneur absent, arrêté, en démarrage, sain ou en erreur. Une santé non renseignée ou un relevé ancien laisse l’état inconnu. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

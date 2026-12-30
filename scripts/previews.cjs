@@ -304,9 +304,19 @@ async function capture(browser,demo,format,images) {
       await settle(grid,'Grille agrandie');
       for(const {id,panel} of buttons){
         if(panel)continue;
-        const area=await grid.locator('[data-key="'+id+'"]').boundingBox();
+        const area=await grid.locator('[data-key="'+id+'"] .bubble').boundingBox();
         check(area.width>=200&&area.height>=180,'Zoom insuffisant');
-        await save('previews/'+id+'.png',frame(area,12));
+        const clip=frame(area,4);
+        // Une page en quinconce peut montrer des fragments de titre dans les coins.
+        const clean=await grid.evaluate((nav,{id,clip})=>[...nav.querySelectorAll('[data-key]')]
+          .filter(n=>n.dataset.key!==id).every(n=>{
+            const range=document.createRange();
+            range.selectNodeContents(n.querySelector('.caption'));
+            return [...range.getClientRects()].every(r=>r.bottom<=clip.y || r.top>=clip.y+clip.height ||
+              r.right<=clip.x || r.left>=clip.x+clip.width);
+          }),{id,clip});
+        check(clean,'Titre voisin dans la capture de '+id);
+        await save('previews/'+id+'.png',clip);
       }
       await page.keyboard.press('0');
       const [width,height]=viewports.desktop;

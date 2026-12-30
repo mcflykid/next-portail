@@ -8,7 +8,7 @@ Réunissez BD, Comics, Livres et Manga dans une seule fenêtre. Chaque rubrique 
 
 ## Sur la grille
 
-Sur grand écran, quatre panneaux s’organisent en deux rangées. Sur téléphone, balayez les onglets pour changer de rubrique et la couverture pour changer d’ouvrage, en portrait ou en paysage. Jusqu’à six ajouts par rubrique montrent le titre, la série, l’année, les pages, la date d’ajout et le compteur du jour selon les données disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La grille indique « Sain » si chaque rubrique suivie a un relevé du jour complet et récent, même sans ajout. Sur grand écran, quatre panneaux s’organisent en deux rangées. Sur téléphone, balayez les onglets pour changer de rubrique et la couverture pour changer d’ouvrage, en portrait ou en paysage. Jusqu’à six ajouts par rubrique montrent le titre, la série, l’année, les pages, la date d’ajout et le compteur du jour selon les données disponibles. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `XL`.
 

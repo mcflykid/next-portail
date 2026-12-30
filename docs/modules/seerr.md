@@ -8,7 +8,7 @@ Consultez les demandes qui attendent encore une réponse ou la mise à dispositi
 
 ## Sur la grille
 
-Le compteur affiche le nombre de demandes encore ouvertes si ce nombre est positif et récent. La fenêtre distingue les demandes en attente, en traitement, partiellement disponibles et disponibles. Les plus récentes déjà disponibles complètent la liste jusqu’à huit entrées si nécessaire. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La grille indique le nombre de demandes ouvertes, y compris zéro, si le relevé est récent. La fenêtre distingue les demandes en attente, en traitement, partiellement disponibles et disponibles. Les plus récentes déjà disponibles complètent la liste jusqu’à huit entrées si nécessaire. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -16,7 +16,7 @@ La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L�
 
 Dans `.env`, `NEXT_SEERR_URL` et `SEERR_API` doivent permettre la lecture des demandes et des fiches de film ou de série. Les titres, types, statuts et progressions connus sont publics. Pour les affiches, activez [Radarr](radarr.md) ou [Sonarr](sonarr.md) et renseignez leur paire URL et clé.
 
-Lecture toutes les 60 s par défaut, minimum 15 s. Après 1 h sans changement des volumes d’un transfert incomplet, la fiche le signale. Un inventaire incohérent est rejeté. Une liste valide mais vide donne « Aucune demande ». Un relevé ancien masque le compteur. La variable initiale est `NEXT_REFRESH_SEERR`.
+Lecture toutes les 60 s par défaut, minimum 15 s. Après 1 h sans changement des volumes d’un transfert incomplet, la fiche le signale. Un inventaire incohérent est rejeté. Une liste valide mais vide donne « Aucune demande ». Sur un relevé ancien, « À vérifier » remplace le nombre. La variable initiale est `NEXT_REFRESH_SEERR`.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_SEERR` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `seerr`.
 

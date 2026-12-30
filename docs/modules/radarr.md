@@ -8,7 +8,7 @@ Parcourez les six derniers films distincts ajoutés aux bibliothèques Plex, pui
 
 ## Sur la grille
 
-La fenêtre présente les affiches sur des boîtiers Blu-ray, le titre, l’année si connue, la date d’ajout et le nombre de films ajoutés aujourd’hui quand ce total est disponible. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La grille compte les films distincts ajoutés aujourd’hui dans Plex. Sans ajout, le logo reste seul. Ce nombre ne renseigne pas sur la santé de Radarr. La fenêtre présente les affiches sur des boîtiers Blu-ray, le titre, l’année si connue, la date d’ajout et le total du jour si disponible. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

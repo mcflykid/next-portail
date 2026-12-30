@@ -8,7 +8,7 @@ Gardez l’heure du portail sous les yeux, même si votre appareil est réglé s
 
 ## Sur la grille
 
-Au centre de la grille, l’anneau marque les secondes. Le cadran donne l’heure, les minutes, le jour abrégé et le numéro du jour. Le nom accessible comprend la date complète. Le clic et le toucher n’ouvrent rien.
+L’horloge affiche les heures et les minutes, puis la date avec le jour et le mois abrégés. Le lecteur d’écran annonce la date complète. Le clic et le toucher n’ouvrent rien.
 
 Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 

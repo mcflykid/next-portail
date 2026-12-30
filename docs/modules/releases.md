@@ -8,7 +8,7 @@ Consultez les sorties de films et d’épisodes pour aujourd’hui et les six jo
 
 ## Sur la grille
 
-Le cadran compte les sorties. La fenêtre regroupe les titres par jour, avec une pastille par type et les affiches disponibles. Touchez un jour rempli pour filtrer la liste, puis le même jour pour tout revoir. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La grille indique le total des sorties sur sept jours, même s’il est nul. Un relevé de la veille donne « À vérifier ». La fenêtre regroupe les titres par jour, avec une pastille par type et les affiches disponibles. Touchez un jour rempli pour filtrer la liste, puis le même jour pour tout revoir. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 

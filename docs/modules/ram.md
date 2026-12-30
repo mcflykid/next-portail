@@ -8,7 +8,7 @@ Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité enc
 
 ## Sur la grille
 
-Le cadran alterne toutes les 5 s entre RAM utilisée et RAM libre, en pourcentage. La couleur suit la part utilisée. La fenêtre donne le volume utilisé, le total et le disponible en Go. Explorez jusqu’à quatre heures d’historique au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La grille indique la mémoire libre en Go ou, à défaut, en pourcentage. La fenêtre donne le volume utilisé, le total et le disponible en Go. Explorez jusqu’à quatre heures d’historique au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 
@@ -18,7 +18,7 @@ Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD
 
 La collecte commune [CPU](cpu.md) et [RAM](ram.md) suit la période la plus courte, 5 s par défaut et au minimum. Un échantillon Beszel d’une minute en retard de plus de 180 s ou en avance de plus de 30 s est écarté. La variable initiale est `NEXT_REFRESH_RAM`.
 
-La part libre du cadran vaut 100 % moins la part utilisée. La quantité disponible est calculée à partir des volumes reçus. Hors de la plage de 0 à 100 %, le cadran affiche « — ». Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
+Le pourcentage libre vaut 100 % moins la part utilisée. Si le relevé récent ne fournit aucune valeur fiable, la grille affiche « Inconnu ». Les [écarts datés](../guide.md#historique) à 7, 30 et 365 jours apparaissent seulement avec un point de comparaison.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

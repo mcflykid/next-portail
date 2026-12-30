@@ -8,7 +8,7 @@ Accédez aux graphiques détaillés de votre serveur dans Beszel sur le réseau 
 
 ## Raccourci
 
-Le logo et le nom s’affichent sur la grille. Par défaut, l’anneau rouge signale un accès local. Cliquez, touchez l’icône ou pressez Entrée pour ouvrir le service dans un nouvel onglet.
+L’alvéole affiche le logo et le nom. Par défaut, sa bordure rouge indique un accès local. Cliquez, touchez l’icône ou pressez Entrée pour ouvrir le service dans un nouvel onglet.
 
 Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 
@@ -16,7 +16,7 @@ Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 
 Ce lien est indépendant des mesures [CPU](cpu.md), [RAM](ram.md), [RAID](raid.md) et [Stockage](storage.md). Le retirer ne coupe pas leurs lectures. Seuls le nom, l’icône et le lien sont proposés. Aucune autorisation d’API à donner au portail.
 
-Aucune collecte, aucun intervalle ni état de fraîcheur. L’anneau ne mesure pas la disponibilité. En cas d’échec, vérifiez l’adresse, l’accès depuis votre appareil et vos droits dans le service.
+Ce raccourci ne collecte aucune donnée et ne vérifie pas la disponibilité du service. En cas d’échec, vérifiez l’adresse, l’accès depuis votre appareil et vos droits dans le service.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_BESZEL` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `beszel`.
 

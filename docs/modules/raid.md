@@ -8,7 +8,7 @@ Vérifiez la synchronisation d’une grappe et, séparément, les indications SM
 
 ## Sur la grille
 
-L’anneau indique « OK », « Vérif. », « Alerte », « Dégradé » ou « — » selon les observations. La fenêtre détaille les membres synchronisés, les emplacements, les rôles, la capacité en Gio, les températures et la progression d’une opération si elle est connue. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+« Sain » exige un relevé récent qui confirme le bon état de la grappe et de chaque disque. Une panne ou un disque manquant donne « Erreur ». Une vérification en cours donne « À vérifier ». La fenêtre détaille les membres synchronisés, les emplacements, les rôles, la capacité en Gio, les températures et la progression d’une opération si elle est connue. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 

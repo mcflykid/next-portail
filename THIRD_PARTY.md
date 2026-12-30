@@ -20,7 +20,7 @@ La [bibliothèque standard, les objets de liaison et musl](licenses/rust/rust-ru
 
 La [notice Alpine](licenses/alpine-3.24.4-NOTICE.txt) couvre les 32 [paquets](https://pkgs.alpinelinux.org/) de la base finale et deux bibliothèques nécessaires à la construction de BusyBox. Les deux architectures utilisent les mêmes versions. Pour obtenir les sources, les [recettes Alpine](https://github.com/alpinelinux/aports), les correctifs et les réglages de compilation, y compris ceux de [BusyBox](https://busybox.net/license.html), télécharger l’archive de la version qui correspond à l’image.
 
-- [Sources Alpine 3.24.4 pour Next Portail 0.2.0](https://github.com/mcflykid/next-portail/releases/download/v0.2.0/alpine-3.24.4-sources.tar) · 82 585 600 octets, pour Linux amd64 et arm64.
+- [Sources Alpine 3.24.4 pour Next Portail 0.3.0](https://github.com/mcflykid/next-portail/releases/download/v0.3.0/alpine-3.24.4-sources.tar) · 82 585 600 octets, pour Linux amd64 et arm64.
 - SHA-256 `36b766d8b177c258fb621fe93cf2f6eddfdccdd82ff4adb751f2d0b57b40fdd3`.
 
 Le [kit de vérification](tools/sources/kit/USAGE.md) permet de contrôler l’archive et de reconstruire la notice sans réseau. Copier `tools/sources/kit`, `tools/sources/KIT-SHA256SUMS`, les deux notices Alpine et Caddy et l’archive dans un même répertoire privé avant de suivre les commandes du kit. Le fichier `kit/README.fr.md` est le modèle du guide placé dans l’archive. Ces outils sont réservés au contrôle de la distribution. Le portail ne les exécute jamais.

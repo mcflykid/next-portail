@@ -8,7 +8,7 @@ Distinguez le disque suivi par Beszel de l’espace accessible au conteneur et a
 
 ## Sur la grille
 
-Toutes les 5 s, le cadran passe au volume suivant. La fenêtre donne le pourcentage occupé et les capacités utilisée, totale et disponible en Gio. L’espace réservé est exclu du disponible local. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La grille indique le nom et le taux d’occupation du volume le plus rempli parmi ceux mesurés. La fenêtre donne le pourcentage occupé et les capacités utilisée, totale et disponible en Gio. L’espace réservé est exclu du disponible local. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

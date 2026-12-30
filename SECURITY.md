@@ -6,7 +6,9 @@ La branche principale et la dernière version stable concentrent les correctifs.
 
 Si vous avez exposé un secret, révoquez-le auprès de sa source avant de traiter les copies. Ne transmettez jamais votre configuration, vos captures de production, vos journaux bruts ou des archives de données.
 
-## Isolation de la version 0.2.0
+Les icônes et les fonds personnels sont privés sur disque. Le portail en publie une version filtrée pour les modules actifs et le fond sélectionné. Choisissez des images que vous acceptez de rendre visibles. Gardez les sauvegardes et les fichiers de configuration hors des dossiers d’images.
+
+## Isolation de la version 0.3.0
 
 Conservez le [Compose fourni](compose.yaml), notamment l’utilisateur `1000:1000`, `cap_drop: [ALL]` et `no-new-privileges`. Gardez un espace de noms réseau propre au conteneur. Ne partagez pas celui de l’hôte ou d’un service privilégié. N’ajoutez pas `NET_ADMIN`.
 
