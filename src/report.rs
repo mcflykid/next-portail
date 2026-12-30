@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
+pub(crate) mod collection;
 mod readings;
 mod resources;
 #[cfg(test)]
@@ -610,6 +611,15 @@ pub(crate) fn update(
             }
         }
     }
+    until = until.min(collection::update(
+        public,
+        settings,
+        previous,
+        &mut memory,
+        &mut rows,
+        &mut recoveries,
+        &mut events,
+    ));
     rows.sort_by_key(|r| Reverse(r.level));
     recoveries.sort_by_key(|r| Reverse(r.at));
     let level = rows.first().map_or(Unknown, |r| r.level);

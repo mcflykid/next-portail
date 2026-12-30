@@ -340,7 +340,7 @@ impl Engine {
                         self.assets.prune(key, &self.ctx, false);
                         self.ctx.cache.invalidate("bookorbit_cover:");
                         self.ctx.cache.invalidate("bookorbit_page:");
-                        crate::runtime::reset_books(&mut self.previous);
+                        crate::runtime::clear_books(&mut self.previous);
                     }
                     job.completed = Some((stamp, None));
                     job.error = Some((

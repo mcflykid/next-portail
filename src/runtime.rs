@@ -285,6 +285,29 @@ fn public_notice(signal: &Value, report: &Value, now: i64) -> Option<Value> {
 }
 
 pub(crate) fn reset_books(frame: &mut Value) {
+    // Changer un identifiant sans changer le nom de la rubrique ne
+    // constitue pas le rétablissement de la bibliothèque précédente.
+    let remove = |node: &mut Value| {
+        if let Some(map) = node.as_object_mut() {
+            map.remove("collect_bookorbit");
+        }
+    };
+    if let Some(memory) = frame.pointer_mut("/_report/memory") {
+        remove(memory);
+    }
+    if let Some(browser) = frame.pointer_mut("/_notifications/browser") {
+        remove(browser);
+    }
+    if let Some(channels) = frame
+        .pointer_mut("/_notifications/channels")
+        .and_then(Value::as_object_mut)
+    {
+        channels.values_mut().for_each(remove);
+    }
+    clear_books(frame);
+}
+
+pub(crate) fn clear_books(frame: &mut Value) {
     if let Some(map) = frame.as_object_mut() {
         map.remove("library_count");
     }
@@ -588,6 +611,33 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_libraries_drops_only_the_old_collection_episode() {
+        let both = json!({"collect_bookorbit":{"last":1000}, "collect_galleries":{"last":960}});
+        let mut frame = json!({
+            "gallerySamples":{"bookorbit":1000,"plex":960},
+            "galleryStatus":{"BD":{"at":1000},"Films":{"at":960}},
+            "_report":{"memory":both},
+            "_notifications":{"browser":both, "channels":{"ntfy":both,"webhook":both}},
+            "_providers":{"budget":1},
+        });
+        // Une réponse refusée doit expurger les ajouts sans effacer
+        // la perte de collecte que les tentatives suivantes confirmeront.
+        clear_books(&mut frame);
+        assert_eq!(frame["_report"]["memory"], both);
+        reset_books(&mut frame);
+        for entries in [
+            &frame["_report"]["memory"],
+            &frame["_notifications"]["browser"],
+            &frame["_notifications"]["channels"]["ntfy"],
+            &frame["_notifications"]["channels"]["webhook"],
+        ] {
+            assert_eq!(entries, &json!({"collect_galleries":{"last":960}}));
+        }
+        assert_eq!(frame["galleryStatus"], json!({"Films":{"at":960}}));
+        assert_eq!(frame["_providers"], json!({"budget":1}));
+    }
     use std::sync::Arc;
     fn active() -> Context {
         let mut ctx = Context::offline();

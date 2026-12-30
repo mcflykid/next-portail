@@ -494,6 +494,65 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn one_collection_outage_has_one_private_notice_and_exactly_one_return() {
+    for modules in [
+        &["radarr", "sonarr", "deemix"][..],
+        &["sonarr"],
+        &["airvpn"],
+    ] {
+        let mut s = settings();
+        s.modules = modules
+            .iter()
+            .copied()
+            .chain(["alerts"])
+            .map(Module::new)
+            .collect();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        let mut last = Value::Null;
+        let mut previous = Value::Null;
+        for t in [1000, 1030, 1060, 1090, 1120, 1150] {
+            let (mut worker, _) = simulation();
+            let failed = t < 1090;
+            let mut input = json!({"timestamp":t});
+            for id in modules {
+                input["status"][*id] = if failed {
+                    json!({"state":"unavailable","attempt":t})
+                } else {
+                    json!({"state":"fresh","attempt":t,"lastSuccess":t})
+                };
+            }
+            if !failed && modules.contains(&"airvpn") {
+                input["vpn"] = json!("healthy");
+                input["observed"]["vpn"] = json!(t);
+            }
+            let current = report::build(&input, &s, &last);
+            let next = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+            let expected = matches!(t, 1030 | 1120);
+            assert_eq!(
+                worker.queued.len(),
+                usize::from(expected),
+                "{modules:?} {t}"
+            );
+            if let Some(item) = worker.queued.first() {
+                assert_eq!(item.text.lines().count(), 2);
+                assert!(item.text.contains("Collecte des"));
+                assert_eq!(item.text.contains("rétablissement"), t == 1120);
+            }
+            if failed {
+                assert_eq!(current["report"]["level"], "unknown");
+            }
+            assert!(
+                next["notice"].is_null(),
+                "aucune alerte critique publique n'a précédé ce retour"
+            );
+            previous = next;
+            last = current;
+        }
+    }
+}
+
+#[test]
 fn a_rewound_healthy_sample_requires_catchup_before_the_next_episode() {
     let mut s = settings();
     s.alertes.canaux = vec![Channel::Ntfy];

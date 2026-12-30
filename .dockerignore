@@ -181,6 +181,7 @@
 !src/public.rs
 !src/publish.rs
 !src/report.rs
+!src/report/collection.rs
 !src/report/readings.rs
 !src/report/resources.rs
 !src/report/tests.rs

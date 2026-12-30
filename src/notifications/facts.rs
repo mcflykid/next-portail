@@ -35,7 +35,10 @@ const SOURCES: &[(&str, &str, &str)] = &[
 ];
 
 pub(super) fn sources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    SOURCES.iter().copied()
+    SOURCES
+        .iter()
+        .copied()
+        .chain(crate::report::collection::sources())
 }
 
 pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause> {
@@ -49,7 +52,13 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
     let events = result["events"].as_array().map_or(&[][..], Vec::as_slice);
     let mut causes = Vec::new();
     for (key, module, label) in sources() {
-        if !settings.modules.iter().any(|m| m.id == module) {
+        if !settings.modules.iter().any(|m| {
+            if module == "galleries" {
+                matches!(m.id.as_str(), "radarr" | "sonarr" | "deemix")
+            } else {
+                m.id == module
+            }
+        }) {
             continue;
         }
         let trace = &result["memory"][key];
