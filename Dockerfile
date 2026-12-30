@@ -1,7 +1,7 @@
 FROM rust:1.101.0-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997 AS builder
 WORKDIR /build
 RUN apk add --no-cache musl-dev build-base
-COPY Cargo.toml Cargo.lock build.rs ./
+COPY Cargo.toml Cargo.lock build.rs config.example.yaml ./
 COPY src/ src/
 ENV RUSTFLAGS="-Cstrip=symbols --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN cargo build --locked --release && mkdir /empty

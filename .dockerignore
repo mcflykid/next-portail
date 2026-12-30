@@ -8,6 +8,7 @@
 !LICENSE
 !THIRD_PARTY.md
 !build.rs
+!config.example.yaml
 !licenses/cargo.txt
 !portal-start
 !site/icons/next.svg
@@ -130,6 +131,8 @@
 !src/files.rs
 !src/lib.rs
 !src/main.rs
+!src/settings.rs
+!src/state.rs
 !src/modules/additions/connector.rs
 !src/modules/additions/finish.rs
 !src/modules/airvpn/connector.rs

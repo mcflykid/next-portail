@@ -2,7 +2,7 @@ import {lstatSync, readFileSync, readdirSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 
 const expected = new Set(['Caddyfile','Cargo.lock','Cargo.toml','Dockerfile','ICONS.md','LICENSE',
-  'THIRD_PARTY.md','build.rs','licenses/cargo.txt','portal-start']);
+  'THIRD_PARTY.md','build.rs','config.example.yaml','licenses/cargo.txt','portal-start']);
 const components = new Set();
 const filename = /^[a-z0-9_-]+\.(?:png|svg)$/;
 function visit(dir) {

@@ -1,0 +1,78 @@
+# Next Portail · Configuration privée, version 1
+# Conservez les trois points seuls sur la dernière ligne. Sans cette marque,
+# le collecteur garde la dernière configuration valide pendant l’écriture.
+# Modifiez une copie, puis remplacez config.yaml en une seule opération.
+# Gardez les clés, adresses des API et destinataires privés dans .env.
+#
+# Apparence
+# Choisissez auto, clair ou sombre. Écrivez les couleurs entre guillemets
+# au format "#RRGGBB". Le flou et l’espacement vont de 0 à 64 pixels.
+# Le réglage de réduction des animations de l’appareil garde la priorité.
+#
+# Catégories et modules
+# Chaque catégorie possède un id, un nom et un ordre positif distinct.
+# Gardez clock et weather. Sans API météo, les mesures restent absentes.
+# Ajoutez les modules souhaités à la liste, un seul par application.
+# Sans ordre explicite, le cadran conserve son emplacement habituel.
+# Dans une même catégorie, attribuez des rangs distincts par format.
+# portrait et compact reprennent ordre par défaut. Les tailles S, M, L
+# et XL modifient seulement la fenêtre. Exemples de lignes à ajouter
+#   - {id: alerts, categorie: accueil, ordre: 31, taille: L}
+#   - {id: plex, categorie: accueil, lien: "https://example.invalid/plex/"}
+#   - {id: bookorbit, categorie: accueil, ordre: 4, portrait: 3, compact: 2, taille: XL, couleur: "#fdc855", lien: "https://example.invalid/livres/"}
+#
+# Les noms, couleurs et liens sont visibles par tous les visiteurs.
+# N’utilisez que des liens HTTP ou HTTPS publics, sans identifiant,
+# jeton, requête ni fragment, y compris dans le chemin.
+# Chaque partie du chemin accepte au plus 32 caractères parmi les lettres
+# latines non accentuées, chiffres, points, tirets, soulignements et tildes.
+# Pour un raccourci indépendant, remplacez la liste vide par exemple par
+# raccourcis:
+#   - {id: aide, nom: Aide, categorie: accueil, ordre: 5, url: "https://example.invalid/"}
+#
+# Collectes en secondes, de 1 à 1800. Chaque source impose son minimum.
+# additions règle le rythme commun des galeries. Exemple
+# collectes: {weather: 900, additions: 300}
+#
+# BookOrbit
+# Ajoutez uniquement les identifiants numériques des bibliothèques
+# autorisées. Une rubrique omise ne doit charger aucun ouvrage.
+# Les identifiants doivent être positifs et distincts. Aucune bibliothèque
+# audio ne doit être autorisée. Ces identifiants restent privés.
+# bookorbit: {bd: 11, comics: 12, livres: 13, manga: 14}
+#
+# Alertes
+# Les seuils de cpu, ram et stockage s’expriment en pourcentage.
+# Exemple de seuils et de plage silencieuse en heure locale
+# seuils: [{mesure: cpu, avertissement: 80, critique: 95}]
+# plages_silencieuses: [{debut: "23:00", fin: "07:30"}]
+# Les durées sont en secondes. confirmation_s et retablissement_s valent
+# au moins une seconde. regroupement_s et silence_s acceptent aussi zéro.
+# Canaux possibles avec autorisation privée dans .env
+# telegram, discord, ntfy, smtp, webhook. La liste vide désactive les envois.
+
+version: 1
+apparence:
+  titre: "Next Portail"
+  theme: auto
+  fond: "#101522"
+  accent: "#93dbff"
+  flou_px: 12
+  espacement_px: 8
+  animations: true
+categories:
+  - {id: accueil, nom: Accueil, ordre: 1}
+modules:
+  - {id: clock, categorie: accueil}
+  - {id: weather, categorie: accueil}
+raccourcis: []
+collectes: {}
+alertes:
+  seuils: []
+  confirmation_s: 120
+  retablissement_s: 120
+  regroupement_s: 300
+  silence_s: 3600
+  plages_silencieuses: []
+  canaux: []
+...
