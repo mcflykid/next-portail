@@ -4,10 +4,6 @@ export const showReading = true;
 export const openLabel = 'Ouvrir Plex';
 export const allowEmpty = true;
 
-export function headerView({panel,data}) {
-  panel.toggleAttribute('data-single',data.plex?.length===1);
-}
-
 export function reading({ d }) {
   return [d.plex?.length,d.plex?.length===1 && d.playback>0?Math.min(100,100*d.plex[0].position/d.playback):undefined];
 }
@@ -72,7 +68,6 @@ export function detailView(context) {
     else line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
     return;
   }
-  panel.toggleAttribute('data-single',count===1);
   const previous = content.querySelector('.player');
   const current = previous?.stream;
   const matches=f=>current.streamRef ? f.streamRef===current.streamRef :

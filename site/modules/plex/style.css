@@ -118,14 +118,14 @@ dialog[open] .plex-controls{margin-top:16px}
 nav [data-key=plex] .orbit{color:#ba96ff}
 dialog[open] .player .cover{box-shadow:none}
 
-/* Réserver la carte dès l'ouverture. Une session seule n'a pas de sélecteur. */
+/* Une session seule occupe la place du sélecteur, sans modifier la fenêtre. */
 dialog[open][data-view=plex] {
   --card-height:230px;
   --frame-height:136px;
   --controls-height:56px;
   height:calc(var(--frame-height) + var(--card-height) + var(--controls-height))
 }
-dialog[open][data-view=plex][data-single] {--controls-height:0px}
+.plex-single .player {height:calc(var(--card-height) + var(--controls-height))}
 @media(max-width:560px) {
   dialog[open][data-view=plex] {--frame-height:124px;--card-height:246px}
 }

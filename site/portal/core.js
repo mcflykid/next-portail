@@ -129,6 +129,15 @@ async function display(moduleId) {
   detail(moduleId);
 }
 let selected, closing = false;
+// Une actualisation ne déplace ni la croix ni la limite du fond cliquable.
+// Rendre la main aux tailles CSS uniquement si le format de l'écran change.
+function sizePanel() {
+  if(!panel.open || closing) return;
+  panel.style.removeProperty('height');
+  panel.style.height=getComputedStyle(panel).height;
+}
+window.addEventListener('resize',sizePanel);
+
 function transition(reverse) {
   const box = selected.firstElementChild.getBoundingClientRect();
   const x = box.left + box.width/2 - innerWidth/2;
@@ -160,6 +169,7 @@ async function dismiss() {
     selected=null;
     fit.disconnect();
     panel.close();
+    panel.style.removeProperty('height');
     content.replaceChildren();
     panel.classList.remove('closing');
     trigger?.focus({preventScroll:true});
@@ -203,7 +213,10 @@ function bindPanel(button,id,name) {
     const link=links[services.findIndex(m=>m.id===id)];
     try {
       const widget=widgets.get(id);
-      panel.toggleAttribute('data-sheet',!!data.versions?.[widget?.detailKey ?? id]);
+      const source=widget?.detailKey ?? id;
+      panel.toggleAttribute('data-sheet',!!data.versions?.[source]);
+      const count=data[source]?.count;
+      panel.style.setProperty('--item-count',Number.isSafeInteger(count)?Math.max(1,count):1);
       if(link && widget?.openLabel) {
         const open=link.cloneNode(false);
         open.removeAttribute('data-key');
@@ -213,7 +226,7 @@ function bindPanel(button,id,name) {
         open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
         heading.append(open);
       }
-      widget?.headerView?.({heading,link,panel,data});
+      widget?.headerView?.({heading,link});
     } catch {
       heading.textContent=name;
     }
@@ -222,6 +235,7 @@ function bindPanel(button,id,name) {
     display(id);
     button.focus({preventScroll:true});
     panel.showModal();
+    sizePanel();
     content.scrollTop = 0;
     transition(false).catch(()=>{});
   };

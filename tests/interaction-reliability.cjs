@@ -198,6 +198,55 @@ async function failedLoad(page) {
   }
 }
 
+// Une fiche lente peut aussi compléter le titre (mois de Sorties). Vérifier
+// la position de la commande et du cadre, y compris au retour du réseau.
+async function lateDetails(page, {index}) {
+  await page.setViewportSize({width:390,height:844});
+  const shifts = {};
+  const bounds = () => page.locator('dialog').evaluate(panel => {
+    const {x,y} = panel.querySelector('header button').getBoundingClientRect();
+    return {x,y,height:panel.getBoundingClientRect().height};
+  });
+  for (const [id,resource,loaded] of [
+    ['releases','details-releases.json','.week'],
+    ['seerr','details-requests.json','.request'],
+    ...['radarr','sonarr','deemix'].map(id=>[id,'nouveautes.json','.slide']),
+    ['airvpn','cadrans.json','.exit-map']
+  ]) {
+    const url = origin+'/'+resource+'*';
+    const gate = Promise.withResolvers();
+    const vpn = index.vpn;
+    if (id==='airvpn') delete index.vpn;
+    else await page.route(url,async route=>{
+      await gate.promise;
+      return route.fallback();
+    });
+    try {
+      await page.goto(origin+'/', {waitUntil:'domcontentloaded'});
+      const trigger = page.locator('nav.ready [data-key='+id+']');
+      await trigger.click();
+      await page.locator('dialog[open]').waitFor();
+      assert.equal(await page.locator('dialog '+loaded).count(),0);
+      const before = await bounds();
+      if (id==='airvpn') {
+        index.vpn = vpn;
+        await refresh(page);
+      } else gate.resolve();
+      await page.locator('dialog '+loaded).waitFor();
+      const after = await bounds();
+      if (Math.hypot(after.x-before.x,after.y-before.y)>1 || Math.abs(after.height-before.height)>1) {
+        shifts[id] = {before,after};
+      }
+      await dismiss(page);
+      assert(await trigger.evaluate(b=>b===document.activeElement));
+    } finally {
+      gate.resolve();
+      if (id!=='airvpn') await page.unroute(url);
+    }
+  }
+  assert.deepEqual(shifts,{});
+}
+
 async function plexLandscape(page) {
   await page.goto(origin+'/');
   await page.locator('nav.ready button[data-key=plex]').click();
@@ -271,7 +320,7 @@ for (const engine of ['webkit','chromium']) {
   test(engine, async t => {
     const browser = await playwright[engine].launch();
     try {
-      for (const run of [galleries,calendar,icons,failedLoad,plexLandscape,plex]) {
+      for (const run of [galleries,calendar,icons,failedLoad,lateDetails,plexLandscape,plex]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }
