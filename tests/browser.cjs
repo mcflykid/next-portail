@@ -169,6 +169,23 @@ async function check(name) {
         await page.mouse.move(1,1);
         if(id==='weather') await weatherCurve(page);
         if(id==='tautulli') await tautulliCalendar(page);
+        // La météo inscrit son heure dans sa propre illustration.
+        if(id!=='weather') {
+          const footer=q('dialog > footer.readings');
+          await footer.locator('time').first().waitFor();
+          assert(await footer.evaluate((element,id)=>{
+            const timeZone=document.documentElement.dataset.zone||'Europe/Paris';
+            const stamps=[...element.querySelectorAll('time')];
+            const labels=stamps.map(t=>'Dernier relevé à '+new Date(t.dateTime).toLocaleTimeString('fr-FR',{
+              timeZone,hour:'2-digit',minute:'2-digit'
+            }));
+            const expected=id==='cpu' && labels.length===2
+              ? 'Charge · '+labels[0]+'Température · '+labels[1] : labels[0];
+            const copy=element.cloneNode(true);
+            copy.querySelector('.frame-actions')?.remove();
+            return copy.textContent===expected && stamps.every(t=>t.offsetHeight>0 && t.offsetWidth>0);
+          },id),id+' · heures du relevé sans répétition du jour');
+        }
         if (groups[id]) {
           await q('dialog .slide').first().waitFor();
           assert.deepEqual(await q('dialog article').evaluateAll(nodes =>

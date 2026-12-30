@@ -64,9 +64,6 @@ dialog[open] > footer.readings:empty {display:none}
 .readings b {color:#eef5ff}
 .readings time {white-space:nowrap}
 .readings .reading-stamps {display:flex;flex-direction:column;gap:3px}
-.readings .foot-date {margin-right:auto;text-align:left}
-.readings:has(.frame-actions) .foot-date {display:none}
-@media(max-width:365px) { .readings .foot-date {display:none} }
 article {padding:14px 0;overflow-wrap:anywhere}
 article+article {border-top:1px solid var(--edge)}
 article div {margin-top:5px;color:#c2cedb;font-size:13px;font-variant-numeric:tabular-nums}

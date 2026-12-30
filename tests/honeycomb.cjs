@@ -456,12 +456,18 @@ async function exercise(browser,width,height) {
       const electricity=page.locator('nav [data-key=myelectricaldata]');
       // Même si WebKit restaure le focus, le pointeur ne doit pas laisser
       // d'encadrement. Une fermeture au clavier reste repérable.
-      for(const keyboard of [true,false]) {
-        await electricity.focus();
-        await page.keyboard.press('Enter');
+      for(const key of ['Escape',null,'Enter',' ']) {
+        if(key==='Enter' || key===' ') await electricity.click();
+        else {
+          await electricity.focus();
+          await page.keyboard.press('Enter');
+        }
         const close=page.locator('dialog[open]:not(.moving) button[aria-label=Fermer]');
         await close.waitFor();
-        if(keyboard) await page.keyboard.press('Escape');
+        if(key) {
+          if(key!=='Escape') await close.focus();
+          await page.keyboard.press(key);
+        }
         else await close.click();
         await page.locator('dialog[open]').waitFor({state:'hidden'});
         await page.mouse.move(1,1);
@@ -474,7 +480,7 @@ async function exercise(browser,width,height) {
         });
         assert(focus.active && focus.outline==='none');
         assert.equal(focus.stroke,focus.category,'Le focus conserve la couleur de la tuile');
-        assert.equal(focus.mark,keyboard?'underline':'none','Le clavier seul signale le retour');
+        assert.equal(focus.mark,key?'underline':'none','Retour par '+(key??'pointeur'));
       }
     }
     const electrical=page.locator('nav [data-key=myelectricaldata]');

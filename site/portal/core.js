@@ -36,15 +36,6 @@ function updateFooter(id) {
   try {
     if(widget?.showReading) readingTime(readings,stamp);
     widget?.footerView?.({footer:readings, data, stamp, stale, freshness, readingTime});
-    const time=readings.querySelector(':scope > time');
-    if(time) {
-      const day=document.createElement('span');
-      day.className='foot-date';
-      day.textContent=new Date(time.dateTime).toLocaleDateString('fr-FR',{
-        weekday:'long',day:'numeric',month:'long',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
-      });
-      time.before(day);
-    }
   } catch {
     readings.replaceChildren();
     console.warn('Pied de fenêtre indisponible',id);
@@ -243,7 +234,7 @@ async function dismiss() {
 // fenêtre ouverte au clavier est finalement fermée avec le pointeur.
 panel.addEventListener('pointerdown',()=>document.body.classList.add('pointer-open'),{passive:true});
 document.addEventListener('keydown', event => {
-  if (event.key === 'Tab' || event.key === 'Escape') document.body.classList.remove('pointer-open');
+  if (['Tab','Escape','Enter',' '].includes(event.key)) document.body.classList.remove('pointer-open');
 });
 panel.querySelector('button').onclick = dismiss;
 panel.oncancel = event => {event.preventDefault(); dismiss()};
