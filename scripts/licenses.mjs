@@ -189,8 +189,11 @@ export function checkDistribution(bytes = readFileSync) {
   requireThat(version && bytes('Cargo.lock').toString().replaceAll('\r\n','\n')
     .includes('name = "next-portal"\nversion = "' + version + '"\n'), 'Version Rust incohérente');
   const doc = bytes('THIRD_PARTY.md').toString();
+  const size = String(archive.bytes).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
+  const link = '[Sources Alpine ' + targets.alpine + ' pour Next Portail ' + version + '](' + releaseURL(version) + ')';
   requireThat(archive.name === 'alpine-' + targets.alpine + '-sources.tar' &&
-    doc.includes('](' + releaseURL(version) + ')') && doc.includes(archive.sha256) &&
+    doc.includes(link + ' · ' + size + ' octets, pour Linux amd64 et arm64.') &&
+    doc.includes('](tools/sources/kit/USAGE.md)') && doc.includes(archive.sha256) &&
     bytes('tools/sources/kit/test_sources.py').toString().includes('SOURCES = "' + archive.sha256 + '"'),
     'Référence des sources Alpine incohérente');
   const checks = [targets.alpine_notice_sha256,targets.go_notice_sha256,runtime.notices_sha256];
