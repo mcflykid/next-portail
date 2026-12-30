@@ -75,61 +75,94 @@ fn plex_source(ctx: &Context, now: i64) -> Result<Value> {
     if !root.has_tag_name("MediaContainer") || root.attribute("error").is_some() {
         return Err("invalid Plex sections");
     }
-    let sections = sections_doc
-        .root_element()
+    let mut ids = BTreeSet::new();
+    let sections = root
         .children()
         .filter(|n| n.is_element())
-        .map(|n| (attr(&n, "type").to_owned(), attr(&n, "key").to_owned()))
-        .collect::<Vec<_>>();
-    let mut ids = BTreeSet::new();
-    if ["size", "totalSize"].iter().any(|name| {
-        root.attribute(*name)
-            .is_some_and(|v| v.parse::<usize>() != Ok(sections.len()))
-    }) || sections
-        .iter()
-        .any(|(kind, id)| kind.is_empty() || id.parse::<u64>().map_or(true, |id| !ids.insert(id)))
-        || root.children().any(|node| node.has_tag_name("Error"))
+        .map(|node| {
+            let kind = attr(&node, "type");
+            let id = attr(&node, "key").parse::<u64>().map_err(|_| "catalog")?;
+            if !node.has_tag_name("Directory") || kind.trim().is_empty() || !ids.insert(id) {
+                return Err("catalog");
+            }
+            Ok((kind, id.to_string()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // Un conteneur vide sans taille ne prouve pas la disparition d’une section.
+    if (sections.is_empty() && !root.has_attribute("size") && !root.has_attribute("totalSize"))
+        || root
+            .attribute("offset")
+            .is_some_and(|v| v.parse::<usize>() != Ok(0))
+        || ["size", "totalSize"].iter().any(|name| {
+            root.attribute(*name)
+                .is_some_and(|v| v.parse::<usize>() != Ok(sections.len()))
+        })
     {
         return Err("catalog");
     }
     let mut partial = false;
     let mut limited_groups = Vec::new();
+    let mut revoked_groups = Vec::new();
+    let mut denied = 0;
     let mut sizes = Map::new();
+    let mut scopes = Map::new();
     let previous = std::cell::OnceCell::new();
     for (group, library_type, kind, _) in categories {
         let keys = sections
             .iter()
-            .filter(|(t, _)| t == library_type)
+            .filter(|(t, _)| *t == library_type)
             .map(|(_, key)| key.as_str())
             .collect::<BTreeSet<_>>();
+        let name = format!("plex_sections:{library_type}");
+        let pending = format!("{name}:pending");
+        let selection = json!(keys);
+        // Après redémarrage, la taille seule ne repère pas un remplacement.
+        let scope = gallery_ref(&format!("{name}:{selection}"));
+        let reduced = match ctx.cache_get(&name) {
+            Some(v) => v.as_array().is_some_and(|old| {
+                old.iter()
+                    .filter_map(Value::as_str)
+                    .any(|s| !keys.contains(s))
+            }),
+            None => {
+                let old = &previous
+                    .get_or_init(|| ctx.previous("cadrans.json").unwrap_or_default())["galleryStatus"]
+                    [group];
+                old["sections"].as_u64().is_some_and(|n| {
+                    n > keys.len() as u64
+                        || (n == keys.len() as u64
+                            && old["sectionScope"].as_str().is_some_and(|s| s != scope))
+                })
+            }
+        };
+        if reduced {
+            // Une section de remplacement peut réutiliser un chemin d’affiche.
+            ctx.cache.invalidate("media_plex:");
+        }
         // Une catégorie lente ne doit pas épuiser le budget des suivantes.
-        match plex_category(
+        let result = plex_category(
             &ctx.budget(12),
             keys.iter().copied(),
             group,
             kind,
             midnight,
             now,
-        ) {
+        );
+        if reduced
+            && (result.is_ok() || keys.is_empty())
+            && ctx.cache_get(&pending).as_ref() != Some(&selection)
+        {
+            ctx.cache_put(&pending, selection, 3600);
+            groups.insert(group.to_owned(), Value::Null);
+            partial = true;
+            continue;
+        }
+        match result {
             Ok((gallery, count, limited)) => {
-                let name = format!("plex_sections:{library_type}");
-                let reduced = match ctx.cache_get(&name) {
-                    Some(v)=>v.as_array().is_some_and(|old| old.iter()
-                            .filter_map(Value::as_str)
-                            .any(|s| !keys.contains(s))),
-                    None=>previous.get_or_init(||ctx.previous("cadrans.json").unwrap_or_default())
-                        ["galleryStatus"][group]["sections"].as_u64().is_some_and(|n|n>keys.len() as u64),
-                };
-                let pending = format!("{name}:pending");
-                if reduced && ctx.cache_get(&pending) != Some(json!(keys)) {
-                    ctx.cache_put(&pending, json!(keys), 3600);
-                    groups.insert(group.to_owned(), Value::Null);
-                    partial = true;
-                    continue;
-                }
-                ctx.cache_put(&pending, Value::Null, 1);
-                ctx.cache_put(&name, json!(keys), 86400);
+                ctx.cache_put(&pending, Value::Null, 0);
+                ctx.cache_put(&name, selection, 86400);
                 sizes.insert(group.to_owned(), json!(keys.len()));
+                scopes.insert(group.to_owned(), json!(scope));
                 if limited {
                     partial = true;
                     limited_groups.push(group);
@@ -137,17 +170,28 @@ fn plex_source(ctx: &Context, now: i64) -> Result<Value> {
                 groups.insert(group.to_owned(), Value::Array(gallery));
                 counts.insert(group.to_owned(), json!(count));
             }
-            Err(_) => {
+            Err(reason) => {
+                if reason == "auth" || (reduced && keys.is_empty()) {
+                    denied += usize::from(reason == "auth");
+                    revoked_groups.push(group);
+                    ctx.cache.invalidate(&name);
+                    ctx.cache.invalidate("media_plex:");
+                }
                 partial = true;
                 groups.insert(group.to_owned(), Value::Null);
             }
         }
     }
-    if groups.values().all(Value::is_null) {
+    if denied == groups.len() {
+        return Err("auth");
+    }
+    if revoked_groups.is_empty() && groups.values().all(Value::is_null) {
         return Err("Plex library unavailable");
     }
     Ok(
-        json!({"additions":{"day":day,"groups":groups,"counts":counts,"partial":partial,"limitedGroups":limited_groups,"sections":sizes}}),
+        json!({"additions":{"day":day,"groups":groups,"counts":counts,"partial":partial,
+        "limitedGroups":limited_groups,"revokedGroups":revoked_groups,
+        "sections":sizes,"sectionScopes":scopes}}),
     )
 }
 
@@ -168,6 +212,7 @@ fn plex_category<'a>(
     let mut entries = Vec::new();
     let mut unique_today = BTreeSet::new();
     let mut limited = false;
+    let mut failure = None;
     let mut matching = keys.peekable();
     if matching.peek().is_none() {
         return Err("missing section");
@@ -291,9 +336,17 @@ fn plex_category<'a>(
                     limited = true;
                     break;
                 }
-                Err(e) => return Err(e),
+                Err("auth") => return Err("auth"),
+                Err(e) => {
+                    // Un refus obligatoire sur une autre section prime sur cette panne.
+                    failure = Some(e);
+                    break;
+                }
             }
         }
+    }
+    if let Some(reason) = failure {
+        return Err(reason);
     }
     entries.sort_by(|a, b| b["stamp"].as_i64().cmp(&a["stamp"].as_i64()));
     let mut seen = BTreeSet::new();
@@ -694,6 +747,98 @@ pub use finish::finish;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plex_access_denied_on_all_mandatory_pages_preserves_auth() {
+        for reason in ["auth", "timeout"] {
+            let ctx = Context::mock(180_000, move |_, path| {
+                if path == "/library/sections" {
+                    Ok(br#"<MediaContainer size="3"><Directory key="1" type="movie"/><Directory key="2" type="show"/><Directory key="3" type="artist"/></MediaContainer>"#.to_vec())
+                } else {
+                    Err(reason)
+                }
+            });
+            let error = plex_source(&ctx, ctx.now()).unwrap_err();
+            assert_eq!(error == "auth", reason == "auth");
+        }
+    }
+
+    #[test]
+    fn plex_access_loss_takes_priority_over_a_sibling_timeout() {
+        let ctx = Context::mock(180_000, |_, path| {
+            if path == "/library/sections" {
+                Ok(br#"<MediaContainer size="3"><Directory key="1" type="movie"/><Directory key="2" type="movie"/><Directory key="3" type="show"/></MediaContainer>"#.to_vec())
+            } else if path.contains("/2/all?") {
+                Err("auth")
+            } else {
+                Err("timeout")
+            }
+        });
+        let data = plex_source(&ctx, ctx.now()).unwrap();
+        assert_eq!(data["additions"]["revokedGroups"], json!(["Films"]));
+        assert_eq!(data["additions"]["counts"], json!({}));
+    }
+
+    #[test]
+    fn plex_access_incomplete_inventory_never_confirms_a_removal() {
+        for xml in [
+            r#"<MediaContainer/>"#,
+            r#"<MediaContainer size="0" offset="1"/>"#,
+            r#"<MediaContainer size="1"><Video type="photo" key="3"/></MediaContainer>"#,
+        ] {
+            let ctx = Context::mock(180_000, move |_, path| {
+                assert_eq!(path, "/library/sections");
+                Ok(xml.as_bytes().to_vec())
+            });
+            ctx.cache_put("plex_sections:movie", json!(["1"]), 600);
+            for _ in 0..2 {
+                assert!(plex_source(&ctx, ctx.now()).is_err());
+                assert!(ctx.cache_get("plex_sections:movie:pending").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn plex_access_confirmed_last_section_removal_never_invents_zero() {
+        let ctx = Context::mock(180_000, |_, path| {
+            assert_eq!(path, "/library/sections");
+            Ok(br#"<MediaContainer size="0"/>"#.to_vec())
+        });
+        assert!(plex_source(&ctx, ctx.now()).is_err());
+        ctx.cache_put("plex_sections:movie", json!(["1"]), 600);
+        assert!(plex_source(&ctx, ctx.now()).is_err());
+        let data = plex_source(&ctx, ctx.now()).unwrap();
+        assert_eq!(data["additions"]["revokedGroups"], json!(["Films"]));
+        assert!(data["additions"]["groups"]["Films"].is_null());
+        assert!(data["additions"]["counts"].get("Films").is_none());
+    }
+
+    #[test]
+    fn plex_access_denied_on_an_optional_episode_page_keeps_verified_items() {
+        let ctx = Context::mock(180_000, |_, path| {
+            if path == "/library/sections" {
+                Ok(
+                    br#"<MediaContainer><Directory key="2" type="show"/></MediaContainer>"#
+                        .to_vec(),
+                )
+            } else if path.contains("Start=0&") {
+                Ok(br#"<MediaContainer totalSize="3"><Video type="episode" ratingKey="1" grandparentRatingKey="8" addedAt="179999"/><Video type="episode" ratingKey="2" grandparentRatingKey="8" addedAt="1"/></MediaContainer>"#.to_vec())
+            } else {
+                assert!(path.contains("Start=2&"));
+                Err("auth")
+            }
+        });
+        let data = plex_source(&ctx, ctx.now()).unwrap();
+        assert_eq!(data["additions"]["counts"]["Séries"], 1);
+        assert_eq!(data["additions"]["limitedGroups"], json!(["Séries"]));
+        assert_eq!(
+            data["additions"]["groups"]["Séries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 
     #[test]
     fn missing_section_is_not_an_empty_library() {

@@ -414,6 +414,7 @@ fn gallery(ctx: &Context, frame: &Value, out: &mut Value) {
         sections.push((
             status["at"].is_i64() && status["expired"] != true,
             status["sections"].as_u64(),
+            status["sectionScope"].as_str(),
         ));
         if status.is_object() {
             out["galleryStatus"][name] = fields(status, &["at"], &["expired", "stale"]);
@@ -768,6 +769,35 @@ mod tests {
             &json!({"timestamp":100,"additions":{"counts":{"Mangas":23,"Manga":4}}}),
         );
         assert_eq!(data["additions"]["counts"], json!({"Manga":4}));
+    }
+
+    #[test]
+    fn plex_access_scope_tracks_the_selection_even_if_the_size_is_unchanged() {
+        let ctx = active(&["additions", "radarr"]);
+        let mut frame = json!({"timestamp":100,"additions":{"counts":{"Films":2}},
+            "galleryStatus":{"Films":{"at":95,"sections":1,"sectionScope":"private-first"}}});
+        let first = project(&ctx, &frame);
+        frame["galleryStatus"]["Films"]["at"] = json!(99);
+        frame["galleryStatus"]["Films"]["stale"] = json!(true);
+        assert_eq!(
+            project(&ctx, &frame)["catalogScopes"],
+            first["catalogScopes"]
+        );
+        frame["galleryStatus"]["Films"]["sectionScope"] = json!("private-second");
+        let next = project(&ctx, &frame);
+        assert_ne!(
+            next["catalogScopes"]["additions"],
+            first["catalogScopes"]["additions"]
+        );
+        for public in [first, next] {
+            assert!(public["catalogScopes"]["additions"].is_string());
+            assert!(!public.to_string().contains("private-"));
+            assert!(
+                public["galleryStatus"]["Films"]
+                    .get("sectionScope")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

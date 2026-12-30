@@ -220,12 +220,12 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
             let keep = |s: &str| {
                 gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
             };
-            for field in ["groups", "counts", "sections"] {
+            for field in ["groups", "counts", "sections", "sectionScopes"] {
                 if let Some(map) = fields[key][field].as_object_mut() {
                     map.retain(|name, _| keep(name));
                 }
             }
-            for field in ["failedGroups", "limitedGroups"] {
+            for field in ["failedGroups", "limitedGroups", "revokedGroups"] {
                 if let Some(list) = fields[key][field].as_array_mut() {
                     list.retain(|v| v.as_str().is_some_and(keep));
                 }
@@ -305,12 +305,17 @@ impl Assets {
                 .as_i64()
                 .or_else(|| data["observed"][key].as_i64());
             for name in names {
+                let revoked = data[key]["revokedGroups"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|group| group == &name));
                 let failed = data[key]["failedGroups"]
                     .as_array()
                     .is_some_and(|v| v.contains(&json!(name)));
                 let stale = failed || data["stale"][key].is_number();
                 let previous = &old["galleryStatus"][&name];
-                let stamp = if failed
+                let stamp = if revoked {
+                    None
+                } else if failed
                     || (stale
                         && previous.is_object()
                         && old["gallerySamples"][key].as_i64() == source_stamp)
@@ -359,13 +364,20 @@ impl Assets {
                     }
                 }
                 data["galleryStatus"][&name] = json!({"at":stamp,"stale":stale,"expired":expired});
-                // Au redémarrage, détecter une réduction sans enregistrer les clés privées.
-                if key == "additions"
-                    && let Some(n) = data[key]["sections"][&name]
+                // Ne conserver aucun repère d’une catégorie dont l’accès est retiré.
+                if key == "additions" && !revoked {
+                    if let Some(n) = data[key]["sections"][&name]
                         .as_u64()
                         .or_else(|| previous["sections"].as_u64())
-                {
-                    data["galleryStatus"][&name]["sections"] = json!(n);
+                    {
+                        data["galleryStatus"][&name]["sections"] = json!(n);
+                    }
+                    if let Some(scope) = data[key]["sectionScopes"][&name]
+                        .as_str()
+                        .or_else(|| previous["sectionScope"].as_str())
+                    {
+                        data["galleryStatus"][&name]["sectionScope"] = json!(scope);
+                    }
                 }
             }
         }
@@ -976,6 +988,147 @@ fn restoring_a_book_needs_a_matching_explicit_scope() {
             .restore(&ctx, "bookorbit", &data)
             .is_none()
     );
+}
+
+#[test]
+fn plex_access_revocation_removes_only_the_denied_group_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let mut assets = Assets::default();
+    let mut old = json!({});
+    for (now, error) in [
+        (100, None),
+        (120, Some("timeout")),
+        (140, Some("auth")),
+        (160, None),
+    ] {
+        let mut ctx = Context::mock(now, move |_, path| {
+            if path == "/library/sections" {
+                Ok(br#"<MediaContainer size="2"><Directory key="1" type="movie"/><Directory key="2" type="show"/></MediaContainer>"#.to_vec())
+            } else if path.contains("/1/all?") {
+                if let Some(reason) = error {
+                    return Err(reason);
+                }
+                Ok(br#"<MediaContainer><Video type="movie" title="Film retire" ratingKey="1" addedAt="99" thumb="/library/metadata/1/thumb"/></MediaContainer>"#.to_vec())
+            } else if path.contains("/2/all?") {
+                Ok(br#"<MediaContainer><Video type="episode" ratingKey="2" grandparentRatingKey="3" grandparentTitle="Saison" addedAt="99"/></MediaContainer>"#.to_vec())
+            } else {
+                assert!(path.starts_with("/photo/:/transcode?"));
+                Ok(include_bytes!("../demo-art/101.jpg").to_vec())
+            }
+        }).with_books(crate::settings::BookOrbit {livres:Some(8), ..Default::default()});
+        ctx.active = Some(std::sync::Arc::new(
+            ["additions", "radarr", "sonarr", "bookorbit"]
+                .map(str::to_owned)
+                .into(),
+        ));
+        ctx.output = dir.path().into();
+        let mut data = json!({"timestamp":now,"observed":{"additions":now,"bookorbit":now},"stale":{},"versions":{}});
+        data["additions"] = super::additions::read(&ctx, "additions").unwrap()["additions"].take();
+        data["bookorbit"] = json!({"day":"1970-01-01","groups":{"Livres":[{"title":"Roman"}]},"counts":{"Livres":1}});
+        for key in ["additions", "bookorbit"] {
+            assets.split(key, &mut data);
+        }
+        finish(&mut assets, &ctx, &mut out, &mut data, &old, |k| {
+            matches!(k, "additions" | "bookorbit")
+        })
+        .unwrap();
+        out.write("cadrans.json", data.to_string().as_bytes())
+            .unwrap();
+        let check = |frame: &Value| {
+            let public = crate::public::project(&ctx, frame);
+            let private = ctx.previous("nouveautes.json").unwrap();
+            let sheet = crate::sheets::project(&ctx, "additions", &private).unwrap();
+            assert_eq!(sheet["Séries"][0]["title"], "Saison");
+            assert_eq!(sheet["Livres"][0]["title"], "Roman");
+            for name in ["Séries", "Livres"] {
+                assert_eq!(public["additions"]["counts"][name], 1);
+            }
+            if error == Some("auth") {
+                assert!(public["additions"]["counts"].get("Films").is_none());
+                assert!(public["galleryStatus"]["Films"]["at"].is_null());
+                assert!(private["Films"].is_null() && sheet["Films"].is_null());
+            } else {
+                assert_eq!(public["additions"]["counts"]["Films"], 1);
+                assert_eq!(sheet["Films"][0]["title"], "Film retire");
+                assert!(sheet["Films"][0]["cover"].is_string());
+            }
+            public["catalogScopes"]["additions"].clone()
+        };
+        let token = check(&data);
+        if now > 100 {
+            assert_eq!(
+                crate::public::project(&ctx, &old)["catalogScopes"]["additions"] == token,
+                now == 120
+            );
+        }
+        if error == Some("auth") {
+            assets = Assets::default();
+            let mut offline = json!({"timestamp":150,"observed":{},"stale":{},"versions":{}});
+            for key in ["additions", "bookorbit"] {
+                let (at, fields) = assets.restore(&ctx, key, &data).unwrap();
+                offline["stale"][key] = json!(at);
+                offline[key] = fields[key].clone();
+            }
+            finish(&mut assets, &ctx, &mut out, &mut offline, &data, |k| {
+                matches!(k, "additions" | "bookorbit")
+            })
+            .unwrap();
+            assert_eq!(check(&offline), token);
+            data = offline;
+        }
+        old = data;
+    }
+}
+
+#[test]
+fn plex_access_replacement_is_confirmed_and_rekeys_an_identical_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let context = |key| {
+        let mut ctx = Context::mock(180_000, move |_, path| {
+            if path == "/library/sections" {
+                Ok(format!(r#"<MediaContainer size="1"><Directory key="{key}" type="movie"/></MediaContainer>"#).into_bytes())
+            } else {
+                Ok(b"<MediaContainer/>".to_vec())
+            }
+        });
+        ctx.active = Some(std::sync::Arc::new(
+            ["additions", "radarr"].map(str::to_owned).into(),
+        ));
+        ctx.output = dir.path().into();
+        ctx
+    };
+    let mut old = json!({});
+    let mut publish = |ctx: &Context| {
+        let mut assets = Assets::default();
+        let mut data = json!({"timestamp":ctx.now(),"observed":{"additions":ctx.now()},"stale":{},"versions":{}});
+        data["additions"] = super::additions::read(ctx, "additions").unwrap()["additions"].take();
+        assets.split("additions", &mut data);
+        finish(&mut assets, ctx, &mut out, &mut data, &old, |k| {
+            k == "additions"
+        })
+        .unwrap();
+        out.write("cadrans.json", data.to_string().as_bytes())
+            .unwrap();
+        let public = crate::public::project(ctx, &data);
+        old = data;
+        public
+    };
+    let before = publish(&context("92735131"));
+    let same = publish(&context("92735131"));
+    assert_eq!(before["catalogScopes"], same["catalogScopes"]);
+    let replacement = context("92735132");
+    assert!(super::additions::read(&replacement, "additions").is_err());
+    let after = publish(&replacement);
+    assert_ne!(before["catalogScopes"], after["catalogScopes"]);
+    assert_eq!(before["versions"], after["versions"]);
+    assert_eq!(
+        publish(&replacement)["catalogScopes"],
+        after["catalogScopes"]
+    );
+    assert!(!after.to_string().contains("92735132"));
+    assert!(!after.to_string().contains("sectionScope"));
 }
 
 #[test]
