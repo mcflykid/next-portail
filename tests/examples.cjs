@@ -9,8 +9,8 @@ const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {inflateSync} = require('node:zlib');
 
-// 33 captures relues sur la démo en alvéoles D3. Une régénération du manifeste seule ne vaut pas revue.
-const approved = '0be29e3b696dfc7b93e6dc3bd257c2cc42012d992eb82874d6c308619f770735';
+// 33 captures relues sur la démo en alvéoles de 5ca0442. Une régénération du manifeste seule ne vaut pas revue.
+const approved = '4682159e38945f8a7566bb7372d678d6b13a4c3bafb0cd3b8397c8b0fa659d04';
 const readmes = ['README.md', 'README.fr.md'];
 const signatures = {
   'docs/identite/next-portail.svg': '7ece75da6df08081c3f329148fcd833136a23bf393ab709ab5f1eb5351c06f90',
@@ -24,12 +24,12 @@ const signature = `<h1 align="center">
 </h1>`.split('\n');
 const dimensions = {
   'docs/dashboard.png': '1440x910', 'docs/weather.png': '390x844',
-  agregarr: '300x334', airvpn: '638x766', alerts: '808x466', beszel: '300x333', bookorbit: '884x802',
-  c411: '638x468', 'c411-site': '300x334', clock: '300x334', cloudflare: '300x334', cpu: '968x312',
-  deemix: '638x502', dockhand: '638x416', dsm: '638x512', 'freebox-delta': '638x512', freetv: '300x334',
-  freshrss: '300x334', github: '300x333', homebridge: '300x334', myelectricaldata: '638x582', plex: '638x470',
-  posterizarr: '300x334', prowlarr: '300x333', radarr: '638x502', raid: '638x326', ram: '638x346',
-  releases: '638x398', seerr: '638x302', sonarr: '638x502', storage: '638x610', tautulli: '638x472', weather: '638x616'
+  agregarr: '300x334', airvpn: '638x688', alerts: '808x688', beszel: '300x334', bookorbit: '884x840',
+  c411: '638x688', 'c411-site': '300x334', clock: '300x334', cloudflare: '300x334', cpu: '638x688',
+  deemix: '638x688', dockhand: '638x688', dsm: '638x688', 'freebox-delta': '638x688', freetv: '300x334',
+  freshrss: '300x334', github: '300x334', homebridge: '300x334', myelectricaldata: '638x688', plex: '638x524',
+  posterizarr: '300x334', prowlarr: '300x334', radarr: '638x688', raid: '638x688', ram: '638x688',
+  releases: '638x398', seerr: '638x688', sonarr: '638x688', storage: '638x688', tautulli: '638x688', weather: '638x616'
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
