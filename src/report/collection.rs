@@ -127,6 +127,30 @@ fn sample(
                 at: attempt,
             })
         }
+        "fresh" | "partial" if matches!(id, "airvpn" | "dockhand") => {
+            if !p["_coverageProof"][id]
+                .as_i64()
+                .map_or(state == "fresh", |until| until > now)
+            {
+                return None;
+            }
+            // Une localisation ou une mise à jour plus récente fait avancer
+            // les deux maxima publics sans nouvelle mesure du cadran. Seule
+            // cette dernière distingue deux observations de reprise.
+            let at = rows
+                .iter()
+                .find(|r| r.code == id && r.level != Unknown)?
+                .at
+                .filter(recent)?;
+            if !(at..=attempt).contains(&success.filter(recent)?) {
+                return None;
+            }
+            Some(Sample {
+                level: Level::Ok,
+                attempt: at,
+                at,
+            })
+        }
         "fresh" => {
             let at = success.filter(recent)?;
             if at > attempt
@@ -470,6 +494,9 @@ pub(super) fn update(
         }
         if let Some(at) = state.recovered {
             until = until.min(at.saturating_add(86_400));
+            if let Some(expiry) = public["_coverageProof"][id].as_i64().filter(|v| *v > now) {
+                until = until.min(expiry);
+            }
             let mut row = Reading::new(module, label, Some(at), Level::Ok, back).code(key);
             if let Some(d) = state.elapsed {
                 let elapsed = if d % 60 == 0 {
@@ -854,6 +881,43 @@ mod tests {
             confirmed["report"]["validUntil"],
             1120 + super::readings::lifetime(&s, "plex")
         );
+    }
+
+    #[test]
+    fn a_newer_enrichment_cannot_supply_or_postpone_the_dial_time() {
+        let s = config(&["airvpn"]);
+        let mut report = Value::Null;
+        for at in [1000, 1060] {
+            let p = json!({"timestamp":at,"status":{"airvpn":{"state":"unavailable","attempt":at,"lastSuccess":null}}});
+            report = build(&p, &s, &report);
+        }
+        let reading = |at, last| {
+            json!({"timestamp":last,"status":{"airvpn":{"state":"fresh",
+            "attempt":last,"lastSuccess":last}},"observed":{"vpn":at,"location":last},"vpn":"healthy"})
+        };
+        let first = build(&reading(1120, 1121), &s, &report);
+        let replay = build(&reading(1120, 1180), &s, &first);
+        assert_eq!(replay["events"], json!([]));
+        assert_eq!(replay["memory"]["collect_airvpn"]["started"], 1120);
+        let recovered = build(&reading(1180, 1181), &s, &replay);
+        assert_eq!(recovered["events"][0]["kind"], "recovery");
+        assert_eq!(recovered["events"][0]["at"], 1180);
+        for case in ["undated", "stale", "unknown", "inconsistent", "expired"] {
+            let mut p = reading(1180, 1181);
+            match case {
+                "undated" => p["observed"]["vpn"] = Value::Null,
+                "stale" => p["stale"]["vpn"] = json!(1180),
+                "unknown" => p["vpn"] = json!("unknown"),
+                "inconsistent" => p["status"]["airvpn"]["lastSuccess"] = json!(1179),
+                _ => p["observed"]["vpn"] = json!(1110),
+            }
+            let invalid = build(&p, &s, &first);
+            assert_eq!(invalid["events"], json!([]), "{case}");
+            assert!(
+                invalid["memory"]["collect_airvpn"]["started"].is_null(),
+                "{case}"
+            );
+        }
     }
 
     #[test]

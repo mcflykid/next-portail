@@ -159,7 +159,20 @@ fn fatal_event(error: &str, duration: Duration) -> Value {
         "storage" | "write" | "read" | "directory" | "private file" => "stockage inaccessible",
         _ => "Erreur interne du collecteur.",
     };
-    entry("error", "collecteur", "arrêt", duration, result, next_id())
+    // Une panique dans un lecteur peut être récupérée par l'ordonnanceur.
+    let operation = if error == "panic" {
+        "panique"
+    } else {
+        "arrêt"
+    };
+    entry(
+        "error",
+        "collecteur",
+        operation,
+        duration,
+        result,
+        next_id(),
+    )
 }
 
 pub fn fatal(error: &str, duration: Duration) {
@@ -182,6 +195,28 @@ struct Incident {
 }
 
 impl Collection {
+    /// La couverture d'une source partagée peut compléter le signal du connecteur.
+    /// Une erreur actuelle reste prioritaire sur les données du relevé précédent.
+    pub(crate) fn record_result(
+        &mut self,
+        source: &str,
+        duration: Duration,
+        error: Option<&str>,
+        fields: Option<&Value>,
+        partial: bool,
+    ) {
+        let incomplete = fields.is_some_and(|value| {
+            partial
+                || (matches!(source, "additions" | "bookorbit") && value[source]["partial"] == true)
+        });
+        self.record(
+            source,
+            duration,
+            error.or(incomplete.then_some("partial")),
+            fields.is_some(),
+        );
+    }
+
     pub fn record(
         &mut self,
         source: &str,
@@ -217,6 +252,7 @@ impl Collection {
                 "http" | "auth" => "échec de la requête",
                 "catalog" => "inventaire incomplet",
                 "unavailable" => "données absentes",
+                "partial" => "données incomplètes",
                 _ => "réponse non exploitable",
             };
             if let Some(mut current) = prior
@@ -235,7 +271,9 @@ impl Collection {
                 correlation,
                 repetitions: 0,
             });
-            let result = if has_data {
+            let result = if has_data && error == "partial" {
+                "partielle"
+            } else if has_data {
                 "périmée"
             } else {
                 "indisponible"
@@ -269,6 +307,53 @@ mod tests {
     use super::*;
 
     const ELAPSED: Duration = Duration::from_millis(32);
+
+    #[test]
+    fn a_recovered_worker_panic_is_not_an_exit() {
+        let event = fatal_event("panic", ELAPSED);
+        assert_eq!(event["level"], "error");
+        assert_eq!(event["operation"], "panique");
+        assert_eq!(fatal_event("configuration", ELAPSED)["operation"], "arrêt");
+    }
+
+    #[test]
+    fn a_partial_result_keeps_the_correlation_until_confirmation() {
+        let mut job = Collection::default();
+        let first = job
+            .event("bookorbit", ELAPSED, Some("http"), false)
+            .unwrap();
+        let partial = job
+            .event("bookorbit", ELAPSED, Some("partial"), true)
+            .unwrap();
+        assert_eq!(partial["result"], "partielle");
+        assert_eq!(partial["level"], "warn");
+        assert_eq!(partial["correlation"], first["correlation"]);
+        assert!(
+            job.event("bookorbit", ELAPSED, Some("partial"), true)
+                .is_none()
+        );
+        let complete = job.event("bookorbit", ELAPSED, None, true).unwrap();
+        assert_eq!(complete["result"], "rétablie");
+        assert_eq!(complete["repetitions"], 1);
+        assert_eq!(complete["correlation"], first["correlation"]);
+    }
+
+    #[test]
+    fn a_shared_measurement_can_be_partial_even_without_a_gallery_flag() {
+        let mut job = Collection::default();
+        let fields = json!({"bookorbit":{"partial":true}, "services":{"partial":true}});
+        // Seuls les connecteurs des galeries définissent un tel champ.
+        job.record_result("services", ELAPSED, None, Some(&fields), false);
+        assert!(job.incident.is_none());
+        for (source, partial) in [("bookorbit", false), ("services", true)] {
+            job.record_result(source, ELAPSED, None, Some(&fields), partial);
+            assert!(job.event(source, ELAPSED, Some("partial"), true).is_none());
+            job.record_result(source, ELAPSED, Some("http"), Some(&fields), partial);
+            assert!(job.event(source, ELAPSED, Some("http"), true).is_none());
+            job.record_result(source, ELAPSED, None, Some(&json!({})), false);
+            assert!(job.incident.is_none());
+        }
+    }
 
     #[test]
     fn a_recovery_requires_data_and_ends_the_same_episode() {

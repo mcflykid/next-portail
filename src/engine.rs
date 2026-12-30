@@ -360,11 +360,16 @@ impl Engine {
                     ));
                 }
             };
-            job.journal.record(
+            let fields = job.good.as_ref().map(|(_, fields)| fields);
+            job.journal.record_result(
                 key,
                 w.start.elapsed(),
                 job.error.map(|(_, reason)| reason),
-                job.good.is_some(),
+                fields,
+                job.error.is_none()
+                    && fields.is_some_and(|value| {
+                        crate::runtime::incomplete(key, &job.task.owners, value)
+                    }),
             );
             job.due = next_due(key, start, now, job.task.interval, job.error.is_some())
                 .max(Instant::now() + Duration::from_millis(250));

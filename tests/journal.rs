@@ -53,14 +53,23 @@ fn config_and_invocation_errors_are_structured_and_redacted_at_the_binary_bounda
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(CANARY);
     std::fs::write(&path, format!("version: 1\n{CANARY}: true\n...\n")).unwrap();
-    let out = binary().arg("--check-config").arg(path).output().unwrap();
+    let out = binary().arg("--check-config").arg(&path).output().unwrap();
     assert!(!out.status.success());
     let list = events(out);
     assert!(list.iter().any(|e| e["operation"] == "lecture"
         && e["component"] == "configuration"
         && e["level"] == "warn"
-        && e.get("line").is_some()));
+        && e["field"] == "document"
+        && e["line"].as_u64() == Some(2)));
     assert_eq!(list.last().unwrap()["operation"], "arrêt");
+    std::fs::write(&path, format!("# {CANARY}\nversion: {CANARY}\n...\n")).unwrap();
+    let out = binary().arg("--check-config").arg(&path).output().unwrap();
+    assert!(!out.status.success());
+    assert!(events(out).iter().any(|e| e["operation"] == "lecture"
+        && e["component"] == "configuration"
+        && e["level"] == "warn"
+        && e["field"] == "version"
+        && e["line"].as_u64() == Some(2)));
     let out = binary().arg(CANARY).output().unwrap();
     assert!(!out.status.success());
     let list = events(out);
@@ -72,6 +81,64 @@ fn config_and_invocation_errors_are_structured_and_redacted_at_the_binary_bounda
             .unwrap()
             .contains("--check-config")
     );
+}
+
+#[test]
+fn incomplete_galleries_do_not_announce_a_recovery() {
+    if std::env::var_os("JOURNAL_TEST_CHILD").is_none() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("JOURNAL_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let list = events(out);
+        assert_eq!(list.len(), 3);
+        for (event, expected) in list.iter().zip(["indisponible", "partielle", "rétablie"]) {
+            assert_eq!(event["source"], "additions");
+            assert_eq!(event["result"], expected);
+            assert_eq!(event["correlation"], list[0]["correlation"]);
+            for name in ["Films", "Séries", "Albums", "sonarr", "radarr", "deemix"] {
+                assert!(!event.to_string().contains(name));
+            }
+        }
+        return;
+    }
+
+    use next_portal::{Context, engine::Engine};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let modules = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let add = |name: &str, body: &str| {
+        let dir = modules.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), body).unwrap();
+    };
+    add("additions", r#"{"sources":["additions"]}"#);
+    let step = AtomicUsize::new(0);
+    let ctx = Context::mock(180_000, move |_, path| {
+        if path == "/library/sections" {
+            if step.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(CANARY);
+            }
+            return Ok(br#"<MediaContainer><Directory key="1" type="movie"/><Directory key="2" type="show"/><Directory key="3" type="artist"/></MediaContainer>"#.to_vec());
+        }
+        if path.starts_with("/library/sections/2/") && step.load(Ordering::SeqCst) == 2 {
+            return Err(CANARY);
+        }
+        Ok(br#"<MediaContainer totalSize="0"/>"#.to_vec())
+    });
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    // Étendre la sélection relance la même tâche immédiatement, sans temporisation.
+    for id in ["radarr", "sonarr", "deemix"] {
+        add(id, "{}");
+        engine.once(modules.path()).unwrap();
+    }
 }
 
 #[test]
