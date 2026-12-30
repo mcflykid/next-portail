@@ -106,9 +106,27 @@ async function exercise(browser,engine,viewport) {
     const initial=await bounds();
     const changeHash=hash=>page.evaluate(hash=>{location.hash=hash},hash);
     assert.equal(await q('.player canvas, .plex-backdrop canvas').count(),0);
+    const galleryURL=origin+'/nouveautes.json*';
+    let galleryReads=0;
+    if(viewport==='desktop') await page.route(galleryURL,route=>{
+      if(++galleryReads===1) return route.fulfill({contentType:'application/json',body:'{}'});
+      return route.fallback();
+    });
+    const firstRead=viewport==='desktop'?page.waitForResponse(r=>new URL(r.url()).pathname==='/nouveautes.json'):null;
     await changeHash('plex');
     const dots=q('.plex-controls button[aria-current]');
+    if(firstRead) {
+      await (await firstRead).finished();
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+      assert.equal(await dots.count(),2,'La fiche invalide conserve les lectures anonymes');
+      assert.equal(galleryReads,1,'Aucune boucle immédiate');
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    }
     await dots.nth(2).waitFor({timeout:4000});
+    if(firstRead) {
+      assert.equal(galleryReads,2,'Une seule reprise au relevé suivant à révision inchangée');
+      await page.unroute(galleryURL);
+    }
     for(const [i,kind] of ['bluray','box','album','bluray'].entries()) {
       if(i) await click(q('.plex-controls button').last());
       await q('.player [data-support="'+kind+'"] .cover:not([hidden])').waitFor();

@@ -52,7 +52,10 @@ function displayed({x,data,signal,detail,panel}) {
     return x;
   }
   const scope=data.catalogScopes?.additions;
-  if(preview?.signal!==signal || preview.version!==version || preview.scope!==scope) {
+  // Réessayer une lecture interrompue au prochain relevé visible, même
+  // si sa révision est identique. Un rendu du même index ne relance rien.
+  const retry=preview?.failed && preview.index!==data && !document.hidden;
+  if(preview?.signal!==signal || preview.version!==version || preview.scope!==scope || retry) {
     // Une révision change aussi lorsque seuls les horodatages des ajouts
     // changent. Les trois exemples déjà vérifiés restent alors à leur place.
     const reuse=preview?.signal===signal && preview.scope===scope ? preview : null;
@@ -64,10 +67,12 @@ function displayed({x,data,signal,detail,panel}) {
       refresh();
     },()=>{
       if(preview!==request) return;
+      request.failed=true;
       request.streams=null;
       refresh();
     });
   }
+  preview.index=data;
   if(!preview.streams) return x;
   const seconds=Math.max(0,Math.floor((performance.now()-preview.start)/1000));
   return preview.streams.map(item=>({...item,position:(item.position+seconds)%item.duration}));
