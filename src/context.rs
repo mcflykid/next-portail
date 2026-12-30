@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+// L’identité d’un fichier n’est utile que pendant l’inventaire des accès.
+pub(crate) type Input = (String, Option<(u64, u64, i64, i64)>);
+
 type Handler = dyn Fn(&str, &str) -> Result<Vec<u8>> + Send + Sync;
 
 #[test]
@@ -159,17 +162,17 @@ impl Context {
             // Une tâche doit utiliser exactement les accès de sa génération.
             return inputs.get(key).cloned().unwrap_or(Err("unavailable"));
         }
-        self.read_input(key)
+        self.read_input(key).map(|v| v.0)
     }
 
-    pub(crate) fn read_input(&self, key: &str) -> Result<String> {
+    pub(crate) fn read_input(&self, key: &str) -> Result<Input> {
         if self.simulated() {
-            return Ok("test".into());
+            return Ok(("test".into(), None));
         }
         if let Some(path) = std::env::var_os(format!("{key}_FILE"))
             && !path.is_empty()
         {
-            use std::os::unix::fs::OpenOptionsExt;
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             let path = std::path::Path::new(&path);
             if path.parent() != Some(std::path::Path::new("/run/secrets")) {
                 return Err("invalid");
@@ -190,7 +193,9 @@ impl Context {
                 .map_err(|_| "invalid")?;
             if data.len() as u64 != before.len()
                 || !path.symlink_metadata().is_ok_and(|m| {
-                    m.is_file() && crate::files::identity(&m) == crate::files::identity(&before)
+                    m.is_file()
+                        && m.dev() == before.dev()
+                        && crate::files::identity(&m) == crate::files::identity(&before)
                 })
             {
                 return Err("invalid");
@@ -201,11 +206,13 @@ impl Context {
             if secret.is_empty() {
                 return Err("invalid");
             }
-            return Ok(secret.into());
+            let (ino, changed, nanos) = crate::files::identity(&before);
+            return Ok((secret.into(), Some((before.dev(), ino, changed, nanos))));
         }
         std::env::var(key)
             .ok()
             .filter(|v| !v.is_empty())
+            .map(|v| (v, None))
             .ok_or("unavailable")
     }
     pub fn enabled(&self, id: &str) -> bool {

@@ -36,13 +36,20 @@ fn optional(source: &str) -> &'static [&'static str] {
 }
 
 pub(crate) fn capture(ctx: &Context) -> Inputs {
+    capture_with(ctx, |key| ctx.read_input(key))
+}
+
+fn capture_with(
+    ctx: &Context,
+    mut read: impl FnMut(&'static str) -> Result<crate::context::Input>,
+) -> Inputs {
     let Some(settings) = &ctx.settings else {
         return Inputs::new();
     };
     let selected = |id: &str| settings.modules.iter().any(|m| m.id == id);
-    let mut inputs = Inputs::new();
+    let mut inputs = BTreeMap::new();
     let mut store = |key| {
-        inputs.entry(key).or_insert_with(|| ctx.read_input(key));
+        inputs.entry(key).or_insert_with(|| read(key));
     };
     for plugin in PLUGINS {
         for &(source, _) in plugin.sources {
@@ -75,6 +82,18 @@ pub(crate) fn capture(ctx: &Context) -> Inputs {
         }
     }
     inputs
+        .into_iter()
+        .map(|(key, value)| {
+            // Les intervalles entre les deux lectures de chaque fichier ont
+            // tous un instant commun. La clé et l’adresse doivent y coexister.
+            // Une rotation pendant l’inventaire bloque seulement ses lecteurs.
+            if matches!(value, Ok((_, Some(_)))) && read(key) != value {
+                (key, Err("invalid"))
+            } else {
+                (key, value.map(|v| v.0))
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn allowed(ctx: &Context, source: &str, owner: &str, spec: &Value) -> bool {
@@ -349,4 +368,70 @@ pub(crate) fn retained(ctx: &Context, changes: &Changes) -> Context {
         }
     }
     scoped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn configured() -> Context {
+        let yaml = crate::settings::EXAMPLE.replace("raccourcis: []",
+            "  - {id: plex, categorie: accueil, lien: 'https://example.invalid/lectures/'}\nraccourcis: []");
+        let mut ctx = Context::network();
+        ctx.settings = Some(Arc::new(crate::appdata::validate(yaml.as_bytes()).unwrap()));
+        ctx
+    }
+
+    #[test]
+    fn concurrent_replacement_must_never_pair_the_next_key_with_an_earlier_host() {
+        for same_address in [false, true] {
+            let mut ctx = configured();
+            let mut rotated = false;
+            let access = capture_with(&ctx, |key| match key {
+                "NEXT_PLEX_URL" => {
+                    let host = if rotated && !same_address {
+                        "second"
+                    } else {
+                        "first"
+                    };
+                    let ino = if rotated { 2 } else { 1 };
+                    rotated = true;
+                    Ok((
+                        format!("https://{host}.example.invalid"),
+                        Some((1, ino, 10, 0)),
+                    ))
+                }
+                "PLEX_API" => {
+                    assert!(rotated);
+                    Ok(("fictif-b".into(), Some((1, 3, 10, 0))))
+                }
+                "METEO_URL" => Ok(("https://weather.example.invalid".into(), None)),
+                _ => Err("unavailable"),
+            });
+            ctx.inputs = Some(Arc::new(access));
+            assert!(
+                !allowed(&ctx, "plex", "plex", &Value::Null),
+                "paire non confirmée"
+            );
+            assert!(allowed(&ctx, "weather", "weather", &Value::Null));
+        }
+    }
+
+    #[test]
+    fn a_stable_pair_is_frozen_until_the_next_inventory() {
+        let mut ctx = configured();
+        let access = capture_with(&ctx, |key| match key {
+            "NEXT_PLEX_URL" => Ok(("https://first.example.invalid".into(), Some((1, 1, 1, 1)))),
+            "PLEX_API" => Ok(("fictif-a".into(), Some((1, 2, 1, 1)))),
+            _ => Err("unavailable"),
+        });
+        ctx.inputs = Some(Arc::new(access));
+        assert!(allowed(&ctx, "plex", "plex", &Value::Null));
+        let worker = ctx.clone();
+        let next = Arc::make_mut(ctx.inputs.as_mut().unwrap());
+        next.insert("PLEX_API", Ok("fictif-b".into()));
+        assert_eq!(worker.env("PLEX_API").unwrap(), "fictif-a");
+        assert_eq!(ctx.env("PLEX_API").unwrap(), "fictif-b");
+    }
 }
