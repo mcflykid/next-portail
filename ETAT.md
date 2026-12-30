@@ -13,9 +13,9 @@ Branche de préparation `develop/portail-0.2`. Point de départ `v0.1.0` au comm
 
 ## Réservations et prochaine action
 
-**Première action à la reprise** — pour P4-B, retrouver la [proposition de mise à jour](https://github.com/mcflykid/next-portail/pulls?q=is%3Apr+head%3Adevelop%2Fportail-0.2), les [vérifications](https://github.com/mcflykid/next-portail/actions) et le [jalon de livraison](https://github.com/mcflykid/next-portail/milestones). Vérifier les références locales et distantes avant toute action. Lors du gel de ce bilan, la branche est locale, `latest` est encore l’index de 0.1.0 et aucune bascule n’a eu lieu. Le crochet doit rejouer la suite sur chaque révision réellement envoyée. Si une proposition est déjà ouverte, reprendre ses contrôles et les discussions sur son dernier commit.
+**Première action à la reprise** — pour P4-B, retrouver la [proposition de mise à jour](https://github.com/mcflykid/next-portail/pulls?q=is%3Apr+head%3Adevelop%2Fportail-0.2), les [vérifications](https://github.com/mcflykid/next-portail/actions) et le [jalon de livraison](https://github.com/mcflykid/next-portail/milestones). Vérifier les références locales et distantes avant toute action. À l’ouverture de la PR, `latest` désignait encore l’index de 0.1.0 et aucune bascule n’avait eu lieu. Le crochet doit rejouer la suite sur chaque révision réellement envoyée. Si une proposition est déjà ouverte, reprendre ses contrôles et les discussions sur son dernier commit.
 
-- 01 coordonne le suivi de la livraison. Les fichiers de code et de documentation sont rendus. La revue de 10 ne vaut pas approbation GitHub. Maintenir les contrôles requis et toutes les protections.
+- 01 assure la qualification de la [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) et le suivi de ses contrôles, détaillés en fin de document. La revue de 10 ne vaut pas approbation GitHub. Maintenir les contrôles requis et toutes les protections.
 - Après intégration, recouper `main`, le tag, la [version GitHub](https://github.com/mcflykid/next-portail/releases) et le [registre](https://github.com/mcflykid/next-portail/pkgs/container/next-portail). Respecter l’[ordre de publication](CONTRIBUTING.md#publier-une-version). Ne jamais rejouer une promotion incertaine. P4-C, mise en service et sauvegarde datée, se suit séparément en privé. Une recette sur données synthétiques ne prouve aucune restauration de données réelles.
 - Les affectations ci-dessous constituent l’historique des reprises. Les réservations de la présente section priment sur les mentions anciennes.
 
@@ -363,3 +363,11 @@ Les empreintes ci-dessous identifient les **images locales de recette**. Pour le
 | linux/arm64 | `sha256:f569faaa27d1e8f056b25c7998c792a322ecfdd36d6084f2190abe4ca8ff0f0d` |
 
 **Revue indépendante de clôture.** 10 a rapproché la révision `95ce809` de la base `eacf1db` (145 commits, dossier de revue SHA-256 `96ee5cdfa9acbdc328283b58d4db9e59877676d2885552b6947b6fef84648ce7`). Aucun défaut critique ou important relevé dans la clôture du cœur, des modules, des retraits, des rafraîchissements, de Plex, des fenêtres, du rapport public et des contrôles de livraison. Seul point mineur constaté, la commande du guide de contribution, corrigée avec ce bilan. Les preuves des inventaires et des notices ont été recoupées sans relecture intégrale des textes de licence. Avis favorable à l’envoi de branche sous réserve du contrôle complet de la révision transmise. Les étapes distantes et l’exploitation sont à vérifier séparément.
+
+## P4-B · Qualification de la PR nº 5
+
+Le [premier contrôle GitHub](https://github.com/mcflykid/next-portail/actions/runs/52725824516) sur `a783497` s’est arrêté à 31 fermetures sur 32. Le scénario clavier de BookOrbit a expiré avant Échap. La distribution a été ignorée en conséquence. La livraison reste bloquée.
+
+01 réserve `tests/measure-interactions.cjs`, `tests/measure.test.cjs`, `DECISIONS.md`, `TESTS.md` et ce suivi pour isoler le départ des scénarios au repos. 03 a relu la trace du contrôle et ses conditions. 10 vérifie le changement indépendamment avant tout nouvel envoi. Aucun changement de l’application ni de seuil prévu.
+
+Le test ajouté échoue avant correction, puis les 21 tests de mesure passent. Le [rapport ciblé](TESTS.md#fermetures-au-repos-et-à-froid-sur-la-pr-nº-5) confirme 16 fermetures rapides et 16 fermetures au repos. Une ouverture volontairement bloquée reste refusée. Fichiers rendus à la revue. Repasser le crochet complet et attendre la nouvelle validation Linux avant toute fusion.

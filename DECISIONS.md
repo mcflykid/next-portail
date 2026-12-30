@@ -71,3 +71,9 @@ Les captures proviennent de WebKit sur une projection de démonstration isolée 
 
 - La référence précédente reste épinglée à son index et à ses deux manifestes. Le banc isole chaque installation et rétablit deux copies des données. Le retour arrière réutilise la version compatible avec sa propre base. Les images de test restent désignées par leur identifiant exact même si leur tag local est déplacé.
 - Fournir les [sources correspondantes](THIRD_PARTY.md) avec la version GitHub avant de publier une image. Rapprocher archive, inventaire SPDX, couches, notices, architecture, révision et version. À la promotion, vérifier à nouveau les manifestes réellement distribués, y compris la version précédente, avant de déplacer le tag stable. Si la dernière écriture n’est pas confirmée, arrêter et lire les références réellement présentes avant de décider de la suite.
+
+## 2026-12-30 · Fermetures au repos sur WebKit
+
+Le journal de la PR nº 5 a signalé un délai avant l’envoi d’Échap à BookOrbit. Sur la démo locale, le même délai s’est produit quand le fondu de la grille a chevauché l’ouverture. Seules deux trames identiques ont été observées. Une attente plus longue après l’ouverture ne permettrait pas de retrouver les trames manquantes.
+
+Le protocole `dismiss/3` attend la fin effective des animations de la grille avant de déclencher les **ouvertures destinées à une fermeture au repos**. Les ouvertures rapides restent à froid. Chaque cas exige toujours trois trames au minimum, une croissance visible, une action fiable dans la phase prévue, un retour animé, la fermeture et la restitution du focus. Les délais et les 32 scénarios restent inchangés. Les rapports `dismiss/2` ne sont plus comparables. Un échec avant la fermeture indique désormais l’état du dialogue et le nombre de trames observées.

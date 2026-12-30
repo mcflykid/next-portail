@@ -35,7 +35,7 @@ function dismissErrors(s) {
   if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {dismissErrors, readyToDismiss, update};
+module.exports = {dismiss, dismissErrors, readyToDismiss, update};
 
 async function update(page, demo, sample) {
   const {id, from, to, input} = sample;
@@ -135,13 +135,28 @@ async function dismiss(page, sample) {
   await page.goto(origin+'/');
   const trigger = page.locator('nav.ready [aria-haspopup][data-key="'+id+'"]');
   await trigger.waitFor();
+  // Pour une fermeture au repos, isoler la trajectoire de la fenêtre du
+  // fondu initial de la grille. Les ouvertures rapides restent à froid.
+  if (!early) await page.waitForFunction((grid = document.querySelector('nav.ready')) =>
+    !!grid && !grid.getAnimations().some(a => a.pending || a.playState === 'running'));
   await page.evaluate(trackDismiss,mode);
   if (mode === 'escape') {
     await trigger.focus();
     await page.keyboard.press('Enter');
   } else if (input === 'touch') await trigger.tap();
   else await trigger.click();
-  await page.waitForFunction(readyToDismiss,early,early ? {timeout:openingMs} : undefined);
+  try {
+    await page.waitForFunction(readyToDismiss,early,early ? {timeout:openingMs} : undefined);
+  } catch (error) {
+    const state = await page.evaluate(id => {
+      const dialog = document.querySelector('dialog');
+      return {open:dialog.open, expected:dialog.dataset.module === id,
+        focus:dialog.contains(document.activeElement), frames:window.dismissProbe.opening.length,
+        animations:dialog.getAnimations().map(a => a.pending ? 'pending' : a.playState)};
+    },id).catch(()=>null);
+    if (state) sample.errors.push('avant la fermeture '+JSON.stringify(state));
+    throw error;
+  }
   if (mode === 'escape') await page.keyboard.press('Escape');
   else if (input === 'touch') await page.touchscreen.tap(3,3);
   else await page.mouse.click(3,3);
@@ -164,7 +179,7 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const protocol = suite === 'dismiss' ? 'dismiss/2' : 'updates/1';
+  const protocol = suite === 'dismiss' ? 'dismiss/3' : 'updates/1';
   const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
   if (suite === 'dismiss') {

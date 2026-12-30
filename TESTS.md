@@ -156,3 +156,11 @@ Empreintes SHA-256 des fichiers de comparaison conservés hors dépôt
 - Rapport 1 `8a0318604a0a640e94ebb872389437a4891ffd89fbd59d1142ab124bf4b6fe8b`
 - Rapport 2 `ef9bc0c22b12b8263869af30136bff5c2b3963c4761de82466622841ce6a1f96`
 - Rapport 3 `8f239387622cd721753b8085e8da4cda0956b181970c178b2aeaa3802f907b81`
+
+## Fermetures au repos et à froid sur la PR nº 5
+
+Sur la démo isolée décrite plus haut, exécuter `node --test tests/measure.test.cjs` puis `node tests/measure-interactions.cjs "$OUT" "$SONDE" --suite dismiss` avec un **nouveau dossier de sortie**. La [décision sur le fondu de la grille](DECISIONS.md) décrit le passage à `dismiss/3`. Ne pas comparer des rapports de protocoles différents.
+
+L’incident de `a783497` a été reproduit localement sans pause ajoutée. Sur WebKit de bureau, après Entrée, le focus était dans BookOrbit. La sonde a relevé deux trames identiques et le navigateur a espacé deux rendus de 1 914 ms. Échap n’a pas été envoyé. Cette trace locale explique comment le délai peut être atteint. La première trace Linux ne contenait pas le détail des trames.
+
+Après correction, les 21 tests de mesure et les 32 scénarios WebKit et Chromium passent sur le même jeu local. Les 16 actions rapides interviennent dans les 88 premières millisecondes, pour une limite stricte de 240 ms. Les 16 fermetures au repos ont relevé au moins 12 trames par ouverture. Une interruption volontaire de 260 ms pendant l’ouverture de BookOrbit déclenche encore le refus, avec zéro trame observée. Le rapprochement avec un rapport `dismiss/2` est refusé. Empreinte SHA-256 du rapport ciblé `1a9b14252fbd7275f533cc8978aa891f17999e69d1d4372422f157293c7b88b9`.

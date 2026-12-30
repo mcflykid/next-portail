@@ -167,6 +167,31 @@ test('une réponse reçue pendant l’appui mais rendue à la réouverture est r
   }
 });
 
+test('seules les fermetures au repos attendent la fin du fondu de la grille avant l’ouverture', async () => {
+  const {dismiss} = require('./measure-interactions.cjs');
+  for (const early of [false,true]) for (const mode of ['escape','backdrop']) {
+    const opened = new Error('début de l’ouverture');
+    const start = () => { throw opened };
+    let checks = 0;
+    const page = {
+      goto(){}, evaluate(){},
+      locator:()=>({waitFor(){}, focus(){}, click:start, tap:start}),
+      keyboard:{press:key=>{assert.equal(key,'Enter'); start()}},
+      waitForFunction(ready) {
+        checks++;
+        const grid = (...animations) => ({getAnimations:()=>animations});
+        assert.equal(ready(null),false);
+        assert.equal(ready(grid({playState:'running'})),false);
+        assert.equal(ready(grid({playState:'finished'},{pending:true})),false);
+        assert.equal(ready(grid({playState:'finished'})),true);
+        assert.equal(ready(grid()),true);
+      }
+    };
+    await assert.rejects(dismiss(page,{mode,early,input:'mouse'}), err => err === opened);
+    assert.equal(checks,early ? 0 : 1);
+  }
+});
+
 test('trois trames identiques ne déclenchent pas une fermeture rapide', () => {
   const {readyToDismiss} = require('./measure-interactions.cjs');
   const initial = 147.20001220703125;
