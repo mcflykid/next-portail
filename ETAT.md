@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. Le code applicatif est encore identique sur `adf541bfb41ad8e44d962796f5ffbc57ee0ffc09`. Le dernier changement de suivi n’est pas une nouvelle version vérifiée. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en cours. Dernière base applicative validée sur copie locale `1681008` pour le collecteur seul. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -24,8 +24,11 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 - Relecture 10 sur 65fe5d2. Distinguer une base vierge d’un fichier étranger vide, contrôler le verrou détenu et les mesures historiques, vérifier ensemble réglages et dernier index sans interdire la migration v1. 03 reprend `src/state.rs` et `tests/state.rs` sur ces points et sur le recul d’horloge. 09 reprendra ensuite `tests/measure-interactions.cjs` pour contrôler aussi le rendu avant le relâchement.
 - 02 développe D51 dans le connecteur, les tests médias et les jeux de démonstration. 05 réserve D47–53 dans les modules visuels additions, BookOrbit, Radarr, Sonarr, Deemix et Plex, les nouveaux fichiers `site/portal/artwork.js`, `site/portal/swipe.js`, `tests/galleries*.cjs`. 09 revoit le lot de 07 sur edf287f et reprend la mesure du changement pendant l’appui. 01 intègre les ressources et les contrôles.
 - 03 a libéré la base. 01 reprend `src/state.rs` et `tests/state.rs` pour la réserve sur la nouvelle tentative d’une source active en cas de recul d’horloge.
+- 09 réserve `tests/measure-interactions.cjs` et `tests/measure.test.cjs`. Avis P2-C sur edf287f avec trois défauts à traiter dans le lot P2-C2 par 07, zoom et accès aux bords, flèches hors limites et statut partiel des galeries. 01 prend la cohérence des statuts publics et les illustrations synthétiques de `src/demo.rs` après transfert de 02.
 
-**Première action inachevée** — P2-B, éprouver le raccordement des réglages et de la base et publier uniquement la projection anonyme sous le répertoire courant. Corriger le traitement des états indéterminés dans les incidents et terminer les revues. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+- 10 revoit `72b0cce`, `d3de51f` et `1681008`. 07 reprendra `site/portal/{core,grid,preferences}.js`, `site/portal/grid.css` et `tests/personalization.cjs` pour les quatre retours de 09. 01 réserve les images fictives de `src/demo-art`, leur génération, `src/demo.rs`, les listes Docker et les contrôles d’inventaire et de navigation associés. 08 prendra ensuite Docker hors inventaire, migration et reprise sur une copie autorisée.
+
+**Première action inachevée** — P2-D, intégrer la démonstration illustrée et les sept galeries. En parallèle corriger et vérifier P2-C2 puis intégrer le conditionnement P2-E, l’historique et les journaux. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 ### Complément de reprise
 
@@ -58,3 +61,11 @@ Avis 10 favorable sur 01937d7. Le premier essai ouvrant un incident sur VPN ind�
 P2-C sur edf287f. Les 21 fichiers correspondent à la copie isolée examinée. Les 15 tests d’arrêt sur erreur passent, y compris le refus d’une erreur de personnalisation qui passait avant. 31 manifestes, 160 ressources et contrat de démonstration vérifiés. Avec WebKit et Chromium, quatre formats, 30 cadrans puis 31 et 51 sur des variantes simulées, 48 captures privées. Les 14 scénarios de fiabilité passent. Ces résultats ne prouvent ni le vrai rapport Alertes ni le nouveau collecteur.
 
 Sur copie de edf287f, le cas d’une tentative et d’une mesure de la même grandeur après un recul de 60 secondes restait masqué. Après correction, 131 tests de bibliothèque et 22 d’intégration réussis, Clippy strict ciblé propre. Les autres grandeurs dont le relevé est temporairement dans le futur restent conservées en privé. Revue indépendante à suivre.
+
+P2-B sur d3de51f. Formatage, compilation, Clippy strict, 225 tests Rust, 17 vérifications Node ciblées, 31 manifestes et 165 ressources vérifiés sur copie isolée. Dix essais d’installation et de reprise dont retrait à chaud, perte de l’espace temporaire et reprise sans API. Sur 1681008, dix tests Rust supplémentaires dont le refus des anciens caches BookOrbit même avec réutilisation d’un numéro. Total 235 réussis, contrôle de format, compilation et Clippy strict réussis. Les changements sur les anciens tests sont motivés par D16 et D51 et en revue indépendante. La nouvelle copie de démo ne valide pas les futures galeries.
+
+05bf4ca. Sur edf287f, le double retardant le rendu jusqu’à la réouverture était accepté 44 fois à tort. Les 44 contre-épreuves sont maintenant refusées et les 44 changements réels visibles pendant l’appui passent. 11 tests ciblés Node réussis. Autre réserve de 09 sur la fermeture inverse. Les trajectoires passent successivement à 31/32, 32/32 et 32/32. Un retour final à l’opacité totale est reproduit 3 fois sur 20 sous WebKit paysage tactile. 07 réserve aussi cette correction. Aucune tolérance assouplie.
+
+6934066, les 28 images JPEG de démonstration sont créées par tracé original hors ligne. Tests de présence et d’unicité en échec avant, puis réussis. 193 fichiers vérifiés, trois tests d’inventaire et le contrat Rust de démo passent. La collecte simulée renvoie zéro source en erreur.
+
+Avis 10 favorable sur 72b0cce. Quatre réserves élevées en cours. 01 reprend `src/{appdata,files,state,publish,engine,public}.rs` pour la création exclusive du YAML, les interruptions en cours de publication, la cohérence index–fiches et le jeton de retrait d’une bibliothèque. 01 reprend aussi la vérification d’une révocation côté navigateur. 07 garde l’exclusivité du cœur visuel.
