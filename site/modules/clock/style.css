@@ -1,4 +1,7 @@
-nav [data-key=clock] .caption {display:none}
+nav [data-key=clock] .caption {color:#c6cad1;font-weight:500}
+@media (max-width:340px) {
+  nav [data-key=clock] .caption {letter-spacing:-.055em}
+}
 nav [data-key=clock] .dial svg {
   inset:0;width:100%;height:100%;translate:none;letter-spacing:-.03em
 }

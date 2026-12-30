@@ -8,7 +8,7 @@ Gardez l’heure du portail sous les yeux, même si votre appareil est réglé s
 
 ## Sur la grille
 
-L’horloge affiche les heures et les minutes, puis la date avec le jour et le mois abrégés. Le lecteur d’écran annonce la date complète. Le clic et le toucher n’ouvrent rien.
+L’heure est centrée au-dessus de la date, alignée sur les titres des autres tuiles. Le jour et le mois sont abrégés en français. Le lecteur d’écran annonce la date complète. Le clic et le toucher n’ouvrent rien.
 
 Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 

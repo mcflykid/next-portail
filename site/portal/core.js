@@ -240,7 +240,6 @@ function makeDial([id,name,color,shape]) {
   button.style.setProperty('--hi',color);
   if(source.access) button.dataset.access=source.access;
   button.innerHTML = '<span class="bubble"><span class="dial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg><b></b></span></span><span class="caption">'+name+'</span>';
-  if(id==='ram') button.querySelector('.caption').textContent='RAM libre';
   if(id!=='clock' && (source.icon || source.customIcon)) addLogo(button.querySelector('.dial'),source);
   if(!widgets.has(id) && source.assets?.includes('widget.js')) {
     button.dataset.key=id;
@@ -334,7 +333,7 @@ function present(button,id,name) {
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
 });
-const { syncCenter, replaceDial, reveal } = initGrid(dials);
+const { syncCenter, replaceDial, reveal, settle } = initGrid(dials);
 installMenu(refresh,()=>data);
 function render(d) {
   const prior=data.catalogScopes;
@@ -457,10 +456,17 @@ const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
     link.addEventListener('error',resolve,{once:true});
   }));
 const grid=document.querySelector('nav');
-grid.classList.add('loading');
+// Une source lente continue sa lecture après l’apparition des cartes.
 const initial=[refresh(),...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
-Promise.race([Promise.allSettled(initial),new Promise(resolve=>setTimeout(resolve,1200))])
-  .then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>grid.classList.replace('loading','ready'))));
+let deadline;
+Promise.race([Promise.allSettled(initial),new Promise(resolve=>{deadline=setTimeout(resolve,320)})])
+  .then(()=>{
+    clearTimeout(deadline);
+    requestAnimationFrame(()=>{
+      settle();
+      grid.classList.replace('loading','ready');
+    });
+  });
 function syncVisibility(hidden=document.hidden) {
   if(hidden && suspended) return;
   suspended=hidden;

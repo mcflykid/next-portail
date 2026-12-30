@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - La grille en alvéoles remplace les icônes rondes. Les bordures indiquent la catégorie et les états s’appuient sur les relevés. Les raccourcis sans mesure affichent uniquement leur logo et leur nom.
+- Le motif et les tuiles apparaissent à la même échelle dès la première image. La date de l’horloge s’aligne sur les titres. RAM indique la mémoire disponible sur la capacité mesurée. Les données tardives s’affichent sans déplacer les cartes.
 - Trois modes de fond et des images personnelles persistantes. Le retrait d’une icône rétablit celle du portail. Les préférences de réduction des animations restent prioritaires.
 - Le compteur Plex ne retient que les lectures récentes confirmées. La fenêtre distingue les sessions sans publier de titre, d’image ou d’identifiant de lecture.
 - Personnalisation des cadrans, des pages, des raccourcis et des fenêtres depuis un [fichier YAML](config.example.yaml). Utilisez `afficher: false` pour désactiver un module facultatif sans perdre ses réglages. Rechargement après validation, restauration de la dernière configuration valide et persistance de l’historique dans SQLite.

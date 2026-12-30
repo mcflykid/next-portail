@@ -54,6 +54,12 @@ async function check(name) {
       }));
       await q('nav.ready').waitFor();
       assert.equal(await q('nav .bubble').count(),30);
+      for(const [id,title] of [['ram','RAM'],['freebox-delta','Freebox'],['myelectricaldata','My Electrical']]) {
+        assert.equal(await q('nav [data-key='+id+'] .caption').textContent(),title);
+      }
+      const memory=q('nav [data-key=ram]');
+      await memory.getByText('10 / 16 Go libres',{exact:true}).waitFor();
+      assert.equal(await memory.getAttribute('aria-label'),'RAM · 10 / 16 Go libres');
       assert.equal(await q('nav .orbit').count(),30);
       assert.equal(await q('nav [aria-haspopup]').count(),19);
       assert.equal(await q('nav [data-key=alerts],nav [data-key=additions]').count(),0);

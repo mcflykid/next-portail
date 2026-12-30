@@ -129,3 +129,11 @@ La forme visible et la zone de clic suivent le même pavage. Les rectangles engl
 Le fond répète un profil SVG opaque, commun à la grille, au-dessus d’une lumière animée. Une seule source se déplace ou change de rayon. Le système peut réduire les animations. La préférence explicite du portail est également respectée. Les titres conservent leur position quand la valeur disparaît. Les indicateurs issus d’une galerie nomment les ajouts disponibles, sans en déduire une file de téléchargement ou la santé d’un autre service.
 
 Un ancien relevé de session sans durée ne permet pas de confirmer une lecture. Le calcul du délai de validité repose sur la cadence publique du module et sa marge de reprise, indépendamment de la présence d’une barre de progression.
+
+## 2026-12-30 · Retour sur la première grille Safari
+
+La disposition, l’espacement, les contours et le mouvement Pulse sont validés. La première grille et le fond emploient désormais les mêmes mesures avant leur apparition. Le motif sans dimensions provisoires évite le changement d’échelle reproduit pendant les imports. La première lecture de l’index, le décodage des images et les styles partagent un plafond de 320 ms après création des cartes. Les lectures continuent si ce plafond est atteint. Le chargement préalable du catalogue et des composants est distinct. Aucune nouvelle attente minimale.
+
+La date réutilise la zone commune des titres. Seule l’heure reste dans le cadran vectoriel. La disponibilité mémoire et le total viennent du même échantillon, sans bascule entre deux mesures. La règle commune des compteurs donne le singulier à un et le pluriel au-delà. Une absence de données n’atteste aucun état sain.
+
+Les icônes de l’installation sont séparées des fichiers distribués. L’horloge ne consomme aucun logo, y compris si un tel fichier est présent dans les données privées. La démo neutralise toutes les destinations personnelles. Pour la future installation stable, vérifier d’abord que `latest` et la version publiée désignent la même image. Garder la version et l’empreinte immuable avec la sauvegarde. Aucun déploiement sans accord distinct.

@@ -59,6 +59,16 @@ nav :is(.dial,.face) > :is(img,svg) {
   width:39%;height:35%;object-fit:contain;display:block
 }
 nav :is(.dial,.face):has(b:not(:empty)) > :is(img,svg) {width:29%;height:26%;top:32%}
+/* Ajuster les marges optiques des logos sans étirer leur dessin.
+   Le même facteur s’applique avec ou sans indicateur. */
+nav [data-key=beszel] {--logo-scale:.84}
+nav [data-key=freshrss] {--logo-scale:1.09}
+nav :is([data-key=airvpn],[data-key=posterizarr],[data-key=prowlarr]) {--logo-scale:1.02}
+nav [data-key=dsm] {--logo-scale:.95}
+nav :is([data-key=c411-site],[data-key=cloudflare]) {--logo-scale:1.22}
+nav [data-key=freebox-delta] {--logo-scale:1.13}
+nav :is([data-key=radarr],[data-key=deemix],[data-key=dockhand]) {--logo-scale:1.06}
+nav .bubble img[src*="/custom-"] {scale:var(--logo-scale,1)}
 nav .dial:has(img:not([hidden])) > svg,nav .bubble img[hidden] {display:none}
 nav .dial > svg {width:41%;height:37%;top:32%}
 nav .dial:has(b:not(:empty)) > svg {width:38%;height:34%}
@@ -68,6 +78,11 @@ nav .bubble b {
   font-weight:520;letter-spacing:-.03em;white-space:nowrap;line-height:1.04
 }
 nav .bubble b.long {font-size:min(18px,calc(var(--size)*.117))}
+nav [data-key=ram] .bubble b:has(span) {
+  left:5%;width:90%;top:calc(55% - .5px);
+  display:flex;flex-wrap:wrap;justify-content:center;gap:1px .22em;
+  font-size:clamp(7px,calc(var(--size)*.105),16px);line-height:1
+}
 nav .bubble b small {
   display:block;font-size:.73em;color:#d4d7de;letter-spacing:.01em;font-weight:470
 }
@@ -80,18 +95,22 @@ nav [data-tone=unknown] b,nav .unknown b {color:#acb3bc}
 nav .caption {
   /* Les pages ajoutent une barre qui réduit la place des deux dernières lignes. */
   --compact-label:clamp(7px,calc(var(--size)*.127),8px);
-  display:block;position:absolute;top:66%;left:9%;width:82%;
+  display:block;position:absolute;left:9%;width:82%;
+  top:calc(66% + clamp(.4px,(var(--size) - 53px)*.05,3px));
   font-size:clamp(var(--compact-label),calc(var(--size)*.105),15px);font-weight:430;line-height:1.04;
   color:#c2c6cd;letter-spacing:-.03em;text-wrap:balance;overflow-wrap:anywhere
 }
-nav [data-key=myelectricaldata] .caption {font-size:clamp(var(--compact-label),calc(var(--size)*.095),14px)}
+nav :is([data-key=clock],[data-key=myelectricaldata]) .caption {
+  --compact-label:clamp(6.6px,calc(var(--size)*.12),8px);
+  white-space:nowrap;letter-spacing:-.04em
+}
 nav .bubble:has(.monogram) .caption {
   font-size:clamp(7px,calc(var(--size)*.086),13px);
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
 }
 /* Le nom complet reste accessible dans le menu, le titre et le libellé vocal. */
 nav .caption.extended {
-  left:50%;translate:-50% 0;width:clamp(34%,calc(126% - 7.5em),60%);text-wrap:wrap
+  left:50%;translate:-50% 0;width:clamp(31%,calc(116% - 7.5em),54%);text-wrap:wrap
 }
 @media (hover:hover) {
   nav :is(a,button):hover .orbit path {fill:#11141a;stroke-width:3}
@@ -130,6 +149,7 @@ dialog.closing::backdrop {animation:unveil .2s both}
 @keyframes unveil {to {opacity:0}}
 @media(prefers-reduced-motion:reduce){dialog::backdrop,dialog.closing::backdrop {animation:none}}
 
+body:has(nav.loading) #pages {visibility:hidden}
 nav.loading {visibility:hidden;opacity:0}
 nav.loading * {transition:none!important;animation:none!important}
 @media(prefers-reduced-motion:no-preference) {

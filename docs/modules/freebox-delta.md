@@ -8,7 +8,7 @@ Suivez les débits de votre connexion et distinguez une coupure signalée par la
 
 ## Sur la grille
 
-La grille indique la durée de fonctionnement de la box ou « Erreur » si la box signale une coupure Internet. La fenêtre indique la fibre, la connexion Internet ou une interruption. Elle trace les débits descendant et montant en Mbit/s sur quinze minutes. Elle ajoute, si disponibles, le nombre d’appareils actifs, la température maximale et la durée de fonctionnement. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La tuile « Freebox » indique la durée de fonctionnement de la box ou « Erreur » si la box signale une coupure Internet. La fenêtre indique la fibre, la connexion Internet ou une interruption. Elle trace les débits descendant et montant en Mbit/s sur quinze minutes. Elle ajoute, si disponibles, le nombre d’appareils actifs, la température maximale et la durée de fonctionnement. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

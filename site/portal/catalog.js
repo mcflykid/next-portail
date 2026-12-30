@@ -53,7 +53,9 @@ const links = services.map(service => {
   item.append(bubble);
   const label = document.createElement('span');
   label.className = 'caption';
-  label.textContent=name;
+  // Le nom complet reste celui du lien, de la fenêtre et du catalogue.
+  label.textContent=service.shortcut ? name :
+    id==='freebox-delta' ? 'Freebox' : id==='myelectricaldata' ? 'My Electrical' : name;
   item.append(label);
   item.dataset.access = group;
   const access = group === 'web' ? 'lien Internet' : group === 'lan' ? 'réseau local uniquement' : 'service du serveur';

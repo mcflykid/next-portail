@@ -6,6 +6,8 @@
   overflow:hidden;
   background:color-mix(in srgb,var(--bg,#090b0e) 65%,#000);
 }
+/* La plaque n’a pas de pas provisoire. Elle apparaît à l’échelle de la grille. */
+body:has(nav.loading) #portal-backdrop, #portal-backdrop:not(:has(#plate-mesh > use)) {visibility:hidden}
 #portal-backdrop svg, #portal-backdrop img {
   position:absolute;
   inset:0;
@@ -36,10 +38,10 @@ html[data-theme=clair] #portal-backdrop {background:#9da4ae}
   opacity:.64;
 }
 @media (prefers-reduced-motion:no-preference) {
-  html:not([data-motion=off]) #portal-backdrop[data-mode=pulse]::before {
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=pulse]::before {
     animation:portal-pulse 7s ease-in-out infinite;
   }
-  html:not([data-motion=off]) #portal-backdrop[data-mode=balayage]::before {
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=balayage]::before {
     inset:0;
     margin:0;
     width:auto;

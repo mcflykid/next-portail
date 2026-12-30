@@ -61,17 +61,27 @@ function geometry(compact) {
         id+' · contour unique absent');
       if(id!=='clock') {
         check(node.matches('button:enabled,a[href]') && !node.closest('[inert]'),id+' · cible inactive');
-        const title=node.querySelector('.caption');
-        check(visible(title) && title.innerText.trim(),id+' · titre absent');
-        const t=title.getBoundingClientRect();
-        near(t.left+t.width/2,x,id+' · centrage du titre');
-        near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
-        check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
-          title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
-        const range=document.createRange();
-        range.selectNodeContents(title);
-        check(new Set([...range.getClientRects()].map(line=>line.top)).size<=2,id+' · plus de deux lignes');
+      }else{
+        check(node.matches('span[role=img][tabindex="0"]'),'Horloge accessible au clavier');
+        const time=node.querySelector('.dial text');
+        check(visible(time) && /^\d{2}:\d{2}$/.test(time.textContent),'Heure française absente');
+        const bounds=time.getBoundingClientRect();
+        const middle=(bounds.top+bounds.height/2-r.top)/r.height;
+        check(middle>=.35 && middle<=.45,'Heure non centrée au-dessus de la date');
+        check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
+          node.querySelector('.caption').textContent),'Date française sur la ligne de titre');
       }
+      const title=node.querySelector('.caption');
+      check(visible(title) && title.innerText.trim(),id+' · titre absent');
+      const t=title.getBoundingClientRect();
+      near(t.left+t.width/2,x,id+' · centrage du titre');
+      check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
+      near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+      check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
+        title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
+      const range=document.createRange();
+      range.selectNodeContents(title);
+      check(new Set([...range.getClientRects()].map(line=>line.top)).size<=2,id+' · plus de deux lignes');
       return {id,x,y:y+main.scrollTop,w:r.width,h:r.height};
     }).sort((a,b)=>a.x-b.x);
   });
@@ -106,6 +116,90 @@ function positions() {
     const r=face.getBoundingClientRect();
     return [r.left,r.top+offset,r.width,r.height];
   });
+}
+
+// Installer la sonde avant les scripts du portail. Attendre nav.ready ici
+// ferait disparaître le départ prématuré du fond et la première taille peinte.
+function observeStart() {
+  const frames=window.startFrames=[];
+  const visible=node=>node?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  requestAnimationFrame(function tick(at) {
+    const layer=document.querySelector('#portal-backdrop');
+    const faces=document.querySelectorAll('nav > div:not([hidden]) > [data-key] .bubble');
+    if(layer || faces.length) {
+      const moving=layer?.getAnimations({subtree:true}).some(a=>
+        a.playState==='running' && !a.pending && a.currentTime>a.effect.getTiming().delay);
+      // Une rangée SVG a la hauteur d'une alvéole, même avant les tuiles.
+      const row=layer?.querySelector('#plate-mesh > use');
+      const plate=visible(row)?row.getBoundingClientRect().height:0;
+      const boxes={};
+      for(const face of faces) {
+        if(!visible(face)) continue;
+        const {left,top,width,height}=face.getBoundingClientRect();
+        if(width && height) boxes[face.closest('[data-key]').dataset.key]=[left,top,width,height];
+      }
+      const loaded=!!document.querySelector('nav [data-key=alerts][data-level=ok]');
+      const memory=document.querySelector('nav [data-key=ram] b')?.textContent;
+      frames.push({at,mounted:faces.length>0,moving,plate,boxes,loaded,memory});
+    }
+    requestAnimationFrame(tick);
+  });
+}
+
+async function startup(browser,viewport,absent) {
+  const errors=[];
+  const {page,context}=await localPage(browser,demo,viewport,errors,()=>{});
+  const gate=Promise.withResolvers();
+  let reads=0;
+  try {
+    await page.addInitScript(observeStart);
+    await page.route(origin+'/cadrans.json',async route=>{
+      if(++reads===1) {
+        if(absent) return route.fulfill({status:503,body:''});
+        await gate.promise;
+      }
+      return route.fallback();
+    });
+    await Promise.all([
+      absent?page.waitForResponse(origin+'/cadrans.json'):page.waitForRequest(origin+'/cadrans.json'),
+      page.goto(origin+'/',{waitUntil:'domcontentloaded'})
+    ]);
+    await page.waitForFunction(()=>window.startFrames.filter(f=>Object.keys(f.boxes).length).length>=2);
+    assert.equal(reads,1,'La grille doit paraître avant la réponse ou la deuxième lecture');
+    if(absent) await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    else gate.resolve();
+    await page.waitForFunction(()=>window.startFrames.filter(f=>f.loaded).length>=2 &&
+      !document.querySelector('nav').getAnimations().some(a=>a.pending || a.playState==='running'));
+    const frames=await page.evaluate(()=>window.startFrames);
+    assert.equal(reads,absent?2:1);
+    assert(errors.length<=Number(absent) && errors.every(e=>/^error Failed to load resource:.*503/.test(e)),
+      'Erreur en dehors de la première lecture simulée');
+    const mounted=frames.find(f=>f.mounted);
+    const first=frames.findIndex(f=>Object.keys(f.boxes).length);
+    const final=frames.at(-1);
+    assert(!frames[first].loaded && final.loaded && final.moving,'Révélation sans données puis reprise');
+    assert.equal(frames[first].memory,'Inconnu');
+    assert.equal(final.memory,'10 / 16 Go libres');
+    const early=frames.slice(0,first).filter(f=>f.moving).length;
+    assert.equal(early,0,'Fond en mouvement avant les tuiles');
+    assert(final.plate>0,'Plaque du fond absente');
+    for(const frame of frames) if(frame.plate) {
+      assert(Math.abs(frame.plate-final.plate)<=1,
+        'Hauteur des alvéoles du fond passée de '+frame.plate+' à '+final.plate+' px');
+    }
+    // Hors délai réseau et imports. La grille ne doit pas attendre le délai
+    // de secours de 1 200 ms quand le relevé reste en suspens.
+    const wait=frames[first].at-mounted.at;
+    assert(wait<=500,'Grille masquée pendant '+Math.round(wait)+' ms après insertion');
+    assert.deepEqual(Object.keys(final.boxes).sort(),expected);
+    for(const frame of frames.slice(first)) for(const id of expected) {
+      assert(frame.boxes[id]?.every((v,i)=>Math.abs(v-final.boxes[id][i])<=1),
+        id+' déplacé, redimensionné ou masqué après apparition');
+    }
+  } finally {
+    gate.resolve();
+    await context.close();
+  }
 }
 
 async function exercise(browser,width,height) {
@@ -235,6 +329,10 @@ async function appearance(browser) {
   for(const engine of ['chromium','webkit']) {
     const browser=await playwright[engine].launch();
     try {
+      for(const viewport of ['desktop','portrait']) for(const absent of [false,true]) {
+        console.log(engine,viewport,'· premier relevé',absent?'indisponible':'retardé');
+        await startup(browser,viewport,absent);
+      }
       console.log(engine,'· mouvements et images personnelles');
       await appearance(browser);
       for(const [width,height] of [[1344,756],[1440,900],[820,1180],[1180,820],[390,844],[320,568],[844,390]]) {

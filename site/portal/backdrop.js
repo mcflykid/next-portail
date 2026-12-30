@@ -40,7 +40,6 @@ function makeBackdrop() {
     const left=x%step-step, top=y%(2*pitch)-2*pitch;
     mesh.setAttribute('transform',`translate(${left} ${top}) scale(${step/110} ${pitch/95})`);
   }
-  align({x:innerWidth/2,y:innerHeight/2,step:110,pitch:95});
   window.addEventListener('portal-geometry',({detail})=>align(detail??{}));
   const pause=()=>layer.toggleAttribute('data-paused',document.hidden);
   document.addEventListener('visibilitychange',pause);

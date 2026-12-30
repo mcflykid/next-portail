@@ -8,7 +8,7 @@ Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité enc
 
 ## Sur la grille
 
-La grille indique la mémoire libre en Go ou, à défaut, en pourcentage. La fenêtre donne le volume utilisé, le total et le disponible en Go. Explorez jusqu’à quatre heures d’historique au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+La tuile RAM affiche la mémoire disponible et la capacité totale du même relevé, par exemple « 10 / 16 Go libres ». Si seul le taux d’utilisation est connu, elle indique le pourcentage libre. La valeur reste affichée jusqu’au relevé suivant. La fenêtre donne le volume utilisé, le total et le disponible en Go. Explorez jusqu’à quatre heures d’historique au pointeur ou au clavier. Cliquez sur le cadran ou touchez-le pour consulter le détail.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

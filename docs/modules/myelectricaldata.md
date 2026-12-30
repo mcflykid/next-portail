@@ -8,7 +8,7 @@ Comparez la consommation des sept derniers jours complets disponibles à celle d
 
 ## Sur la grille
 
-La grille indique la consommation en kWh du dernier jour complet disponible, avec « Hier » ou la date du relevé. La fenêtre affiche les dates, le total en kWh, la moyenne quotidienne et l’écart entre les deux semaines. La variation en pourcentage exige un total précédent positif. Touchez une barre ou utilisez les flèches, Début ou Fin pour consulter une journée. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
+La tuile « My Electrical » indique la consommation en kWh du dernier jour complet disponible, avec « Hier » ou la date du relevé. La fenêtre affiche les dates, le total en kWh, la moyenne quotidienne et l’écart entre les deux semaines. La variation en pourcentage exige un total précédent positif. Touchez une barre ou utilisez les flèches, Début ou Fin pour consulter une journée. Cliquez sur l’icône ou touchez-la pour consulter le détail. **Ouvrir** rejoint le service dans un nouvel onglet.
 
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
 

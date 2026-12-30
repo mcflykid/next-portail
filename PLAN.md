@@ -20,7 +20,8 @@ La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche d
 | B | Modèles publics | État, texte, géométrie, fond animé | Vérification des états sans données inventées, pavage sur écrans variés et animation limitée aux rainures |
 | C | A et B | Intégration de la grille, des gestes et des fenêtres | Essais sur les deux moteurs, horloge, météo, liens et détails, clavier, focus, rotation, contours et variantes de données |
 | D | C | Banc Linux amd64 isolé et protégé | Construction bornée, limites stables à l’exécution, comparaison sur données fictives, refus anonyme et validation par le destinataire |
-| E | D validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
+| D2 | D | Retouches demandées après l’essai Safari | Départ synchronisé du motif, titres alignés, accords et mémoire, vérification des logos personnels hors distribution, second essai du destinataire |
+| E | D2 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
 
 ## Historique des lots 0.2.0
 

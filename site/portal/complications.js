@@ -8,7 +8,11 @@ const error = Object.freeze({text:'Erreur', tone:'error'});
 const unknown = Object.freeze({text:'Inconnu', tone:'unknown'});
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const percent = n => Number.isFinite(n) && n >= 0 && n <= 100;
-const quantity = (n, name) => count(n) ? normal(n+' '+name+(n>1?'s':'')) : unknown;
+function quantity(n, name, empty) {
+  if (!count(n)) return unknown;
+  if (!n && empty) return normal(empty);
+  return normal(n+' '+name+(n>1?'s':''));
+}
 const stamp = t => Number.isSafeInteger(t) && t > 0 && t <= 8640000000000;
 
 // Le statut appartient au cadran. L’âge et les échecs concernent le relevé
@@ -65,8 +69,8 @@ function processor(system) {
 function memory(system) {
   const {total, free, ram} = system ?? {};
   if (Number.isFinite(total) && total>0 && Number.isFinite(free) && free>=0 && free<=total) {
-    const value = free>0 && free<0.1 ? '< 0,1' : free.toLocaleString('fr-FR', {maximumFractionDigits:1});
-    return normal(value+' Go libres');
+    const amount = n => n>0 && n<0.1 ? '< 0,1' : n.toLocaleString('fr-FR', {maximumFractionDigits:1});
+    return normal(amount(free)+' / '+amount(total)+' Go libres');
   }
   return percent(ram) ? normal(Math.round(100-ram)+' % libres') : unknown;
 }
@@ -172,7 +176,8 @@ const sources = {
 // now est exprimé en millisecondes, les horodatages du collecteur en secondes.
 // null laisse le logo seul. Seule la consommation porte un second libellé de date.
 export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', refreshSeconds = 5) {
-  if (!data || !data.timestamp || typeof id !== 'string') return null;
+  if (typeof id !== 'string') return null;
+  if (!data?.timestamp) return id!=='plex' && Object.hasOwn(sources,id) ? unknown : null;
   const seconds = Math.floor(now/1000);
   if (id === 'bookorbit' || Object.hasOwn(plexGroups, id)) return gallery(data, id, seconds, zone);
   if (!Object.hasOwn(sources, id)) return null;
@@ -191,7 +196,7 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', 
     case 'releases': {
       const today = day(seconds, zone);
       if (!today) return unknown;
-      return day(data.observed.releases, zone) === today ? quantity(data.releases?.count, 'sortie') : check;
+      return day(data.observed.releases, zone) === today ? quantity(data.releases?.count, 'sortie', 'Aucune sortie') : check;
     }
     case 'plex': {
       const budget=Number.isInteger(refreshSeconds) ? Math.min(1800,Math.max(5,refreshSeconds))+60 : 65;

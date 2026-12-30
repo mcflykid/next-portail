@@ -12,9 +12,9 @@ let timer, tick;
 function face(button) {
   const node=button.querySelector('.dial');
   node.innerHTML='<svg viewBox="0 0 100 112" aria-hidden="true" fill="#fff" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif">'+
-    '<text x="50" y="59" font-size="24" font-weight="650"></text>'+
-    '<text x="50" y="77" font-size="10.8" fill="#c6cad1"></text></svg>';
-  const [hours,calendar]=node.querySelectorAll('text');
+    '<text x="50" y="54" font-size="24" font-weight="650"></text></svg>';
+  const hours=node.querySelector('text');
+  const calendar=button.querySelector('.caption');
   return now=>{
     const value=time.format(now);
     const label=day.format(now);

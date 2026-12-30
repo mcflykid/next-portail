@@ -275,5 +275,11 @@ export function initGrid(dials) {
     arrange();
     align(button);
   }
-  return {syncCenter,replaceDial,reveal};
+  // Calculer les deux couches dans la même trame avant de les rendre visibles.
+  function settle() {
+    resize();
+    cancelAnimationFrame(pending);
+    geometry();
+  }
+  return {syncCenter,replaceDial,reveal,settle};
 }

@@ -46,6 +46,12 @@ test('Demandes et sorties ont des compteurs distincts, y compris à zéro et au 
   const data = {observed:{requests:timestamp, releases:timestamp}, requests:{count:1}, releases:{count:3}};
   assert.deepEqual(read('seerr', data), normal('1 demande'));
   assert.deepEqual(read('releases', data), normal('3 sorties'));
+  for(const n of [1,2]) {
+    const suffix=n===1?'':'s';
+    assert.deepEqual(read('seerr', {...data,requests:{count:n}}), normal(n+' demande'+suffix));
+    assert.deepEqual(read('releases', {...data,releases:{count:n}}), normal(n+' sortie'+suffix));
+  }
+  assert.deepEqual(read('releases', {...data, releases:{count:0}}), normal('Aucune sortie'));
   assert.deepEqual(read('seerr', {...data, requests:{count:0}}), normal('0 demande'));
   assert.deepEqual(read('releases', {...data, observed:{releases:timestamp-1000}}), check);
   for (const count of [NaN, -1, 0.1, '1', null, 2 ** 53]) {
@@ -56,7 +62,12 @@ test('Demandes et sorties ont des compteurs distincts, y compris à zéro et au 
 test('Une source commune ne prête ni ses mesures ni sa fraîcheur au cadran voisin', () => {
   const data = {observed:{system:timestamp}, system:{cpu:8, temp:41, ram:38, total:16, free:10}};
   assert.deepEqual(read('cpu', data), normal('8 % · 41 °C'));
-  assert.deepEqual(read('ram', data), normal('10 Go libres'));
+  assert.deepEqual(read('ram', data), normal('10 / 16 Go libres'));
+  const memory=(free,total)=>read('ram',{...data,system:{free,total}});
+  assert.deepEqual(memory(4.23,7.88),normal('4,2 / 7,9 Go libres'));
+  assert.deepEqual(memory(0,32),normal('0 / 32 Go libres'));
+  assert.deepEqual(memory(.03,7.5),normal('< 0,1 / 7,5 Go libres'));
+  assert.deepEqual(memory(22.5,31.2),normal('22,5 / 31,2 Go libres'));
   assert.deepEqual(read('cpu', {...data, system:{cpu:0}}), normal('0 %'));
   assert.deepEqual(read('ram', {...data, system:{ram:25}}), normal('75 % libres'));
   assert.deepEqual(read('cpu', {...data, system:{temp:41, ram:20}}), unknown);
@@ -193,6 +204,15 @@ test('Alertes exige le bilan courant, ses constats et sa propre échéance', () 
   assert.deepEqual(state({...report, level:'critical'}), unknown);
   assert.deepEqual(state({...report, resources:[{...fact, at:timestamp-2000}]}), unknown);
   assert.deepEqual(state({...report, resources:[fact, {...fact,module:'inconnu'}]}), unknown);
+});
+
+test('Sans premier relevé les mesures restent inconnues et les liens gardent leur logo', () => {
+  for(const id of ['cpu','ram','raid','freebox-delta','myelectricaldata','releases','seerr','dockhand']) {
+    assert.deepEqual(complication(id,{},now),unknown);
+  }
+  for(const id of ['github','plex','airvpn','c411-site','freetv','tautulli','clock']) {
+    assert.equal(complication(id,{},now),null);
+  }
 });
 
 test('Un document incomplet ne doit ni lever une exception ni altérer les autres mesures', () => {

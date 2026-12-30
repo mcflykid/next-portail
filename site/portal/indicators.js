@@ -17,20 +17,26 @@ function indicate(node,id,label,d,now,zone) {
   }
   const b=previous || document.createElement('b');
   if(!previous) face.append(b);
-  const {detail,tone}=value;
-  const text=id==='ram' ? value.text.replace(/ libres$/,'') : value.text;
+  const {text,detail,tone}=value;
   if(node.dataset.tone!==tone) node.dataset.tone=tone;
   const summary=detail ? text+' · '+detail : text;
   if(b.dataset.value!==summary) {
-    b.textContent=text;
     b.dataset.value=summary;
     b.classList.toggle('long',text.length>10);
+    if(id==='ram' && text.endsWith(' Go libres')) {
+      // Garder les chiffres ensemble. Sur deux lignes l’unité reste lisible.
+      const amounts=document.createElement('span');
+      const unit=document.createElement('span');
+      unit.textContent='Go libres';
+      amounts.textContent=text.slice(0,-unit.textContent.length-1);
+      b.replaceChildren(amounts,' ',unit);
+    } else b.textContent=text;
     if(detail) {
       const date=document.createElement('small');
       date.textContent=detail;
       b.append(date);
     }
-    node.setAttribute('aria-label',label+' · '+(id==='ram'?value.text:summary));
+    node.setAttribute('aria-label',label+' · '+summary);
   }
 }
 

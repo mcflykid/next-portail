@@ -211,9 +211,13 @@ function geometry(root) {
       const rect=parts[i],label=node.querySelector('.caption');
       if(!label || !rect.width || !inside(rect,bounds) || Math.abs(rect.width-rect.height*104/116)>1 ||
           node.querySelectorAll('.orbit svg path').length!==1)return true;
+      if(!label.innerText || !box(label).width || !inside(box(label),rect))return true;
       if(node.closest('[data-key]').dataset.key==='clock'){
-        if(node.querySelectorAll('.dial text').length!==2 || box(label).height)return true;
-      }else if(!label.innerText || !box(label).width || !inside(box(label),rect))return true;
+        const time=node.querySelectorAll('.dial text');
+        if(time.length!==1 || !/^\d{2}:\d{2}$/.test(time[0].textContent) ||
+           !/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(label.innerText) ||
+           Math.abs(box(label).y-rect.y-(box(cells[0].querySelector('.caption')).y-parts[0].y))>1)return true;
+      }
       return parts.slice(i+1).some(other=>{
         const dx=Math.abs(rect.x-other.x),dy=Math.abs(rect.y-other.y);
         return dx<rect.width-1 && dy<rect.height*(1-dx/(2*rect.width))-1;
