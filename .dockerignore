@@ -165,6 +165,10 @@
 !src/lib.rs
 !src/public.rs
 !src/publish.rs
+!src/report.rs
+!src/report/readings.rs
+!src/report/resources.rs
+!src/report/tests.rs
 !src/runtime.rs
 !src/main.rs
 !src/settings.rs

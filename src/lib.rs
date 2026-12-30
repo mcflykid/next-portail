@@ -8,6 +8,7 @@ pub mod engine;
 mod files;
 mod public;
 mod publish;
+pub mod report;
 mod runtime;
 pub mod settings;
 mod sheets;

@@ -1,0 +1,345 @@
+//! Synthèse du dernier index public. Aucun message, titre ou libellé externe
+//! n’entre dans les phrases. Seul le champ `report` du résultat est publiable.
+use crate::settings::Settings;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::cmp::Reverse;
+mod readings;
+mod resources;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Level {
+    #[default]
+    Ok,
+    Unknown,
+    Warning,
+    Critical,
+}
+use Level::{Critical, Unknown, Warning};
+
+struct Reading {
+    module: &'static str,
+    code: &'static str,
+    title: &'static str,
+    level: Level,
+    at: Option<i64>,
+    since: Option<i64>,
+    fact: String,
+    detail: String,
+    advice: Option<&'static str>,
+    resource: bool,
+}
+impl Reading {
+    fn lifetime(&self, settings: &Settings) -> i64 {
+        // Beszel horodate la température indépendamment de la charge CPU.
+        if self.code == "temperature" {
+            181
+        } else {
+            readings::lifetime(settings, self.module)
+        }
+    }
+
+    fn recovery(&self) -> String {
+        match self.code {
+            "airvpn" => "Le tunnel VPN est de nouveau actif.",
+            "freebox-delta" => "La Freebox confirme le retour de la connexion Internet.",
+            "smart" => "Les nouveaux tests SMART ne signalent plus d’erreur.",
+            "raid" => "Le RAID est de nouveau fonctionnel.",
+            "dockhand" => "Les conteneurs observés sont de nouveau opérationnels.",
+            "c411" => "La Seedbox ne signale plus de transfert en attente de sources.",
+            "cpu" => "La charge du processeur est repassée sous le seuil d’alerte.",
+            "temperature" => "La température du processeur est repassée sous le seuil d’alerte.",
+            "ram" => "L’utilisation de la mémoire est repassée sous le seuil d’alerte.",
+            "dsm" => "La charge du NAS est revenue à la normale.",
+            _ => {
+                return format!(
+                    "{} · L’occupation est repassée sous le seuil d’alerte.",
+                    self.title
+                );
+            }
+        }
+        .to_owned()
+    }
+
+    fn new(
+        module: &'static str,
+        title: &'static str,
+        at: Option<i64>,
+        level: Level,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            module,
+            code: module,
+            title,
+            at,
+            level,
+            fact: text.into(),
+            detail: String::new(),
+            since: None,
+            advice: None,
+            resource: false,
+        }
+    }
+    fn code(mut self, code: &'static str) -> Self {
+        self.code = code;
+        self
+    }
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+    fn advice(mut self, tip: &'static str) -> Self {
+        self.advice = Some(tip);
+        self
+    }
+    fn entry(&self) -> Value {
+        let text = if self.detail.is_empty() {
+            self.fact.clone()
+        } else {
+            format!("{} {}", self.fact, self.detail)
+        };
+        json!({"module":self.module,"title":self.title,"level":self.level,"text":text,"at":self.at,
+            "since":self.since,"advice":self.advice})
+    }
+}
+
+// L'état mémorisé ne contient aucune phrase. Une ancienne formulation, même
+// correcte au moment de sa production, ne constitue jamais une observation.
+#[derive(Default, Serialize, Deserialize)]
+struct Trace {
+    policy: [u32; 4],
+    last: i64,
+    since: Option<i64>,
+    active: Level,
+    candidate: Level,
+    started: Option<i64>,
+    recovered: Option<i64>,
+}
+impl Trace {
+    fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
+        // Reclasser une mesure n’est ni une guérison ni un incident sur les
+        // autres cadrans. Conserver uniquement les règles de ce signal.
+        let limits = match code {
+            "cpu" => Some(crate::settings::Metric::Cpu),
+            "ram" => Some(crate::settings::Metric::Ram),
+            "local_free" | "portal_free" | "host_free" | "nas_free" => {
+                Some(crate::settings::Metric::Stockage)
+            }
+            _ => None,
+        }
+        .map(|m| resources::limits(settings, m))
+        .unwrap_or_default();
+        let policy = [
+            settings.alertes.confirmation_s,
+            settings.alertes.retablissement_s,
+            limits.0 as u32,
+            limits.1 as u32,
+        ];
+        serde_json::from_value::<Self>(value.clone())
+            .ok()
+            .filter(|v| {
+                v.policy == policy
+                    && (1..=now).contains(&v.last)
+                    && [v.since, v.started, v.recovered]
+                        .into_iter()
+                        .flatten()
+                        .all(|t| (1..=v.last).contains(&t))
+                    && (v.active >= Warning) == v.since.is_some()
+            })
+            .unwrap_or(Self {
+                policy,
+                ..Self::default()
+            })
+    }
+
+    fn observe(
+        &mut self,
+        row: &mut Reading,
+        s: &Settings,
+        now: i64,
+        events: &mut Vec<Value>,
+    ) -> Option<Reading> {
+        // Une lacune suspend le constat sans prouver un retour à la normale.
+        if row.level == Unknown || row.at.is_none() {
+            self.started = None;
+            return None;
+        }
+        let at = row.at?;
+        if at < self.last {
+            *self = Self {
+                policy: self.policy,
+                ..Self::default()
+            };
+        }
+        let fresh = at > self.last;
+        let gap = at - self.last > row.lifetime(s);
+        if self.candidate != row.level || gap || self.started.is_none() {
+            self.started = Some(row.since.unwrap_or(at));
+        }
+        self.candidate = row.level;
+        self.last = at;
+        let start = self.started.unwrap_or(at);
+        let active = self.active >= Warning;
+        if row.level >= Warning {
+            self.recovered = None;
+            let confirmed = self.active == row.level
+                || (fresh && at - start >= i64::from(s.alertes.confirmation_s));
+            if confirmed {
+                let since = *self.since.get_or_insert(start);
+                if self.active < row.level {
+                    events.push(json!({"code":row.code,"kind":"open","level":row.level,
+                        "at":at,"since":since,"text":row.fact}));
+                }
+                self.active = row.level;
+                row.since = Some(since);
+            } else {
+                row.level = Warning;
+                row.since = Some(start);
+                row.advice = None;
+                row.fact
+                    .push_str(" Un nouveau relevé doit confirmer la durée de cette situation.");
+            }
+        } else if active {
+            if fresh && at - start >= i64::from(s.alertes.retablissement_s) {
+                let text = row.recovery();
+                events.push(json!({"code":row.code,"kind":"recovery","level":Level::Ok,
+                    "at":at,"since":self.since,"text":text}));
+                self.recovered = Some(at);
+                self.since = None;
+                self.active = Level::Ok;
+            } else {
+                row.level = Warning;
+                row.fact.push_str(" Le rétablissement reste à confirmer.");
+                row.since = self.since;
+            }
+        }
+        self.recovered = self.recovered.filter(|t| now - *t < 86_400);
+        let back = self.recovered?;
+        Some(Reading::new(
+            row.module,
+            row.title,
+            Some(back),
+            Level::Ok,
+            row.recovery(),
+        ))
+    }
+}
+
+/// `previous` est le résultat privé du cycle précédent. Il peut être nul au
+/// premier démarrage ou après la désactivation du rapport.
+pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
+    let now = public["timestamp"].as_i64().unwrap_or_default().max(0);
+    let mut rows = readings::collect(public, settings, now);
+    let mut memory = json!({});
+    let mut events = Vec::new();
+    let mut recoveries = Vec::new();
+    let mut until = now.saturating_add(180);
+    for row in &mut rows {
+        if row.level != Unknown
+            && let Some(at) = row.at
+        {
+            until = until.min(at.saturating_add(row.lifetime(settings)));
+        }
+        if public["status"][row.module]["state"] == "unconfigured" {
+            continue;
+        }
+        let mut trace = Trace::restore(&previous["memory"][row.code], now, row.code, settings);
+        if let Some(recovery) = trace.observe(row, settings, now, &mut events) {
+            recoveries.push(recovery);
+        }
+        if trace.active >= Warning || trace.candidate >= Warning || trace.recovered.is_some() {
+            memory[row.code] = json!(trace);
+        }
+    }
+    // Au redémarrage, la première publication peut précéder les mesures
+    // secondaires. Ne garder que leurs incidents ouverts, jamais leur texte.
+    for (id, code) in [
+        ("cpu", "temperature"),
+        ("raid", "smart"),
+        ("dsm", "nas_free"),
+        ("storage", "host_free"),
+        ("storage", "local_free"),
+        ("storage", "portal_free"),
+    ] {
+        if !readings::enabled(public, settings, id)
+            || rows.iter().any(|r| r.code == code)
+            || public["status"][id]["state"] == "unconfigured"
+            || (code == "portal_free" && public["storage"]["shared"] == true)
+        {
+            continue;
+        }
+        let mut held = Trace::restore(&previous["memory"][code], now, code, settings);
+        if held.active >= Warning {
+            held.started = None;
+            memory[code] = json!(held);
+        }
+    }
+    rows.sort_by_key(|r| Reverse(r.level));
+    recoveries.sort_by_key(|r| Reverse(r.at));
+    let level = rows.first().map_or(Unknown, |r| r.level);
+    let title = match level {
+        Critical => "Incident critique confirmé",
+        Warning => "Un point demande votre attention",
+        Unknown => "Bilan incomplet",
+        Level::Ok => "Aucune anomalie détectée",
+    };
+    let summary = match rows.first() {
+        None => "Aucun relevé récent ne permet encore de vérifier les services.".to_owned(),
+        Some(first) if level == Level::Ok => recoveries.first().unwrap_or(first).fact.clone(),
+        Some(first) => {
+            let mut text = first.fact.clone();
+            if let Some(second) = rows.get(1).filter(|r| r.level >= Warning) {
+                text.push(' ');
+                text.push_str(&second.fact);
+            } else if let Some(ok) = rows.iter().find(|r| r.level == Level::Ok && !r.resource) {
+                text.push(' ');
+                text.push_str(&ok.fact);
+            }
+            text
+        }
+    };
+    let mut report = json!({"level":level,"title":title,"summary":summary,"updatedAt":now,
+        "validUntil":until,"incidents":[],"resources":[],"verified":[],"recoveries":[]});
+    let mut facts = Vec::new();
+    let mut significant = Vec::new();
+    let (problems, normal) = rows.split_at(rows.partition_point(|r| r.level != Level::Ok));
+    for (row, section) in problems
+        .iter()
+        .map(|r| (r, "incidents"))
+        .chain(recoveries.iter().map(|r| (r, "recoveries")))
+        .chain(
+            normal
+                .iter()
+                .map(|r| (r, if r.resource { "resources" } else { "verified" })),
+        )
+    {
+        report[section]
+            .as_array_mut()
+            .expect("section")
+            .push(row.entry());
+        significant.push(json!([
+            section,
+            row.module,
+            row.code,
+            row.level,
+            row.fact,
+            row.since,
+            (section == "recoveries").then_some(row.at)
+        ]));
+        if facts.len() < 12 {
+            facts.push(
+                json!({"index":facts.len(),"section":section,"level":row.level,"text":row.fact}),
+            );
+        }
+    }
+    let revision = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&significant).expect("faits"))
+    );
+    json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events})
+}
