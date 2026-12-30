@@ -5,6 +5,9 @@ export function jacketStyles(owner) {
   if(!sheet?.isConnected) sheet=loadStyle('/portal/carousel.css',owner);
 }
 
+// Largeur / hauteur de chaque insert papier projeté depuis la caméra 3D.
+const paper={bluray:.795302,box:.65105,album:.976442,book:.623861};
+
 // Une seule géométrie pour une jaquette de galerie et une lecture Plex.
 // Le canevas de la fiche vient au-dessus de la coque vide, sans réencodage.
 export function jacket(parent,kind) {
@@ -17,12 +20,45 @@ export function jacket(parent,kind) {
   if(!sheet?.isConnected) jacketStyles('plex');
   const poster=part(parent,'poster');
   poster.dataset.support=kind;
-  if(['bluray','box','album'].includes(kind)) poster.classList.add('disc-case');
+  if(Object.hasOwn(paper,kind)) {
+    poster.classList.add('disc-case');
+    poster.style.setProperty('--paper',paper[kind]);
+  }
   poster.setAttribute('aria-hidden','true');
   const frame=part(poster,'support');
   if(kind==='album') part(frame,'disc');
   part(frame,'shell');
   return frame;
+}
+
+export function printCover(canvas,image) {
+  canvas.getContext('2d').drawImage(image,0,0);
+  const support=canvas.parentElement;
+  const kind=support.parentElement.dataset.support;
+  const ratio=image.width/image.height;
+  // Ne pas changer le format du support pour une image panoramique.
+  if(kind!=='album' && ratio>=.5 && ratio<=.9) support.style.setProperty('--ratio',ratio);
+  if(!Object.hasOwn(paper,kind) || (kind==='album'?Math.abs(ratio-1)>.02:ratio<.5 || ratio>.9)) return;
+  // Fond perdu sous la jaquette intacte. Retourner les bords comme un
+  // rabat pour prolonger le motif sans étirer une ligne de pixels.
+  const scale=ratio/paper[kind];
+  const sides=scale<1;
+  const edge=document.createElement('canvas');
+  const w=edge.width=Math.round(144*paper[kind]);
+  const h=edge.height=144;
+  const ctx=edge.getContext('2d');
+  if(sides) {
+    const gap=Math.ceil(w*(1-scale)/2);
+    ctx.setTransform(-1,0,0,1,w,0);
+    ctx.drawImage(image,w-gap,0,w*scale,h);
+    ctx.drawImage(image,gap-w*scale,0,w*scale,h);
+  } else {
+    const gap=Math.ceil(h*(1-1/scale)/2);
+    ctx.setTransform(1,0,0,-1,0,h);
+    ctx.drawImage(image,0,h-gap,w,h/scale);
+    ctx.drawImage(image,0,gap-h/scale,w,h/scale);
+  }
+  support.querySelector('.shell').append(edge);
 }
 
 // Même échantillonnage pour Plex et les galeries, avant tout pli ou reflet.

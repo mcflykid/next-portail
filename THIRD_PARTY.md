@@ -4,7 +4,7 @@ Le code original de Next Portail est sous [Apache-2.0](LICENSE). Les composants 
 
 ## Boîtiers des médias
 
-Les trois fichiers `site/portal/boitier-*.webp` sont des rendus originaux de modèles 3D créés pour Next Portail. Les boîtiers vides ne contiennent aucune affiche ni pochette. L’inscription typographique « Blu-ray » désigne le format. Les illustrations fictives de la démonstration sont distinctes des données de lecture.
+Les quatre fichiers `site/portal/boitier-*.webp` sont des rendus originaux de modèles 3D créés pour Next Portail avec Blender. Les boîtiers et le livre sont fournis sans illustration. L’inscription typographique « Blu-ray » désigne le format. Les illustrations fictives de la démonstration sont distinctes des données de lecture.
 
 ## Composants Rust
 

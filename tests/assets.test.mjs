@@ -53,12 +53,15 @@ test('la liste Docker exclut les données privées et contient chaque source req
   assert.notEqual(checkInventory().status,0);
 });
 
-test('seuls les trois boîtiers du carrousel sont admis, intacts et sans métadonnées',t=>{
+test('seuls les quatre boîtiers du carrousel sont admis, intacts et sans métadonnées',t=>{
+  const kinds=['bluray','cd','dvd','livre'];
+  assert.deepEqual(fs.readdirSync('site/portal').filter(name=>name.endsWith('.webp')).sort(),
+    kinds.map(kind=>'boitier-'+kind+'.webp'));
   const {root,checkInventory}=inventory(t);
   const dir=path.join(root,'site/portal');
   const list=path.join(root,'.dockerignore');
   const manifest=fs.readFileSync(list,'utf8');
-  for(const kind of ['bluray','cd','dvd']) {
+  for(const kind of kinds) {
     const file=path.join(dir,'boitier-'+kind+'.webp');
     const bytes=fs.readFileSync(file);
     assert.ok(bytes.length<32*1024);
@@ -141,7 +144,8 @@ test('Caddy accepte chaque élément du cœur et refuse les autres chemins du po
     .matchAll(/^\s+"portal\/([a-z0-9._-]+)",$/gm)].map(m=>m[1]));
   assert.deepEqual([...served].sort(),files);
   assert.deepEqual(files.filter(name=>!allowed.test('/portal/'+name)),[],'Fichier absent de la projection HTTP');
-  for(const name of ['private.js','boitier-perso.webp','boitier-dvd.jpg','cache.css','panels.js','components.js.bak','dev.css','../config.yaml','.env',
+  for(const name of ['private.js','boitier-perso.webp','boitier-dvd.jpg','boitier-livres.webp','boitier-livre.jpg',
+    'cache.css','panels.js','components.js.bak','dev.css','../config.yaml','.env',
     'appdata/icons/next.svg','portail.sqlite3','carousel.js.map'])
     assert.ok(!allowed.test('/portal/'+name),name);
 });

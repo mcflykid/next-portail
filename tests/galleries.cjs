@@ -147,17 +147,43 @@ async function geometry(q,desktop,expected) {
   }
 }
 
-async function material(c,name) {
+// Dimensions en pixels CSS avant changement des coques, du dialogue à la carte.
+// Les lignes correspondent aux galeries simples puis à BookOrbit.
+const frames={
+  desktop:[[590,640,532,490,532,490],[836,792,778,642,383,315]],
+  portrait:[[354,596,320,476,320,476],[354,739,320,619,320,565]],
+  compact:[[284,523,258,427,258,427],[284,420,258,324,258,270]],
+  landscape:[[590,359,564,263,564,263],[620,300,594,206,594,161]]
+};
+
+async function material(c,name,viewport) {
   const metrics=await c.evaluate(node=>{
     const front=node.querySelector('canvas.cover');
     const model=node.querySelector('.support');
+    const shell=model.querySelector('.shell');
+    const image=getComputedStyle(shell,'::before');
+    const face=front.getBoundingClientRect();
+    const layers=document.elementsFromPoint(face.x+face.width/2,face.y+face.height/2);
+    const skew=new DOMMatrixReadOnly(getComputedStyle(front).transform);
     const spine=node.querySelector('.manga-spine');
     const disc=node.querySelector('.disc');
     const poster=node.querySelector('.poster').getBoundingClientRect();
     const r=disc?.getBoundingClientRect();
+    const gloss=disc && getComputedStyle(disc);
+    const inset=gloss?.clipPath.match(/^inset\(0px 0px 0px ([\d.]+)%\)$/);
     return {
       format:node.dataset.support,
-      caseImage:getComputedStyle(model.querySelector('.shell'),'::before').backgroundImage,
+      frame:[node.closest('dialog'),node.closest('.galleries'),node].flatMap(el=>{
+        const {width,height}=el.getBoundingClientRect();
+        return [width,height];
+      }),
+      shared:front.matches('.poster.disc-case > .support > .shell + canvas.cover'),
+      caseImage:image.backgroundImage,
+      projected:layers.indexOf(front)>=0 && layers.indexOf(shell)>layers.indexOf(front) &&
+        Number(getComputedStyle(shell).opacity)>0 && image.backgroundSize==='100% 100%' &&
+        image.content!=='none' && image.display!=='none' && image.visibility==='visible' && Number(image.opacity)>0 &&
+        parseFloat(image.width)>=face.width-1 && parseFloat(image.height)>=face.height-1,
+      skew:skew.a===1 && skew.c===0 && skew.d===1 ? skew.b : 0,
       tilt:getComputedStyle(model).transform,
       reflection:getComputedStyle(model,'::after').backgroundImage,
       shadow:getComputedStyle(model).filter,
@@ -165,15 +191,23 @@ async function material(c,name) {
       ratio:front.width/front.height,
       rendered:front.clientWidth/front.clientHeight,
       spine:spine && spine.width>0 && spine.clientWidth>0,
-      disc:disc && r.x+r.width/2>front.getBoundingClientRect().right && r.right<=poster.right+1 &&
-        getComputedStyle(disc).maskImage!=='none' && getComputedStyle(disc).backgroundImage.includes('conic-gradient')
+      disc:disc && r.x+r.width/2>face.right && r.right<=poster.right+1 &&
+        Math.abs(r.width-r.height)<1 && gloss.borderTopLeftRadius==='50%' &&
+        gloss.backgroundImage.includes('conic-gradient') &&
+        /radial-gradient\([^)]*(transparent|rgba\([^)]*,\s*0\))/.test(gloss.maskImage) &&
+        inset && Number(inset[1])>0 && Number(inset[1])<50 && r.left+r.width*Number(inset[1])/100>=face.right-1
     };
   });
+  const expected=frames[viewport][books.includes(name)?1:0];
+  assert(metrics.frame.every((v,i)=>Math.abs(v-expected[i])<1),name+' · cadre '+JSON.stringify(metrics.frame));
   assert.equal(metrics.format,['bluray','box','album','bd','comics','book','manga'][names.indexOf(name)]);
-  const kind={Films:'bluray',Séries:'dvd',Albums:'cd'}[name];
+  const kind={Films:'bluray',Séries:'dvd',Albums:'cd',Livres:'livre'}[name];
+  assert.equal(metrics.shared,!!kind,name+' · structure du support');
   if(kind) {
     const asset='/portal/boitier-'+kind+'.webp';
-    assert.ok(metrics.caseImage.includes(asset),'Boîtier non distribué pour '+name);
+    assert.equal(metrics.caseImage.match(/^url\(["']?(.*?)["']?\)$/)?.[1],origin+asset,'Boîtier non distribué pour '+name);
+    assert.ok(metrics.projected,name+' · projection du boîtier sous la jaquette');
+    assert.ok(name==='Livres'?metrics.skew>0:metrics.skew<0,name+' · inclinaison de la face');
     assert(await c.evaluate(async(_,src)=>{
       const test=new Image();test.src=src;
       await test.decode();
@@ -186,7 +220,7 @@ async function material(c,name) {
   assert.equal(metrics.fit,'contain');
   assert(Math.abs(metrics.ratio-metrics.rendered)<.025,name+' · proportions '+JSON.stringify(metrics));
   if(name==='Manga') assert(metrics.spine);
-  if(name==='Albums') assert(metrics.disc);
+  if(name==='Albums') assert(metrics.disc,'CD rond et reflet irisé réservé à la zone visible hors du noyau');
 }
 
 const play=c=>c.locator('footer button').nth(1);
@@ -198,14 +232,14 @@ function insert(items,name,title) {
   items[name].unshift({...row,ref:revision([title,name]),stamp:row.stamp+1,title});
 }
 
-async function selection({q,card,items,open,close,refresh,snap,resources}) {
+async function selection({q,card,items,open,close,refresh,snap,resources,viewport}) {
   for(const [id,names] of Object.entries(groups)) {
     await open(id);
     assert.deepEqual(await q('dialog article').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),names);
     for(const name of names) {
       const c=card(name);
       await c.locator('canvas.cover:not([hidden])').waitFor();
-      await material(c,name);
+      await material(c,name,viewport);
       if(names.length===1) await singleView(c,name);
       assert.equal(await title(c),'Horizon 0');
     }
@@ -267,7 +301,7 @@ async function inventory({q,open,close,snap,viewport,page,card}) {
       if(id==='bookorbit') await q('.gallery-picker button').filter({hasText:name}).click();
       const c=card(name);
       await c.locator('canvas.cover:not([hidden])').waitFor();
-      await material(c,name);
+      await material(c,name,viewport);
       if(names.length===1) await singleView(c,name);
       await geometry(q,false,names);
       assert.equal(await c.evaluate(n=>n.getAnimations({subtree:true}).length),0);

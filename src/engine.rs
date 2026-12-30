@@ -66,6 +66,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/boitier-bluray.webp",
     "portal/boitier-cd.webp",
     "portal/boitier-dvd.webp",
+    "portal/boitier-livre.webp",
     "portal/cache.js",
     "portal/carbone.png",
     "portal/carousel.css",

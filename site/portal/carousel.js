@@ -1,7 +1,7 @@
 import {content,panel,fit,motion,element,picture} from '/portal/ui.js';
 import {importShared} from '/portal/cache.js';
 
-const [{artworkColor,jacket,jacketStyles},{swipe}]=await Promise.all([
+const [{artworkColor,jacket,jacketStyles,printCover},{swipe}]=await Promise.all([
   importShared('/portal/artwork.js'),importShared('/portal/swipe.js')
 ]);
 jacketStyles('additions');
@@ -261,11 +261,7 @@ function illustrate(slide,card,entry,key,signal) {
     const color=artworkColor(image,key);
     if(color) card.style.setProperty('--gallery-tint',color);
     if(card.dataset.support==='manga') mangaSpine(canvas,image);
-    else canvas.getContext('2d').drawImage(image,0,0);
-    // Garder le support reconnaissable si l’illustration est panoramique.
-    const ratio=canvas.width/canvas.height;
-    if(card.dataset.support!=='album' && ratio>=.5 && ratio<=.9)
-      support.style.setProperty('--ratio',ratio);
+    else printCover(canvas,image);
   });
 }
 
@@ -280,6 +276,8 @@ function mangaSpine(cover,image) {
   const ctx=spine.getContext('2d');
   ctx.drawImage(image,0,0,fold,image.height,0,0,fold,image.height);
   cover.getContext('2d').drawImage(image,fold,0,cover.width,cover.height,0,0,cover.width,cover.height);
+  const ratio=cover.width/cover.height;
+  if(ratio>=.5 && ratio<=.9) cover.parentElement.style.setProperty('--ratio',ratio);
   const shade=ctx.createLinearGradient(0,0,fold,0);
   shade.addColorStop(0,'#0009');
   shade.addColorStop(.7,'#0004');

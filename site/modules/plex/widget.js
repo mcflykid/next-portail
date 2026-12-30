@@ -1,7 +1,7 @@
 import {samplePlayers} from '/portal/preferences.js';
 import {portalClock,importShared,readSheet} from '/portal/cache.js';
 import {fit,motion,paint} from '/portal/ui.js';
-const {artworkColor,jacket}=await importShared('/portal/artwork.js');
+const {artworkColor,jacket,printCover}=await importShared('/portal/artwork.js');
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
@@ -322,7 +322,7 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     if(f.cover) {
       picture(jacket(row,kind(f)),f,f.music?'♫':'▶',null,(canvas,image)=>{
         if(signal?.aborted || !row.isConnected || !canvas.isConnected) return;
-        canvas.getContext('2d').drawImage(image,0,0);
+        printCover(canvas,image);
         tint(panel,image,data,f,index);
       });
     }

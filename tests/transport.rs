@@ -61,6 +61,7 @@ fn check_local_http(sync: bool) {
         "portal/boitier-bluray.webp",
         "portal/boitier-cd.webp",
         "portal/boitier-dvd.webp",
+        "portal/boitier-livre.webp",
         "portal/cache.js",
         "portal/carbone.png",
         "portal/carousel.css",

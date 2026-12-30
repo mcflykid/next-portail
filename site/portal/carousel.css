@@ -178,34 +178,40 @@ dialog[open] .galleries article:only-child {
   box-shadow:inset 1px 0 #ffffff3b,inset 0 1px #ffffff3b,inset -1px 0 #10172766;
 }
 
-/* Projections orthographiques des trois modèles. Le canevas reste entier.
-   Le point central de chaque rendu correspond au centre du papier. */
-.poster.disc-case {
-  overflow:clip;pointer-events:auto;
-}
+/* Projections orthographiques des quatre volumes. Le centre de l'image
+   coïncide avec celui du papier, sauf pour la boîte avec disque sorti. */
+.poster.disc-case {overflow:clip;pointer-events:auto}
 .poster[data-support=bluray] {
-  --model:url(boitier-bluray.webp);--sheet-x:143.01%;--sheet-y:157.95%;--angle:-5.09deg;
-  --bound:75cqw;--paper:.667;--high:76cqh;--pos-x:54%;--pos-y:54%;
+  --model:url(boitier-bluray.webp);--sheet-x:126.766%;--sheet-y:135.383%;--angle:-3.1623deg;
+  --bound:80cqw;--high:76cqh;--pos-x:53%;--pos-y:54%;
 }
 .poster[data-support=box] {
-  --model:url(boitier-dvd.webp);--sheet-x:138.584%;--sheet-y:126.29%;--angle:-3.29deg;
-  --bound:76cqw;--paper:.667;--high:82cqh;--pos-x:55%;--pos-y:51%;
+  --model:url(boitier-dvd.webp);--sheet-x:126.738%;--sheet-y:115.784%;--angle:-3.2183deg;
+  --bound:76cqw;--high:82cqh;--pos-x:55%;--pos-y:51%;
 }
 .poster[data-support=album] {
-  --model:url(boitier-cd.webp);--sheet-x:167.16%;--sheet-y:129.57%;--angle:-1.89deg;
-  --bound:53cqw;--paper:1;--high:84cqh;--pos-x:36.4%;--pos-y:51%;
+  --model:url(boitier-cd.webp);--sheet-x:198.075%;--sheet-y:121.192%;--angle:-1.764deg;
+  --model-x:76.076%;--bound:51cqw;--high:84cqh;--pos-x:36.4%;--pos-y:51%;
+}
+.poster[data-support=book] {
+  --model:url(boitier-livre.webp);--sheet-x:139.042%;--sheet-y:124.954%;--angle:6.1884deg;
+  --bound:76cqw;--high:83cqh;--pos-x:44%;--pos-y:51%;
 }
 .poster.disc-case .support {
-  --ratio:var(--paper);left:var(--pos-x);top:var(--pos-y);
+  left:var(--pos-x);top:var(--pos-y);
   height:min(var(--high),calc(var(--bound) / var(--paper)));
   aspect-ratio:var(--paper);transform:translate(-50%,-50%);
   filter:drop-shadow(0 3px 2px #03070e80) drop-shadow(0 9px 10px #02071185)
 }
+.poster[data-support=album] .support {--ratio:1}
 .poster.disc-case .support::before {content:none}
 .poster.disc-case .shell {background:none}
 .poster.disc-case .shell::before {
-  top:50%;left:50%;width:var(--sheet-x);height:var(--sheet-y);bottom:auto;right:auto;
+  top:50%;left:var(--model-x,50%);width:var(--sheet-x);height:var(--sheet-y);bottom:auto;right:auto;
   transform-origin:center;transform:translate(-50%,-50%);background:var(--model) center/100% 100% no-repeat
+}
+.poster.disc-case .shell canvas {
+  position:absolute;inset:0;width:100%;height:100%;transform:skewY(var(--angle))
 }
 .poster.disc-case .cover {
   margin:auto;transform:skewY(var(--angle));border-radius:0;
@@ -218,16 +224,19 @@ dialog[open] .galleries article:only-child {
     linear-gradient(117deg,#f2faff05 12%,#f2faff19 18%,#f2faff09 26%,#fff0 47%,#01081713 82%,#fff1 100%);
   box-shadow:inset 0 1px #e6f4ff4a,inset 0 -1px #020e1a60
 }
-/* Face réfléchissante, zone de lecture et moyeu transparent du CD. */
+.poster[data-support=book] .support::after {
+  background:linear-gradient(90deg,#0b0c1a55,#fff2 1.5%,#0007 4.2%,#fff2 6%,transparent 11%,transparent 98%,#0002),
+    linear-gradient(120deg,#fff1,transparent 42%);
+  box-shadow:inset -1px -1px #0c0b1940,inset 0 1px #fff3
+}
+/* Reflet de la plage de lecture du CD de 12 cm. Le moyeu et le coffret
+   restent hors du reflet. Le disque lui-même fait partie du rendu 3D. */
 [data-support=album] .disc {
-  position:absolute;width:96%;aspect-ratio:1;left:68%;top:2%;border-radius:50%;
-  background:radial-gradient(circle,transparent 9%,#b1bdcba6 9.3%,#ffffffcc 9.8%,#364252b0 10.4%,#7b849595 11.5% 15%,
-      #fff9 15.4% 16%,#515a73a6 16.8% 19.8%,#fff8 20%,#2d374da1 20.7%,#bec8db40 21.3% 23.2%,#fff8 23.6%,transparent 24.5% 66%,
-      #283349a6 66.3%,#f9ffff73 66.8%,#d1d9e3ac 68.6%,#ffffffba 69.3%,#394760 70%),
-    conic-gradient(from 6deg,#c8d3df,#8794b3 6%,#dce4ef 11%,#a1f3ea 14%,#f5e193 16%,#f7b4ca 18%,#d7e0f2 22%,
-      #f7fbff 26%,#9ca8be 34%,#7683a1 43%,#cfd9ec 48%,#dee3ef 59%,#edbbad 62%,#bcf4df 64%,#8bc9ec 65%,#c9dded 67%,#8c96af 75%,#ceceea 89%,#c8d3df);
-  mask-image:radial-gradient(circle,transparent 8%,black 9%);
-  box-shadow:inset 0 0 0 1px #e4edfa
+  position:absolute;z-index:1;width:103.616%;aspect-ratio:1;left:67.192%;top:50%;
+  translate:0 -50%;border-radius:50%;pointer-events:none;
+  background:conic-gradient(from 6deg,transparent 7%,#aff3eb3d 14%,#f8e98d38 16%,#f4afcf32 18%,transparent 25%);
+  mask-image:radial-gradient(circle,transparent 27%,black 31% 65%,transparent 69%);
+  clip-path:inset(0 0 0 36%)
 }
 
 /* Carton avec filet et charnière, fascicule souple, reliure et tranche illustrée. */
@@ -244,18 +253,5 @@ dialog[open] .galleries article:only-child {
   border-radius:5% 0 7% 4% / 2% 0 5% 3%;
 }
 [data-support=comics] :is(.cover,.shell) {border-radius:5% 0 7% 4% / 2% 0 5% 3%}
-[data-support=book] .support {
-  --depth:.165;--left:56%;--front:80cqw;
-  --top:repeating-linear-gradient(#eddfce 0 1px,#b6a898 1px 2px);
-}
-[data-support=book] .support::before {border-radius:6px 0 0 5px}
-[data-support=book] .shell::after {
-  content:"";position:absolute;inset:1% -3% 1% 99%;
-  background:linear-gradient(90deg,#5b4c42,#ecdcc8 56%,#8b7c72);
-}
-[data-support=book] .support::after {
-  background:linear-gradient(90deg,#0a0c1455,#fff2 2%,#0006 6%,#fff3 8%,transparent 11%,transparent 98%,#0002),
-    linear-gradient(120deg,#fff2,transparent 42%);
-}
 [data-support=manga] .support {--ratio:.63;--depth:.124;--left:55%;--top:linear-gradient(#8c8a83,#e1ddd1)}
 .support .manga-spine {height:100%;object-fit:contain}
