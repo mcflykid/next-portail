@@ -153,3 +153,7 @@ Le Balayage libre réutilise la lumière sous les faces. Ses deux déplacements 
 ## 2026-12-30 · Signature b2
 
 Le portail embarque la signature dans le document initial. Les identifiants des dégradés sont préfixés pour éviter les collisions avec les icônes. La plaque claire utilise le texte noir. Les matières sombres gardent le texte blanc et le liseré extérieur. Le cadrage montre le symbole seul si le nom empiéterait sur une carte ou la pagination. Si le symbole lui-même manque de place ou pendant un agrandissement, la priorité revient aux commandes. La signature ne reçoit ni geste ni focus. Les autres projets reçoivent leurs propres fichiers dans une livraison séparée.
+
+## 2026-12-30 · Essai du fragment de ruche
+
+Après essai dans Safari, agrandir de 40 % la seule abeille du portail. Son nouveau support graphite reste sombre sous les deux thèmes. Le nom blanc et le liseré extérieur gardent ainsi leur contraste sur la plaque claire et sur les fonds personnels. Le bord remonte sous le nom pour dégager la grille sur téléphone. Le filet de miel est statique sur le bord gauche. Le maître b2, le favicon et les fichiers des dépôts conservent leurs deux déclinaisons initiales lorsque le support le demande.

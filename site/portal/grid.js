@@ -28,16 +28,22 @@ export function initGrid(dials) {
   // coin libre, cadrer seulement l’abeille, sans redimensionner les cartes.
   function fitSignature(rows) {
     const logo=signature.getBoundingClientRect();
+    const scale=logo.height/206;
     let right=pager.hidden?innerWidth:pager.getBoundingClientRect().left;
+    let covered=false;
     for(const row of rows) {
-      const cell=row.firstElementChild.getBoundingClientRect();
-      if(cell.top>=logo.bottom+4) break;
-      if(cell.bottom>logo.top) right=Math.min(right,cell.left);
+      const cell=row.firstElementChild.querySelector('.orbit').getBoundingClientRect();
+      if(cell.top>=logo.bottom+2) break;
+      if(cell.bottom<=logo.top) continue;
+      // La pointe sous l’abeille descend plus bas que la branche du nom.
+      if(cell.top<logo.top+147*scale+2) right=Math.min(right,cell.left);
+      else if(cell.left<logo.left+188*scale+2) covered=true;
     }
-    const space=right-logo.left-4;
-    const width=space>=logo.height*344/106?344:133;
+    const space=right-logo.left-2;
+    const width=space>=464*scale?464:216;
     if(signature.viewBox.baseVal.width!==width) signature.viewBox.baseVal.width=width;
-    signature.toggleAttribute('data-covered',space<logo.height*133/106);
+    signature.toggleAttribute('data-symbol',width===216);
+    signature.toggleAttribute('data-covered',covered || space<216*scale);
   }
   // Les six voisins sont à la même distance. Une seule échelle pour toutes
   // les rangées, y compris les pages qui comptent moins de 31 tuiles.

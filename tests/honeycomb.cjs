@@ -209,15 +209,33 @@ function signature() {
   const logo=document.querySelector('body > #signature');
   if(!logo || getComputedStyle(logo).visibility!=='visible') return 'Signature absente';
   const bounds=logo.getBoundingClientRect();
-  const compact=logo.viewBox.baseVal.width===133;
+  const compact=logo.hasAttribute('data-symbol');
+  const bee=logo.querySelector('#np-abeille');
+  const text=logo.querySelector('#np-nom');
+  const honey=logo.querySelector('#np-miel-bord');
+  if(!bee || !text || !honey || !logo.querySelector('#np-graphite')) return 'Fragment de ruche absent';
+  const scale=bounds.height/206;
   if(bounds.x<0 || bounds.y<0 || bounds.x>24 || bounds.y>24 ||
-     bounds.height<23 || bounds.height>46 ||
-     Math.abs(bounds.width/bounds.height-(compact?133:344)/106)>.01 ||
-     (compact && innerWidth>=390 && innerHeight>=800)) return 'Taille de la signature';
+     bounds.height<46 || bounds.height>86 ||
+     Math.abs(bounds.width/bounds.height-(compact?216:464)/206)>.01 ||
+     (compact && innerWidth>=390 && innerHeight>=800)) return 'Taille du cartouche';
+  if(Math.abs(bee.getScreenCTM().a/scale-1.4)>.01 ||
+     Math.abs(text.getScreenCTM().a/scale-1)>.01 ||
+     getComputedStyle(text).fill!=='rgb(255, 255, 255)') return 'Échelle du symbole ou du nom';
   if(getComputedStyle(logo).pointerEvents!=='none' || logo.tabIndex>=0) return 'Logo interactif';
   for(const node of document.querySelectorAll('nav > div:not([hidden]) .orbit, #pages:not([hidden])')) {
     const b=node.getBoundingClientRect();
-    if(b.left<bounds.right+2 && b.top<bounds.bottom+2) return 'Logo sur une alvéole ou la pagination';
+    if(b.left>=bounds.right+2 || b.top>=bounds.bottom+2) continue;
+    // Le bord inférieur remonte sous le nom. Vérifier les silhouettes
+    // effectivement peintes jusque dans les coins, y compris le filet de miel.
+    for(const shape of logo.querySelectorAll('.np-plaque, #np-miel-bord')) {
+      if(!shape.getClientRects().length) continue;
+      const inverse=shape.getScreenCTM().inverse();
+      for(let y=b.top-2;y<=bounds.bottom;y++)
+        for(let x=b.left-2;x<=Math.min(b.right+2,bounds.right);x++)
+          if(shape.isPointInFill(new DOMPoint(x,y).matrixTransform(inverse)))
+            return 'Cartouche sur une alvéole ou la pagination';
+    }
   }
   if(document.querySelector('link[rel=icon]')?.getAttribute('href')!=='/icons/next.svg')
     return 'Favicon absent';
@@ -390,7 +408,8 @@ async function appearance(browser) {
       root.dataset.theme=previous;
       return values;
     });
-    assert.deepEqual(inks,[['rgb(0, 0, 0)',false,'rgb(0, 0, 0)'],['rgb(255, 255, 255)',true,'rgb(0, 0, 0)']]);
+    // Quel que soit le thème, la signature dispose de son propre support sombre.
+    assert.deepEqual(inks,Array(2).fill(['rgb(255, 255, 255)',true,'rgb(0, 0, 0)']));
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
     await fragment('carbone/balayage_libre');
