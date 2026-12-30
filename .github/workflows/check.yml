@@ -12,6 +12,9 @@ on:
 
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -29,6 +32,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
       - name: Préparer la chaîne de compilation
         run: |
           rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
@@ -46,18 +53,44 @@ jobs:
     strategy:
       max-parallel: 1
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
       DOCKER_CONTEXT: default
+      ARCH: ${{ matrix.arch }}
+      DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Construire sans secret puis vérifier trois configurations
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Éprouver l’image native et son retour arrière
         run: |
-          docker build --pull -t next-portail:test .
+          VERSION=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          candidate="next-portail:verify-$GITHUB_SHA-$ARCH"
+          umask 077
+          sh scripts/security-tools.sh --syft-only
+          docker buildx build --builder "$DOCKER_CONTEXT" --platform "$DOCKER_DEFAULT_PLATFORM" \
+            --pull --load --provenance=false --metadata-file "$RUNNER_TEMP/build.json" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" -t "$candidate" .
+          docker image inspect "$candidate" > "$RUNNER_TEMP/inspect.json"
+          docker image save -o "$RUNNER_TEMP/image.tar" "$candidate"
+          proof="$RUNNER_TEMP/native.proof"
+          sh scripts/attest.sh "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/build.json" \
+            "$RUNNER_TEMP/inspect.json" "$ARCH" "$GITHUB_SHA" "$VERSION" \
+            "$RUNNER_TEMP/next-portail-$ARCH.spdx.json" > "$proof"
+          tested=$(sed -n 's/^id=//p' "$proof")
+          test -n "$tested"
           sh scripts/reference.sh
-          sh scripts/smoke.sh next-portail:test
-          sh scripts/rehearse.sh next-portail:test
+          sh scripts/smoke.sh "$candidate" "$tested"
+          sh scripts/rotation.sh "$candidate" "$tested"
+          sh scripts/rehearse.sh "$candidate" "$tested"

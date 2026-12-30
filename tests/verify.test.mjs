@@ -547,3 +547,70 @@ test('la recette exige chaque suite de la révision, même si le fichier manque 
   ];
   assert.deepEqual(required.sort(),files.sort());
 });
+
+// Les tâches Docker natives relisent l’identité qu’elles ont éprouvée. La
+// commande locale est exécutée plus haut avec un double de chaque programme.
+function job(workflow,name) {
+  const part=workflow.split('\n  '+name+':\n');
+  assert.equal(part.length,2,name);
+  return part[1].split(/\n  [a-z]+:\n/)[0];
+}
+function inOrder(source,steps) {
+  let index=0;
+  for (const step of steps) {
+    const found=source.indexOf(step,index);
+    assert.ok(found>=index,'Étape absente ou déplacée · '+step);
+    index=found+step.length;
+  }
+}
+for (const [file,task] of [['check','distribution'],['release','native']]) {
+  test('CI native · épreuve et inventaire de la même image · '+file,()=>{
+    const workflow=fs.readFileSync('.github/workflows/'+file+'.yml','utf8');
+    assert.match(workflow,/^defaults:\n  run:\n    shell: bash$/m);
+    assert.doesNotMatch(workflow,/continue-on-error|pull_request_target/);
+    const native=job(workflow,task);
+    for(const arch of ['amd64','arm64']) assert(native.includes('arch: '+arch));
+    assert.equal(native.match(/docker buildx build/g)?.length,1);
+    assert.match(native,/--platform "\$DOCKER_DEFAULT_PLATFORM"/);
+    assert.match(native,/--provenance=false/);
+    assert.match(native,/org\.opencontainers\.image\.revision=\$GITHUB_SHA/);
+    assert.match(native,/org\.opencontainers\.image\.version=\$VERSION/);
+    inOrder(native,[
+      'sh scripts/security-tools.sh --syft-only','docker buildx build','docker image inspect "$candidate"',
+      'docker image save','sh scripts/attest.sh','tested=$(sed','sh scripts/reference.sh',
+      'sh scripts/smoke.sh "$candidate" "$tested"','sh scripts/rotation.sh "$candidate" "$tested"',
+      'sh scripts/rehearse.sh "$candidate" "$tested"'
+    ]);
+    if(file==='check') assert.doesNotMatch(workflow,/packages: write|docker (login|push)|upload-artifact/);
+    for(const action of workflow.matchAll(/uses: (?!\.\/)(\S+)/g)) assert.match(action[1],/@[a-f0-9]{40}$/);
+  });
+}
+
+test('la source et les preuves précèdent tout envoi et la promotion ne se rejoue pas',()=>{
+  const workflow=fs.readFileSync('.github/workflows/release.yml','utf8');
+  assert.match(workflow,/cancel-in-progress: false/);
+  const guard=job(workflow,'guard'), native=job(workflow,'native'), publish=job(workflow,'publish');
+  assert.match(guard,/source: \${{ steps\.sources\.outputs\.source }}/);
+  assert.match(guard,/node scripts\/release-source\.mjs pin >> "\$GITHUB_OUTPUT"/);
+  assert.match(native,/needs: \[guard, checks\]/);
+  assert.match(publish,/needs: \[guard, native\]/);
+  for(const step of [native,publish]) {
+    assert.match(step,/SOURCE_PIN: \${{ needs\.guard\.outputs\.source }}/);
+    assert.equal(step.match(/node scripts\/release-source\.mjs check/g)?.length,1);
+  }
+  for(const field of ['id','config','layers','sbom']) assert(native.includes('steps.build.outputs.'+field+' }}'));
+  assert.match(native,/retention-days: 1/);
+  assert.match(native,/if-no-files-found: error/);
+  inOrder(native,[
+    'sh scripts/rehearse.sh','sha256sum','uses: actions/upload-artifact@',
+    'node scripts/release-source.mjs check','docker push','node scripts/promotion.mjs native',
+    'docker image pull','node scripts/evidence.mjs id'
+  ]);
+  assert.match(publish,/INDEX_METADATA:/);
+  inOrder(publish,[
+    'node scripts/release-source.mjs check','docker buildx imagetools create',
+    '--metadata-file "$INDEX_METADATA"','"$IMAGE@$AMD64" "$IMAGE@$ARM64"','node scripts/promotion.mjs publish'
+  ]);
+  assert.equal(workflow.match(/docker push /g)?.length,1);
+  assert.equal(workflow.match(/node scripts\/promotion\.mjs publish/g)?.length,1);
+})
