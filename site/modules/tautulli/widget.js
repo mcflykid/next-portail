@@ -1,3 +1,5 @@
+import {readingDay} from '/portal/media.js';
+
 export const showReading = true;
 export const allowEmpty = true;
 
@@ -12,7 +14,7 @@ const plays=n=>n.toLocaleString('fr-FR')+(n>1?' lectures':' lecture');
 export function detailView({x,list,element,content,data}) {
   const history=x??{};
   const end=Object.keys(history).sort().at(-1);
-  const date=new Date(end ?? (Number.isFinite(data?.timestamp)?data.timestamp*1000:Date.now()));
+  const date=new Date(end ?? readingDay(data?.timestamp) ?? readingDay(Math.floor(Date.now()/1000)));
   const start=i=>Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-11+i,1);
   const values=Object.entries(history).filter(([key])=>key>=iso(start(0))).map(([,n])=>n);
   const peak=Math.max(0,...values);

@@ -109,6 +109,10 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - **D6 vérifié sur le banc.** 10 a levé la réserve sur `64aeb74`, revue `25519278adaced316c1e0e82572d4a84c52981c61f2335d114a3956e0c7835e8`. Les 56 ouvertures depuis l’origine et les cinq renvois vers l’authentification réussissent. Le propriétaire a validé la goutte et le passage de la petite abeille. Conserver l’indication de perte de connexion et la reprise.
 - **D7 en local.** 03 et 07 ont remis leurs modifications. Les tests reproduisent le contour plus épais au survol, la courbe coupée malgré huit relevés et la disparition du calendrier sans mesure. Les deux moteurs passent les trois largeurs de 19 fenêtres, les 12 contrôles du trait avec et sans mouvement, la distinction entre absence et zéro mesuré, les huit parcours de personnalisation, les huit départs retardés ou indisponibles et les quatorze scènes de grille. Le survol à 1 344 px laisse les 31 cadres inchangés. Revue indépendante et contrôle de la démo avant l’accord visuel. Les quatre compositions particulières sont Météo, Plex, Sorties et MyElectricalData. Seedbox rejoint le modèle commun avec ses fonctions.
 
+- **D7, revue sur `916e874`.** 10 a validé le lot, avec une réserve sur le calendrier Tautulli quand la date change de mois dans le fuseau du portail avant UTC. Empreinte de revue `b6b93f486ba7543726ce593e7b78d9c7a4eaee3a715e6cd364c8097f6b59bc53`. 01 reprend `site/modules/tautulli/widget.js` et `tests/browser.cjs` pour vérifier et corriger ce seul cas sans historique.
+
+- **D7, changement de mois sans historique.** Le 31 décembre à 23 h 30 UTC, les deux moteurs terminaient le calendrier en décembre malgré le passage en janvier à Paris. Le calcul du jour du portail corrige ce seul repli. La date d’une mesure reste prioritaire. Les deux reproductions et les six parcours intégrés des 19 fenêtres passent après correction.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

@@ -219,6 +219,10 @@ async function check(name) {
           ![...empty].every(cell=>cell.offsetWidth>0 && cell.offsetHeight>0 &&
             cell.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && getComputedStyle(cell).boxShadow!=='none')) return false;
       }
+      // Le mois du portail a déjà changé, pas celui du navigateur UTC.
+      render({timestamp:Date.UTC(2024,11,31,23,30)/1000});
+      const january=new Intl.DateTimeFormat('fr-FR',{month:'short',timeZone:'UTC'}).format(Date.UTC(2025,0,1));
+      if(Array.from(content.querySelectorAll('.watch-months span')).at(-1)?.textContent!==january) return false;
       render({tautulli:{'2024-02-29':0}});
       const zero=content.querySelector('button[data-date="2024-02-29"][data-level="0"][tabindex="0"]');
       if(!zero || !zero.getAttribute('aria-label').includes('0 lecture') ||
