@@ -7,17 +7,32 @@ import {links, services} from './catalog.js';
 // Seuls le pictogramme et la lumière intérieure répondent au pointeur.
 // Les cibles des clics et le contour suivent toujours la grille du fond.
 function trackPointer(blocked) {
-  const fine=matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)');
+  const fine=matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none)');
+  // Un seul reflet suit la cible. Son tracé réduit laisse le contour intact.
+  const glint=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  glint.classList.add('grid-glint');
+  glint.setAttribute('viewBox','-52 -58 104 116');
+  glint.setAttribute('aria-hidden','true');
+  glint.innerHTML='<linearGradient id="grid-depth" x2="24%" y2="100%">'+
+    '<stop stop-color="white" stop-opacity=".16"/><stop offset=".48" stop-opacity="0"/>'+
+    '<stop offset="1" stop-opacity=".35"/></linearGradient>'+
+    '<path transform="scale(.95)" pathLength="100" fill="url(#grid-depth)" d="'+cellOutline+'"/>';
   let lit=new Set(),pending,target,x,y;
   function clear() {
     if(pending) cancelAnimationFrame(pending);
     pending=0;
+    glint.remove();
     for(const node of lit) node.style.removeProperty('--proximity');
     lit.clear();
   }
   function paint() {
     pending=0;
-    if(blocked() || !motion.matches || !nav.contains(target)) return clear();
+    if(document.hidden || blocked() || !motion.matches || !nav.contains(target)) return clear();
+    const bubble=target.querySelector('.bubble');
+    if(glint.parentNode!==bubble) {
+      glint.style.color=getComputedStyle(bubble.querySelector('.orbit')).color;
+      bubble.append(glint);
+    }
     const next=new Map();
     for(const node of nav.querySelectorAll('div:not([hidden]) > :is(a,button)[data-key]:not([hidden])')) {
       const r=node.getBoundingClientRect();

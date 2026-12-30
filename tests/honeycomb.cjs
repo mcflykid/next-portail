@@ -68,27 +68,6 @@ function geometry(compact) {
         check(node.matches('span[role=img][tabindex="0"]'),'Horloge accessible au clavier');
         const time=node.querySelector('.dial text');
         check(visible(time) && /^\d{2}:\d{2}$/.test(time.textContent),'Heure française absente');
-        const bounds=time.getBoundingClientRect();
-        const middle=(bounds.top+bounds.height/2-r.top)/r.height;
-        check(middle>=.35 && middle<=.45,'Heure non centrée au-dessus de la date');
-        const edge=paths[0];
-        // Les chiffres occupent aussi les deux pans inclinés. Mesurer le bord
-        // intérieur sur toute la largeur de l’heure, pas uniquement à la pointe.
-        const inverse=edge.getScreenCTM().inverse();
-        const roof=Array.from({length:24},(_,i)=>{
-          const x=bounds.left+(i+.5)*bounds.width/24;
-          let top=r.top,bottom=y;
-          while(bottom-top>.1) {
-            const mid=(top+bottom)/2;
-            const p=new DOMPoint(x,mid).matrixTransform(inverse);
-            if(edge.isPointInFill(p) && !edge.isPointInStroke(p)) bottom=mid;
-            else top=mid;
-          }
-          return bottom;
-        });
-        const top=roof.reduce((sum,v)=>sum+v,0)/roof.length;
-        const dateTop=node.querySelector('.caption').getBoundingClientRect().top;
-        near(bounds.top+bounds.height/2,(top+dateTop)/2,'Centrage vertical entre les pans et la date');
         check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
           node.querySelector('.caption').textContent),'Date française sur la ligne de titre');
       }
@@ -129,6 +108,55 @@ function geometry(compact) {
     check(dx>=w-1 || dy>=h*(1-dx/(2*w))-1,a.id+' recouvre '+b.id);
   }
   return tiles.map(tile=>tile.id).sort();
+}
+
+// Les deux pointes bleues et l'encre des chiffres sont lues dans le même PNG.
+// La boîte SVG du texte inclut des métriques de fonte invisibles à l'écran.
+async function clockRows(bytes) {
+  const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}));
+  const canvas=document.createElement('canvas');
+  const w=canvas.width=image.width,h=canvas.height=image.height;
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage(image,0,0);
+  image.close();
+  const pixels=ctx.getImageData(0,0,w,h).data;
+  const border=[],digits=[],date=[];
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+    const i=4*(y*w+x),r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+    if(Math.abs(x-w/2)<w*.045 && b>115 && b>g*1.35 && g>r*1.35) border.push(y);
+    // Rester dans la face noire, à l'écart de l'anticrénelage des pans.
+    if(x<w*.18 || x>w*.82 || y<h*.24 || y>h*.80 || r<80 || Math.abs(r-b)>20 || Math.abs(r-g)>15) continue;
+    (y<h*.64?digits:date).push(y);
+  }
+  const span=rows=>[rows[0],rows.at(-1)];
+  return {h,border:span(border),digits:span(digits),date:span(date)};
+}
+
+async function clockCenter(page) {
+  const face=page.locator('nav [data-key=clock] .bubble');
+  const setTime=async time=>{
+    await page.clock.setFixedTime(time);
+    await page.evaluate(async()=>{
+      const {widgets}=await import('/portal/modules.js');
+      const clock=widgets.get('clock');
+      clock.suspend();
+      clock.resume();
+    });
+  };
+  const middle=([top,bottom])=>(top+bottom)/2;
+  let original;
+  try {
+    for(const time of ['15:47','11:11','00:00','23:59']) {
+      await setTime(new Date('2026-12-30T'+time+':00+01:00'));
+      assert.equal(await face.locator('.dial text').textContent(),time);
+      const {h,border,digits,date}=await page.evaluate(clockRows,[...await face.screenshot()]);
+      assert(border[0]<h*.08 && border[1]>h*.92 && digits[1]-digits[0]>h*.1,'Contour ou chiffres absents');
+      assert(date[0]>digits[1]+1 && date[1]>date[0],'Date absente ou recouverte');
+      assert.deepEqual(date,original??=date,'Déplacement de la date');
+      const delta=middle(digits)-middle(border);
+      assert(Math.abs(delta)<=1,time+' · écart entre encre et médiane de '+delta+' px physiques');
+    }
+  } finally {await setTime(new Date(timestamp*1000))}
 }
 
 function positions() {
@@ -330,6 +358,33 @@ async function proximity(page,settled) {
   const rest=await snapshot(),book=rest.bookorbit;
   await page.mouse.move(book.x,book.y);
   const center=await snapshot();
+  const glint=page.locator('nav .grid-glint');
+  assert.equal(await glint.count(),1,'Un seul reflet au survol');
+  assert(await glint.evaluate(svg=>{
+    const face=svg.closest('[data-key]');
+    const edge=face.querySelector('.orbit path'),line=svg.querySelector('path');
+    const animation=line.getAnimations().find(a=>a.animationName==='grid-glint');
+    if(face.dataset.key!=='bookorbit' || getComputedStyle(svg).pointerEvents!=='none' ||
+       !animation || animation.playState!=='running') return false;
+    const style=getComputedStyle(line);
+    animation.pause();
+    animation.currentTime=0;
+    const start=style.strokeDashoffset;
+    animation.currentTime=animation.effect.getTiming().duration/4;
+    const moved=start!==style.strokeDashoffset;
+    animation.play();
+    if(!moved || style.stroke==='none' || style.strokeDasharray==='none') return false;
+    const matrix=edge.getScreenCTM().inverse().multiply(line.getScreenCTM());
+    const half=parseFloat(style.strokeWidth)/2;
+    for(let i=0;i<60;i++) {
+      const p=line.getPointAtLength(i*line.getTotalLength()/60);
+      for(const [x,y] of [[half,0],[-half,0],[0,half],[0,-half]]) {
+        const q=new DOMPoint(p.x+x,p.y+y).matrixTransform(matrix);
+        if(!edge.isPointInFill(q) || edge.isPointInStroke(q)) return false;
+      }
+    }
+    return true;
+  }),'Segment lumineux mobile intérieur au contour');
   const fixed=state=>{
     for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
   };
@@ -347,13 +402,28 @@ async function proximity(page,settled) {
   assert(edge[side].size>center[side].size && edge.bookorbit.size<center.bookorbit.size);
   for(const [id,p] of Object.entries(rest))
     if(Math.hypot(p.x-book.x,p.y-book.y)>2.1*book.step) assert.equal(edge[id].size,p.size);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await glint.count(),0,'Reflet arrêté quand l’onglet est masqué');
+  await Promise.all([page.waitForResponse(origin+'/cadrans.json'),page.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  })]);
+  await page.mouse.move(book.x,book.y);
+  await glint.waitFor();
+  await page.mouse.move(1,1);
+  await glint.waitFor({state:'detached'});
   await page.mouse.move(rest.clock.x,rest.clock.y);
   const passive=await snapshot();
+  assert.equal(await glint.count(),0,'Aucun reflet sur l’horloge');
   assert.equal(passive.clock.size,rest.clock.size);
   assert.equal(passive.clock.fill,rest.clock.fill);
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.mouse.move(book.x,book.y);
   const reduced=await snapshot();
+  assert.equal(await glint.count(),0,'Aucun reflet mobile en mouvement réduit');
   fixed(reduced);
   assert.equal(reduced.bookorbit.size,book.size);
   assert.equal(reduced[side].size,rest[side].size);
@@ -375,6 +445,7 @@ async function exercise(browser,width,height) {
     await settled();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
+    await clockCenter(page);
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
     if(width===1344) await proximity(page,settled);
@@ -391,6 +462,7 @@ async function exercise(browser,width,height) {
       await settled();
       assert(await cpu.evaluate(n=>n===document.activeElement));
       assert.equal(await size(),initial,'Aucun agrandissement après fermeture au toucher');
+      assert.equal(await page.locator('nav .grid-glint').count(),0,'Aucun reflet mobile au toucher');
     }
     const before=await page.evaluate(positions);
     const book=page.locator('nav [data-key=bookorbit]');
@@ -406,6 +478,7 @@ async function exercise(browser,width,height) {
     await page.keyboard.press('Enter');
     const dialog=page.locator('dialog[open][data-module=bookorbit]');
     await dialog.locator('.slide').first().waitFor();
+    assert.equal(await page.locator('nav .grid-glint').count(),0,'Reflet arrêté sous la fenêtre');
     assert(!await page.locator('#signature').isVisible(),'Signature visible sur la fenêtre');
     assert.deepEqual(await page.locator('#signature').evaluate(el=>
       el.getAnimations({subtree:true}).map(a=>a.playState)),['paused','paused']);
