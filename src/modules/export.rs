@@ -497,12 +497,40 @@ impl Assets {
                     return None;
                 }
             }
+            "plex" => {
+                let sessions = old[key].as_array()?;
+                let mut live = Vec::with_capacity(sessions.len());
+                if !sessions.is_empty() || old["versions"].get(key).is_some() {
+                    let version = old["versions"][key].as_str()?;
+                    let sheet = checked("details-plex.json", version)?;
+                    let details = sheet.as_array()?;
+                    if details.len() != sessions.len() {
+                        return None;
+                    }
+                    for (item, detail) in sessions.iter().zip(details) {
+                        // L'ancien index attestait la pause et la fiche associée
+                        // le chargement. Aucun des deux ne prouvait la lecture.
+                        let state =
+                            if item.get("playing").is_none() && item.get("buffering").is_none() {
+                                crate::public::plex_state(&json!({
+                                    "playing":false, "paused":item["paused"].as_bool(),
+                                    "buffering":detail["buffering"].as_bool()
+                                }))
+                            } else {
+                                crate::public::plex_state(item)
+                            };
+                        live.push(state);
+                    }
+                    v["_revision"] = json!(version);
+                }
+                v[key] = Value::Array(live);
+                v["_restorePlex"] = json!(true);
+            }
             _ => {
                 let fields: &[&str] = match key {
                     "services" => &["vpn", "maintenance"],
                     "volumes" => &["raid", "storage", "operation", "disks"],
                     "downloads" => &["downloads", "uploads", "waiting"],
-                    "plex" => &["plex", "playback"],
                     _ => &[key],
                 };
                 for &field in fields {
@@ -553,7 +581,19 @@ pub fn restrict_posters(ctx: &Context, fields: &mut Value, denied: [bool; 2]) ->
     Some(true)
 }
 
-pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
+pub fn intact(out: &mut Output, key: &str, v: &mut Value) -> bool {
+    if !intact_source(out, key, v) {
+        return false;
+    }
+    // L'ancienne fiche vérifiée doit aussi disparaître de la sortie historique.
+    // Remplacer sa révision dans le travail en mémoire avant la publication.
+    if key == "plex" && v["_restorePlex"] == true {
+        return prepare_plex(out, v).is_ok();
+    }
+    true
+}
+
+fn intact_source(out: &mut Output, key: &str, v: &Value) -> bool {
     use sha2::{Digest, Sha256};
     let Some(revision) = v["_revision"].as_str() else {
         return true;
@@ -573,6 +613,20 @@ pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
     };
     &format!("{:x}", Sha256::digest(&bytes))[..20] == revision && out.write(&name, &bytes).is_ok()
 }
+
+fn prepare_plex(out: &mut Output, v: &mut Value) -> Result<()> {
+    let sessions = rows(&v["plex"])?;
+    let sheet = crate::sheets::plex(sessions.len());
+    let revision = out.write("details-plex.json", sheet.to_string().as_bytes())?;
+    let mut fields = json!({});
+    if !sessions.is_empty() {
+        fields["_revision"] = json!(revision);
+    }
+    fields["plex"] = Value::Array(sessions.iter().map(crate::public::plex_state).collect());
+    *v = fields;
+    Ok(())
+}
+
 pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) -> Result<()> {
     assets.split(key, v);
     let details = match key {
@@ -591,12 +645,9 @@ pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) 
             v[key] = json!({"count":rows(&entries)?.len()});
             entries
         }
-        "downloads" | "plex" => {
-            let live: &[&str] = if key == "plex" {
-                &["position", "paused"]
-            } else {
-                &["percent", "speed", "eta", "left", "stalled", "size"]
-            };
+        "plex" => return prepare_plex(out, v),
+        "downloads" => {
+            let live: &[&str] = &["percent", "speed", "eta", "left", "stalled", "size"];
             let mut details = vec![];
             for item in v[key].as_array_mut().ok_or("invalid")? {
                 let mut d = item.take();
@@ -965,6 +1016,114 @@ fn cached_gallery_repairs_alteration() {
     std::fs::write(&file, b"{\"Films\":{}}").unwrap();
     assert_eq!(assets.version(&mut out, &keys).unwrap(), version);
     assert_eq!(std::fs::read(&file).unwrap(), keys.to_string().as_bytes());
+}
+
+#[test]
+fn plex_privacy_from_real_connector_to_both_indexes_and_sheets() {
+    let modules = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let dir = modules.path().join("plex");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+    let ctx = Context::mock(100, |service, path| {
+        assert_eq!((service, path), ("plex", "/status/sessions"));
+        Ok(br#"<MediaContainer size="7">
+            <Video type="movie" title="private-film" year="2026" viewOffset="12000" duration="60000">
+              <Session id="private-id"/><User title="private-user"/><Player state="playing" address="private-ip"/>
+            </Video>
+            <Track type="track" title="private-track" grandparentTitle="private-artist"><Player state="paused"/></Track>
+            <Video type="episode" title="private-episode" grandparentTitle="private-series"><Player state="buffering"/></Video>
+            <Video><Player state="stopped"/></Video>
+            <Video/>
+            <Video><Player state="playing"/><Player state="paused"/></Video>
+            <Photo><Player state="playing"/><Player state="playing"/></Photo>
+        </MediaContainer>"#.to_vec())
+    });
+    let mut engine = crate::engine::Engine::open(ctx.clone(), output.path()).unwrap();
+    let raw = engine.once(modules.path()).unwrap();
+    let public = crate::public::project(&ctx, raw);
+    let unknown = json!({"playing":false,"paused":false,"buffering":false});
+    let expected = json!([
+        {"playing":true,"paused":false,"buffering":false},
+        {"playing":false,"paused":true,"buffering":false},
+        {"playing":false,"paused":false,"buffering":true},
+        unknown, unknown, unknown, unknown
+    ]);
+    let bytes = std::fs::read(output.path().join("details-plex.json")).unwrap();
+    let sheet: Value = serde_json::from_slice(&bytes).unwrap();
+    let anonymous = json!(vec![json!({"title":"Session Plex"}); 7]);
+    for frame in [raw, &public] {
+        assert_eq!(frame["plex"], expected);
+        assert_eq!(frame["observed"]["plex"], 100);
+        assert!(frame.get("playback").is_none());
+        assert!(!frame.to_string().contains("private-"));
+        assert_eq!(frame["versions"]["plex"], raw["versions"]["plex"]);
+    }
+    assert!(raw["versions"]["plex"].is_string());
+    assert_eq!(sheet, anonymous);
+    assert_eq!(
+        crate::sheets::project(&ctx, "plex", &sheet).unwrap(),
+        anonymous
+    );
+}
+
+#[test]
+fn plex_privacy_legacy_restart_rewrites_both_files_after_integrity_check() {
+    for corrupt in [false, true] {
+        let modules = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let dir = modules.path().join("plex");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+        let mut out = Output::open(output.path(), true).unwrap();
+        let file = "details-plex.json";
+        let old = json!([
+            {"title":"private-film","buffering":false,"duration":600,"streamRef":"0123456789abcdef"},
+            {"title":"private-track","buffering":true,"artist":"private-artist"},
+            {"title":"private-other","buffering":false,"cover":"private-image"}
+        ]);
+        let rev = out.write(file, old.to_string().as_bytes()).unwrap();
+        let before = json!({"timestamp":95,"observed":{"plex":95,"playback":95},
+        "versions":{"plex":rev},"playback":600,"plex":[
+            {"paused":false,"position":1},{"paused":false,"position":15},{"paused":true,"position":30}
+        ]});
+        out.write("cadrans.json", before.to_string().as_bytes())
+            .unwrap();
+        drop(out);
+        if corrupt {
+            std::fs::write(output.path().join(file), b"[{},{},{}]").unwrap();
+        }
+        let ctx = Context::mock(100, |_, _| panic!("aucune collecte au redémarrage"));
+        let mut engine = crate::engine::Engine::open(ctx.clone(), output.path()).unwrap();
+        engine.scan(modules.path()).unwrap();
+        let raw = engine.publish().unwrap();
+        let public = crate::public::project(&ctx, raw);
+        if corrupt {
+            assert!(raw.get("plex").is_none() && public.get("plex").is_none());
+            assert!(!output.path().join(file).exists());
+            continue;
+        }
+        for frame in [raw, &public] {
+            assert_eq!(
+                frame["plex"],
+                json!([
+                    {"playing":false,"paused":false,"buffering":false},
+                    {"playing":false,"paused":false,"buffering":true},
+                    {"playing":false,"paused":true,"buffering":false}
+                ])
+            );
+            assert_eq!(frame["stale"]["plex"], 95);
+            assert!(frame.get("playback").is_none());
+            assert!(frame["stale"].get("playback").is_none());
+            assert!(!frame.to_string().contains("private-"));
+        }
+        let sanitized = json!(vec![json!({"title":"Session Plex"}); 3]);
+        let bytes = std::fs::read(output.path().join(file)).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), sanitized);
+        let version = raw["versions"]["plex"].clone();
+        assert_ne!(version, rev);
+        assert_eq!(engine.publish().unwrap()["versions"]["plex"], version);
+    }
 }
 
 #[test]

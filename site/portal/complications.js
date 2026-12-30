@@ -194,8 +194,8 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris') 
       return day(data.observed.releases, zone) === today ? quantity(data.releases?.count, 'sortie') : check;
     }
     case 'plex': {
-      if (!Array.isArray(data.plex) || !data.plex.every(p => typeof p?.paused === 'boolean')) return null;
-      const n = data.plex.filter(p => !p.paused && !p.buffering).length;
+      if (!Array.isArray(data.plex)) return null;
+      const n = data.plex.filter(p => p?.playing === true && p.paused === false && p.buffering === false).length;
       return n>0 ? quantity(n, 'lecture') : null;
     }
     case 'alerts': return alerts(data, seconds);

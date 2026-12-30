@@ -268,7 +268,9 @@ mod tests {
 
     fn snapshot(root: &Path, temp: i64) -> Value {
         let weather = serde_json::to_vec(&json!({"temp":temp})).unwrap();
-        let sessions = serde_json::to_vec(&json!([{"title":format!("Film {temp}")}])).unwrap();
+        // La fiche publique ne doit varier qu’avec l’effectif des sessions.
+        let rows = vec![json!({"title":format!("Film {temp}")}); (temp % 3 + 1) as usize];
+        let sessions = serde_json::to_vec(&rows).unwrap();
         fs::write(root.join("meteo.json"), &weather).unwrap();
         fs::write(root.join("details-plex.json"), &sessions).unwrap();
         let revision = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes))[..20].to_owned();
@@ -286,7 +288,13 @@ mod tests {
             let data: Value = serde_json::from_slice(&bytes).unwrap();
             match key {
                 "weather" => assert_eq!(data["temp"], temp),
-                _ => assert_eq!(data[0]["title"], format!("Film {temp}")),
+                _ => assert_eq!(
+                    data,
+                    json!(vec![
+                        json!({"title":"Session Plex"});
+                        (temp % 3 + 1) as usize
+                    ])
+                ),
             }
         }
     }

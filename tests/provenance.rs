@@ -158,11 +158,16 @@ fn established() -> (TempDir, Station, Value) {
     let station = Station::new();
     let index = sample(&temp, &station.addr, "fictif-1", true);
     assert_eq!(index["status"]["plex"]["state"], "fresh");
-    assert!(
-        fs::read_to_string(temp.path().join("out/current/details-plex.json"))
-            .unwrap()
-            .contains("Film-Jonquille")
+    let sheet = fs::read(temp.path().join("out/current/details-plex.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sheet).unwrap(),
+        serde_json::json!([{"title":"Session Plex"}])
     );
+    assert_eq!(
+        index["plex"],
+        serde_json::json!([{"playing":true,"paused":false,"buffering":false}])
+    );
+    assert!(index.get("playback").is_none());
     (temp, station, index)
 }
 

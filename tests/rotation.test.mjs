@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {runInNewContext} from 'node:vm';
+
+// Exercer le vérificateur de la recette sans accès au démon ni aux commandes
+// de création, de lancement ou de nettoyage du conteneur.
+const script = readFileSync(new URL('../scripts/rotation.sh',import.meta.url),'utf8');
+const between = (start,end)=>{
+  const first = script.indexOf(start), last = script.indexOf(end,first);
+  assert(first >= 0 && last > first);
+  return script.slice(first,last);
+};
+const {verify,probe,publicJSON} = runInNewContext(
+  'let phase;\n'+between('function check(condition)', 'function docker(')+
+  between('const scenarios = [','async function run()')+'\n({verify,probe,publicJSON})',
+  {createHash}, {timeout:1000,codeGeneration:{strings:false,wasm:false}});
+
+// Témoins indépendants des tableaux de rotation et d'états du script.
+const stages = [
+  ['unconfigured',0], ['fresh',1], ['stale',1], ['fresh',1],
+  ['unavailable',0], ['unavailable',0], ['fresh',2], ['fresh',1],
+  ['unconfigured',0], ['fresh',2], ['unavailable',0], ['fresh',1],
+  ['unconfigured',0], ['fresh',1],
+];
+const playing = {playing:true,paused:false,buffering:false};
+const paused = {playing:false,paused:true,buffering:false};
+const loading = {playing:false,paused:false,buffering:true};
+const revision = sheet=>createHash('sha256').update(sheet).digest('hex').slice(0,20);
+function evidence(phase, mutate) {
+  const lines = [];
+  for (const [index,[state,count]] of stages.entries()) {
+    const timestamp = 100+10*index;
+    const attempt = state==='unconfigured' ? null : timestamp;
+    const lastSuccess = !count ? null : state==='stale' ? timestamp-10 : timestamp;
+    const data = {timestamp,versions:{},observed:{},stale:{},failures:{},
+      status:{plex:{state,attempt,lastSuccess}}};
+    const rows = Array.from({length:count},()=>({title:'Session Plex'}));
+    if (count) {
+      data.plex = structuredClone(count===1 ? [playing] : [paused,loading]);
+      data.catalogScopes = {plex:'0123456789abcdef'};
+      data[state==='stale' ? 'stale' : 'observed'].plex = lastSuccess;
+    }
+    if (index===phase) mutate(data,rows);
+    const sheet = rows.length ? JSON.stringify(rows) : '-';
+    // Recalculer l'empreinte après mutation pour tester le contenu lui-même.
+    if (rows.length) data.versions.plex ??= revision(sheet);
+    lines.push('phase '+index,JSON.stringify(data),sheet);
+  }
+  return [...lines,'termine'].join('\n');
+}
+
+test('Rotation Plex, les quatorze étapes anonymes passent et la sonde est syntaxiquement valide',()=>{
+  verify(evidence());
+  assert.deepEqual(probe.match(/^observe .*$/gm),stages.map(([state,count])=>'observe '+state+' '+(count||'-')));
+  const syntax = spawnSync('/bin/sh',['-n'],{input:probe, encoding:'utf8'});
+  assert.ifError(syntax.error);
+  assert.equal(syntax.status,0,syntax.stderr);
+});
+
+for (const [name,phase,mutate] of [
+  ['titre de la première source',1,(d,r)=>{r[0].title='Film-Jonquille';}],
+  ['titre de la seconde source',6,(d,r)=>{r[1].title='Film-Iris';}],
+  ['titre étranger',1,(d,r)=>{r[0].title='Autre film';}],
+  ['illustration dans la seconde entrée',6,(d,r)=>{r[1].cover='image';}],
+  ['identifiant de flux',1,d=>{d.plex[0].streamRef='0123456789abcdef';}],
+  ['position',1,d=>{d.plex[0].position=2;}],
+  ['durée',1,d=>{d.playback=100;}],
+  ['donnée supplémentaire dans la seconde entrée',6,d=>{d.plex[1].user='autre';}],
+  ['ancien instantané après la rotation',6,(d,r)=>{d.plex=[playing];r.pop();}],
+  ['inversion des états',6,d=>{d.plex.reverse();}],
+  ['état de chargement manquant',6,d=>{delete d.plex[1].buffering;}],
+  ['état contradictoire',6,d=>{d.plex[1].playing=true;}],
+  ['booléen sous forme de nombre',1,d=>{d.plex[0].paused=0;}],
+  ['révision de fiche étrangère',6,d=>{d.versions.plex='0'.repeat(20);}],
+  ['fiche tronquée',6,(d,r)=>{r.pop();}],
+  ['réussite périmée après retour',3,d=>{d.status.plex.lastSuccess=d.observed.plex=110;}],
+  ['relevé âgé d’une heure',13,d=>{d.timestamp=d.status.plex.attempt=d.observed.plex+3600;}],
+  ['date renouvelée pendant la panne',2,d=>{d.status.plex.lastSuccess=d.stale.plex=119;}],
+  ['horodatage futur',1,d=>{d.status.plex.attempt=111;}],
+  ['fuite de provenance',6,d=>{d._origins={};}],
+  ['donnée étrangère à la racine',6,d=>{d.unlisted='autre';}],
+  ['révision étrangère',6,d=>{d.versions.other='1'.repeat(20);}],
+  ['donnée privée dans le statut',6,d=>{d.status.plex.user='autre';}],
+  ['autorisation résiduelle après retrait',8,d=>{d.catalogScopes={plex:'0123456789abcdef'};}],
+  ['ancienne observation après retrait',8,d=>{d.observed.plex=170;}],
+  ['fiche après perte de la clé',12,(d,r)=>{r.push({title:'Session Plex'});}],
+  ['index résiduel au redémarrage',5,d=>{d.plex=[playing];}],
+  ['clé factice dans une valeur supplémentaire',6,d=>{d.other='fictif-2';}],
+]) {
+  test('Rotation Plex refuse '+name,()=>{
+    const raw = evidence(phase,mutate);
+    assert.throws(()=>verify(raw));
+  });
+}
+
+test('Rotation Plex refuse les titres et les indicateurs privés échappés hors des sessions',()=>{
+  for (const marker of ['Film-Jonquille','Film-Iris','position','playback','_sourceScope','rotation-user-1','rotation-session-2']) {
+    const raw = evidence(1,d=>{d[marker]='x';});
+    const escaped = raw.replace('"'+marker+'"','"\\u'+marker.charCodeAt(0).toString(16).padStart(4,'0')+marker.slice(1)+'"');
+    assert.notEqual(raw,escaped);
+    assert.throws(()=>publicJSON(escaped.split('\n')[4]));
+    assert.throws(()=>verify(escaped));
+  }
+});

@@ -98,7 +98,7 @@ export function detailView(context) {
     const stale=Boolean(context.data.stale?.plex);
     let row=stage.querySelector('.player');
     const prior=row?.stream;
-    if(prior && row.stale===stale && Object.keys({...prior,...stream})
+    if(prior && row.index===index && row.stale===stale && Object.keys({...prior,...stream})
         .every(key=>key==='position' || prior[key]===stream[key])) {
       row.syncProgress?.(stream,context.sampleAt,updates,context.refreshSeconds);
     } else {
@@ -216,15 +216,15 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     });
   }
   const info = element(row,'div');
-  const paused=f.paused || f.buffering || data.stale?.plex;
+  const paused=f.playing!==true || f.paused || f.buffering || data.stale?.plex;
   const state=element(info,'div');
   state.className='plex-state';
   const meter=element(state,'b');
   meter.setAttribute('aria-hidden','true');
   for(let i=0;i<4;i++) element(meter,'em');
   if(!paused) meter.className='playing';
-  state.append(data.stale?.plex?'Relevé ancien':f.paused?'En pause':f.buffering?'Chargement':'En lecture');
-  trackTitle(info,f.series || f.trackTitle || f.title || 'Lecture Plex',element);
+  state.append(data.stale?.plex?'Relevé ancien':f.paused?'En pause':f.buffering?'Chargement':f.playing===true?'En lecture':'État inconnu');
+  trackTitle(info,f.title==='Session Plex' ? 'Session Plex '+(index+1) : f.series || f.trackTitle || f.title || 'Lecture Plex',element);
   const subtitle=f.series?[f.number,f.episode]:[f.artist,f.year];
   element(info,'p',subtitle.filter(Boolean).join(' · '));
   if(f.album) element(info,'p',f.album);

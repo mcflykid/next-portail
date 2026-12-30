@@ -119,6 +119,9 @@ for(const key of groups){
 assert.equal(data.status.bookorbit.state,'fresh');
 assert.equal(data.status.raid.state,'fresh');
 assert.equal(data.status.plex.state,'fresh');
+assert.deepEqual(data.plex,[{playing:true,paused:false,buffering:false},{playing:false,paused:true,buffering:false}]);
+assert.deepEqual(source('details-plex.json'),[{title:'Session Plex'},{title:'Session Plex'}]);
+assert(!Object.hasOwn(data,'playback'));
 assert.match(data.catalogScopes.additions,/^[0-9a-f]{16}$/);
 assert.equal(read('portal/modules.txt').trimEnd().split('\n').length,alerts?33:32);
 if(alerts) {

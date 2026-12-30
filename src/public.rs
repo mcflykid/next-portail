@@ -320,6 +320,21 @@ fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
     }
 }
 
+// Les anciens relevés n'attestent pas une lecture par la seule absence de
+// pause. Ne jamais transmettre de donnée de durée, de position ou d'identité.
+pub(crate) fn plex_state(item: &Value) -> Value {
+    let flags = (
+        item["playing"].as_bool(),
+        item["paused"].as_bool(),
+        item["buffering"].as_bool(),
+    );
+    json!({
+        "playing": flags == (Some(true), Some(false), Some(false)),
+        "paused": flags == (Some(false), Some(true), Some(false)),
+        "buffering": flags == (Some(false), Some(false), Some(true))
+    })
+}
+
 fn media(ctx: &Context, frame: &Value, out: &mut Value) {
     if ctx.owns("downloads", "c411")
         && let Some(items) = frame["downloads"].as_array()
@@ -345,15 +360,7 @@ fn media(ctx: &Context, frame: &Value, out: &mut Value) {
     if ctx.owns("plex", "plex")
         && let Some(items) = frame["plex"].as_array()
     {
-        out["plex"] = Value::Array(
-            items
-                .iter()
-                .map(|item| fields(item, &["position"], &["paused"]))
-                .collect(),
-        );
-        if items.len() == 1 && frame["playback"].is_u64() {
-            out["playback"] = frame["playback"].clone();
-        }
+        out["plex"] = Value::Array(items.iter().map(plex_state).collect());
     }
     for (key, id) in [("requests", "seerr"), ("releases", "releases")] {
         if ctx.owns(key, id) && frame[key]["count"].is_u64() {
@@ -364,8 +371,8 @@ fn media(ctx: &Context, frame: &Value, out: &mut Value) {
     }
 }
 
-// Le navigateur a uniquement besoin de tester l’égalité. Comme pour les sessions
-// Plex, le jeton change au redémarrage et n’encode pas les autorisations en clair.
+// Le navigateur a uniquement besoin de tester l’égalité. Le jeton change au
+// redémarrage et n’encode pas les autorisations en clair.
 pub(crate) fn scope(value: impl Hash) -> Value {
     static LABELS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
     json!(format!("{:016x}", LABELS.hash_one(value)))
@@ -637,7 +644,8 @@ mod tests {
     fn live_fields_keep_their_order_without_filenames_or_session_ids() {
         let frame = json!({"timestamp":100,"downloads":[{"speed":7,"percent":60,"eta":null,"left":8,
             "stalled":false,"size":20,"name":"private"}],"uploads":[{"speed":4,"id":"private"}],"waiting":2,
-            "speeds":[[98,7,4]],"plex":[{"position":7,"paused":false,"id":"private"},{"position":8,"paused":true}],
+            "speeds":[[98,7,4]],"plex":[{"position":7,"playing":true,"paused":false,"buffering":false,"id":"private"},
+                {"position":8,"playing":false,"paused":true,"buffering":false}],
             "playback":123,"versions":{"plex":"0123456789abcdef0123","downloads":"abcdef0123456789abcd","debug":"private"}});
         let data = project(&active(&["plex", "c411"]), &frame);
         assert_eq!(
@@ -648,13 +656,43 @@ mod tests {
         assert_eq!(data["waiting"], 2);
         assert_eq!(
             data["plex"],
-            json!([{"position":7,"paused":false},{"position":8,"paused":true}])
+            json!([{"playing":true,"paused":false,"buffering":false},
+                {"playing":false,"paused":true,"buffering":false}])
         );
         assert_eq!(
             data["versions"],
             json!({"plex":"0123456789abcdef0123","downloads":"abcdef0123456789abcd"})
         );
         assert!(data.get("speeds").is_none() && data.get("playback").is_none());
+    }
+
+    #[test]
+    fn plex_privacy_unknown_is_not_playing_and_absent_is_not_empty() {
+        let ctx = active(&["plex"]);
+        let source =
+            json!({"timestamp":100,"versions":{"plex":"0123456789abcdef0123"},"playback":123});
+        let absent = project(&ctx, &source);
+        assert!(absent.get("plex").is_none() && absent["versions"].get("plex").is_none());
+        let mut frame = source;
+        frame["plex"] = json!([]);
+        assert_eq!(project(&ctx, &frame)["plex"], json!([]));
+        for item in [
+            json!({"position":42,"paused":false,"title":"private"}),
+            json!({"playing":true}),
+            json!({"playing":"true","paused":false,"buffering":false}),
+            json!({"playing":true,"paused":true,"buffering":false}),
+            json!({"playing":true,"paused":false,"buffering":true}),
+            json!({"playing":false,"paused":true,"buffering":true}),
+            Value::Null,
+        ] {
+            frame["plex"] = json!([item]);
+            let public = project(&ctx, &frame);
+            assert_eq!(
+                public["plex"],
+                json!([{"playing":false,"paused":false,"buffering":false}])
+            );
+            assert!(public.get("playback").is_none());
+        }
     }
 
     #[test]

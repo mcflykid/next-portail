@@ -1,5 +1,5 @@
 use next_portal::{Context, engine::Engine};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 
 fn calendar_modules() -> tempfile::TempDir {
@@ -100,7 +100,15 @@ fn keep_only_matching_sheets_with_original_timestamp() {
         if expected {
             assert_eq!(d["stale"]["plex"], 1000);
             assert_eq!(d["versions"]["plex"], revision);
-            assert_eq!(d["plex"][0]["position"], 32);
+            // L’absence d’état du lecteur ne prouve aucune lecture.
+            assert_eq!(
+                d["plex"],
+                json!([{"playing":false,"paused":false,"buffering":false}])
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(&sheet).unwrap()).unwrap(),
+                json!([{"title":"Session Plex"}])
+            );
             assert_eq!(restart.publish().unwrap()["incidents"][0]["attempts"], 1);
         } else {
             assert_eq!(d["versions"], json!({}));

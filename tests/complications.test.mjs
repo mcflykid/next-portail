@@ -26,11 +26,12 @@ test('Un lien, une autre intégration ou une collecte réussie ne prouvent pas l
 });
 
 test('Plex compte seulement les lectures actives vérifiables sans titre ni compteur nul', () => {
-  const active = {paused:false, position:0, title:'ne-pas-afficher'};
-  const data = {observed:{plex:timestamp}, plex:[active, {paused:true}, {paused:false, buffering:true}]};
+  const active = {paused:false, playing:true, buffering:false, title:'ne-pas-afficher'};
+  const data = {observed:{plex:timestamp}, plex:[active, {playing:false, paused:true}, {playing:false, paused:false, buffering:true}]};
   assert.deepEqual(read('plex', data), normal('1 lecture'));
   assert.deepEqual(read('plex', {...data, plex:[active, active]}), normal('2 lectures'));
-  for (const plex of [[], null, [{paused:true}], [{}], [null], [{paused:'false'}]]) {
+  for (const plex of [[], null, [{paused:true}], [{}], [null], [{paused:'false'}], [{paused:false}],
+    [{playing:true, paused:true}], [{playing:true, buffering:true}], [{playing:'true', paused:false}]]) {
     assert.equal(read('plex', {...data, plex}), null);
   }
   for (const extra of [{stale:{plex:timestamp}}, {offline:true}, {observed:{}}, {status:{plex:{state:'partial'}}}]) {

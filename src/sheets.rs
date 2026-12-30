@@ -153,34 +153,10 @@ fn gallery(ctx: &Context, source: &Value) -> Value {
     view
 }
 
-fn session(row: &Value) -> Value {
-    let mut view = fields(
-        row,
-        &[
-            "title",
-            "album",
-            "artist",
-            "trackTitle",
-            "year",
-            "quality",
-            "number",
-            "series",
-            "episode",
-            "resolution",
-            "range",
-            "audio",
-        ],
-        &["duration", "bitrate"],
-        &["music", "movie", "buffering"],
-    );
-    if let Some(mode @ ("direct" | "transcode" | "stream")) = row["mode"].as_str() {
-        view["mode"] = json!(mode);
-    }
-    opaque(row, &mut view, "streamRef", 16);
-    for name in ["cover", "art"] {
-        view[name] = illustration(&row[name])
-    }
-    view
+// La fiche ne sert qu'à conserver une entrée par session dans le carrousel.
+// Sa révision dépend du nombre d'entrées, jamais du média regardé.
+pub(crate) fn plex(count: usize) -> Value {
+    Value::Array(vec![json!({"title":"Session Plex"}); count])
 }
 
 fn request(row: &Value) -> Value {
@@ -216,9 +192,7 @@ pub(crate) fn project(ctx: &Context, key: &str, sheet: &Value) -> Result<Value> 
         "downloads" => Ok(Value::Array(
             crate::rows(sheet)?.iter().map(|_| json!({})).collect(),
         )),
-        "plex" => Ok(Value::Array(
-            crate::rows(sheet)?.iter().map(session).collect(),
-        )),
+        "plex" => Ok(plex(crate::rows(sheet)?.len())),
         "requests" => Ok(Value::Array(
             crate::rows(sheet)?.iter().map(request).collect(),
         )),
@@ -282,10 +256,10 @@ mod tests {
                 "cover":HIDDEN,"art":HIDDEN,"year":{"detail":HIDDEN},"size":HIDDEN}]);
             let view = project(&ctx, key, &private).unwrap();
             clean(&view);
-            if key == "downloads" {
-                assert_eq!(view, json!([{}]));
-            } else {
-                assert_eq!(view[0]["title"], "Bagatelle")
+            match key {
+                "downloads" => assert_eq!(view, json!([{}])),
+                "plex" => assert_eq!(view, json!([{"title":"Session Plex"}])),
+                _ => assert_eq!(view[0]["title"], "Bagatelle"),
             }
         }
         let private = json!([["2026-03-04", "Film", "Réserve", HIDDEN, HIDDEN]]);
@@ -311,9 +285,18 @@ mod tests {
         let mut source = json!([{"title":"Affiche","cover":img,"art":img}]);
         let ctx = Context::offline();
         for _ in 0..2 {
-            let frame = project(&ctx, "plex", &source).unwrap();
+            // Une image valide aussi doit disparaître des sessions Plex.
+            assert_eq!(
+                project(&ctx, "plex", &source).unwrap(),
+                json!([{"title":"Session Plex"}])
+            );
             for key in ["cover", "art"] {
-                let bytes = STANDARD.decode(frame[0][key].as_str().unwrap()).unwrap();
+                // Conserver l'épreuve de réencodage pour une fiche avec affiche autorisée.
+                let request = json!([{"title":"Affiche","cover":source[0][key]}]);
+                let frame = project(&ctx, "requests", &request).unwrap();
+                let bytes = STANDARD
+                    .decode(frame[0]["cover"].as_str().unwrap())
+                    .unwrap();
                 assert!(
                     !bytes
                         .windows(HIDDEN.len())

@@ -222,7 +222,15 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
             "stream"
         };
         let media = selected_media(&session);
-        let player = session.children().find(|n| n.has_tag_name("Player"));
+        // Une seule déclaration explicite fait foi. Les trois indicateurs
+        // restent faux si le lecteur manque, est ambigu ou a un état inconnu.
+        let mut players = session.children().filter(|n| n.has_tag_name("Player"));
+        let state = match (players.next(), players.next()) {
+            (Some(player), None) if player.tag_name().namespace().is_none() => {
+                player.attribute("state")
+            }
+            _ => None,
+        };
         let mut detail = formats(media.as_ref(), conversion.as_ref());
         let basic = match kind {
             "movie" => "Film",
@@ -355,8 +363,8 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
             "title": title.chars().take(180).collect::<String>(), "cover": thumb, "art": background,
             "music": kind == "track", "movie": kind == "movie", "year": if attr(&session,"year").is_empty() { meta("year").chars().take(4).collect::<String>() } else { attr(&session,"year").chars().take(4).collect::<String>() },
             "bitrate": media.as_ref().and_then(|m| m.attribute("bitrate")).and_then(|s| s.parse::<u64>().ok()),
-            "mode": mode, "paused": player.as_ref().and_then(|p| p.attribute("state")) == Some("paused"),
-            "buffering": player.as_ref().and_then(|p| p.attribute("state")) == Some("buffering"),
+            "mode": mode, "playing": state == Some("playing"),
+            "paused": state == Some("paused"), "buffering": state == Some("buffering"),
             "quality": quality.chars().take(12).collect::<String>(),
             "position": number(&session,"viewOffset").unwrap_or(0) / 1000,
             "duration": number(&session,"duration").unwrap_or(0) / 1000,

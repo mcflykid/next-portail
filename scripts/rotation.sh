@@ -98,23 +98,24 @@ async function checkContainer(descriptor,state) {
     tmpfs.every(([dir,options])=>host.Tmpfs[dir] === options));
 }
 
-// Les clés factices ont la même longueur. Une vraie réponse HTTP 503 à clé
-// constante doit conserver la fiche, le même refus après rotation doit la retirer.
+// Les clés factices ont la même longueur. Le nombre et l'état des sessions
+// distinguent les sources sans faire apparaître de titre dans la projection.
+// Un HTTP 503 à clé constante conserve la fiche, après rotation il la retire.
 const scenarios = [
   ['absence initiale','start','unconfigured'],
-  ['apparition à chaud','key 1','fresh','Jonquille'],
-  ['panne temporaire','deny 1','stale','Jonquille'],
-  ['reprise sans rotation','allow 1','fresh','Jonquille'],
+  ['apparition à chaud','key 1','fresh',1],
+  ['panne temporaire','deny 1','stale',1],
+  ['reprise sans rotation','allow 1','fresh',1],
   ['rotation refusée','key 2','unavailable'],
   ['redémarrage sans accès','stop; start','unavailable'],
-  ['reprise après rotation','allow 2','fresh','Iris'],
-  ['rotation inverse','key 1','fresh','Jonquille'],
+  ['reprise après rotation','allow 2','fresh',2],
+  ['rotation inverse','key 1','fresh',1],
   ['disparition à chaud','remove_key','unconfigured'],
-  ['retour du fichier','key 2','fresh','Iris'],
+  ['retour du fichier','key 2','fresh',2],
   ['rotation pendant l’arrêt','stop; deny 1; key 1; start','unavailable'],
-  ['nouvel accès','allow 1','fresh','Jonquille'],
+  ['nouvel accès','allow 1','fresh',1],
   ['disparition pendant l’arrêt','stop; remove_key; start','unconfigured'],
-  ['réactivation finale','key 1','fresh','Jonquille']
+  ['réactivation finale','key 1','fresh',1]
 ];
 const probe = String.raw`
 umask 077
@@ -140,8 +141,8 @@ http://127.0.0.1:8887 {
     header X-Plex-Token fictif-2
     file /allow-2
   }
-  respond @first "<MediaContainer size='1'><Video type='movie' title='Film-Jonquille' duration='100000' viewOffset='2000'><Player state='playing'/></Video></MediaContainer>"
-  respond @second "<MediaContainer size='1'><Video type='movie' title='Film-Iris' duration='100000' viewOffset='3000'><Player state='playing'/></Video></MediaContainer>"
+  respond @first "<MediaContainer size='1'><Video type='movie' title='Film-Jonquille' duration='100000' viewOffset='2000'><User title='rotation-user-1'/><Session id='rotation-session-1'/><Player state='playing'/></Video></MediaContainer>"
+  respond @second "<MediaContainer size='2'><Video type='movie' title='Film-Iris' duration='100000' viewOffset='3000'><User title='rotation-user-2'/><Player state='paused'/></Video><Video type='movie' title='Film-Iris' duration='60000' viewOffset='4000'><Session id='rotation-session-2'/><Player state='buffering'/></Video></MediaContainer>"
   respond "absent" 503
 }
 FAKE
@@ -188,23 +189,24 @@ absent() {
   fi
 }
 private_check() {
-  absent 'fictif-[12]|_origins|_sourceScope|origin-seed|/run/secrets|127\.0\.0\.1:8887|X-Plex-Token' . /tmp/journal /appdata/config.yaml
-  # Une ancienne fiche peut aussi avoir été copiée sous un autre nom.
-  case "$1" in
-    Jonquille) absent 'Film-Iris' . ;;
-    Iris) absent 'Film-Jonquille' . ;;
-    -) absent 'Film-(Jonquille|Iris)' . ;;
-    *) exit 1 ;;
-  esac
+  # Interdire aussi les données de la source autorisée et les copies renommées.
+  absent 'fictif-[12]|_origins|_sourceScope|origin-seed|/run/secrets|127\.0\.0\.1:8887|X-Plex-Token|Film-(Jonquille|Iris)|rotation-(user|session)-[12]' . /tmp/journal /appdata/config.yaml
+  absent '"(position|playback|streamRef)"[[:space:]]*:' .
 }
 observe() {
+  case "$2" in
+    1) expected='[{"title":"Session Plex"}]' ;;
+    2) expected='[{"title":"Session Plex"},{"title":"Session Plex"}]' ;;
+    -) expected=- ;;
+    *) exit 1 ;;
+  esac
   i=0
   while :; do
     kill -0 "$fake" "$app"
     if grep -qs "^$app ready [0-9][0-9]* $PORTAL_RUN$" /out/.progress &&
        test -L /out/current && test -s /out/current/cadrans.json &&
        grep -Eq '"plex":\{[^}]*"state":"'"$1"'"' /out/current/cadrans.json &&
-       { test "$2" = - || grep -qs "Film-$2" /out/current/details-plex.json; }; then
+       { test "$2" = - || grep -Fqs "$expected" /out/current/details-plex.json; }; then
       break
     fi
     i=$((i+1)); test "$i" -lt 25; sleep 1
@@ -215,7 +217,7 @@ observe() {
   cmp /appdata/config.yaml /tmp/initial
   (
     cd /out/current
-    private_check "$2"
+    private_check
     cat cadrans.json
     printf '\n'
     if test "$2" = -; then
@@ -228,20 +230,29 @@ observe() {
     fi
   )
 }
-` + scenarios.map(([,action,state,title],index)=>
-  "echo 'phase "+index+"'\n"+action+"\nobserve "+state+" "+(title ?? '-')+"\n").join('') +
-  'stop\ncd /out/current\nprivate_check Jonquille\necho termine\n';
+` + scenarios.map(([,action,state,count],index)=>
+  "echo 'phase "+index+"'\n"+action+"\nobserve "+state+" "+(count ?? '-')+"\n").join('') +
+  'stop\ncd /out/current\nprivate_check\necho termine\n';
 
-const privateMarker = /fictif-[12]|_origins|_sourceScope|origin-seed|\/run\/secrets|127\.0\.0\.1:8887|X-Plex-Token/;
-function publicJSON(line,title) {
+const privateMarker = /fictif-[12]|_origins|_sourceScope|origin-seed|\/run\/secrets|127\.0\.0\.1:8887|X-Plex-Token|Film-(Jonquille|Iris)|rotation-(user|session)-[12]|"(position|playback|streamRef)"\s*:/;
+function publicJSON(line) {
   const value = JSON.parse(line);
   // Les noms de champs comme les valeurs peuvent contenir des échappements Unicode.
   const decoded = JSON.stringify(value);
   check(!privateMarker.test(decoded));
-  for (const film of ['Jonquille','Iris']) {
-    if (film !== title) check(!decoded.includes('Film-'+film));
-  }
   return value;
+}
+
+function sessions(data,sheet,count) {
+  const expected = count === 1 ? ['playing'] : ['paused','buffering'];
+  const flags = ['buffering','paused','playing'];
+  const rows = publicJSON(sheet);
+  check(Array.isArray(rows) && rows.length === count &&
+    rows.every(row=>Object.keys(row).length === 1 && row.title === 'Session Plex') &&
+    data.versions.plex === createHash('sha256').update(sheet).digest('hex').slice(0,20) &&
+    Array.isArray(data.plex) && data.plex.length === count && count === expected.length &&
+    data.plex.every((row,i)=>Object.keys(row).sort().join() === flags.join() &&
+      flags.every(flag=>row[flag] === (flag === expected[i]))));
 }
 
 // La sortie de docker exec est consommée en mémoire, jamais recopiée dans
@@ -249,29 +260,36 @@ function publicJSON(line,title) {
 function verify(raw) {
   check(!privateMarker.test(raw));
   const lines = raw.split('\n');
+  // Sur ce banc, seule la collecte Plex est configurée. L'horloge et la
+  // météo natives n'apportent ni fiche ni relevé supplémentaire.
+  const keys = ['timestamp','status','observed','stale','failures','versions','catalogScopes','plex'];
   let previous;
-  for (const [index,[label,,state,title]] of scenarios.entries()) {
+  for (const [index,[label,,state,count]] of scenarios.entries()) {
     phase = label;
     check(lines.shift() === 'phase '+index);
-    const data = publicJSON(lines.shift(),title);
+    const data = publicJSON(lines.shift());
     const sheet = lines.shift();
     const status = data.status.plex;
+    check(Object.keys(data).every(key=>keys.includes(key)) && !Object.keys(data.failures).length &&
+      Object.keys(data.status).every(key=>['plex','clock','weather'].includes(key)) &&
+      [data.versions,data.observed,data.stale,data.catalogScopes ?? {}]
+        .every(group=>Object.keys(group).every(key=>key === 'plex')));
+    const scope = data.catalogScopes?.plex;
+    check(count ? typeof scope === 'string' && /^[a-f0-9]{16}$/.test(scope) : scope === undefined);
     // L’action suit la publication précédente, y compris lors d’un redémarrage.
     // Les dates ont une précision d’une seconde et peuvent donc être égales.
     const earliest = previous?.timestamp ?? 1;
-    check(status.state === state && Number.isSafeInteger(data.timestamp) && data.timestamp >= earliest);
+    check(Object.keys(status).sort().join() === 'attempt,lastSuccess,state' &&
+      status.state === state && Number.isSafeInteger(data.timestamp) && data.timestamp >= earliest);
     if (state === 'unconfigured') check(status.attempt === null);
     else check(Number.isSafeInteger(status.attempt) && status.attempt >= earliest && status.attempt <= data.timestamp);
-    if (!title) {
+    if (!count) {
       check(sheet === '-' && status.lastSuccess === null && !('plex' in data) && !('playback' in data) &&
         !('plex' in data.versions) && !('plex' in data.observed) && !('plex' in data.stale));
     } else {
-      const rows = publicJSON(sheet,title);
-      check(Array.isArray(rows) && rows.length === 1 && rows[0].title === 'Film-'+title &&
-        data.versions.plex === createHash('sha256').update(sheet).digest('hex').slice(0,20) &&
-        Array.isArray(data.plex) && data.plex.length === 1 &&
-        data.plex[0].position === (title === 'Jonquille' ? 2 : 3) &&
-        Number.isSafeInteger(status.lastSuccess) && status.lastSuccess > 0 && status.lastSuccess <= status.attempt);
+      sessions(data,sheet,count);
+      check(Number.isSafeInteger(status.lastSuccess) && status.lastSuccess > 0 && status.lastSuccess <= status.attempt &&
+        data.timestamp-status.lastSuccess < 3600);
       if (state === 'fresh') {
         check(status.lastSuccess >= earliest && data.observed.plex === status.lastSuccess && !('plex' in data.stale));
       } else {
