@@ -72,6 +72,12 @@ TZ=Europe/Paris
 
 Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les accès de collecte restent gérés [séparément](#secrets). Chaque [fiche](../README.fr.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
 
+### Désactiver un module
+
+En version 0.2.0, ajoutez `afficher: false` à l’entrée du module facultatif dans la liste `modules` de `config.yaml`. Par exemple, la ligne `- {id: cpu, categorie: accueil, taille: L, afficher: false}` désactive le cadran CPU. Pour le réactiver, passez à `afficher: true` ou retirez le champ. Horloge et Météo restent obligatoires.
+
+Le module désactivé ne présente plus d’icône, ne publie plus de données et arrête ses collectes propres. Les sources partagées restent actives si un autre module en a besoin, comme Beszel pour la RAM. La désactivation ne supprime ni le dossier du module ni les clés de `.env`. La validation porte toujours sur toute la configuration, y compris les réglages du module désactivé.
+
 ## Modifier la configuration
 
 Conservez une sauvegarde privée. Préparez une copie `config.next.yaml` dans le même dossier que `config.yaml`, en mode `0600` et lisible par `1000:1000`. Modifiez la copie puis, depuis le dossier de pile, lancez le validateur de l’image en cours.

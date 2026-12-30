@@ -185,9 +185,12 @@ pub(crate) struct Configuration {
 }
 
 fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
-    let settings = validate(bytes)?;
+    let mut settings = validate(bytes)?;
     let canonical = normalized(&settings)
         .map_err(|_| invalid("document", "configuration non reproductible"))?;
+    // La sauvegarde reste complète. Tous les lecteurs du catalogue effectif
+    // suivent le même parcours qu'après le retrait d'une entrée facultative.
+    settings.modules.retain(|module| module.afficher);
     Ok((settings, canonical))
 }
 
@@ -255,11 +258,11 @@ impl Configuration {
                 return false;
             }
         };
-        if self.failed || settings != *self.settings {
+        if self.failed || bytes != self.normalized {
             journal::configuration(start.elapsed(), None)
         }
         self.failed = false;
-        if settings == *self.settings {
+        if bytes == self.normalized {
             return false;
         }
         self.settings = Arc::new(settings);

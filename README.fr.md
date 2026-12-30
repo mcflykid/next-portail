@@ -41,6 +41,8 @@ Ouvrez [le portail local](http://127.0.0.1:8080). La démo présente 30 icônes 
 
 Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
+En version 0.2.0, ajoutez `afficher: false` à l’entrée d’un module facultatif dans `config.yaml` pour [le désactiver sans perdre ses réglages](docs/guide.md#désactiver-un-module).
+
 ## Modules
 
 Chaque fiche propose un aperçu, les droits à prévoir et un exemple de configuration complet.

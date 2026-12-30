@@ -68,6 +68,8 @@ pub struct Category {
 pub struct Module {
     pub id: String,
     pub categorie: String,
+    #[serde(default = "visible", skip_serializing_if = "is_visible")]
+    pub afficher: bool,
     #[serde(
         default,
         deserialize_with = "present",
@@ -106,11 +108,20 @@ pub struct Module {
     pub lien: Option<String>,
 }
 
+fn visible() -> bool {
+    true
+}
+
+fn is_visible(value: &bool) -> bool {
+    *value
+}
+
 impl Module {
     pub fn new(id: &str) -> Self {
         Self {
             id: id.into(),
             categorie: "accueil".into(),
+            afficher: true,
             ordre: None,
             portrait: None,
             compact: None,
@@ -302,6 +313,7 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "id",
         "nom",
         "categorie",
+        "afficher",
         "ordre",
         "portrait",
         "compact",
@@ -467,6 +479,11 @@ impl Settings {
                 id(&m.id) && m.id != "additions" && known(&m.id) && names.insert(m.id.as_str()),
                 &p,
                 "id",
+            )?;
+            check(
+                m.afficher || !matches!(m.id.as_str(), "clock" | "weather"),
+                &p,
+                "afficher",
             )?;
             check(m.lien.as_deref().is_none_or(public_link), &p, "lien")?;
             check(m.couleur.as_deref().is_none_or(color), &p, "couleur")?;

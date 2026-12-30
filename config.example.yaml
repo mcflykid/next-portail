@@ -13,6 +13,9 @@
 # Chaque catégorie possède un id, un nom et un ordre positif distinct.
 # Gardez clock et weather. Sans API météo, les mesures restent absentes.
 # Ajoutez les modules souhaités à la liste, un seul par application.
+# Dans une entrée facultative, afficher: false désactive le module.
+# Avec afficher: true ou sans ce champ, il reste actif.
+# Les réglages du module doivent rester valides dans les deux cas.
 # Sans ordre explicite, le cadran conserve son emplacement habituel.
 # Dans une même catégorie, attribuez des rangs distincts par format.
 # portrait et compact reprennent ordre par défaut. Les tailles S, M, L

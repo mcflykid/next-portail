@@ -41,6 +41,8 @@ Open [the local dashboard](http://127.0.0.1:8080). The demo shows 30 icons with 
 
 To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Clock and Weather appear even without API access. Add public shortcuts or modules in `config.yaml`. Keep credentials and collection URLs in `.env`.
 
+In version 0.2.0, add `afficher: false` to an optional module’s entry in `config.yaml` to [disable it without losing its settings](docs/guide.md#désactiver-un-module).
+
 ## Modules
 
 Each guide is in French and includes a preview, access requirements and a complete configuration example.
