@@ -9,6 +9,8 @@ const {parseArgs} = require('node:util');
 const {prepare, provenance, origin, viewports, localPage} = require('./measure.cjs');
 const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
 
+// Durée de la trajectoire aller dans portal/core.js, depuis le clic d'ouverture.
+const openingMs = 240;
 const suites = {
   updates:[{id:'plex',from:2,to:1}, {id:'plex',from:1,to:2}, {id:'bookorbit'}, {id:'weather'}],
   dismiss:[{id:'cpu',mode:'escape',early:true}, {id:'plex',mode:'backdrop',early:true},
@@ -19,6 +21,10 @@ function dismissErrors(s) {
   const errors = [];
   if (!s.action?.trusted || !s.action.direct) errors.push('action absente ou mauvaise cible');
   if (s.action?.moving !== s.early) errors.push('action hors de la phase attendue');
+  const elapsed = s.action?.elapsedMs;
+  if (s.early && !(Number.isFinite(elapsed) && elapsed > 0 && elapsed < openingMs)) {
+    errors.push('délai de fermeture rapide absent ou hors ouverture');
+  }
   // La dernière trame en mouvement peut précéder un rebond. Exiger une
   // croissance animée et la vérifier encore à l'instant de l'action.
   if (!s.opening.some(width => width-s.opening[0] > 1) || !(s.action?.width-s.opening[0] > 1)) {
@@ -29,7 +35,7 @@ function dismissErrors(s) {
   if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {dismissErrors, update};
+module.exports = {dismissErrors, readyToDismiss, update};
 
 async function update(page, demo, sample) {
   const {id, from, to, input} = sample;
@@ -93,12 +99,17 @@ function trackDismiss(mode) {
   const dialog = document.querySelector('dialog');
   const result = window.dismissProbe = {opening:[],closing:[]};
   const moving = () => dialog.getAnimations().some(a => a.playState === 'running' || a.pending);
+  let started;
+  document.addEventListener('click', e => {
+    if (e.isTrusted && !dialog.open && e.target.closest('nav [aria-haspopup="dialog"]')) started = performance.now();
+  },{capture:true,once:true});
   document.addEventListener(mode === 'escape' ? 'keydown' : 'click', e => {
     if (!dialog.open || result.action) return;
+    const elapsedMs = started == null ? null : performance.now()-started;
     result.focusInside = dialog.contains(document.activeElement);
     const r = dialog.getBoundingClientRect();
     const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    result.action = {trusted:e.isTrusted, moving:moving(), width:r.width,
+    result.action = {trusted:e.isTrusted, moving:moving(), width:r.width, elapsedMs,
       direct:mode === 'escape' ? e.key === 'Escape' : e.target === dialog && outside};
   },true);
   requestAnimationFrame(function tick() {
@@ -108,6 +119,15 @@ function trackDismiss(mode) {
     }
     if (!result.action || dialog.open) requestAnimationFrame(tick);
   });
+}
+
+function readyToDismiss(early, probe = window.dismissProbe, dialog = document.querySelector('dialog')) {
+  const widths = probe.opening;
+  if (!dialog.open || widths.length < 3) return false;
+  const moving = dialog.getAnimations().some(a => a.pending || a.playState === 'running');
+  if (!early) return !moving;
+  // Plusieurs trames identiques peuvent précéder le premier changement visible.
+  return moving && widths.at(-1)-widths[0] > 1 && dialog.getBoundingClientRect().width-widths[0] > 1;
 }
 
 async function dismiss(page, sample) {
@@ -121,8 +141,7 @@ async function dismiss(page, sample) {
     await page.keyboard.press('Enter');
   } else if (input === 'touch') await trigger.tap();
   else await trigger.click();
-  await page.waitForFunction(early => window.dismissProbe.opening.length >= 3 &&
-    (early || !document.querySelector('dialog').getAnimations().some(a => a.pending || a.playState === 'running')),early);
+  await page.waitForFunction(readyToDismiss,early,early ? {timeout:openingMs} : undefined);
   if (mode === 'escape') await page.keyboard.press('Escape');
   else if (input === 'touch') await page.touchscreen.tap(3,3);
   else await page.mouse.click(3,3);
@@ -145,8 +164,13 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const report = {...provenance(demo,suite+'/1',require('playwright/package.json').version),
+  const protocol = suite === 'dismiss' ? 'dismiss/2' : 'updates/1';
+  const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
+  if (suite === 'dismiss') {
+    report.openingMs = openingMs;
+    if (demo.previous) assert.equal(demo.previous.openingMs,openingMs,'Durée d’ouverture incompatible');
+  }
   if (demo.previous) assert.deepEqual(report.scenarios,demo.previous.scenarios);
   for (const engine of ['webkit','chromium']) {
     const browser = await playwright[engine].launch();

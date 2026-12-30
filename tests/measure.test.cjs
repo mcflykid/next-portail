@@ -166,10 +166,45 @@ test('une réponse reçue pendant l’appui mais rendue à la réouverture est r
   }
 });
 
+test('trois trames identiques ne déclenchent pas une fermeture rapide', () => {
+  const {readyToDismiss} = require('./measure-interactions.cjs');
+  const initial = 147.20001220703125;
+  const probe = {opening:[initial,initial,initial]};
+  let width = 363.17, moving = true;
+  const dialog = {open:true, getBoundingClientRect:()=>({width}),
+    getAnimations:()=>moving ? [{playState:'running'}] : []};
+  const ready = () => readyToDismiss(true,probe,dialog);
+  // La géométrie peut déjà avoir changé sans trame de croissance enregistrée.
+  assert.equal(ready(),false);
+  probe.opening.push(initial+1);
+  assert.equal(ready(),false);
+  probe.opening.push(width);
+  assert.equal(ready(),true);
+  assert.equal(readyToDismiss(true,{opening:[initial,width]},dialog),false);
+  assert.equal(readyToDismiss(false,probe,dialog),false);
+  width = initial;
+  assert.equal(ready(),false);
+  width = 450;
+  moving = false;
+  assert.equal(ready(),false);
+  assert.equal(readyToDismiss(false,probe,dialog),true);
+});
+
+test('le délai d’une action rapide reste inférieur à la durée d’ouverture', () => {
+  const {dismissErrors} = require('./measure-interactions.cjs');
+  const sample = {mode:'escape', early:true, closed:true, focusReturned:true, focusInside:true,
+    action:{trusted:true,direct:true,moving:true,width:450}, opening:[200,250,440], closing:[450,270,120]};
+  const check = elapsedMs => dismissErrors({...sample,action:{...sample.action,elapsedMs}});
+  assert.deepEqual(check(239.9),[]);
+  for (const elapsed of [undefined,null,NaN,0,-1,240,1000]) {
+    assert.match(check(elapsed).join(' '),/délai/);
+  }
+});
+
 test('une animation immobile ou un clic dans la fenêtre ne valide pas le fond', () => {
   const {dismissErrors} = require('./measure-interactions.cjs');
   const sample = {mode:'backdrop', early:true, closed:true, focusReturned:true, focusInside:true,
-    action:{trusted:true, direct:true, moving:true,width:450}, opening:[200,440], closing:[450,270,120]};
+    action:{trusted:true, direct:true, moving:true,width:450,elapsedMs:50}, opening:[200,440], closing:[450,270,120]};
   assert.deepEqual(dismissErrors(sample),[]);
   assert(dismissErrors({...sample,action:{...sample.action,direct:false}}).length);
   assert(dismissErrors({...sample,closing:[450,450]}).length);
