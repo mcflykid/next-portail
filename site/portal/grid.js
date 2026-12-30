@@ -19,10 +19,26 @@ export function initGrid(dials) {
   const portrait = matchMedia('(max-width: 600px) and (orientation: portrait)');
   const short = matchMedia('(max-height: 530px) and (orientation: landscape)');
   const pager=document.querySelector('#pages');
+  const signature=document.querySelector('#signature');
   const label=pager.querySelector('span');
   const [back,next]=pager.querySelectorAll('button');
   const storageKey='portail.page';
   let pages=[],page=0,saved;
+  // La grille a priorité. Si la signature complète ne tient pas dans le
+  // coin libre, cadrer seulement l’abeille, sans redimensionner les cartes.
+  function fitSignature(rows) {
+    const logo=signature.getBoundingClientRect();
+    let right=pager.hidden?innerWidth:pager.getBoundingClientRect().left;
+    for(const row of rows) {
+      const cell=row.firstElementChild.getBoundingClientRect();
+      if(cell.top>=logo.bottom+4) break;
+      if(cell.bottom>logo.top) right=Math.min(right,cell.left);
+    }
+    const space=right-logo.left-4;
+    const width=space>=logo.height*344/106?344:133;
+    if(signature.viewBox.baseVal.width!==width) signature.viewBox.baseVal.width=width;
+    signature.toggleAttribute('data-covered',space<logo.height*133/106);
+  }
   // Les six voisins sont à la même distance. Une seule échelle pour toutes
   // les rangées, y compris les pages qui comptent moins de 31 tuiles.
   let pending;
@@ -33,6 +49,7 @@ export function initGrid(dials) {
     const box=row.firstElementChild.getBoundingClientRect();
     const pitch=row.getBoundingClientRect().height;
     if(!box.width || !pitch) return;
+    fitSignature(pages[page].rows);
     window.dispatchEvent(new CustomEvent('portal-geometry',{detail:{
       x:box.left+box.width/2,y:box.top+box.height/2,step:box.width,pitch
     }}));

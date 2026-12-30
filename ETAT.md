@@ -80,6 +80,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - **Identité b2, documentation.** Les README français et anglais utilisent les deux dessins validés, en fonction du thème du lecteur. Sur les copies de contrôle, le titre manquant ou une signature altérée est refusé. Les 67 tests passent, les 31 fiches et les 34 configurations aussi. L’aperçu social 1 280 × 640 est prêt dans le dossier de livraison distinct. Aucun changement de profil en ligne.
 
+- **Identité b2, portail.** 10 a validé `f51e29b` et `c9aa39c` sur le dossier `07b984171d7d4f3076e8fd9f4e2fa7d1104d11abf4f821c9d5131eb6b7db9abb`. 01 complète les quatre documents de suivi. L’absence de la signature et l’ancien favicon ont été refusés avant modification. Après intégration, les 31 cartes conservent leurs coordonnées et tailles exactes sur 19 formats dans chacun des deux moteurs. Les 14 scènes, 8 départs, couleurs, lisibilité, focus et 8 séquences de personnalisation avec zoom et pagination passent. Le contrôle de matière attend maintenant le signal de géométrie correspondant à la taille testée. Chromium pouvait encore afficher la plaque précédente après trois trames. Les 192 comparaisons successives passent à cette condition sans changer les exigences sur les échantillons.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

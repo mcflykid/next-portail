@@ -149,3 +149,7 @@ Le paramètre `apercu_matieres` est produit uniquement en démonstration gérée
 Le retour visuel conserve les dimensions des cartes et les trajectoires de Pulse et du Balayage. Le brossé doit varier selon la face. Le métal texturé garde un relief fin, moins contrasté. Le carbone et le Balayage libre restent à valider. Chaque matière en image réunit quatre échantillons opaques dans un seul PNG de 352 × 352 pixels. Le portail sélectionne ces échantillons au moyen de motifs SVG, sans bruit calculé à l’ouverture. Le plastique conserve son dégradé et une lumière rasante discrète. Un réglage inconnu revient au défaut de ce seul champ.
 
 Le Balayage libre réutilise la lumière sous les faces. Ses deux déplacements durent 24 et 18 secondes aller-retour, avec des changements de sens décalés. La trajectoire complète se répète au bout de 72 secondes. Les icônes personnalisées appartiennent à chaque installation et ne font pas partie des ressources du projet.
+
+## 2026-12-30 · Signature b2
+
+Le portail embarque la signature dans le document initial. Les identifiants des dégradés sont préfixés pour éviter les collisions avec les icônes. La plaque claire utilise le texte noir. Les matières sombres gardent le texte blanc et le liseré extérieur. Le cadrage montre le symbole seul si le nom empiéterait sur une carte ou la pagination. Si le symbole lui-même manque de place ou pendant un agrandissement, la priorité revient aux commandes. La signature ne reçoit ni geste ni focus. Les autres projets reçoivent leurs propres fichiers dans une livraison séparée.

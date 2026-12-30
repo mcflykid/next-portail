@@ -237,3 +237,7 @@ Sur la même grille de démonstration, à taille et heure constantes, synchronis
 ### Contrôles supplémentaires des matières
 
 Vérifier la lecture et la réécriture indépendante de `carbone` et `balayage_libre`, la sélection d’un unique fichier par matière en image et le refus d’une quatrième ressource PNG inconnue. Les trois fichiers de 352 × 352 pixels restent limités à 65 536 octets chacun. Sur une même configuration simulée, balayer un cycle de 72 secondes du mouvement libre, contrôler les deux axes en alternance, le raccord de début et de fin, les changements de sens, puis la pause et la reprise. Comparer les modes déjà validés avec la version antérieure, au même instant. Les données évolutives telles que le sens des transferts doivent être figées uniquement pour la comparaison des pixels.
+
+### Signature et conservation du cadrage
+
+Le parcours `tests/honeycomb.cjs` vérifie l’empreinte du favicon, le contraste de la signature sur la plaque claire et sombre, son retrait pendant la consultation et l’espace disponible après fermeture. Comparer les rectangles des cartes avant et après intégration sur les mêmes données. À largeur et hauteur variables, franchir un pas horizontal et une paire de rangées. Attendre la géométrie de la nouvelle taille puis vérifier que chaque face commune garde son échantillon. Tester aussi le zoom et la pagination. Les tests de documentation vérifient les deux signatures locales approuvées et leur sélection par les README.

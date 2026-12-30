@@ -3,12 +3,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash}=require('node:crypto');
 const playwright = require('playwright');
 const {localPage,origin} = require('./measure.cjs');
 
 const root=fs.realpathSync(process.argv[2]);
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 assert.equal(read('.next-portal-rust'),'isolated');
+assert.equal(createHash('sha256').update(read('icons/next.svg')).digest('hex'),
+  'fa512d7bf693cd2cef86edaa48f5bccdbd6f02f5bbb889dca8526986687a4197','Favicon validé');
 const files=new Map();
 for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
   if(!entry.isFile() || entry.name.startsWith('.')) continue;
@@ -202,6 +205,25 @@ async function startup(browser,viewport,absent) {
   }
 }
 
+function signature() {
+  const logo=document.querySelector('body > #signature');
+  if(!logo || getComputedStyle(logo).visibility!=='visible') return 'Signature absente';
+  const bounds=logo.getBoundingClientRect();
+  const compact=logo.viewBox.baseVal.width===133;
+  if(bounds.x<0 || bounds.y<0 || bounds.x>24 || bounds.y>24 ||
+     bounds.height<23 || bounds.height>46 ||
+     Math.abs(bounds.width/bounds.height-(compact?133:344)/106)>.01 ||
+     (compact && innerWidth>=390 && innerHeight>=800)) return 'Taille de la signature';
+  if(getComputedStyle(logo).pointerEvents!=='none' || logo.tabIndex>=0) return 'Logo interactif';
+  for(const node of document.querySelectorAll('nav > div:not([hidden]) .orbit, #pages:not([hidden])')) {
+    const b=node.getBoundingClientRect();
+    if(b.left<bounds.right+2 && b.top<bounds.bottom+2) return 'Logo sur une alvéole ou la pagination';
+  }
+  if(document.querySelector('link[rel=icon]')?.getAttribute('href')!=='/icons/next.svg')
+    return 'Favicon absent';
+  return 'ok';
+}
+
 async function exercise(browser,width,height) {
   const errors=[];
   const {page,context}=await localPage(browser,demo,width>=1344?'desktop':'portrait',errors,()=>{});
@@ -214,6 +236,7 @@ async function exercise(browser,width,height) {
     await settled();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
+    assert.equal(await page.evaluate(signature),'ok');
     const before=await page.evaluate(positions);
     const book=page.locator('nav [data-key=bookorbit]');
     for(const target of [page.locator('nav [data-key=alerts]'),book]) {
@@ -228,9 +251,11 @@ async function exercise(browser,width,height) {
     await page.keyboard.press('Enter');
     const dialog=page.locator('dialog[open][data-module=bookorbit]');
     await dialog.locator('.slide').first().waitFor();
+    assert(!await page.locator('#signature').isVisible(),'Signature visible sur la fenêtre');
     assert(await dialog.evaluate(n=>n.contains(document.activeElement)),'Focus dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.locator('dialog[open]').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(signature),'ok');
     assert(await book.evaluate(n=>document.activeElement===n),'Retour du focus BookOrbit');
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
@@ -240,9 +265,21 @@ async function exercise(browser,width,height) {
 // champ lors du redimensionnement ne doit pas échanger le grain des voisines.
 async function stableMaterial(page) {
   const anchors=async (width,height)=>{
+    // Lors de deux redimensionnements rapprochés, Chromium peut encore
+    // présenter l’ancienne plaque plusieurs trames après le nouveau viewport.
+    await page.evaluate(([w,h])=>{
+      window.plateAligned=false;
+      function updated() {
+        if(innerWidth!==w || innerHeight!==h) return;
+        window.removeEventListener('portal-geometry',updated);
+        window.plateAligned=true;
+      }
+      window.addEventListener('portal-geometry',updated);
+    },[width,height]);
     await page.setViewportSize({width,height});
-    return page.evaluate(async()=>{
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await page.waitForFunction(()=>window.plateAligned);
+    return page.evaluate(()=>{
+      delete window.plateAligned;
       const row=document.querySelector('nav > div:not([hidden])');
       const box=row.firstElementChild.getBoundingClientRect();
       const mesh=document.querySelector('#plate-mesh');
@@ -341,6 +378,19 @@ async function appearance(browser) {
     }
     await visit('fixe');
     await native('fixe','plastique');
+    const inks=await page.evaluate(()=>{
+      const root=document.documentElement;
+      const previous=root.dataset.theme;
+      const values=['clair','sombre'].map(theme=>{
+        root.dataset.theme=theme;
+        return [getComputedStyle(document.querySelector('#np-nom')).fill,
+          getComputedStyle(document.querySelector('#np-lisere')).display!=='none',
+          getComputedStyle(document.querySelector('#np-monogramme')).fill];
+      });
+      root.dataset.theme=previous;
+      return values;
+    });
+    assert.deepEqual(inks,[['rgb(0, 0, 0)',false,'rgb(0, 0, 0)'],['rgb(255, 255, 255)',true,'rgb(0, 0, 0)']]);
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
     await fragment('carbone/balayage_libre');
