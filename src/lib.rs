@@ -2,6 +2,7 @@ use serde_json::Value;
 pub mod appdata;
 pub mod cache;
 pub mod catalog;
+mod comparisons;
 pub mod config;
 mod context;
 pub mod engine;

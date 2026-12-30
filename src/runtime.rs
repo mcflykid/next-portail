@@ -44,6 +44,7 @@ pub(crate) struct Runtime {
     state: State,
     public: Publisher,
     report: crate::report::Cache,
+    history: crate::comparisons::History,
     changed: bool,
     dates: BTreeMap<&'static str, (Option<i64>, Option<i64>)>,
 }
@@ -117,6 +118,7 @@ impl Runtime {
                 state,
                 public,
                 report: crate::report::Cache::default(),
+                history: crate::comparisons::History::default(),
                 changed: true,
                 dates: BTreeMap::new(),
             },
@@ -165,6 +167,7 @@ impl Runtime {
             }
         }
         public["status"] = statuses(ctx, frame, &self.dates, now);
+        let prior_points = self.history.project(&self.state, &mut public, &measures)?;
         let settings = &self.config.settings;
         if ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts") {
             let legacy;
@@ -174,7 +177,15 @@ impl Runtime {
             } else {
                 &previous["_report"]
             };
-            let mut result = crate::report::update(&public, settings, prior, &mut self.report);
+            let mut input;
+            let facts = if prior_points.as_object().is_some_and(|v| !v.is_empty()) {
+                input = public.clone();
+                input["history"] = prior_points;
+                &input
+            } else {
+                &public
+            };
+            let mut result = crate::report::update(facts, settings, prior, &mut self.report);
             public["alerts"] = result["report"].take();
             frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
         } else {
@@ -204,12 +215,11 @@ pub(crate) fn reset_books(frame: &mut Value) {
     }
 }
 
-fn measures(index: &Value) -> Vec<Measure> {
+pub(crate) fn measures(index: &Value) -> Vec<Measure> {
     let mut list = Vec::new();
     for (metric, key, field) in [
         (Metric::Cpu, "system", "/system/cpu"),
         (Metric::Ram, "system", "/system/ram"),
-        (Metric::Temperature, "system", "/system/temp"),
         (Metric::LocalFree, "storage", "/storage/root/free"),
         (Metric::PortalFree, "storage", "/storage/home/free"),
         (Metric::HostFree, "storage", "/storage/data/free"),
@@ -223,6 +233,21 @@ fn measures(index: &Value) -> Vec<Measure> {
         ) {
             list.push(Measure { metric, at, value });
         }
+    }
+    if let Some(now) = index["timestamp"].as_i64()
+        && index["observed"]["system"]
+            .as_i64()
+            .is_some_and(|t| (1..=now).contains(&t))
+        && let Some(value) = index["system"]["temp"].as_f64()
+        && let Some(at) = crate::comparisons::temperature_stamp(&index["system"], value)
+        && (1..=now).contains(&at)
+        && now - at <= 180
+    {
+        list.push(Measure {
+            metric: Metric::Temperature,
+            at,
+            value,
+        });
     }
     if index["observed"]["myelectricaldata"].is_number()
         && let Some(day) = index["myelectricaldata"]["end"]

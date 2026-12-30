@@ -748,3 +748,120 @@ fn the_generated_yaml_accepts_its_own_commented_module_example_verbatim() {
     fs::write(&file, changed).unwrap();
     success(check_config(&file));
 }
+
+#[test]
+fn daily_history_enters_active_dials_as_differences_only() {
+    use next_portal::state::{Measure, Metric, State};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    success(demo(root));
+    let initial = index(root);
+    assert!(initial.get("comparisons").is_none());
+    let day = 86_400;
+    let now = initial["timestamp"].as_i64().unwrap();
+    let data = root.join("appdata");
+    let file = data.join("config.yaml");
+    let config = fs::read(&file).unwrap();
+    let mut settings = next_portal::appdata::validate(&config).unwrap();
+    settings
+        .modules
+        .push(next_portal::settings::Module::new("alerts"));
+    fs::write(&file, settings.to_yaml().unwrap()).unwrap();
+
+    // La démo fonctionne avec les mêmes tables et la même projection que le service.
+    // Les observations à la semaine et au mois survivent à la perte de /out.
+    {
+        let mut state = State::open(&data, true).unwrap();
+        let recovered = root.join("restored");
+        fs::create_dir(&recovered).unwrap();
+        let frame = state.restore(&recovered).unwrap().unwrap();
+        let samples = [
+            Measure {
+                metric: Metric::Cpu,
+                at: now - 7 * day,
+                value: 17.,
+            },
+            Measure {
+                metric: Metric::Ram,
+                at: now - 30 * day,
+                value: 41.,
+            },
+            Measure {
+                metric: Metric::Temperature,
+                at: now - 7 * day,
+                value: 38.,
+            },
+            Measure {
+                metric: Metric::HostFree,
+                at: now - 7 * day,
+                value: 30.,
+            },
+        ];
+        state
+            .checkpoint(&config, &frame, &recovered, &[], &samples)
+            .unwrap();
+    }
+    fs::rename(root.join("out"), root.join("first")).unwrap();
+    success(demo(root));
+    let active = index(root);
+    let deltas = &active["comparisons"];
+    assert_eq!(deltas["cpu"]["week"]["at"], now - 7 * day);
+    assert_eq!(
+        deltas["cpu"]["week"]["delta"],
+        active["system"]["cpu"].as_f64().unwrap() - 17.
+    );
+    assert_eq!(
+        deltas["ram"]["month"]["delta"],
+        active["system"]["ram"].as_f64().unwrap() - 41.
+    );
+    assert_eq!(
+        deltas["temperature"]["at"],
+        active["system"]["temperatures"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()[0]
+    );
+    assert_eq!(
+        deltas["host_free"]["week"]["delta"],
+        active["storage"]["data"]["free"].as_f64().unwrap() - 30.
+    );
+    assert!(
+        active["alerts"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["module"] == "storage"
+                && r["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("de moins qu’il y a sept jours"))
+    );
+    assert!(active.get("history").is_none());
+    assert!(active["alerts"].get("history").is_none());
+    assert!(!deltas.to_string().contains("value"));
+    settings
+        .modules
+        .retain(|m| !matches!(m.id.as_str(), "cpu" | "storage"));
+    fs::write(&file, settings.to_yaml().unwrap()).unwrap();
+    success(demo(root));
+    let reduced = index(root);
+    assert!(reduced["comparisons"]["ram"]["month"].is_object());
+    for name in ["cpu", "temperature", "host_free"] {
+        assert!(reduced["comparisons"].get(name).is_none());
+    }
+    assert!(
+        reduced["alerts"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["module"] != "cpu" && r["module"] != "storage")
+    );
+    let state = State::open(&data, true).unwrap();
+    assert!(
+        state
+            .history(Metric::Cpu, now)
+            .unwrap()
+            .contains(&(now - 7 * day, 17.))
+    );
+}

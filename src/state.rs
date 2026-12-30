@@ -77,7 +77,7 @@ impl Metric {
         }
     }
 
-    fn accepts(self, v: f64) -> bool {
+    pub(crate) fn accepts(self, v: f64) -> bool {
         v.is_finite()
             && match self {
                 Self::Cpu | Self::Ram => (0.0..=100.0).contains(&v),

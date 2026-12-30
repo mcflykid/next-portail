@@ -132,6 +132,7 @@
 !src/appdata.rs
 !src/cache.rs
 !src/catalog.rs
+!src/comparisons.rs
 !src/config.rs
 !src/context.rs
 !src/demo-art/101.jpg
