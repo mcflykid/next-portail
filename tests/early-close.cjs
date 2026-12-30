@@ -1,0 +1,146 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {parseArgs} = require('node:util');
+const {prepare, localPage, origin, viewports} = require('./measure.cjs');
+
+// node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]
+// La réponse arrive pendant un appui immobile de 120 ms, après le zoom initial.
+// Chaque essai repart sans fiche en cache. AirVPN charge la carte au lieu d'une fiche.
+const resources = {
+  airvpn:'/icons/vpn-map.svg', plex:'/details-plex.json',
+  bookorbit:'/nouveautes.json', weather:'/meteo.json'
+};
+const holdMs = 120;
+const close = 'dialog[open] header button[aria-label="Fermer"]';
+
+function assessHold(s) {
+  const errors = [];
+  if (!s.received) errors.push('réponse absente pendant l’appui');
+  if (!s.pressed) errors.push('appui hors croix');
+  if (!s.released && !s.clicked) errors.push('relâchement et clic hors croix');
+  if (!s.closed) errors.push('fenêtre encore ouverte');
+  if (s.closed && !s.focusReturned) errors.push('focus perdu');
+  return errors;
+}
+module.exports = {assessHold};
+
+async function exercise(browser, demo, sample) {
+  const {id, viewport, input, errors} = sample;
+  const gate = Promise.withResolvers();
+  let requestedAt, finishedAt;
+  const {page, context} = await localPage(browser, demo, viewport, errors, pathname => {
+    if (pathname !== resources[id]) return;
+    requestedAt ??= performance.now();
+    return gate.promise;
+  });
+  try {
+    page.on('requestfinished', request => {
+      if (new URL(request.url()).pathname === resources[id]) finishedAt ??= performance.now();
+    });
+    await page.goto(origin + '/', {waitUntil:'domcontentloaded'});
+    const trigger = page.locator('nav.ready [aria-haspopup][data-key="' + id + '"]');
+    const cdp = input === 'touch' ? await context.newCDPSession(page) : null;
+    if (cdp) await trigger.tap();
+    else await trigger.click();
+    await page.locator(close).waitFor();
+    await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
+      a.pending || a.playState === 'running'));
+    assert(requestedAt != null, 'La ressource attendue n’a pas été demandée');
+    const point = await page.evaluate(selector => {
+      window.events = [];
+      for (const type of ['pointerdown','pointerup','click']) {
+        document.addEventListener(type, event => {
+          window.events.push({type, time:performance.now(), pointer:event.pointerType,
+            hit:event.isTrusted && !!event.target.closest(selector)});
+        }, true);
+      }
+      const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
+      return {x:x+width/2, y:y+height/2};
+    }, close);
+    if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    else {
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+    }
+    const pressedAt = performance.now();
+    gate.resolve();
+    await page.waitForTimeout(holdMs);
+    const after = await page.evaluate(({point, close}) => {
+      const button = document.querySelector(close);
+      if (!button) return null;
+      const r = button.getBoundingClientRect();
+      return {distancePx:Math.hypot(point.x-r.x-r.width/2, point.y-r.y-r.height/2),
+        stillUnderPointer:button.contains(document.elementFromPoint(point.x, point.y))};
+    }, {point, close});
+    const releasedAt = performance.now();
+    if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    else await page.mouse.up();
+    try {
+      await page.locator('dialog[open]').waitFor({state:'hidden', timeout:900});
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e;
+    }
+    const outcome = await page.evaluate(id => ({
+      events:window.events, closed:!document.querySelector('dialog[open]'),
+      focusReturned:document.activeElement?.dataset.key === id
+    }), id);
+    const hit = type => outcome.events.some(event => event.type === type && event.hit);
+    Object.assign(sample, outcome, after, {
+      point, delayMs:pressedAt-requestedAt, heldMs:releasedAt-pressedAt,
+      responseAfterPressMs:finishedAt == null ? null : finishedAt-pressedAt,
+      received:finishedAt >= pressedAt && finishedAt <= releasedAt,
+      pressed:hit('pointerdown'), released:hit('pointerup'), clicked:hit('click')
+    });
+    errors.push(...assessHold(sample));
+  } finally {
+    gate.resolve();
+    await context.close();
+  }
+}
+
+async function main() {
+  const {values, positionals} = parseArgs({allowPositionals:true, options:{compare:{type:'string'}}});
+  assert.equal(positionals.length, 2, 'node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]');
+  const playwright = require('playwright');
+  const demo = prepare(...positionals, values.compare);
+  const report = {protocol:'early-close/1', fixtures:demo.fixtures, resources, holdMs,
+    playwright:require('playwright/package.json').version, results:[],
+    note:'Souris sur les deux moteurs, appui tactile séparé via CDP sur Chromium mobile. WebKit ne mesure pas Safari.'};
+  if (demo.previous) {
+    for (const key of ['protocol','playwright','holdMs','resources']) assert.deepEqual(report[key], demo.previous[key]);
+  }
+  for (const engine of ['webkit','chromium']) {
+    const browser = await playwright[engine].launch();
+    try {
+      for (const viewport of Object.keys(viewports)) {
+        // Playwright WebKit propose tap(), sans séparer le début et la fin d'un contact.
+        const inputs = engine === 'chromium' && viewport !== 'desktop' ? ['mouse','touch'] : ['mouse'];
+        for (const input of inputs) for (const id of Object.keys(resources)) {
+          const sample = {engine, version:browser.version(), viewport, input, id, errors:[]};
+          const previous = demo.previous?.results.find(r =>
+            r.engine === engine && r.viewport === viewport && r.input === input && r.id === id);
+          if (demo.previous) assert.equal(previous?.version, sample.version, 'Moteur de référence incompatible');
+          try {
+            await exercise(browser, demo, sample);
+          } catch (e) {
+            sample.errors.push(e.message);
+          }
+          if (previous) sample.before = {distancePx:previous.distancePx, closed:previous.closed, errors:previous.errors};
+          report.results.push(sample);
+          console.log(engine, viewport, input, id, sample.distancePx ?? '?', 'px', sample.errors);
+          if (sample.errors.length) process.exitCode = 1;
+        }
+        fs.writeFileSync(path.join(demo.destination, 'report.json'), JSON.stringify(report, null, 2), {mode:0o600});
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+}
+
+if (require.main === module) main().catch(e => {
+  console.error(e);
+  process.exitCode = 1;
+});
