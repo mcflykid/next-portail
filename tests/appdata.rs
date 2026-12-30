@@ -505,3 +505,58 @@ fn managed_catalog_never_installs_or_replaces_a_generation_without_both_natives(
         }
     }
 }
+
+#[test]
+fn truncated_native_dials_with_or_without_yaml_colors_are_rejected_safely() {
+    use next_portal::{Context, engine::Engine};
+    for (id, tinted) in [("clock", false), ("weather", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let modules = root.join("modules");
+        let private = root.join("appdata");
+        fs::create_dir(&private).unwrap();
+        let mut yaml = config("Stable", "");
+        if tinted {
+            yaml = yaml.replace(
+                "id: weather, categorie: accueil",
+                "id: weather, categorie: accueil, couleur: '#abcdef'",
+            );
+        }
+        fs::write(private.join("config.yaml"), yaml).unwrap();
+        for item in ["clock", "weather"] {
+            fs::create_dir_all(modules.join(item)).unwrap();
+            for name in ["module.json", "widget.js", "style.css"] {
+                fs::copy(
+                    Path::new("site/modules").join(item).join(name),
+                    modules.join(item).join(name),
+                )
+                .unwrap();
+            }
+        }
+        let mut engine = Engine::managed(
+            Context::mock(120, |_, _| Err("unavailable")),
+            &root.join("out"),
+            &private,
+        )
+        .unwrap();
+        engine.install(Path::new("site")).unwrap();
+        engine.scan(&modules).unwrap();
+        engine.publish().unwrap();
+        let first = catalog(root);
+        for dial in [
+            serde_json::json!([id]),
+            serde_json::json!([id, "Titre", "#aabbcc", "<invalid/>"]),
+        ] {
+            fs::write(
+                modules.join(id).join("module.json"),
+                serde_json::json!({"dial":dial}).to_string(),
+            )
+            .unwrap();
+            assert!(
+                engine.scan(&modules).is_err(),
+                "manifeste incomplet du cadran {id}"
+            );
+            assert_eq!(catalog(root), first);
+        }
+    }
+}

@@ -99,6 +99,20 @@ fn project(
     if !spec.is_object() {
         return Err("invalid");
     }
+    if ctx.appdata.is_some() {
+        // Les deux cadrans structurants sont livrés avec le binaire. Les seules
+        // personnalisations à chaud passent par le YAML, après cette vérification.
+        let native = match id {
+            "clock" => Some(include_bytes!("../site/modules/clock/module.json").as_slice()),
+            "weather" => Some(include_bytes!("../site/modules/weather/module.json").as_slice()),
+            _ => None,
+        };
+        if let Some(bytes) = native
+            && serde_json::from_slice::<Value>(bytes).map_err(|_| "native module")? != spec
+        {
+            return Err("native module");
+        }
+    }
     // Ces champs ne peuvent provenir que du document validé. Un manifeste
     // tiers ne peut pas fournir un objet arbitraire au registre public.
     for key in ["placement", "interface", "category", "size", "color"] {

@@ -290,9 +290,16 @@ fn scoped_attempts(ctx: &Context, frame: &Value, attempts: &[Attempt]) -> Vec<At
                 scoped.push(Attempt {
                     source: label,
                     at: a.at,
+                    // Reprise d’une base où seule la date de la source existait.
+                    // Une mesure complète restaurée prouve sa propre date.
                     success: a
                         .success
-                        .filter(|_| coverage(frame, source, id) == Coverage::Complete),
+                        .or_else(|| frame["stale"][source].as_i64())
+                        .filter(|stamp| {
+                            *stamp > 0
+                                && *stamp <= a.at
+                                && coverage(frame, source, id) == Coverage::Complete
+                        }),
                 });
             }
         }
@@ -409,7 +416,8 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
             if let Some((at, ok)) = dates.get(label) {
                 attempted = attempted.max(at.filter(|t| *t <= now));
                 success = success.max(ok.filter(|t| *t <= now));
-            } else if label != source {
+            }
+            if label != source {
                 attempted =
                     attempted.max(dates.get(source).and_then(|v| v.0).filter(|t| *t <= now));
                 if coverage == Coverage::Complete {
@@ -547,6 +555,73 @@ mod tests {
             assert_eq!(state.last_success("volumes.raid").unwrap(), Some(last));
             assert_eq!(state.last_success("volumes.storage").unwrap(), Some(stamp));
         }
+    }
+
+    #[test]
+    fn restore_a_complete_raid_reading_before_separate_observations_existed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = active();
+        Arc::make_mut(ctx.settings.as_mut().unwrap())
+            .modules
+            .push(crate::settings::Module::new("raid"));
+        let mut state = State::open(dir.path(), true).unwrap();
+        let before = json!({"timestamp":100,"observed":{"volumes":100},"raid":"healthy"});
+        state
+            .checkpoint(
+                b"valid",
+                &before,
+                dir.path(),
+                &[Attempt {
+                    source: "volumes",
+                    at: 100,
+                    success: Some(100),
+                }],
+                &[],
+            )
+            .unwrap();
+        drop(state);
+        let mut state = State::open(dir.path(), true).unwrap();
+        let after = json!({"timestamp":110,"stale":{"volumes":100},"raid":"healthy","failures":{"volumes":{"at":110}}});
+        let attempts = scoped_attempts(
+            &ctx,
+            &after,
+            &[Attempt {
+                source: "volumes",
+                at: 110,
+                success: None,
+            }],
+        );
+        state
+            .checkpoint(b"valid", &after, dir.path(), &attempts, &[])
+            .unwrap();
+        drop(state);
+        let state = State::open(dir.path(), true).unwrap();
+        let dates = Dates::from([(
+            "volumes.raid",
+            (
+                state.last_attempt("volumes.raid").unwrap(),
+                state.last_success("volumes.raid").unwrap(),
+            ),
+        )]);
+        assert_eq!(
+            statuses(&ctx, &after, &dates, 110)["raid"],
+            json!({"state":"stale","attempt":110,"lastSuccess":100})
+        );
+        assert_eq!(state.last_success("volumes.raid").unwrap(), Some(100));
+        assert_eq!(state.last_success("volumes.storage").unwrap(), None);
+        let pending = Dates::from([
+            ("volumes", (Some(100), Some(100))),
+            ("volumes.raid", (None, None)),
+        ]);
+        assert_eq!(
+            statuses(&ctx, &after, &pending, 110)["raid"]["lastSuccess"],
+            100
+        );
+        let absent = json!({"timestamp":110,"observed":{"volumes":100},"raid":null});
+        assert_eq!(
+            statuses(&ctx, &absent, &pending, 110)["raid"]["lastSuccess"],
+            Value::Null
+        );
     }
 
     #[test]

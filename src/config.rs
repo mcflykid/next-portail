@@ -136,8 +136,9 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
             }
             if let Some(color) = &module.couleur {
                 spec["color"] = json!(color);
-                if spec["dial"].is_array() {
-                    spec["dial"][2] = json!(color)
+                if let Some(dial) = spec.get_mut("dial") {
+                    let accent = dial.get_mut(2).ok_or("manifest")?;
+                    *accent = json!(color);
                 }
             }
             if id == "clock" {
