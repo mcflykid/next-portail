@@ -442,6 +442,41 @@ test('la croix rapide doit rester en mouvement et la fenêtre doit afficher le b
   assert.match(defects({...early,moving:false}).join(' '),/tardif/);
 });
 
+test('une ou deux images correspondent à des instants distincts sans déplacer la visée', async () => {
+  const {instrument} = require('./moving-close.cjs');
+  async function simulate(frames, ticks) {
+    const queue = [];
+    let now = 0, aims = 0;
+    const timeline = {currentTime:0};
+    const close = {contains:node=>node===close,
+      getBoundingClientRect:()=>({x:++aims,y:2,width:10,height:20})};
+    const dialog = {querySelector:()=>close,querySelectorAll:()=>[],contains:()=>true,
+      getBoundingClientRect:()=>({width:580}),
+      getAnimations:()=>[{effect:{getTiming:()=>({duration:240})},playState:'running'}]};
+    const window = {attempt:{start:0}};
+    require('node:vm').runInNewContext('('+instrument.toString()+')()',{
+      window, document:{timeline,querySelector:()=>dialog,addEventListener(){},elementFromPoint:()=>close},
+      requestAnimationFrame:fn=>queue.push(fn),performance:{now:()=>now},
+      getComputedStyle:()=>({getPropertyValue:()=>'.98'})
+    });
+    const point = window.aim(frames);
+    for (const [ms,time] of ticks) {
+      assert.equal(queue.length,1);
+      now=ms;
+      timeline.currentTime=time;
+      queue.shift()(time);
+    }
+    assert.equal(queue.length,0);
+    assert.equal(aims,1);
+    const {x,y} = await point;
+    assert.deepEqual([x,y],[6,12]);
+  }
+  const first = [[114,270.898],[129,270.898],[131,287.6]];
+  await simulate(1,first);
+  await simulate(2,[...first,[145,287.6],[148,304.2]]);
+  await simulate(1,[[110,50],[127,50],[241,50]]);
+});
+
 test('une animation déclarée en cours exige une croissance réelle du panneau entre visée et appui', () => {
   const {movingHit} = require('./moving-close.cjs');
   const sample = {id:'bookorbit',visible:true,siblings:true,focus:true,clicked:true,closed:true,returned:'bookorbit',

@@ -51,8 +51,18 @@ function instrument() {
       s.siblings = [...dialog.querySelectorAll('header a,header button:not([aria-label="Fermer"])')]
         .every(node=>contains(center(node),node));
       s.focus = dialog.contains(document.activeElement);
+      // Deux rappels peuvent partager le même instant de la chronologie.
+      // Compter les images distinctes sans consulter la position de la croix.
+      let previous = s.aimTime = document.timeline.currentTime;
       requestAnimationFrame(function wait() {
-        if (--latency) return requestAnimationFrame(wait);
+        const time = document.timeline.currentTime;
+        if (time > previous) {
+          previous = time;
+          --latency;
+        }
+        // Au terme des 240 ms, l'appui tardif échoue toujours dans movingHit.
+        if (latency && performance.now()-s.start < 240) return requestAnimationFrame(wait);
+        s.dispatchTime = time;
         resolve(s.point);
       });
     });
@@ -110,7 +120,7 @@ async function main() {
             for (const frames of [1,2]) {
               const sample = await exercise(page,touch,id,frames);
               report.results.push({engine,viewport,...sample});
-              if (!sample.passed) console.error(engine,viewport,id,frames,sample.down);
+              if (!sample.passed) console.error(engine,viewport,id,frames,sample);
             }
           }
         } finally { await context.close(); }
@@ -124,4 +134,4 @@ async function main() {
   assert.equal(passed,report.results.length);
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
-module.exports = {movingHit};
+module.exports = {movingHit,instrument};
