@@ -144,6 +144,7 @@ fn fetch_current(ctx: &Context, owners: [bool; 2]) -> Result<Value> {
             data["cpu"] = json!(number(&info["cpu"])?.round_ties_even() as i64);
             if let Some(t) = temperature(&stats) {
                 data["temp"] = json!(t.round_ties_even() as i64);
+                data["_tempAt"] = json!(created);
             }
         }
         if ram {

@@ -180,6 +180,7 @@ impl Engine {
             self.dirty = true;
         }
         self.configure(plan, old.as_deref(), old_providers.as_deref());
+        export::restrict_system(&self.ctx, &mut self.out, &mut self.previous)?;
         if old.is_none() {
             for (&key, job) in &mut self.jobs {
                 job.good = self.assets.restore(&self.ctx, key, &self.previous);

@@ -210,7 +210,7 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
             };
             // La courbe commune est reconstruite par finish_system à chaque publication.
             map.retain(|name, _| match name.as_str() {
-                "cpu" | "temp" | "temperatures" | "hours" => ctx.owns("system", "cpu"),
+                "cpu" | "temp" | "_tempAt" | "temperatures" | "hours" => ctx.owns("system", "cpu"),
                 "ram" | "total" | "used" | "free" => ctx.owns("system", "ram"),
                 _ => false,
             });
@@ -603,6 +603,42 @@ fn hide(data: &mut Value, fields: &[&str]) {
         }
     }
 }
+// Deux changements de configuration peuvent précéder une seule publication.
+// Dès le retrait, restreindre aussi la copie lue par les collecteurs et la reprise.
+pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Result<()> {
+    let cpu = ctx.owns("system", "cpu");
+    let ram = ctx.owns("system", "ram");
+    let scoped = old.get("_cpuHistoryFrom").is_some();
+    let contains = |field: &str, column: usize| {
+        old["system"][field].is_number()
+            || old["system"]["history"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row[column].is_number()))
+    };
+    let revoke_cpu = !cpu && (old["_cpuHistoryFrom"].is_number() || contains("cpu", 1));
+    let revoke_ram = !ram && contains("ram", 2);
+    if !revoke_cpu && !revoke_ram && (scoped || !old["system"].is_object()) {
+        return Ok(());
+    }
+    if revoke_cpu && scoped {
+        old["_cpuHistoryFrom"] = Value::Null;
+    }
+    let history =
+        crate::public::system_history(ctx, &old["system"]["history"], i64::MIN..=i64::MAX);
+    if scoped && retain_fields("system", ctx, old) {
+        old["system"]["history"] = Value::Array(history);
+    } else {
+        old.as_object_mut().ok_or("invalid")?.remove("system");
+        for key in ["observed", "stale", "versions"] {
+            if let Some(group) = old.get_mut(key).and_then(Value::as_object_mut) {
+                group.remove("system");
+            }
+        }
+    }
+    out.write("cadrans.json", old.to_string().as_bytes())?;
+    Ok(())
+}
+
 fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     let observed = data["observed"]["system"].as_i64();
     let at = observed
@@ -613,10 +649,12 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     // Un premier démarrage sans instantané accepte la fenêtre initiale.
     let previous = old.get("_cpuHistoryFrom");
     let from = previous.and_then(Value::as_i64).unwrap_or_else(|| {
-        if old.get("timestamp").is_some() {
-            observed.unwrap_or(now)
-        } else {
-            0
+        let resumed = observed.unwrap_or(now);
+        match old["timestamp"].as_i64() {
+            // Une mesure de la seconde du retrait ne prouve pas sa postériorité.
+            Some(t) if t == resumed => resumed.saturating_add(1),
+            Some(_) => resumed,
+            None => 0,
         }
     });
     if ctx.owns("system", "cpu") {
@@ -633,7 +671,19 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     }
     let system = &mut data["system"];
     if let Some(points) = system.get_mut("temperatures").and_then(Value::as_array_mut) {
-        points.retain(|row| row[0].as_i64().is_some_and(|t| t >= from));
+        points.retain(|row| row[0].as_i64().is_some_and(|t| (from..=at).contains(&t)));
+    }
+    let measured = system["temp"]
+        .as_f64()
+        .and_then(|temp| crate::comparisons::temperature_stamp(system, temp));
+    if measured.is_none()
+        || system
+            .get("_tempAt")
+            .is_some_and(|at| at.as_i64() != measured)
+    {
+        let fields = system.as_object_mut().unwrap();
+        fields.remove("temp");
+        fields.remove("_tempAt");
     }
     let mut history = if previous.is_some() {
         crate::public::system_history(

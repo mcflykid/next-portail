@@ -32,6 +32,7 @@ struct Station {
     offline: AtomicBool,
     history: AtomicUsize,
     only: Option<&'static str>,
+    delay: i64,
 }
 
 fn open(root: &Path, now: i64, station: &Arc<Station>) -> Engine {
@@ -61,7 +62,7 @@ fn open(root: &Path, now: i64, station: &Arc<Station>) -> Engine {
                 Some("ram") => json!({"m":16,"mu":10}),
                 _ => json!({"m":16,"mu":10,"t":{"coretemp_package_id_0":41}}),
             };
-            json!({"items":[{"created":iso(now),"stats":stats}]})
+            json!({"items":[{"created":iso(now-station.delay),"stats":stats}]})
         };
         Ok(reply.to_string().into_bytes())
     });
@@ -260,4 +261,145 @@ fn legacy_unscoped_sample_is_never_assigned_to_a_new_owner() {
     assert_eq!(result["system"]["history"], json!([[T + 240, 27, 63]]));
     assert_eq!(result["system"]["temperatures"], json!([[T + 240, 41.0]]));
     assert!(result.get("_cpuHistoryFrom").is_none());
+}
+
+#[test]
+fn a_delayed_temperature_waits_for_an_authorized_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let modules = Path::new("site/modules");
+    let station = Arc::new(Station {
+        delay: 30,
+        ..Station::default()
+    });
+    select(root, BOTH);
+    open(root, T + 120, &station).once(modules).unwrap();
+    select(root, &["ram"]);
+    open(root, T + 240, &station).once(modules).unwrap();
+    select(root, BOTH);
+    for (at, offline) in [(360, false), (370, true), (390, false), (400, true)] {
+        station.offline.store(offline, Ordering::SeqCst);
+        let mut engine = open(root, T + at, &station);
+        let frame = engine.once(modules).unwrap();
+        let current = public(root);
+        assert!(current["system"].get("_tempAt").is_none());
+        for system in [&current["system"], &frame["system"]] {
+            assert_eq!(system["cpu"], 27);
+            if at < 390 {
+                assert_eq!(system["temperatures"], json!([]));
+                assert!(
+                    system.get("temp").is_none(),
+                    "température antérieure au retour CPU"
+                );
+            } else {
+                assert_eq!(system["temperatures"], json!([[T + 360, 41.0]]));
+                assert_eq!(system["temp"], 41);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_checkpoint_without_an_authorized_thermal_point_cannot_restore_the_scalar() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    select(root, BOTH);
+    let appdata = root.join("appdata");
+    let old = json!({"timestamp":T+360,"observed":{"system":T+360},"_cpuHistoryFrom":T+360,
+        "system":{"cpu":27,"ram":63,"temp":41,"temperatures":[],"history":[[T+360,27,63]]}});
+    State::open(&appdata, true)
+        .unwrap()
+        .checkpoint(
+            &fs::read(appdata.join("config.yaml")).unwrap(),
+            &old,
+            root,
+            &[],
+            &[],
+        )
+        .unwrap();
+    let station = Arc::new(Station::default());
+    station.offline.store(true, Ordering::SeqCst);
+    open(root, T + 380, &station)
+        .once(Path::new("site/modules"))
+        .unwrap();
+    let current = public(root);
+    assert_eq!(current["system"]["cpu"], 27);
+    assert!(current["system"].get("temp").is_none());
+}
+
+fn two_scans_without_publication(restart: bool) {
+    let modules = Path::new("site/modules");
+    for id in BOTH {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let station = Arc::new(Station::default());
+        select(root, BOTH);
+        let mut engine = open(root, T, &station);
+        engine.once(modules).unwrap();
+        select(root, &[*id]);
+        if restart {
+            drop(engine);
+            engine = open(root, T + 120, &station);
+        }
+        engine.scan(modules).unwrap();
+        select(root, BOTH);
+        station.offline.store(true, Ordering::SeqCst);
+        only(engine.once(modules).unwrap(), id);
+        only(&public(root), id);
+        drop(engine);
+        station.offline.store(false, Ordering::SeqCst);
+        open(root, T + 240, &station).once(modules).unwrap();
+        let current = public(root);
+        let first = &current["system"]["history"][0];
+        if *id == "ram" {
+            assert_eq!(first, &json!([T, null, 63]));
+            assert_eq!(current["system"]["temperatures"], json!([[T + 240, 41.0]]));
+        } else {
+            assert_eq!(first, &json!([T, 27, null]));
+            assert_eq!(
+                current["system"]["temperatures"],
+                json!([[T, 36.0], [T + 240, 41.0]])
+            );
+        }
+    }
+}
+
+#[test]
+fn hot_withdrawal_survives_two_scans_without_publication() {
+    two_scans_without_publication(false);
+}
+
+#[test]
+fn withdrawal_at_restart_survives_two_scans_without_publication() {
+    two_scans_without_publication(true);
+}
+
+#[test]
+fn an_old_mixed_history_is_restricted_even_when_the_unowned_scalar_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    select(root, BOTH);
+    let appdata = root.join("appdata");
+    // Ancien état issu de deux scans, avec la RAM uniquement dans l'historique.
+    let old = json!({"timestamp":T,"observed":{"system":T},"_cpuHistoryFrom":0,
+        "system":{"cpu":27,"history":[[T,27,63]]}});
+    State::open(&appdata, true)
+        .unwrap()
+        .checkpoint(
+            &fs::read(appdata.join("config.yaml")).unwrap(),
+            &old,
+            root,
+            &[],
+            &[],
+        )
+        .unwrap();
+    let station = Arc::new(Station::default());
+    station.offline.store(true, Ordering::SeqCst);
+    select(root, &["cpu"]);
+    let mut engine = open(root, T + 120, &station);
+    let modules = Path::new("site/modules");
+    engine.scan(modules).unwrap();
+    select(root, BOTH);
+    only(engine.once(modules).unwrap(), "cpu");
+    only(&public(root), "cpu");
 }
