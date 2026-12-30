@@ -27,3 +27,9 @@ Les comparaisons sont effectuées sur données fictives. Ces vérifications cibl
 Le quatrième volume porte l’inventaire de `site/` à 119 fichiers dont 32 images. Le gabarit du livre rejoint la liste de `src/engine.rs:66–69` et les quatre projections de `site/portal/carousel.css:184–199`. Les appels à `jacket` et `printCover` dans `site/portal/artwork.js:13–60` sont communs aux lecteurs de jaquettes. Le relief CSS de l’ancien livre et le dessin du disque ont été retirés. `.disc` ne porte plus que le reflet sur le disque rendu. La BD, les comics et le manga gardent leurs propres plis. Les [tests de galerie](../tests/galleries.cjs) ouvrent les sept familles et vérifient le format, la projection et le cadre. Le contrôle de distribution refuse toute autre image WebP.
 
 Sur le contour de la grille, l’animation SVG du dégradé a été remplacée par la mise à jour des coordonnées de la lumière. Une seule source se déplace sur le tracé existant. Les [tests de grille](../tests/honeycomb.cjs) suivent la trajectoire sur un tour et l’arrêt à l’ouverture du menu, en arrière-plan et en mouvement réduit.
+
+## Retrait du paramètre de décor · `260d4a3`
+
+Depuis `cb15b37`, Plex décode et remplace son fond dans `showBackground`. Les seuls appelants de `picture` passent une couverture. Dans `site/modules/plex/widget.js:323` et `site/portal/carousel.js:259`, le quatrième argument était toujours nul. Dans `site/portal/components.js:155`, la liste de demandes l’omettait. Le paramètre de décor et le second canevas de `site/portal/ui.js:46–55` sont donc retirés ensemble. Les deux appels avec traitement d’image passent maintenant la fonction en quatrième position.
+
+Le contrôle comparatif a reproduit 105 opérations sur quatre cas de demandes, les sept galeries et le retrait ou la fermeture d’un décor Plex. Les opérations sont identiques. Garder `paint` et le traitement des fonds de Plex, également testés dans les navigateurs.

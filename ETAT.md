@@ -17,6 +17,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 ## Réservations et prochaine action
 
+- E2 · 01 intègre le retrait isolé proposé par 06 dans `site/portal/ui.js`, `site/portal/carousel.js`, `site/modules/plex/widget.js` et sa preuve dans `docs/audit-0.3.md`. Aucune modification du rendu ou de la composition.
+
 - E1 · 01 réserve également `src/modules/export.rs` et `tests/appdata.rs` pour la reprise des fiches. 02 a préparé sur copie le test de reprise SQLite pour relecture et intégration par 01.
 
 - E1 · 01 réserve le couplage strict des noms BookOrbit avec les identifiants privés, `src/settings.rs`, `src/origins.rs`, `src/modules/additions/connector.rs`, `src/public.rs`, `tests/config.rs`, les seules initialisations Rust touchées, `config.example.yaml`, les notices correspondantes et le suivi. L’essai de migration a été refusé avant toute écriture. Conserver les quatre rubriques publiques sans inférence de nom. Revue indépendante par 10 avant envoi.

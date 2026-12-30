@@ -256,7 +256,7 @@ function caption(slide,{title,subtitle,kind,time}) {
 
 function illustrate(slide,card,entry,key,signal) {
   const support=jacket(slide,card.dataset.support);
-  picture(support,entry,'◇',null,(canvas,image)=>{
+  picture(support,entry,'◇',(canvas,image)=>{
     if(signal.aborted || !canvas.isConnected) return;
     const color=artworkColor(image,key);
     if(color) card.style.setProperty('--gallery-tint',color);

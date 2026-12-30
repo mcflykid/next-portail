@@ -320,7 +320,7 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   else {
     if(!sameArt) panel.style.removeProperty('--plex-color');
     if(f.cover) {
-      picture(jacket(row,kind(f)),f,f.music?'♫':'▶',null,(canvas,image)=>{
+      picture(jacket(row,kind(f)),f,f.music?'♫':'▶',(canvas,image)=>{
         if(signal?.aborted || !row.isConnected || !canvas.isConnected) return;
         printCover(canvas,image);
         tint(panel,image,data,f,index);
