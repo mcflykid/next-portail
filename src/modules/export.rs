@@ -5,6 +5,15 @@ fn calendar_scope(ctx: &Context) -> Value {
     let providers = ["radarr", "sonarr"];
     json!(providers.map(|id| ctx.poster_available(id)))
 }
+fn book_scope(ctx: &Context) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let groups = ctx.books()?.groups().collect::<Vec<_>>();
+    if groups.is_empty() {
+        return None;
+    }
+    let bytes = serde_json::to_vec(&groups).ok()?;
+    Some(format!("{:x}", Sha256::digest(bytes)))
+}
 
 pub fn invalidated_by(
     key: &str,
@@ -183,7 +192,7 @@ fn gallery_owner(name: &str) -> Option<(&'static str, &'static str)> {
         "Films" => Some(("additions", "radarr")),
         "Séries" => Some(("additions", "sonarr")),
         "Albums" => Some(("additions", "deemix")),
-        "Comics" | "Livres" | "Mangas" => Some(("bookorbit", "bookorbit")),
+        "BD" | "Comics" | "Livres" | "Manga" => Some(("bookorbit", "bookorbit")),
         _ => None,
     }
 }
@@ -362,6 +371,9 @@ impl Assets {
         Ok(revision)
     }
     pub fn restore(&mut self, ctx: &Context, key: &str, old: &Value) -> Option<(i64, Value)> {
+        if key == "bookorbit" && old["_bookScope"].as_str()? != book_scope(ctx)? {
+            return None;
+        }
         // Une fiche valide peut encore contenir les sorties ou les affiches
         // d'une application retirée pendant l'arrêt du collecteur.
         if matches!(key, "releases" | "requests")
@@ -400,6 +412,8 @@ impl Assets {
                 for (name, value) in gallery.as_object()? {
                     if gallery_owner(name)
                         .is_some_and(|(source, id)| source == key && ctx.enabled(id))
+                        && (key != "bookorbit"
+                            || ctx.books()?.groups().any(|(group, _)| group == name))
                         && (value.is_array() || value.is_null())
                     {
                         groups[name] = value.clone();
@@ -577,6 +591,11 @@ pub fn finish(
     active: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let now = crate::int(&data["timestamp"])?;
+    if active("bookorbit")
+        && let Some(scope) = book_scope(ctx)
+    {
+        data["_bookScope"] = json!(scope);
+    }
     for key in ["releases", "requests", "additions", "bookorbit"] {
         if active(key) {
             data["catalogScopes"][key] = if matches!(key, "releases" | "requests") {
@@ -784,6 +803,46 @@ fn pending_weather_is_not_a_failure() {
         );
     }
 }
+#[test]
+fn restoring_a_book_needs_a_matching_explicit_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let context = |id| {
+        let mut ctx =
+            Context::mock(200, |_, _| Err("unavailable")).with_books(crate::settings::BookOrbit {
+                livres: Some(id),
+                ..Default::default()
+            });
+        ctx.output = tmp.path().into();
+        ctx
+    };
+    let ctx = context(13);
+    let mut assets = Assets::default();
+    let mut data = json!({"timestamp":200,"observed":{"bookorbit":190},"stale":{},"versions":{},
+       "bookorbit":{"day":"1970-01-01","groups":{"Livres":[{"title":"Livre"}]},"counts":{"Livres":1}}});
+    assets.split("bookorbit", &mut data);
+    finish(&mut assets, &ctx, &mut out, &mut data, &json!({}), |k| {
+        k == "bookorbit"
+    })
+    .unwrap();
+    assert!(
+        Assets::default()
+            .restore(&ctx, "bookorbit", &data)
+            .is_some()
+    );
+    assert!(
+        Assets::default()
+            .restore(&context(14), "bookorbit", &data)
+            .is_none()
+    );
+    data.as_object_mut().unwrap().remove("_bookScope");
+    assert!(
+        Assets::default()
+            .restore(&ctx, "bookorbit", &data)
+            .is_none()
+    );
+}
+
 #[test]
 fn separate_gallery_freshness_on_restart() {
     let tmp = tempfile::tempdir().unwrap();

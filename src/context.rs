@@ -72,6 +72,9 @@ pub struct Context {
     #[cfg(test)]
     pub(crate) poster_ready: fn(&Self, &str) -> bool,
     pub(crate) output: PathBuf,
+    pub(crate) appdata: Option<PathBuf>,
+    pub(crate) settings: Option<Arc<crate::settings::Settings>>,
+    fixture_books: Option<crate::settings::BookOrbit>,
     pub(crate) blocks: Option<PathBuf>,
     pub(crate) cache: Arc<Cache>,
     pub(crate) samples: Arc<Mutex<()>>,
@@ -105,6 +108,9 @@ impl Context {
             #[cfg(test)]
             poster_ready: crate::config::ready,
             output: PathBuf::new(),
+            appdata: None,
+            settings: None,
+            fixture_books: None,
             blocks: None,
             cache: Arc::default(),
             samples: Arc::default(),
@@ -131,6 +137,20 @@ impl Context {
     }
     pub fn simulated(&self) -> bool {
         self.mock.is_some()
+    }
+    /// Fixture synthétique sans accès réseau. En mode géré seul le YAML fait foi.
+    pub fn with_books(mut self, books: crate::settings::BookOrbit) -> Self {
+        if self.simulated() {
+            self.fixture_books = Some(books)
+        }
+        self
+    }
+    pub(crate) fn books(&self) -> Option<&crate::settings::BookOrbit> {
+        match self.settings.as_ref() {
+            Some(document) => document.bookorbit.as_ref(),
+            None if self.simulated() => self.fixture_books.as_ref(),
+            None => None,
+        }
     }
     pub fn env(&self, key: &str) -> Result<String> {
         if self.simulated() {

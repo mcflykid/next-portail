@@ -99,6 +99,66 @@ fn docker_relay_only() {
 }
 
 pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
+    if let Some(settings) = &ctx.settings {
+        let item = settings.modules.iter().find(|module| module.id == id);
+        let shared = spec["usedBy"].as_array().is_some_and(|ids| {
+            ids.iter()
+                .any(|name| settings.modules.iter().any(|module| name == &module.id))
+        });
+        if item.is_none() && !shared {
+            return Err("disabled");
+        }
+        if let Some(module) = item {
+            if spec["url"].is_string() {
+                spec["url"] = json!(module.lien.as_deref().ok_or("link")?);
+            }
+            spec["category"] = json!(module.categorie);
+            for (name, rank) in [
+                ("order", module.ordre),
+                ("portrait", module.portrait),
+                ("short", module.compact),
+            ] {
+                if let Some(rank) = rank {
+                    spec["placement"][name] = json!(rank);
+                }
+            }
+            for (name, rank) in [
+                ("order", module.ordre),
+                ("portrait", module.portrait.or(module.ordre)),
+                ("short", module.compact.or(module.ordre)),
+            ] {
+                if let Some(rank) = rank {
+                    spec[name] = json!(rank)
+                }
+            }
+            if let Some(size) = module.taille {
+                spec["size"] = json!(size)
+            }
+            if let Some(color) = &module.couleur {
+                spec["color"] = json!(color);
+                if spec["dial"].is_array() {
+                    spec["dial"][2] = json!(color)
+                }
+            }
+            if id == "clock" {
+                spec["interface"] = json!({"apparence":settings.apparence,
+                    "categories":settings.categories,"raccourcis":settings.raccourcis});
+            }
+        }
+        if let Some(period) = settings.collectes.get(id) {
+            spec["refreshSeconds"] = json!(period);
+        }
+        if id == "additions"
+            && settings
+                .bookorbit
+                .as_ref()
+                .is_none_or(|b| b.groups().next().is_none())
+            && let Some(sources) = spec["sources"].as_array_mut()
+        {
+            sources.retain(|v| v != "bookorbit");
+        }
+        return select_sources(ctx, spec);
+    }
     if ctx.simulated() {
         return Ok(());
     }
@@ -128,6 +188,10 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
             .ok_or("refresh")?;
         spec["refreshSeconds"] = json!(seconds);
     }
+    select_sources(ctx, spec)
+}
+
+fn select_sources(ctx: &Context, spec: &mut Value) -> Result<()> {
     if let Some(req) = spec.get("requires").cloned()
         && let Some(sources) = spec["sources"].as_array_mut()
     {
@@ -139,7 +203,11 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
                         .all(|v| v.as_str().is_some_and(|key| ready(ctx, key)))
                 })
         });
-        if sources.is_empty() && !spec["url"].is_string() && !spec["usedBy"].is_array() {
+        if ctx.settings.is_none()
+            && sources.is_empty()
+            && !spec["url"].is_string()
+            && !spec["usedBy"].is_array()
+        {
             return Err("unconfigured");
         }
     }

@@ -46,7 +46,7 @@ for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.te
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
-  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs; do
+  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
   test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
 done
 node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs

@@ -124,6 +124,7 @@
 !site/portal/panels.css
 !site/portal/preferences.js
 !site/portal/ui.js
+!src/appdata.rs
 !src/cache.rs
 !src/catalog.rs
 !src/config.rs
@@ -132,8 +133,12 @@
 !src/engine.rs
 !src/files.rs
 !src/lib.rs
+!src/public.rs
+!src/publish.rs
+!src/runtime.rs
 !src/main.rs
 !src/settings.rs
+!src/sheets.rs
 !src/state.rs
 !src/modules/additions/connector.rs
 !src/modules/additions/finish.rs

@@ -1,0 +1,423 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+fn command(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_next-portal"));
+    cmd.env_clear()
+        .env("PORTAL_APPDATA", root.join("appdata"))
+        .args(["--network", "site"])
+        .arg(root.join("out"));
+    cmd
+}
+fn once(root: &Path) -> Output {
+    command(root).arg("--once").output().unwrap()
+}
+fn success(result: Output) {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+fn catalog(root: &Path) -> Vec<(String, Value)> {
+    let text = fs::read_to_string(root.join("out/current/portal/modules.txt")).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("catalog-v1"));
+    lines
+        .map(|line| {
+            let (id, encoded) = line.split_once(' ').unwrap();
+            (
+                id.to_owned(),
+                serde_json::from_slice(&STANDARD.decode(encoded).unwrap()).unwrap(),
+            )
+        })
+        .collect()
+}
+fn config(title: &str, extra: &str) -> String {
+    next_portal::settings::EXAMPLE
+        .replace("Next Portail\"", &format!("{title}\""))
+        .replace("raccourcis: []", &format!("{extra}raccourcis: []"))
+}
+fn index(root: &Path) -> Value {
+    serde_json::from_slice(&fs::read(root.join("out/current/cadrans.json")).unwrap()).unwrap()
+}
+fn wait_for(ready: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(12);
+    while !ready() {
+        assert!(Instant::now() < end, "publication absente");
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
+#[test]
+fn fresh_defaults_keep_two_native_dials_without_secrets_or_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    success(once(root));
+    assert!(root.join("appdata/portail.sqlite3").is_file());
+    let yaml = fs::read_to_string(root.join("appdata/config.yaml")).unwrap();
+    assert!(yaml.contains("# Apparence") && yaml.trim_end().ends_with("..."));
+    let items = catalog(root);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].0, "clock");
+    assert_eq!(items[1].0, "weather");
+    assert_eq!(index(root)["status"]["weather"]["state"], "unconfigured");
+    for name in [
+        "config.yaml",
+        "portail.sqlite3",
+        ".progress",
+        ".next-portal-rust",
+        "meteo.json",
+    ] {
+        assert!(!root.join("out/current").join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn migrates_whitelisted_environment_once_and_never_rewrites_the_owner_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let result = command(root)
+        .env("PORTAL_MODULES", "clock,github,plex,additions")
+        .env("NEXT_LINK_GITHUB", "https://example.invalid/code")
+        .env("NEXT_LINK_PLEX", "https://example.invalid/films/")
+        .env("NEXT_REFRESH_PLEX", "32")
+        .env("PLEX_API", "private-sentinel-test")
+        .arg("--once")
+        .output()
+        .unwrap();
+    success(result);
+    let path = root.join("appdata/config.yaml");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("private-sentinel-test"));
+    let items = catalog(root);
+    let plex = &items.iter().find(|(id, _)| id == "plex").unwrap().1;
+    assert_eq!(plex["refreshSeconds"], 32);
+    assert_eq!(plex["url"], "https://example.invalid/films/");
+    assert_eq!(index(root)["status"]["plex"]["state"], "unconfigured");
+    let owner = format!("# Entête conservé\n{}", config("Mon jardin", ""));
+    fs::write(&path, &owner).unwrap();
+    success(once(root));
+    assert_eq!(fs::read_to_string(&path).unwrap(), owner);
+    assert_eq!(catalog(root).len(), 2);
+}
+
+#[test]
+fn invalid_first_file_blocks_start_without_overwriting_or_echoing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("appdata")).unwrap();
+    let path = root.join("appdata/config.yaml");
+    for bytes in ["", "version: 1\n", "private-sentinel-test: 1\n...\n"] {
+        fs::write(&path, bytes).unwrap();
+        let reply = once(root);
+        assert!(!reply.status.success());
+        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+        let err = String::from_utf8_lossy(&reply.stderr);
+        assert!(err.contains("configuration") && !err.contains("private-sentinel-test"));
+        assert!(!root.join("out/current").exists());
+    }
+}
+
+#[test]
+fn invalid_edit_and_restart_keep_the_complete_last_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("appdata/config.yaml");
+    fs::create_dir(root.join("appdata")).unwrap();
+    let fixture = config(
+        "Jardin",
+        "  - {id: github, categorie: accueil, lien: \"https://example.invalid/\"}\n",
+    );
+    fs::write(&path, fixture).unwrap();
+    success(once(root));
+    let before = catalog(root);
+    assert_eq!(before.len(), 3);
+    for broken in [
+        config("Faux", "  - {id: github, categorie: accueil}\n"),
+        config("Faux", "  - {id: invalide, categorie: accueil}\n"),
+        "version: 1\n...".into(),
+        "".into(),
+    ] {
+        fs::write(&path, &broken).unwrap();
+        let result = once(root);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("configuration"));
+        success(result);
+        assert_eq!(catalog(root), before);
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    }
+    fs::write(&path, config("Reprise", "")).unwrap();
+    success(once(root));
+    assert_eq!(catalog(root).len(), 2);
+    assert_eq!(
+        catalog(root)[0].1["interface"]["apparence"]["titre"],
+        "Reprise"
+    );
+}
+
+struct Child(std::process::Child);
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn hot_reload_changes_one_generation_and_rejects_mixed_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("appdata/config.yaml");
+    let mut cmd = command(root);
+    let child = Child(
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(|| root.join("out/current/cadrans.json").exists());
+    let initial = catalog(root);
+    let invalid = config(
+        "Privé",
+        "  - {id: github, categorie: absente, lien: \"https://example.invalid/\"}\n",
+    );
+    fs::write(&path, &invalid).unwrap();
+    std::thread::sleep(Duration::from_millis(2750));
+    assert_eq!(catalog(root), initial);
+    assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    let next=config("Clairière","  - {id: github, categorie: accueil, ordre: 1, taille: L, couleur: \"#fefedd\", lien: \"https://example.invalid/\"}\n")
+        .replace("theme: auto","theme: clair").replace("animations: true","animations: false")
+        .replace("seuils: []","seuils: [{mesure: cpu, avertissement: 70, critique: 90}]")
+        .replace("raccourcis: []","raccourcis: [{id: aide, nom: Aide, categorie: accueil, ordre: 3, url: 'https://help.example.invalid/'}]");
+    fs::write(&path, next).unwrap();
+    wait_for(|| catalog(root).len() == 3);
+    let items = catalog(root);
+    let ui = &items[0].1["interface"];
+    assert_eq!(ui["apparence"]["titre"], "Clairière");
+    assert_eq!(ui["apparence"]["theme"], "clair");
+    assert_eq!(ui["apparence"]["animations"], false);
+    assert_eq!(ui["raccourcis"][0]["id"], "aide");
+    assert!(ui.get("alertes").is_none());
+    assert_eq!(items[1].1["size"], "L");
+    assert_eq!(items[1].1["order"], 1);
+    assert_eq!(items[1].1["placement"], serde_json::json!({"order":1}));
+    assert!(items[0].1.get("placement").is_none());
+    assert_eq!(items[1].1["color"], "#fefedd");
+    fs::write(&path, config("Retour", "")).unwrap();
+    wait_for(|| catalog(root).len() == 2);
+    assert!(!root.join("out/current/modules/github").exists());
+    drop(child);
+    success(once(root));
+    assert_eq!(
+        catalog(root)[0].1["interface"]["apparence"]["titre"],
+        "Retour"
+    );
+}
+
+fn demo(root: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_next-portal"))
+        .env_clear()
+        .env("PORTAL_APPDATA", root.join("appdata"))
+        .args(["--demo", "site"])
+        .arg(root.join("out"))
+        .arg("--once")
+        .output()
+        .unwrap()
+}
+
+fn check_config(path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_next-portal"))
+        .env_clear()
+        .arg("--check-config")
+        .arg(path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn validate_without_opening_a_database_or_exposing_the_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    fs::write(&path, config("Vérification", "")).unwrap();
+    success(check_config(&path));
+    let bytes = config(
+        "Exemple",
+        "  - {id: github, categorie: accueil, lien: 'https://example.invalid/?private-sentinel-test'}\n",
+    );
+    fs::write(&path, &bytes).unwrap();
+    let result = check_config(&path);
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("lien")
+            && error.contains("line")
+            && !error.contains("private-sentinel-test")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn setup_checks_private_paths_before_touching_existing_content() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let out = root.join("out");
+    for destination in [
+        out.clone(),
+        out.join("private"),
+        root.to_owned(),
+        "./relative".into(),
+        "".into(),
+    ] {
+        let result = command(root)
+            .env("PORTAL_APPDATA", &destination)
+            .arg("--once")
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!out.exists());
+    }
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join(".next-portal-rust"), b"network").unwrap();
+    let target = root.join("sentinelle");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("owner"), b"private-sentinel-test").unwrap();
+    symlink(&target, out.join("current")).unwrap();
+    assert!(!once(root).status.success());
+    assert_eq!(
+        fs::read_to_string(target.join("owner")).unwrap(),
+        "private-sentinel-test"
+    );
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    assert_eq!(fs::read_link(out.join("current")).unwrap(), target);
+}
+
+#[test]
+fn unreadable_linked_or_removed_config_never_replaces_the_owner_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let appdata = root.join("appdata");
+    fs::create_dir(&appdata).unwrap();
+    let path = appdata.join("config.yaml");
+    let wrong = appdata.join("externe");
+    fs::write(&wrong, config("Valeur non retenue", "")).unwrap();
+    symlink(&wrong, &path).unwrap();
+    assert!(!once(root).status.success());
+    fs::remove_file(&path).unwrap();
+    fs::hard_link(&wrong, &path).unwrap();
+    assert!(!once(root).status.success());
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, config("Dernier état valide", "")).unwrap();
+    success(once(root));
+    let before = catalog(root);
+    fs::write(&path, config("Refusé", "")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    success(once(root));
+    assert_eq!(catalog(root), before);
+    fs::remove_file(&path).unwrap();
+    success(once(root));
+    assert!(!path.exists());
+    assert_eq!(catalog(root), before);
+    symlink(&wrong, &path).unwrap();
+    success(once(root));
+    assert_eq!(fs::read_link(&path).unwrap(), wrong);
+    assert_eq!(catalog(root), before);
+}
+
+#[test]
+fn managed_projection_is_limited_and_restores_real_dates_without_a_live_source() {
+    use next_portal::{Context, engine::Engine};
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("appdata")).unwrap();
+    let path = root.join("appdata/config.yaml");
+    let permitted = config(
+        "Accès partiel",
+        "  - {id: cpu, categorie: accueil}\n  - {id: plex, categorie: accueil, lien: 'https://example.invalid/films'}\n",
+    );
+    fs::write(&path, &permitted).unwrap();
+    success(demo(root));
+    let before = index(root);
+    for key in [
+        "incidents",
+        "debug",
+        "library_count",
+        "_bookScope",
+        "gallerySamples",
+        "storage",
+        "maintenance",
+        "vpn",
+        "downloads",
+    ] {
+        assert!(before.get(key).is_none(), "{key}");
+    }
+    assert!(before["system"].get("ram").is_none());
+    assert_eq!(before["system"]["cpu"], 8);
+    assert!(before["system"]["history"][0][2].is_null());
+    assert_eq!(before["status"]["plex"]["state"], "fresh");
+    let good = before["status"]["plex"]["lastSuccess"].as_i64().unwrap();
+    let oldfile = fs::read(root.join("out/current/details-plex.json")).unwrap();
+    assert_eq!(
+        before["versions"]["plex"],
+        &format!("{:x}", Sha256::digest(&oldfile))[..20]
+    );
+    assert!(!root.join("out/current/nouveautes.json").exists());
+    // Simuler la perte du tmpfs lors d’une recréation, sans réutiliser /out.
+    fs::rename(root.join("out"), root.join("old-output")).unwrap();
+    let ctx = Context::mock(good + 300, |_, _| Err("timeout"));
+    let mut engine = Engine::managed(ctx, &root.join("out"), &root.join("appdata")).unwrap();
+    engine.install(Path::new("site")).unwrap();
+    engine.once(Path::new("site/modules")).unwrap();
+    let stale = index(root);
+    assert_eq!(stale["status"]["plex"]["state"], "stale");
+    assert_eq!(stale["status"]["plex"]["attempt"], good + 300);
+    assert_eq!(stale["status"]["plex"]["lastSuccess"], good);
+    assert_eq!(before["versions"]["plex"], stale["versions"]["plex"]);
+    assert_eq!(
+        fs::read(root.join("out/current/details-plex.json")).unwrap(),
+        oldfile
+    );
+    assert!(!stale.to_string().contains("timeout"));
+    assert!(stale.get("incidents").is_none());
+    let changed = config("Réduction", "  - {id: ram, categorie: accueil}\n");
+    fs::write(&path, changed).unwrap();
+    engine.scan(Path::new("site/modules")).unwrap();
+    engine.publish().unwrap();
+    let removed = index(root);
+    for key in ["plex", "cpu"] {
+        assert!(removed["status"].get(key).is_none())
+    }
+    assert!(removed["versions"].get("plex").is_none());
+    assert!(removed["system"].get("cpu").is_none());
+    assert!(!root.join("out/current/details-plex.json").exists());
+    assert!(!root.join("out/current/modules/plex").exists());
+    assert!(root.join("out/current/modules/ram/widget.js").exists());
+}
+
+#[test]
+fn old_volume_keeps_its_contents_but_is_not_a_source_of_public_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = root.join("appdata");
+    fs::create_dir(&data).unwrap();
+    let sample=br#"{"incidents":[],"library_count":100,"versions":{"additions":"private-sentinel-test"},"location":{"city":"private-sentinel-test"}}"#;
+    fs::write(data.join(".next-portal-rust"), b"network").unwrap();
+    fs::write(data.join("cadrans.json"), sample).unwrap();
+    fs::write(
+        data.join("nouveautes.json"),
+        br#"{"Livres":[{"title":"private-sentinel-test"}]}"#,
+    )
+    .unwrap();
+    success(once(root));
+    assert_eq!(fs::read(data.join("cadrans.json")).unwrap(), sample);
+    assert!(!index(root).to_string().contains("private-sentinel-test"));
+    assert!(!root.join("out/current/nouveautes.json").exists());
+    assert!(!demo(root).status.success());
+}

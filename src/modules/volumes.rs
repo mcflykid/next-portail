@@ -346,7 +346,10 @@ fn storage(ctx: &Context, snapshot: &Value) -> Value {
             Some((2, json!({"total":100,"used":28,"free":72,"percent":28}))),
         )
     } else {
-        (usage(Path::new("/")), usage(&ctx.output))
+        (
+            usage(Path::new("/")),
+            usage(ctx.appdata.as_deref().unwrap_or(&ctx.output)),
+        )
     };
     storage_projection(root, home, data)
 }

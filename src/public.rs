@@ -1,0 +1,867 @@
+//! L’index anonyme est construit à partir de zéro. Les champs privés du relevé
+//! et ceux qu’ajouteront les connecteurs restent invisibles par défaut.
+use crate::Context;
+use serde_json::{Value, json};
+use std::hash::{BuildHasher, Hash, RandomState};
+use std::ops::RangeInclusive;
+use std::sync::LazyLock;
+
+/// Aucun tableau ou objet ne traverse un champ scalaire, même à la restauration.
+pub(crate) fn fields(source: &Value, numbers: &[&str], flags: &[&str]) -> Value {
+    let mut result = json!({});
+    for &key in numbers {
+        if let Some(value) = source.get(key).filter(|v| v.is_number() || v.is_null()) {
+            result[key] = value.clone();
+        }
+    }
+    for &key in flags {
+        if let Some(value) = source.get(key).filter(|v| v.is_boolean() || v.is_null()) {
+            result[key] = value.clone();
+        }
+    }
+    result
+}
+
+fn choice(source: &Value, target: &mut Value, key: &str, allowed: &[&str]) {
+    if let Some(text) = source[key].as_str().filter(|s| allowed.contains(s)) {
+        target[key] = json!(text);
+    }
+}
+
+fn window(frame: &Value, key: &str, seconds: i64) -> RangeInclusive<i64> {
+    let now = frame["timestamp"].as_i64().unwrap_or_default();
+    let end = frame["stale"][key]
+        .as_i64()
+        .or_else(|| frame["observed"][key].as_i64())
+        .unwrap_or(now)
+        .min(now);
+    end.saturating_sub(seconds)..=end
+}
+
+fn chart(
+    source: &Value,
+    target: &mut Value,
+    key: &str,
+    visible: &[bool],
+    times: &RangeInclusive<i64>,
+) {
+    let Some(rows) = source[key].as_array() else {
+        return;
+    };
+    target[key] = Value::Array(
+        rows.iter()
+            .filter_map(|row| {
+                let values = row.as_array()?;
+                if values.len() != visible.len()
+                    || !times.contains(&values.first()?.as_i64()?)
+                    || !values.iter().all(Value::is_number)
+                {
+                    return None;
+                }
+                // Le graphique mémoire lit toujours la troisième colonne.
+                Some(Value::Array(
+                    values
+                        .iter()
+                        .zip(visible)
+                        .map(
+                            |(value, show)| {
+                                if *show { value.clone() } else { Value::Null }
+                            },
+                        )
+                        .collect(),
+                ))
+            })
+            .collect(),
+    );
+}
+
+fn system(ctx: &Context, frame: &Value, out: &mut Value) {
+    let source = &frame["system"];
+    let cpu = ctx.owns("system", "cpu");
+    let ram = ctx.owns("system", "ram");
+    if !source.is_object() {
+        return;
+    }
+    let names: &[&str] = match (cpu, ram) {
+        (true, true) => &["cpu", "temp", "hours", "ram", "total", "used", "free"],
+        (true, false) => &["cpu", "temp", "hours"],
+        (false, true) => &["ram", "total", "used", "free"],
+        (false, false) => return,
+    };
+    let mut measures = fields(source, names, &[]);
+    let times = window(frame, "system", 14_400);
+    if cpu {
+        chart(source, &mut measures, "temperatures", &[true, true], &times);
+    }
+    chart(source, &mut measures, "history", &[true, cpu, ram], &times);
+    out["system"] = measures;
+}
+
+fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
+    let storage = &frame["storage"];
+    if ctx.owns("volumes", "storage") && storage.is_object() {
+        let mut data = fields(storage, &[], &["shared"]);
+        for key in ["root", "home", "data"] {
+            if storage[key].is_object() && !(key == "home" && storage["shared"] == true) {
+                data[key] = fields(&storage[key], &["total", "used", "free", "percent"], &[]);
+            }
+        }
+        out["storage"] = data;
+    }
+    if !ctx.owns("volumes", "raid") {
+        return;
+    }
+    choice(
+        frame,
+        out,
+        "raid",
+        &[
+            "healthy", "warning", "busy", "degraded", "offline", "unknown",
+        ],
+    );
+    if out.get("raid").is_none() {
+        return;
+    }
+    let op = &frame["operation"];
+    if op["percent"].is_number() {
+        let mut operation = fields(op, &["percent"], &[]);
+        choice(
+            op,
+            &mut operation,
+            "action",
+            &["check", "recover", "repair", "resync", "reshape"],
+        );
+        out["operation"] = operation;
+    }
+    if let Some(disks) = frame["disks"].as_array() {
+        out["disks"] = Value::Array(
+            disks
+                .iter()
+                .filter(|disk| disk.is_object() && disk["state"] != "other")
+                .map(|disk| {
+                    let mut row = fields(disk, &["slot", "size", "temp"], &["ok"]);
+                    choice(
+                        disk,
+                        &mut row,
+                        "state",
+                        &["missing", "fault", "pending", "sync", "spare", "unknown"],
+                    );
+                    choice(disk, &mut row, "model", &["SATA", "NVMe", "Disque"]);
+                    row
+                })
+                .collect(),
+        );
+    }
+}
+
+fn place_name(value: &Value) -> Option<&str> {
+    let text = value.as_str()?.trim();
+    (text.chars().count() <= 80
+        && text.chars().any(char::is_alphabetic)
+        && text.chars().all(|c| {
+            c.is_alphabetic()
+                || matches!(
+                    c,
+                    ' ' | '-' | '.' | ',' | '\'' | '’' | '(' | ')' | '\u{0300}'..='\u{036f}'
+                )
+        }))
+    .then_some(text)
+}
+
+fn services(ctx: &Context, frame: &Value, out: &mut Value) {
+    if ctx.owns("services", "dockhand") && frame["maintenance"].is_object() {
+        out["maintenance"] = fields(
+            &frame["maintenance"],
+            &["running", "total", "unhealthy"],
+            &[],
+        );
+    }
+    if ctx.owns("docker_updates", "dockhand") && frame["docker_updates"].is_u64() {
+        out["docker_updates"] = frame["docker_updates"].clone();
+    }
+    if ctx.owns("services", "airvpn") {
+        choice(
+            frame,
+            out,
+            "vpn",
+            &[
+                "absent",
+                "healthy",
+                "starting",
+                "stopped",
+                "unhealthy",
+                "unknown",
+            ],
+        );
+    }
+    let healthy = out["vpn"] == "healthy" && frame["stale"]["vpn"].is_null();
+    let account = &frame["airvpn"];
+    if ctx.owns("airvpn", "airvpn") && account.is_object() && frame["stale"]["airvpn"].is_null() {
+        out["airvpn"] = if healthy && account["matched"] == true {
+            fields(
+                account,
+                &["days", "since", "sent", "received", "download", "upload"],
+                &["matched"],
+            )
+        } else {
+            fields(account, &["days"], &[])
+        };
+    }
+    let place = &frame["location"];
+    if healthy
+        && ctx.owns("location", "airvpn")
+        && frame["stale"]["location"].is_null()
+        && let Some(country) = place_name(&place["country"])
+    {
+        let mut location = json!({"country":country});
+        if let Some(city) = place_name(&place["city"]) {
+            location["city"] = json!(city);
+        }
+        if let (Some(lat), Some(lon)) = (place["lat"].as_f64(), place["lon"].as_f64())
+            && lat.abs() <= 85.0
+            && lon.abs() <= 180.0
+        {
+            location["lat"] = json!((lat * 10.0).round() / 10.0);
+            location["lon"] = json!((lon * 10.0).round() / 10.0);
+        }
+        out["location"] = location;
+    }
+}
+
+fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
+    let nas = &frame["dsm"];
+    if ctx.owns("dsm", "dsm") && nas.is_object() {
+        let mut data = fields(nas, &["cpu", "ram", "latency", "uptime"], &[]);
+        if nas["volume"].is_object() {
+            data["volume"] = fields(&nas["volume"], &["total", "free"], &[]);
+        }
+        out["dsm"] = data;
+    }
+    let router = &frame["freebox"];
+    if ctx.owns("freebox", "freebox-delta") && router.is_object() {
+        let mut data = fields(
+            router,
+            &["down", "up", "devices", "temperature", "uptime"],
+            &["online", "fiber"],
+        );
+        chart(
+            router,
+            &mut data,
+            "history",
+            &[true, true, true],
+            &window(frame, "freebox", 900),
+        );
+        out["freebox"] = data;
+    }
+    let energy = &frame["myelectricaldata"];
+    if ctx.owns("myelectricaldata", "myelectricaldata")
+        && let Some(day) = energy["end"]
+            .as_str()
+            .filter(|s| crate::parse_day(s).is_ok())
+        && let Some(days) = energy["days"].as_array()
+        && days.len() == 7
+        && days.iter().all(Value::is_u64)
+        && energy["previous"].is_u64()
+    {
+        out["myelectricaldata"] = json!({"end":day,"days":days,"previous":energy["previous"]});
+    }
+    if ctx.owns("tautulli", "tautulli")
+        && let Some(series) = frame["tautulli"].as_object()
+    {
+        // Le calendrier Tautulli commence le premier du mois, onze mois avant le dernier relevé.
+        let days = series
+            .iter()
+            .filter_map(|(key, value)| {
+                let day = crate::parse_day(key).ok()?;
+                let month = i32::from(day.year()) * 12 + i32::from(day.month());
+                Some((month, key, value.as_u64()?))
+            })
+            .collect::<Vec<_>>();
+        if let Some(last) = days.iter().map(|(month, _, _)| *month).max() {
+            let mut counts = json!({});
+            for (_, key, n) in days.into_iter().filter(|(month, _, _)| *month > last - 12) {
+                counts[key] = json!(n);
+            }
+            out["tautulli"] = counts;
+        }
+    }
+}
+
+fn media(ctx: &Context, frame: &Value, out: &mut Value) {
+    if ctx.owns("downloads", "c411")
+        && let Some(items) = frame["downloads"].as_array()
+    {
+        out["downloads"] = Value::Array(
+            items
+                .iter()
+                .map(|item| fields(item, &["speed", "left", "eta", "percent"], &["stalled"]))
+                .collect(),
+        );
+        if let Some(uploads) = frame["uploads"].as_array() {
+            out["uploads"] = Value::Array(
+                uploads
+                    .iter()
+                    .map(|item| fields(item, &["speed"], &[]))
+                    .collect(),
+            );
+        }
+        if frame["waiting"].is_u64() {
+            out["waiting"] = frame["waiting"].clone();
+        }
+    }
+    if ctx.owns("plex", "plex")
+        && let Some(items) = frame["plex"].as_array()
+    {
+        out["plex"] = Value::Array(
+            items
+                .iter()
+                .map(|item| fields(item, &["position"], &["paused"]))
+                .collect(),
+        );
+        if items.len() == 1 && frame["playback"].is_u64() {
+            out["playback"] = frame["playback"].clone();
+        }
+    }
+    for (key, id) in [("requests", "seerr"), ("releases", "releases")] {
+        if ctx.owns(key, id) && frame[key]["count"].is_u64() {
+            out[key] = fields(&frame[key], &["count"], &[]);
+            out["catalogScopes"][key] = scope((key, &frame["catalogScopes"][key]));
+        }
+    }
+}
+
+// Le navigateur a uniquement besoin de tester l’égalité. Comme pour les sessions
+// Plex, le jeton change au redémarrage et n’encode pas les autorisations en clair.
+fn scope(value: impl Hash) -> Value {
+    static LABELS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    json!(format!("{:016x}", LABELS.hash_one(value)))
+}
+
+pub(crate) fn gallery_groups(ctx: &Context) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if ctx.owns("additions", "additions") {
+        for (id, name) in [
+            ("radarr", "Films"),
+            ("sonarr", "Séries"),
+            ("deemix", "Albums"),
+        ] {
+            if ctx.enabled(id) {
+                names.push(name);
+            }
+        }
+    }
+    if ctx.owns("bookorbit", "additions")
+        && ctx.enabled("bookorbit")
+        && let Some(books) = ctx.books()
+    {
+        names.extend(books.groups().map(|(name, _)| name));
+    }
+    names
+}
+
+fn gallery(ctx: &Context, frame: &Value, out: &mut Value) {
+    let names = gallery_groups(ctx);
+    let source = &frame["additions"];
+    if names.is_empty() || !source.is_object() {
+        return;
+    }
+    let mut data = json!({"counts":{}});
+    if let Some(day) = source["day"]
+        .as_str()
+        .filter(|s| crate::parse_day(s).is_ok())
+    {
+        data["day"] = json!(day);
+    }
+    let mut limited = Vec::new();
+    let mut sections = Vec::new();
+    for &name in &names {
+        let status = &frame["galleryStatus"][name];
+        sections.push(status["sections"].as_u64());
+        if status.is_object() {
+            out["galleryStatus"][name] = fields(status, &["at"], &["expired", "stale"]);
+        }
+        if status["expired"] == true {
+            continue;
+        }
+        if let Some(n) = source["counts"][name].as_u64() {
+            data["counts"][name] = json!(n);
+        }
+        if source["limitedGroups"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == name))
+        {
+            limited.push(name);
+        }
+    }
+    if !limited.is_empty() {
+        data["limitedGroups"] = json!(limited);
+    }
+    let books = ctx
+        .books()
+        .filter(|_| ctx.owns("bookorbit", "additions") && ctx.enabled("bookorbit"))
+        .map(|books| books.groups().collect::<Vec<_>>());
+    // Les quatre cadrans lisent la même fiche, y compris si seul BookOrbit reste.
+    let scopes = &frame["catalogScopes"];
+    out["catalogScopes"]["additions"] = scope((
+        names,
+        books,
+        sections,
+        &scopes["additions"],
+        &scopes["bookorbit"],
+    ));
+    out["additions"] = data;
+}
+
+fn revision(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| {
+        s.len() == 20
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
+pub(crate) fn project(ctx: &Context, frame: &Value) -> Value {
+    let mut out = json!({"timestamp":frame["timestamp"].as_i64(),"failures":{},"observed":{},"stale":{},"versions":{}});
+    system(ctx, frame, &mut out);
+    volumes(ctx, frame, &mut out);
+    services(ctx, frame, &mut out);
+    statistics(ctx, frame, &mut out);
+    media(ctx, frame, &mut out);
+    gallery(ctx, frame, &mut out);
+    if ctx.owns("weather", "weather")
+        && let Some(rev) = revision(&frame["weatherRevision"])
+    {
+        out["weatherRevision"] = json!(rev);
+    }
+    for key in ["additions", "downloads", "plex", "releases", "requests"] {
+        if out.get(key).is_some()
+            && let Some(rev) = revision(&frame["versions"][key])
+        {
+            out["versions"][key] = json!(rev);
+        }
+    }
+    for key in [
+        "system",
+        "storage",
+        "raid",
+        "vpn",
+        "maintenance",
+        "docker_updates",
+        "airvpn",
+        "location",
+        "freebox",
+        "dsm",
+        "myelectricaldata",
+        "tautulli",
+        "downloads",
+        "uploads",
+        "plex",
+        "requests",
+        "releases",
+        "additions",
+        "weather",
+    ] {
+        if out.get(key).is_some() || (key == "weather" && out.get("weatherRevision").is_some()) {
+            for group in ["observed", "stale"] {
+                if let Some(at) = frame[group][key].as_i64() {
+                    out[group][key] = json!(at);
+                }
+            }
+        }
+    }
+    if ctx.owns("airvpn", "airvpn")
+        && let Some(at) = frame["stale"]["airvpn"].as_i64()
+    {
+        out["stale"]["airvpn"] = json!(at);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active(ids: &[&str]) -> Context {
+        let mut ctx = Context::mock(100, |_, _| Err("offline"));
+        ctx.active = Some(
+            ids.iter()
+                .map(|id| id.to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into(),
+        );
+        ctx
+    }
+
+    #[test]
+    fn system_history_only_shows_the_selected_measurements() {
+        let frame = json!({"timestamp":100,"system":{"cpu":8,"temp":41,"hours":6,
+            "temperatures":[[98,41]],"ram":38,"total":16,"used":6,"free":10,
+            "history":[[95,4,36],[100,8,38]],"extra":"private"}});
+        assert_eq!(
+            project(&active(&["cpu"]), &frame)["system"],
+            json!({
+            "cpu":8,"temp":41,"hours":6,"temperatures":[[98,41]],
+            "history":[[95,4,null],[100,8,null]]})
+        );
+        assert_eq!(
+            project(&active(&["ram"]), &frame)["system"],
+            json!({
+            "ram":38,"total":16,"used":6,"free":10,"history":[[95,null,36],[100,null,38]]})
+        );
+        assert!(project(&active(&[]), &frame).get("system").is_none());
+    }
+
+    #[test]
+    fn no_private_diagnostics_or_retired_sources_even_in_metadata() {
+        let frame = json!({"timestamp":100,"versions":{"plex":"feed0123456789abcdef"},
+            "observed":{"plex":80},"stale":{"system":65},"failures":{"plex":{"reason":"private"}},
+            "weatherRevision":"feed0123456789abcdef","incidents":[{"kind":"private"}],
+            "gallerySamples":{"bookorbit":95},"library_count":100,"debug":{"url":"private"},
+            "catalogScopes":{"requests":[true,false]},"plex":[{"position":4}],"storage":{}});
+        assert_eq!(
+            project(&active(&["clock"]), &frame),
+            json!({
+            "timestamp":100,"versions":{},"observed":{},"stale":{},"failures":{}})
+        );
+    }
+
+    #[test]
+    fn tunnel_and_docker_summary_belong_to_different_dials() {
+        let mut frame = json!({"timestamp":100,"vpn":"healthy",
+            "airvpn":{"days":30,"matched":true,"since":10,"received":2,"sent":3,"device":"private"},
+            "location":{"country":"France","city":"Port Lumière","lat":48.5,"lon":-5.8,"ip":"private"},
+            "maintenance":{"running":3,"total":4,"unhealthy":1,"problems":2,"weather_failed":true},
+            "docker_updates":5,"observed":{"vpn":94,"location":95,"airvpn":96,"maintenance":94,"services":94},
+            "stale":{"docker_updates":92}});
+        let tunnel = project(&active(&["airvpn"]), &frame);
+        assert_eq!(
+            tunnel["observed"],
+            json!({"vpn":94,"location":95,"airvpn":96})
+        );
+        assert_eq!(
+            tunnel["location"],
+            json!({"country":"France","city":"Port Lumière","lat":48.5,"lon":-5.8})
+        );
+        assert_eq!(
+            tunnel["airvpn"],
+            json!({"days":30,"matched":true,"since":10,"received":2,"sent":3})
+        );
+        assert!(tunnel.get("maintenance").is_none() && tunnel.get("docker_updates").is_none());
+        let docker = project(&active(&["dockhand"]), &frame);
+        assert_eq!(
+            docker["maintenance"],
+            json!({"running":3,"total":4,"unhealthy":1})
+        );
+        assert_eq!(docker["stale"], json!({"docker_updates":92}));
+        assert_eq!(docker["observed"], json!({"maintenance":94}));
+        assert!(
+            docker.get("vpn").is_none()
+                && docker.get("airvpn").is_none()
+                && docker.get("location").is_none()
+        );
+        frame["vpn"] = json!("unknown");
+        let unknown = project(&active(&["airvpn"]), &frame);
+        assert!(unknown.get("location").is_none());
+        assert_eq!(unknown["airvpn"], json!({"days":30}));
+    }
+
+    #[test]
+    fn raid_omits_device_identifiers_and_storage_omits_raid() {
+        let frame = json!({"timestamp":100,"raid":"busy",
+            "disks":[{"slot":1,"device":"sda","label":"private","state":"sync","ok":true,"serial":"private",
+                "model":"SATA","size":20,"temp":27},{"state":"other","temp":30}],
+            "operation":{"action":"check","percent":31,"array":"private"},
+            "storage":{"root":{"total":25,"free":5,"used":20,"percent":80,"mount":"private"},
+                "shared":true,"home":{"total":18},"extra":"private"}});
+        let raid = project(&active(&["raid"]), &frame);
+        assert!(raid.get("storage").is_none());
+        assert_eq!(raid["raid"], "busy");
+        assert_eq!(
+            raid["disks"],
+            json!([{"slot":1,"state":"sync","ok":true,"model":"SATA","size":20,"temp":27}])
+        );
+        assert_eq!(raid["operation"], json!({"action":"check","percent":31}));
+        let storage = project(&active(&["storage"]), &frame);
+        assert_eq!(
+            storage["storage"],
+            json!({"shared":true,"root":{"total":25,"free":5,"used":20,"percent":80}})
+        );
+        assert!(
+            storage.get("raid").is_none()
+                && storage.get("disks").is_none()
+                && storage.get("operation").is_none()
+        );
+    }
+
+    #[test]
+    fn live_fields_keep_their_order_without_filenames_or_session_ids() {
+        let frame = json!({"timestamp":100,"downloads":[{"speed":7,"percent":60,"eta":null,"left":8,
+            "stalled":false,"size":20,"name":"private"}],"uploads":[{"speed":4,"id":"private"}],"waiting":2,
+            "speeds":[[98,7,4]],"plex":[{"position":7,"paused":false,"id":"private"},{"position":8,"paused":true}],
+            "playback":123,"versions":{"plex":"0123456789abcdef0123","downloads":"abcdef0123456789abcd","debug":"private"}});
+        let data = project(&active(&["plex", "c411"]), &frame);
+        assert_eq!(
+            data["downloads"],
+            json!([{"speed":7,"percent":60,"eta":null,"left":8,"stalled":false}])
+        );
+        assert_eq!(data["uploads"], json!([{"speed":4}]));
+        assert_eq!(data["waiting"], 2);
+        assert_eq!(
+            data["plex"],
+            json!([{"position":7,"paused":false},{"position":8,"paused":true}])
+        );
+        assert_eq!(
+            data["versions"],
+            json!({"plex":"0123456789abcdef0123","downloads":"abcdef0123456789abcd"})
+        );
+        assert!(data.get("speeds").is_none() && data.get("playback").is_none());
+    }
+
+    #[test]
+    fn scope_tokens_change_on_provider_retirement_without_exposing_permissions() {
+        let mut frame = json!({"timestamp":100,"releases":{"count":2,"items":["private"]},"requests":{"count":1},
+            "catalogScopes":{"releases":[true,true],"requests":[true,true]},
+            "weatherRevision":"abcdef0123456789abcd","observed":{"weather":90,"requests":95,"releases":80},
+            "versions":{"requests":{"private":1},"releases":"private"}});
+        let ctx = active(&["weather", "releases", "seerr"]);
+        let first = project(&ctx, &frame);
+        assert_eq!(first["weatherRevision"], "abcdef0123456789abcd");
+        assert_eq!(first["versions"], json!({}));
+        assert_eq!(first["releases"], json!({"count":2}));
+        assert_eq!(first["requests"], json!({"count":1}));
+        assert_eq!(
+            first["observed"],
+            json!({"weather":90,"requests":95,"releases":80})
+        );
+        frame["timestamp"] = json!(101);
+        assert_eq!(
+            project(&ctx, &frame)["catalogScopes"],
+            first["catalogScopes"]
+        );
+        for key in ["releases", "requests"] {
+            assert!(first["catalogScopes"][key].is_string());
+            frame["catalogScopes"][key] = json!([false, true]);
+            assert_ne!(
+                project(&ctx, &frame)["catalogScopes"][key],
+                first["catalogScopes"][key]
+            );
+        }
+    }
+
+    #[test]
+    fn gallery_exposes_only_enabled_groups_and_rekeys_when_book_permissions_change() {
+        let frame = json!({"timestamp":100,"versions":{"additions":"0123456789abcdef0123"},
+            "catalogScopes":{"additions":[true,false,false,true],"bookorbit":[true,false,false,true]},
+            "additions":{"day":"2026-01-02","counts":{"Films":2,"Séries":3,"BD":1,"Comics":2,
+                "Livres":3,"Manga":4,"Livres audio":5,"private":13},"today":33,"partial":false,
+                "limitedGroups":["Séries","Films","private"]},
+            "galleryStatus":{"Films":{"at":99,"expired":false,"stale":true,"sections":18},
+                "Séries":{"at":98},"Livres audio":{"at":27},"private":{"at":4}},
+            "gallerySamples":{"bookorbit":77},"library_count":12});
+        let mut ctx = active(&["radarr", "bookorbit", "additions"]);
+        let mut settings = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+        settings.bookorbit = Some(crate::settings::BookOrbit {
+            bd: Some(71),
+            comics: None,
+            livres: Some(73),
+            manga: Some(74),
+        });
+        ctx.settings = Some(settings.clone().into());
+        let data = project(&ctx, &frame);
+        assert_eq!(
+            data["additions"],
+            json!({"day":"2026-01-02","counts":{"Films":2,"BD":1,"Livres":3,"Manga":4},
+            "limitedGroups":["Films"]})
+        );
+        assert_eq!(
+            data["galleryStatus"],
+            json!({"Films":{"at":99,"expired":false,"stale":true}})
+        );
+        assert!(data.get("gallerySamples").is_none() && data.get("library_count").is_none());
+        assert!(data["catalogScopes"]["additions"].is_string());
+        assert!(data["catalogScopes"].get("bookorbit").is_none());
+        settings.bookorbit.as_mut().unwrap().bd = Some(81);
+        ctx.settings = Some(settings.into());
+        assert_ne!(
+            project(&ctx, &frame)["catalogScopes"]["additions"],
+            data["catalogScopes"]["additions"]
+        );
+    }
+
+    #[test]
+    fn book_only_gallery_uses_the_common_scope_and_excludes_the_legacy_group() {
+        let frame = json!({"timestamp":100,"versions":{"additions":"0123456789abcdef0123"},
+            "catalogScopes":{"bookorbit":[false,false,false,true]},
+            "additions":{"counts":{"Comics":2,"Livres":1,"Manga":3,"Mangas":12}},
+            "galleryStatus":{"Manga":{"at":99,"expired":false,"stale":false},"Mangas":{"at":90}}});
+        let ctx = active(&["bookorbit", "additions"]);
+        let disabled = project(&ctx, &frame);
+        assert!(disabled.get("additions").is_none());
+        let ctx = ctx.with_books(crate::settings::BookOrbit {
+            comics: Some(2),
+            livres: Some(3),
+            manga: Some(1),
+            ..Default::default()
+        });
+        let data = project(&ctx, &frame);
+        assert_eq!(data["versions"]["additions"], "0123456789abcdef0123");
+        assert_eq!(
+            data["additions"]["counts"],
+            json!({"Comics":2,"Livres":1,"Manga":3})
+        );
+        assert_eq!(data["galleryStatus"]["Manga"]["at"], 99);
+        assert!(data["galleryStatus"].get("Mangas").is_none());
+        assert!(data["catalogScopes"]["additions"].is_string());
+    }
+
+    #[test]
+    fn configured_manga_does_not_restore_the_unscoped_legacy_group() {
+        let mut ctx = active(&["bookorbit", "additions"]);
+        let mut settings = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+        settings.bookorbit = Some(crate::settings::BookOrbit {
+            bd: None,
+            comics: None,
+            livres: None,
+            manga: Some(8),
+        });
+        ctx.settings = Some(settings.into());
+        let data = project(
+            &ctx,
+            &json!({"timestamp":100,"additions":{"counts":{"Mangas":23,"Manga":4}}}),
+        );
+        assert_eq!(data["additions"]["counts"], json!({"Manga":4}));
+    }
+
+    #[test]
+    fn a_reduced_gallery_scope_invalidates_the_sheet_without_exposing_section_counts() {
+        let ctx = active(&["additions", "radarr"]);
+        let mut frame = json!({"timestamp":100,"catalogScopes":{"additions":[true,false,false,false]},
+            "additions":{"counts":{"Films":2}},
+            "galleryStatus":{"Films":{"at":95,"sections":3},"Livres audio":{"sections":2}}});
+        let before = project(&ctx, &frame);
+        assert!(before["galleryStatus"]["Films"].get("sections").is_none());
+        frame["galleryStatus"]["Films"]["at"] = json!(99);
+        frame["galleryStatus"]["Livres audio"]["sections"] = json!(1);
+        assert_eq!(
+            project(&ctx, &frame)["catalogScopes"],
+            before["catalogScopes"]
+        );
+        frame["galleryStatus"]["Films"]["sections"] = json!(2);
+        assert_ne!(
+            project(&ctx, &frame)["catalogScopes"],
+            before["catalogScopes"]
+        );
+    }
+
+    #[test]
+    fn no_orphaned_smart_details_or_unowned_sources() {
+        let mut ctx = active(&["raid", "storage", "dockhand", "airvpn", "cpu", "ram"]);
+        ctx.owners = Some(
+            [
+                ("volumes", "raid"),
+                ("system", "ram"),
+                ("services", "airvpn"),
+            ]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into(),
+        );
+        let data = project(
+            &ctx,
+            &json!({"timestamp":100,"raid":null,"storage":{"shared":true},
+            "disks":[{"temp":41}],"operation":{"action":"check","percent":31},"vpn":"healthy",
+            "maintenance":{"running":4},"location":{"country":"France"},"system":{"cpu":25,"ram":42},
+            "observed":{"raid":91,"storage":92,"maintenance":93,"vpn":94,"location":95,"system":96}}),
+        );
+        assert_eq!(
+            data,
+            json!({"timestamp":100,"vpn":"healthy","system":{"ram":42},
+            "failures":{},"versions":{},"observed":{"vpn":94,"system":96},"stale":{}})
+        );
+    }
+
+    #[test]
+    fn unknown_raid_state_still_displays_confirmed_smart_readings() {
+        let frame = json!({"timestamp":100,"raid":"unknown",
+            "disks":[{"state":"unknown","ok":false,"temp":48,"device":"private"}]});
+        let data = project(&active(&["raid"]), &frame);
+        assert_eq!(data["raid"], "unknown");
+        assert_eq!(
+            data["disks"],
+            json!([{"state":"unknown","ok":false,"temp":48}])
+        );
+    }
+
+    #[test]
+    fn a_tunnel_exit_must_not_serve_an_address_or_precise_coordinates() {
+        let ctx = active(&["airvpn"]);
+        let mut frame = json!({"timestamp":100,"vpn":"healthy","location":{
+            "country":"Côte d’Ivoire","city":"203.0.113.7","lat":5.359951,"lon":-4.008256}});
+        let data = project(&ctx, &frame);
+        assert_eq!(
+            data["location"],
+            json!({"country":"Côte d’Ivoire","lat":5.4,"lon":-4.0})
+        );
+        frame["location"]["country"] = json!("https://example.invalid/private");
+        assert!(project(&ctx, &frame).get("location").is_none());
+    }
+
+    #[test]
+    fn restored_charts_respect_their_own_sample_windows() {
+        let ctx = active(&["cpu", "freebox-delta"]);
+        let data = project(
+            &ctx,
+            &json!({"timestamp":30100,"stale":{"system":30000,"freebox":30000},
+            "system":{"history":[[15599,9,8],[15600,3,7],[30000,6,9],[30001,1,1]],
+                "temperatures":[[15599,20],[15600,21],[30000,22]]},
+            "freebox":{"history":[[29099,2,3],[29100,4,5],[30000,1,1],[30001,1,1]]}}),
+        );
+        assert_eq!(
+            data["system"]["history"],
+            json!([[15600, 3, null], [30000, 6, null]])
+        );
+        assert_eq!(
+            data["system"]["temperatures"],
+            json!([[15600, 21], [30000, 22]])
+        );
+        assert_eq!(
+            data["freebox"]["history"],
+            json!([[29100, 4, 5], [30000, 1, 1]])
+        );
+    }
+
+    #[test]
+    fn nested_fields_and_chart_rows_cannot_smuggle_private_data() {
+        let ctx = active(&[
+            "dsm",
+            "freebox-delta",
+            "myelectricaldata",
+            "tautulli",
+            "cpu",
+            "ram",
+        ]);
+        let data = project(
+            &ctx,
+            &json!({"timestamp":100,
+            "dsm":{"uptime":20,"cpu":2,"ram":10,"latency":3,"volume":{"free":8,"total":20,"id":"private"}},
+            "freebox":{"history":[[85,4,5,"private"],[90,1,2],[92,{"id":"private"},3]],
+                "down":1,"up":2,"online":true,"fiber":false,"devices":3,"uptime":9,"token":"private"},
+            "myelectricaldata":{"end":"2026-01-01","days":[1,2,3,4,5,6,7],"previous":43,"meter":"private"},
+            "tautulli":{"private":7,"2026-01-01":2,"2025-01-01":8,"2026-01-03":{"id":"private"}},
+            "system":{"cpu":{"id":"private"},"history":[[99,2,5],[100,"private",1]]}}),
+        );
+        assert_eq!(
+            data["dsm"],
+            json!({"uptime":20,"cpu":2,"ram":10,"latency":3,"volume":{"free":8,"total":20}})
+        );
+        assert_eq!(data["freebox"]["history"], json!([[90, 1, 2]]));
+        assert_eq!(data["freebox"]["online"], true);
+        assert_eq!(
+            data["myelectricaldata"],
+            json!({"end":"2026-01-01","days":[1,2,3,4,5,6,7],"previous":43})
+        );
+        assert_eq!(data["tautulli"], json!({"2026-01-01":2}));
+        assert_eq!(data["system"]["history"], json!([[99, 2, 5]]));
+        assert!(!data.to_string().contains("private"));
+    }
+}

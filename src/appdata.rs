@@ -1,0 +1,268 @@
+//! Chargement atomique de l’unique document privé.
+use crate::{
+    Context, Result, files,
+    modules::DISTRIBUTION,
+    settings::{BookOrbit, Diagnostic, EXAMPLE, MAX_BYTES, Module, Settings},
+    state::State,
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+fn invalid(field: &'static str, code: &'static str) -> Diagnostic {
+    Diagnostic {
+        field,
+        code,
+        line: None,
+    }
+}
+
+pub fn validate(bytes: &[u8]) -> std::result::Result<Settings, Diagnostic> {
+    let ids = DISTRIBUTION
+        .iter()
+        .map(|(id, _)| (*id).to_owned())
+        .collect();
+    let settings = Settings::parse(bytes, &ids)?;
+    for item in &settings.modules {
+        if let Some((_, link)) = DISTRIBUTION.iter().find(|(id, _)| *id == item.id)
+            && *link != item.lien.is_some()
+        {
+            return Err(invalid("lien", "lien incohérent pour le module"));
+        }
+    }
+    Ok(settings)
+}
+
+fn defaults(ctx: &Context) -> std::result::Result<Vec<u8>, Diagnostic> {
+    let mut defaults = validate(EXAMPLE.as_bytes())?;
+    let legacy: BTreeSet<String> = if ctx.simulated() {
+        DISTRIBUTION
+            .iter()
+            .filter(|(name, _)| *name != "alerts")
+            .map(|(name, _)| (*name).into())
+            .collect()
+    } else {
+        std::env::var("PORTAL_MODULES")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    if legacy
+        .iter()
+        .any(|id| !DISTRIBUTION.iter().any(|(key, _)| key == id))
+    {
+        return Err(invalid("modules", "module historique inconnu"));
+    }
+    for &(id, link) in DISTRIBUTION {
+        let suffix = id.to_ascii_uppercase().replace('-', "_");
+        if !ctx.simulated()
+            && let Ok(value) = ctx.env(&format!("NEXT_REFRESH_{suffix}"))
+        {
+            let period = value
+                .parse()
+                .map_err(|_| invalid("collectes", "ancienne durée invalide"))?;
+            defaults.collectes.insert(id.into(), period);
+        }
+        if !legacy.contains(id) || matches!(id, "clock" | "weather" | "additions") {
+            continue;
+        }
+        let mut item = Module::new(id);
+        if link {
+            item.lien = Some(if ctx.simulated() {
+                format!("https://{id}.example.invalid/")
+            } else {
+                ctx.env(&format!("NEXT_LINK_{suffix}"))
+                    .map_err(|_| invalid("lien", "lien historique absent"))?
+            });
+        }
+        defaults.modules.push(item);
+    }
+    if ctx.simulated() {
+        defaults.bookorbit = Some(BookOrbit {
+            bd: Some(4),
+            comics: Some(2),
+            livres: Some(3),
+            manga: Some(1),
+        });
+    }
+    let bytes = defaults.to_yaml()?.into_bytes();
+    validate(&bytes)?;
+    Ok(bytes)
+}
+
+fn seed(path: &Path, bytes: &[u8]) -> Result<()> {
+    // Une création par lien ne remplace jamais un fichier utilisateur apparu
+    // entre la vérification initiale et l’installation du modèle.
+    let candidate = path.with_file_name(format!(".initial-{}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&candidate)
+        .map_err(|_| "configuration")?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| fs::hard_link(&candidate, path));
+    fs::remove_file(candidate).map_err(|_| "configuration")?;
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        _ => Err("configuration"),
+    }
+}
+
+fn read_once(path: &Path) -> std::result::Result<Vec<u8>, Diagnostic> {
+    let error = || invalid("document", "lecture impossible");
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| error())?;
+    let before = file.metadata().map_err(|_| error())?;
+    if !before.is_file()
+        || before.nlink() != 1
+        || before.mode() & 0o444 == 0
+        || before.len() > MAX_BYTES as u64
+    {
+        return Err(error());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| error())?;
+    let after = path.symlink_metadata().map_err(|_| error())?;
+    if files::identity(&before) != files::identity(&after)
+        || after.len() != bytes.len() as u64
+        || !after.is_file()
+    {
+        return Err(invalid("document", "écriture en cours"));
+    }
+    Ok(bytes)
+}
+
+/// Le même parseur que la collecte, sans création d’état ni ouverture réseau.
+pub fn check(path: &Path) -> Result<()> {
+    let start = Instant::now();
+    read_once(path)
+        .and_then(|bytes| validate(&bytes))
+        .map_err(|error| {
+            log(start, Some(&error), 1);
+            "configuration"
+        })?;
+    Ok(())
+}
+
+pub(crate) struct Configuration {
+    path: PathBuf,
+    fingerprint: Option<[u8; 32]>,
+    pub settings: Arc<Settings>,
+    pub normalized: Vec<u8>,
+    failed: bool,
+    sequence: u64,
+}
+
+fn log(start: Instant, error: Option<&Diagnostic>, sequence: u64) {
+    // Les seules chaînes dynamiques viennent de la liste de diagnostics contrôlés.
+    eprintln!(
+        "{}",
+        json!({"time":jiff::Timestamp::now().to_string(),
+        "level":if error.is_some(){"warn"}else{"info"},
+        "component":"configuration","operation":"lecture","correlation":sequence,
+        "duration_ms":start.elapsed().as_millis(),"result":error.map_or("appliquée",|e|e.code),
+        "field":error.map(|e|e.field),"line":error.and_then(|e|e.line)})
+    );
+}
+
+fn normalized(settings: &Settings) -> Result<Vec<u8>> {
+    let yaml = serde_saphyr::to_string(settings).map_err(|_| "configuration")?;
+    let raw = format!("{}\n...\n", yaml.trim_end()).into_bytes();
+    if validate(&raw).ok().as_ref() != Some(settings) {
+        return Err("configuration");
+    }
+    Ok(raw)
+}
+
+impl Configuration {
+    pub fn open(root: &Path, state: &State, ctx: &Context) -> Result<Self> {
+        let start = Instant::now();
+        let path = root.join("config.yaml");
+        let previous = state.configuration()?;
+        if path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && previous.is_none()
+        {
+            let bytes = defaults(ctx).map_err(|e| {
+                log(start, Some(&e), 1);
+                "configuration"
+            })?;
+            seed(&path, &bytes)?;
+        }
+        let read = read_once(&path);
+        let fingerprint = read.as_ref().ok().map(|v| Sha256::digest(v).into());
+        let (settings, failed) = match read.and_then(|v| validate(&v)) {
+            Ok(settings) => {
+                log(start, None, 1);
+                (settings, false)
+            }
+            Err(error) => {
+                log(start, Some(&error), 1);
+                let fallback = previous.as_deref().ok_or("configuration")?;
+                (validate(fallback).map_err(|_| "configuration")?, true)
+            }
+        };
+        let normalized = normalized(&settings)?;
+        Ok(Self {
+            path,
+            fingerprint,
+            settings: Arc::new(settings),
+            normalized,
+            failed,
+            sequence: 1,
+        })
+    }
+
+    pub fn reload(&mut self) -> bool {
+        let start = Instant::now();
+        let read = read_once(&self.path);
+        let hash = read.as_ref().ok().map(|v| Sha256::digest(v).into());
+        if self.fingerprint == hash {
+            return false;
+        }
+        self.fingerprint = hash;
+        self.sequence = self.sequence.saturating_add(1);
+        let latest = read.and_then(|v| validate(&v)).and_then(|settings| {
+            let text = normalized(&settings)
+                .map_err(|_| invalid("document", "configuration non reproductible"))?;
+            Ok((settings, text))
+        });
+        let (settings, bytes) = match latest {
+            Ok(valid) => valid,
+            Err(error) => {
+                log(start, Some(&error), self.sequence);
+                self.failed = true;
+                return false;
+            }
+        };
+        if self.failed || settings != *self.settings {
+            log(start, None, self.sequence)
+        }
+        self.failed = false;
+        if settings == *self.settings {
+            return false;
+        }
+        self.settings = Arc::new(settings);
+        self.normalized = bytes;
+        true
+    }
+}

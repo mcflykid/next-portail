@@ -3,6 +3,8 @@ use crate::{
     catalog::{Catalog, Plan, Task},
     files::Output,
     modules::export,
+    runtime::Runtime,
+    state::Attempt,
 };
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +23,7 @@ struct Job {
     task: Task,
     due: Instant,
     last_start: Option<(Instant, i64)>,
+    completed: Option<(i64, Option<i64>)>,
     generation: Arc<AtomicBool>,
     good: Option<(i64, Value)>,
     needs_prepare: bool,
@@ -50,6 +53,27 @@ impl Drop for Completion {
     }
 }
 
+pub(crate) const CORE_FILES: &[&str] = &[
+    "index.html",
+    "icons/next.svg",
+    "icons/vpn-map.svg",
+    "portal/cache.js",
+    "portal/catalog.js",
+    "portal/core.js",
+    "portal/details.js",
+    "portal/grain.svg",
+    "portal/grid.css",
+    "portal/grid.js",
+    "portal/indicators.js",
+    "portal/layout.js",
+    "portal/media.js",
+    "portal/menu.js",
+    "portal/modules.js",
+    "portal/panels.css",
+    "portal/preferences.js",
+    "portal/ui.js",
+];
+
 pub struct Engine {
     ctx: Context,
     catalog: Catalog,
@@ -60,6 +84,7 @@ pub struct Engine {
     finished: Receiver<&'static str>,
     previous: Value,
     assets: export::Assets,
+    runtime: Option<Runtime>,
     dirty: bool,
 }
 
@@ -75,26 +100,7 @@ impl Engine {
                 return Err("site");
             }
         }
-        for file in [
-            "index.html",
-            "icons/next.svg",
-            "icons/vpn-map.svg",
-            "portal/cache.js",
-            "portal/catalog.js",
-            "portal/core.js",
-            "portal/details.js",
-            "portal/grain.svg",
-            "portal/grid.css",
-            "portal/grid.js",
-            "portal/indicators.js",
-            "portal/layout.js",
-            "portal/media.js",
-            "portal/menu.js",
-            "portal/modules.js",
-            "portal/panels.css",
-            "portal/preferences.js",
-            "portal/ui.js",
-        ] {
+        for &file in CORE_FILES {
             let mut data = crate::files::read(&site.join(file), 4 * 1024 * 1024)?;
             if file == "index.html" {
                 data = String::from_utf8(data)
@@ -131,10 +137,39 @@ impl Engine {
             finished,
             previous,
             assets: export::Assets::default(),
+            runtime: None,
             dirty: true,
         })
     }
+    pub fn managed(ctx: Context, dir: &Path, root: &Path) -> Result<Self> {
+        crate::runtime::disjoint(dir, root)?;
+        let mut engine = Self::open(ctx, dir)?;
+        let (runtime, previous) = Runtime::open(&mut engine.ctx, &mut engine.out, root)?;
+        engine.previous = previous;
+        engine.runtime = Some(runtime);
+        Ok(engine)
+    }
     pub fn scan(&mut self, root: &Path) -> Result<()> {
+        if let Some(rt) = self.runtime.as_mut()
+            && rt.config.reload()
+        {
+            let previous = self.ctx.settings.replace(rt.config.settings.clone());
+            if previous.as_ref().and_then(|v| v.bookorbit.as_ref())
+                != rt.config.settings.bookorbit.as_ref()
+            {
+                if let Some(job) = self.jobs.remove("bookorbit") {
+                    job.generation.store(false, Ordering::Release);
+                }
+                self.ctx.cache.invalidate("bookorbit_");
+                self.assets.prune("bookorbit", &self.ctx, false);
+                crate::runtime::reset_books(&mut self.previous);
+                self.out
+                    .write("cadrans.json", self.previous.to_string().as_bytes())?;
+            }
+            self.catalog.invalidate();
+            rt.mark_changed();
+            self.dirty = true;
+        }
         let old = self.ctx.active.clone();
         let old_providers = self.ctx.poster_scope.clone();
         let plan = self.catalog.scan(root, &mut self.ctx, &mut self.out)?;
@@ -187,6 +222,7 @@ impl Engine {
                     || !old.is_some_and(|ids| export::projection_only(key, ids, &self.ctx))
                 {
                     job.last_start = None;
+                    job.completed = None;
                     job.due = Instant::now();
                     job.error = None;
                     job.restored = job.good.is_some();
@@ -224,6 +260,7 @@ impl Engine {
                         task,
                         due: Instant::now(),
                         last_start: None,
+                        completed: None,
                         generation: Arc::new(AtomicBool::new(true)),
                         good: None,
                         needs_prepare: false,
@@ -281,9 +318,29 @@ impl Engine {
                     job.needs_prepare = true;
                     job.error = None;
                     job.restored = false;
+                    job.completed = Some((stamp, Some(observed_at)));
                     job.good = Some((observed_at, value));
                 }
                 failure => {
+                    if key == "bookorbit"
+                        && matches!(
+                            failure,
+                            Err("BookOrbit library missing"
+                                | "BookOrbit library mismatch"
+                                | "auth")
+                        )
+                    {
+                        // Une indisponibilité transitoire et la perte d’une
+                        // autorisation n’ont pas la même politique de reprise.
+                        job.good = None;
+                        job.restored = false;
+                        job.needs_prepare = false;
+                        self.assets.prune(key, &self.ctx, false);
+                        self.ctx.cache.invalidate("bookorbit_cover:");
+                        self.ctx.cache.invalidate("bookorbit_page:");
+                        crate::runtime::reset_books(&mut self.previous);
+                    }
+                    job.completed = Some((stamp, None));
                     job.error = Some((
                         stamp,
                         match failure.err() {
@@ -291,6 +348,9 @@ impl Engine {
                                 s @ ("http" | "connection" | "timeout" | "catalog" | "unavailable"),
                             ) => s,
                             Some("auth") => "http",
+                            Some("BookOrbit library missing" | "BookOrbit library mismatch") => {
+                                "catalog"
+                            }
                             _ => "invalid",
                         },
                     ));
@@ -429,6 +489,21 @@ impl Engine {
             &self.previous,
             active,
         )?;
+        if let Some(runtime) = self.runtime.as_mut() {
+            let attempts: Vec<_> = self
+                .jobs
+                .iter_mut()
+                .map(|(&source, job)| {
+                    let (at, success) = job.completed.take().unwrap_or((0, None));
+                    Attempt {
+                        source,
+                        at,
+                        success,
+                    }
+                })
+                .collect();
+            runtime.publish(&self.ctx, &self.catalog, &data, &attempts)?;
+        }
         self.out
             .write("cadrans.json", data.to_string().as_bytes())?;
         self.previous = data;
@@ -529,7 +604,11 @@ fn removal_keeps_unaffected_groups_while_plex_is_down() {
             )
             .unwrap();
         }
-        let mut engine = Engine::open(Context::mock(200, |_, _| Err("http")), out.path()).unwrap();
+        let ctx = Context::mock(200, |_, _| Err("http")).with_books(crate::settings::BookOrbit {
+            livres: Some(3),
+            ..Default::default()
+        });
+        let mut engine = Engine::open(ctx, out.path()).unwrap();
         engine.scan(p).unwrap();
         for (key, groups) in [
             ("additions", json!({"Films":[{}],"Albums":[],"Séries":[{}]})),
@@ -572,6 +651,51 @@ fn removal_keeps_unaffected_groups_while_plex_is_down() {
             assert!(sheet.get(group).is_none());
             assert_eq!(sheet.as_object().unwrap().len(), 3);
         }
+    }
+}
+
+#[test]
+fn rejected_library_revokes_every_book_without_erasing_other_galleries() {
+    for reason in [
+        "BookOrbit library missing",
+        "BookOrbit library mismatch",
+        "auth",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ctx =
+            Context::mock(250, move |_, _| Err(reason)).with_books(crate::settings::BookOrbit {
+                livres: Some(3),
+                ..Default::default()
+            });
+        let mut engine = Engine::open(ctx, out.path()).unwrap();
+        for id in ["additions", "bookorbit", "radarr"] {
+            let path = root.path().join(id);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(
+                path.join("module.json"),
+                r#"{"sources":["additions","bookorbit"]}"#,
+            )
+            .unwrap();
+        }
+        engine.scan(root.path()).unwrap();
+        for (source, group) in [("bookorbit", "Livres"), ("additions", "Films")] {
+            let job = engine.jobs.get_mut(source).unwrap();
+            job.good = Some((
+                220,
+                json!({(source):{"day":"1970-01-01","groups":{(group):[{"title":group}]},"counts":{(group):1}}}),
+            ));
+            job.needs_prepare = true;
+        }
+        engine.publish().unwrap();
+        let first = engine.once(root.path()).unwrap().clone();
+        assert!(first["galleryStatus"].get("Livres").is_none(), "{reason}");
+        assert_eq!(first["galleryStatus"]["Films"]["at"], 220);
+        let sheet: Value =
+            serde_json::from_slice(&std::fs::read(out.path().join("nouveautes.json")).unwrap())
+                .unwrap();
+        assert!(sheet.get("Livres").is_none());
+        assert_eq!(sheet["Films"][0]["title"], "Films");
     }
 }
 

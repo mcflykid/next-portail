@@ -99,6 +99,11 @@ fn project(
     if !spec.is_object() {
         return Err("invalid");
     }
+    // Ces champs ne peuvent provenir que du document validé. Un manifeste
+    // tiers ne peut pas fournir un objet arbitraire au registre public.
+    for key in ["placement", "interface", "category", "size", "color"] {
+        spec.as_object_mut().ok_or("invalid")?.remove(key);
+    }
     crate::config::configure(ctx, id, &mut spec)?;
     let mut public = json!({});
     for key in [
@@ -111,6 +116,11 @@ fn project(
         "short",
         "dial",
         "refreshSeconds",
+        "category",
+        "color",
+        "size",
+        "placement",
+        "interface",
     ] {
         if let Some(v) = spec.get(key) {
             public[key] = v.clone()
@@ -185,6 +195,24 @@ fn project(
     Ok((sig, spec, STANDARD.encode(public.to_string())))
 }
 impl Catalog {
+    pub(crate) fn public_files(&self) -> Vec<String> {
+        let mut files = Vec::new();
+        for (id, (signature, spec, _)) in &self.entries {
+            for (file, ..) in signature {
+                if matches!(file.as_str(), "module.json" | "style.css" | "widget.js")
+                    || spec["icon"] == file.as_str()
+                {
+                    files.push(format!("modules/{id}/{file}"));
+                }
+            }
+        }
+        files
+    }
+
+    pub fn invalidate(&mut self) {
+        self.entries.clear();
+    }
+
     pub fn scan(&mut self, root: &Path, ctx: &mut Context, out: &mut Output) -> Result<Plan> {
         let mut next = BTreeMap::new();
         let mut warnings = BTreeMap::new();

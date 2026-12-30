@@ -22,7 +22,7 @@ fn local_http_contract() {
         };
         fs::write(
             file.join("module.json"),
-            serde_json::json!({"sources":[source]}).to_string(),
+            serde_json::json!({"sources":[source],"usedBy":if id=="additions"{vec!["bookorbit"]}else{vec![]}}).to_string(),
         )
         .unwrap();
     }
@@ -129,8 +129,22 @@ fn local_http_contract() {
         assert_eq!(calls.len(), 4);
     });
     let out = dir.join("result");
+    // La requête vers la bibliothèque de test doit être autorisée par le
+    // même fichier que dans l’image. Une simple clé API ne désigne plus de livres.
+    let appdata = dir.join("appdata");
+    fs::create_dir(&appdata).unwrap();
+    let config = next_portal::settings::EXAMPLE.replace(
+        "raccourcis: []",
+        r#"  - {id: plex, categorie: accueil, lien: "https://example.invalid/plex/"}
+  - {id: c411, categorie: accueil, lien: "https://example.invalid/transferts/"}
+  - {id: bookorbit, categorie: accueil, lien: "https://example.invalid/livres/"}
+bookorbit: {comics: 7}
+raccourcis: []"#,
+    );
+    fs::write(appdata.join("config.yaml"), config).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_next-portal"))
         .env_clear()
+        .env("PORTAL_APPDATA", &appdata)
         .env("PORTAL_MODULES", "plex,c411,bookorbit,additions")
         .env("NEXT_PLEX_URL", &url)
         .env("NEXT_SEEDBOX_URL", &url)
@@ -147,7 +161,7 @@ fn local_http_contract() {
     server.join().unwrap();
     assert!(result.status.success());
     let d: serde_json::Value =
-        serde_json::from_slice(&fs::read(out.join("cadrans.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(out.join("current/cadrans.json")).unwrap()).unwrap();
     assert_eq!(d["waiting"], 1);
     assert_eq!(d["additions"]["counts"]["Comics"], 0);
 }
