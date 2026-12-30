@@ -19,15 +19,55 @@ function fixture(t, failure = '') {
 set -eu
 name=$(basename "$0")
 printf '%s %s\n' "$name" "$*" >> "$TRACE"
+# Rattacher les six appels au même répertoire créé par le vrai mktemp.
+demo_root() {
+  set -- "$TMPDIR"/next-portal.*
+  test "$#" -eq 1 && test -d "$1" && printf '%s' "$1"
+}
+demo_step() {
+  printf 'étape %s\n' "$1" >> "$TRACE"
+  if test "$FAILURE" = "$1"; then exit "$2"; fi
+}
 case "$name $1" in
   'cargo run')
-    case "$FAILURE" in
-      generation) exit 24 ;;
-      signal) kill -TERM "$PPID"; exit 0 ;;
-    esac
-    ;;
+    out=$(demo_root)
+    test "$2" = --locked
+    test "$3" = --quiet
+    test "$4" = --
+    case "$#" in
+      6)
+        test "$5" = --check-config
+        test "$6" = "$out/appdata-alerts/config.yaml"
+        test -z "\${PORTAL_APPDATA+x}"
+        demo_step check-config 43 ;;
+      8)
+        test "$5" = --demo
+        test "$6" = site
+        test "$8" = --once
+        case "$7" in
+          "$out/site")
+            test -z "\${PORTAL_APPDATA+x}"
+            if test "$FAILURE" = signal; then kill -TERM "$PPID"; exit 0; fi
+            demo_step generation 24 ;;
+          "$out/managed")
+            test "\${PORTAL_APPDATA-}" = "$out/appdata"
+            demo_step managed-generation 41 ;;
+          "$out/managed-alerts")
+            test "\${PORTAL_APPDATA-}" = "$out/appdata-alerts"
+            demo_step alerts-generation 44 ;;
+          *) exit 1 ;;
+        esac ;;
+      *) exit 1 ;;
+    esac ;;
   'node tests/browser.cjs')
-    if test "$FAILURE" = browser; then exit 25; fi ;;
+    out=$(demo_root)
+    test "$#" -eq 2
+    test -z "\${PORTAL_APPDATA+x}"
+    case "$2" in
+      "$out/site") demo_step browser 25 ;;
+      "$out/public") demo_step public-browser 42 ;;
+      *) exit 1 ;;
+    esac ;;
   'node tests/interaction-reliability.cjs')
     if test "$FAILURE" = interactions; then exit 28; fi ;;
   'node tests/early-close.cjs')
@@ -91,7 +131,7 @@ exit 0
   return (...args) => {
     const run = spawnSync('/bin/sh', ['scripts/verify.sh', ...args], {
       env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
-        NEXT_TEST_DOCKER_CONTEXT: 'banc-fictif'},
+        PORTAL_APPDATA: path.join(root, 'réglages hérités'), NEXT_TEST_DOCKER_CONTEXT: 'banc-fictif'},
       encoding: 'utf8', timeout: 10000
     });
     assert.ifError(run.error);
@@ -99,13 +139,41 @@ exit 0
   };
 }
 
-for (const [failure, code] of [['', 0], ['generation', 24], ['browser', 25],
-  ['interactions', 28], ['early', 29], ['updates',30], ['dismiss',30], ['signal', 143], ['personalization',31], ['galleries',32], ['managed',33], ['mutations',34], ['alerts',35], ['activate',36], ['public-galleries',37], ['managed-alerts',38], ['mutations-alerts',39], ['comparisons',40]]) {
+for (const [failure, code] of [
+  ['', 0],
+  ['generation', 24],
+  ['signal', 143],
+  ['browser', 25],
+  ['interactions', 28],
+  ['early', 29],
+  ['updates', 30],
+  ['dismiss', 30],
+  ['personalization', 31],
+  ['galleries', 32],
+  ['managed-generation', 41],
+  ['managed', 33],
+  ['mutations', 34],
+  ['public-browser', 42],
+  ['public-galleries', 37],
+  ['comparisons', 40],
+  ['activate', 36],
+  ['check-config', 43],
+  ['alerts-generation', 44],
+  ['managed-alerts', 38],
+  ['mutations-alerts', 39],
+  ['alerts', 35],
+]) {
   test('F11, le répertoire isolé est nettoyé après ' + (failure || 'succès'), t => {
     const result = fixture(t, failure)('--browser');
     assert.match(result.trace, /cargo run /);
     assert.deepEqual(result.files, ['sentinelle']);
     assert.equal(result.code, code, result.err);
+    if (!failure) {
+      const steps = [...result.trace.matchAll(/^étape (\S+)$/gm)].map(match => match[1]);
+      assert.deepEqual(steps, [
+        'generation', 'browser', 'managed-generation', 'public-browser', 'check-config', 'alerts-generation'
+      ]);
+    }
   });
 }
 
