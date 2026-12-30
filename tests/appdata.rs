@@ -865,3 +865,49 @@ fn daily_history_enters_active_dials_as_differences_only() {
             .contains(&(now - 7 * day, 17.))
     );
 }
+
+#[test]
+fn first_projection_after_clock_rollback_keeps_the_new_attempt() {
+    use next_portal::{Context, engine::Engine, state::State};
+    use serde_json::json;
+    for available in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let data = root.join("appdata");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("config.yaml"), config("Météo", "")).unwrap();
+        let collect = |t, success| {
+            let ctx = Context::mock(t, move |name, _| {
+                if name != "weather" || !success {
+                    return Err("unavailable");
+                }
+                Ok(json!({
+                    "current":{"time":t,"temperature_2m":14,"apparent_temperature":13,"weather_code":1,"is_day":1},
+                    "daily":{"time":[t],"temperature_2m_max":[21],"temperature_2m_min":[10]},
+                    "hourly":{"time":(1..=24).map(|h|t+h*3600).collect::<Vec<_>>(),
+                        "temperature_2m":vec![13;24],"weather_code":vec![1;24],
+                        "is_day":vec![1;24],"precipitation_probability":vec![0;24]}
+                }).to_string().into_bytes())
+            });
+            let mut engine = Engine::managed(ctx, &root.join("out"), &data).unwrap();
+            engine.install(Path::new("site")).unwrap();
+            engine.once(Path::new("site/modules")).unwrap();
+            index(root)["status"]["weather"].clone()
+        };
+        let t = 1_780_000_000;
+        assert_eq!(collect(t + 100, true)["lastSuccess"], t + 100);
+        let result = collect(t, available);
+        let state = State::open(&data, true).unwrap();
+        assert_eq!(state.last_attempt("weather").unwrap(), Some(t));
+        assert_eq!(
+            state.last_success("weather").unwrap(),
+            available.then_some(t)
+        );
+        assert_eq!(
+            result["state"],
+            if available { "fresh" } else { "unavailable" }
+        );
+        assert_eq!(result["attempt"], t);
+        assert_eq!(result["lastSuccess"], json!(available.then_some(t)));
+    }
+}

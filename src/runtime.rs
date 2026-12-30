@@ -150,8 +150,15 @@ impl Runtime {
                 self.dates.entry(attempt.source)
             {
                 slot.insert((
-                    self.state.last_attempt(attempt.source)?,
-                    self.state.last_success(attempt.source)?,
+                    // La dernière transaction peut précéder une correction
+                    // de l’horloge. Ne pas laisser une date future masquer
+                    // une vraie mesure de ce premier cycle.
+                    self.state
+                        .last_attempt(attempt.source)?
+                        .filter(|t| *t <= now),
+                    self.state
+                        .last_success(attempt.source)?
+                        .filter(|t| *t <= now),
                 ));
             }
             if let Some((at, success)) = self.dates.get_mut(attempt.source) {
