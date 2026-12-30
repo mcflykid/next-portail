@@ -1,0 +1,109 @@
+'use strict';
+// node tests/moving-close.cjs DEMO DOSSIER_NEUF [--compare RAPPORT]
+// La commande tactile peut arriver une ou deux images après la visée.
+// Conserver ses coordonnées initiales, sans réessai ni attente de stabilité.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {parseArgs} = require('node:util');
+const {prepare, localPage, origin, viewports} = require('./measure.cjs');
+
+function instrument() {
+  const dialog = document.querySelector('dialog');
+  const close = dialog.querySelector('header button[aria-label="Fermer"]');
+  const contains = ({x,y}, node) => node.contains(document.elementFromPoint(x,y));
+  function center(node) {
+    const r = node.getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  }
+  const opening = () => dialog.getAnimations().some(a=>
+    a.effect.getTiming().duration===240 && a.playState==='running');
+  document.addEventListener('pointerdown', e=>{
+    const s = window.attempt;
+    if (!s?.point || s.down) return;
+    const p = center(close);
+    s.down = {hit:e.isTrusted && close.contains(e.target),moving:opening(),
+      ms:performance.now()-s.start, distance:Math.hypot(p.x-s.point.x,p.y-s.point.y)};
+  },true);
+  document.addEventListener('click', e=>{
+    const trigger = e.target.closest('nav [aria-haspopup]');
+    if (trigger) {
+      window.attempt = {id:trigger.dataset.key,start:performance.now()};
+      return;
+    }
+    const s = window.attempt;
+    if (!s?.down || s.clicked!=null) return;
+    s.clicked = e.isTrusted && close.contains(e.target);
+    if (e.target.closest('a')) e.preventDefault();
+  },true);
+  window.aim = latency => new Promise(resolve=>{
+    const s = window.attempt;
+    requestAnimationFrame(function tick() {
+      if (performance.now()-s.start<100) return requestAnimationFrame(tick);
+      s.aimMs = performance.now()-s.start;
+      s.point = center(close);
+      s.visible = opening() && contains(s.point,close);
+      s.siblings = [...dialog.querySelectorAll('header a,header button:not([aria-label="Fermer"])')]
+        .every(node=>contains(center(node),node));
+      s.focus = dialog.contains(document.activeElement);
+      requestAnimationFrame(function wait() {
+        if (--latency) return requestAnimationFrame(wait);
+        resolve(s.point);
+      });
+    });
+  });
+}
+
+async function exercise(page,touch,id,frames) {
+  const trigger = page.locator('nav.ready [data-key="'+id+'"][aria-haspopup]');
+  if (touch) await trigger.tap();
+  else await trigger.click();
+  const {x,y} = await page.evaluate(n=>window.aim(n),frames);
+  if (touch) await page.touchscreen.tap(x,y);
+  else await page.mouse.click(x,y);
+  const dialog = page.locator('dialog[open]');
+  try { await dialog.waitFor({state:'hidden',timeout:900}); }
+  catch (error) { if (error.name!=='TimeoutError') throw error; }
+  const result = await page.evaluate(()=>({...window.attempt,
+    closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key}));
+  const passed = result.id===id && result.visible && result.siblings && result.focus &&
+    result.down?.moving && result.down.hit && result.clicked && result.closed && result.returned===id;
+  if (!result.closed) {
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+  }
+  return {...result,frames,passed:Boolean(passed)};
+}
+
+async function main() {
+  const {values,positionals} = parseArgs({allowPositionals:true,options:{compare:{type:'string'}}});
+  assert.equal(positionals.length,2,'node tests/moving-close.cjs DEMO DOSSIER_NEUF [--compare RAPPORT]');
+  const demo = prepare(...positionals,values.compare);
+  const report = {application:demo.application,fixtures:demo.fixtures,results:[],errors:[]};
+  for (const engine of ['chromium','webkit']) {
+    const browser = await require('playwright')[engine].launch();
+    try {
+      for (const viewport of Object.keys(viewports)) {
+        const {page,context,touch} = await localPage(browser,demo,viewport,report.errors,()=>{});
+        try {
+          await page.goto(origin+'/');
+          await page.locator('nav.ready').waitFor();
+          await page.evaluate(instrument);
+          for (const id of ['deemix','sonarr','bookorbit']) {
+            for (const frames of [1,2]) {
+              const sample = await exercise(page,touch,id,frames);
+              report.results.push({engine,viewport,...sample});
+              if (!sample.passed) console.error(engine,viewport,id,frames,sample.down);
+            }
+          }
+        } finally { await context.close(); }
+      }
+    } finally { await browser.close(); }
+  }
+  fs.writeFileSync(path.join(demo.destination,'report.json'),JSON.stringify(report,null,2),{mode:0o600});
+  const passed = report.results.filter(s=>s.passed).length;
+  console.log(passed+'/'+report.results.length,'fermetures en mouvement');
+  assert.deepEqual(report.errors,[]);
+  assert.equal(passed,report.results.length);
+}
+main().catch(error=>{console.error(error);process.exitCode=1});

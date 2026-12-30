@@ -155,10 +155,18 @@ function transition(reverse) {
   panel.style.setProperty('--from-y',box.top+box.height/2-innerHeight/2+'px');
   panel.classList.toggle('closing',reverse);
   panel.classList.add('moving');
-  const animation=flight=panel.animate({'--arrival':[current,reverse?'0':'1']},{
-    duration:reverse?200:240,
-    easing:reverse?'cubic-bezier(.2,.5,.5,1)':'cubic-bezier(.21,.89,.34,1.14)',
-    fill:'both'});
+  // Amortir le trajet initial avant que les commandes soient visées.
+  // Le dernier ajustement reste lent et sans dépassement, même quand
+  // l’icône et la croix sont dans deux coins opposés de l’écran.
+  const frames=reverse ? [
+    {'--arrival':current,easing:'cubic-bezier(.2,.5,.5,1)'},
+    {'--arrival':'0'}
+  ] : [
+    {'--arrival':'0',easing:'cubic-bezier(.28,.55,.3,1)'},
+    {'--arrival':'.975',offset:1/3,easing:'ease-out'},
+    {'--arrival':'1'}
+  ];
+  const animation=flight=panel.animate(frames,{duration:reverse?200:240,fill:'both'});
   return animation.finished.then(()=>{
     if(!reverse && flight===animation) {
       panel.classList.remove('moving');
