@@ -23,15 +23,53 @@ assert.deepEqual(fs.readdirSync(current).sort(),[
   'cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
   'details-requests.json','icons','index.html','meteo.json','modules','nouveautes.json','portal'
 ]);
-for(const filename of fs.readdirSync(current,{recursive:true})){
+// Le jeu complet active les 30 cadrans historiques et leur module partagé.
+// Les réglages privés ne font jamais partie des manifestes servis.
+const files=fs.readdirSync('site',{recursive:true})
+  .filter(file=>file!=='modules/alerts' && !file.startsWith('modules/alerts/'));
+const generated=['cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
+  'details-requests.json','meteo.json','nouveautes.json','portal/modules.txt'];
+const tree=fs.readdirSync(current,{recursive:true});
+assert.deepEqual(tree.sort(),[...files,...generated].sort());
+for(const filename of tree){
   const item=fs.lstatSync(path.join(current,filename));
   assert(item.isDirectory() || item.isFile());
   assert(!filename.split(path.sep).some(f=>f.startsWith('.')));
+  if(!generated.includes(filename)){
+    const original=path.join('site',filename);
+    assert.equal(item.isFile(),fs.lstatSync(original).isFile());
+    if(item.isFile() && !filename.endsWith('/module.json')){
+      assert(fs.readFileSync(path.join(current,filename)).equals(fs.readFileSync(original)),filename);
+    }
+  }
   if(item.isFile() && /\.(js|json|txt|css|html)$/.test(filename)){
     assert.doesNotMatch(read(filename),/private-sentinel-test|hidden-example|Livres audio|array-example|device-example/);
   }
 }
-for(const key of ['incidents','gallerySamples','library_count','_bookScope','operation','debug','secrets']){
+const rows=read('portal/modules.txt').split('\n');
+assert.equal(rows.shift(),'catalog-v1');
+assert.equal(rows.pop(),'');
+const expected=fs.readdirSync('site/modules').filter(id=>id!=='alerts').sort();
+assert.equal(expected.length,31);
+assert.deepEqual(rows.map(row=>row.split(' ')[0]),expected);
+for(const line of rows){
+  const [id,encoded]=line.split(' ');
+  const prefix='modules/'+id+'/';
+  const manifest=read(prefix+'module.json');
+  assert.equal(line,id+' '+Buffer.from(manifest).toString('base64'));
+  const decoded=JSON.parse(Buffer.from(encoded,'base64'));
+  assert.deepEqual(decoded,JSON.parse(manifest));
+  const keys=['name','url','icon','access','order','portrait','short','dial','refreshSeconds',
+    'category','color','size','placement','interface','revision','assets'];
+  assert(Object.keys(decoded).every(key=>keys.includes(key)),id);
+  if(decoded.url)assert.equal(decoded.url,'https://'+id+'.example.invalid/');
+  const assets=[...(decoded.icon?[decoded.icon]:[]),...decoded.assets];
+  assert.deepEqual(fs.readdirSync(path.join(current,prefix)).sort(),['module.json',...assets].sort());
+  const digest=createHash('sha256');
+  for(const file of assets)digest.update(fs.readFileSync(path.join(current,prefix,file)));
+  assert.equal(decoded.revision,digest.digest('hex').slice(0,16),id);
+}
+for(const key of ['history','_report','_providers','_notifications','incidents','gallerySamples','library_count','_bookScope','operation','debug','secrets']){
   assert(!Object.hasOwn(data,key),key);
 }
 assert.deepEqual(data.failures,{});
@@ -41,6 +79,8 @@ for (const [key,version] of Object.entries({...data.versions,weather:data.weathe
   assert.equal(createHash('sha256').update(read(file+'.json')).digest('hex').slice(0,20),version,key);
 }
 const groups=['Albums','BD','Comics','Films','Livres','Manga','Séries'];
+assert.deepEqual(Object.keys(data.additions.counts).sort(),groups);
+assert.deepEqual(Object.keys(data.galleryStatus).sort(),groups);
 const items=source('nouveautes.json');
 assert.deepEqual(Object.keys(items).sort(),groups);
 for(const key of groups){
