@@ -143,6 +143,16 @@ dialog[open][data-view=weather]{background:radial-gradient(ellipse 75% 53% at 82
 dialog[open][data-view=weather]:has([data-day=true]){background:radial-gradient(ellipse 78% 53% at 85% 13%,#75bce0a6,transparent),linear-gradient(155deg,#254569,#274a6d 38%,#142436 87%)!important}
 dialog[open][data-view=weather] header{border:none;position:relative;z-index:3}
 dialog[open][data-view=weather] section{padding-top:0;position:static}
+dialog[open][data-view=weather][data-forecast] {height:568px}
+dialog[open][data-view=weather] section:not(:has(.weather-now)) {
+  display:grid;align-content:center;text-align:center
+}
+@media(max-width:500px) {
+  dialog[open][data-view=weather][data-forecast] {height:512px}
+}
+@media(max-width:360px) {
+  dialog[open][data-view=weather][data-forecast] {height:548px}
+}
 dialog[open] .weather-now{position:static;background:none!important;box-shadow:none;border:none;overflow:visible;isolation:auto;padding:0 6px;min-height:155px;margin:2px 0 16px}
 dialog[open] .weather-now::before,dialog[open] .weather-now::after{display:none}
 dialog[open] .weather-now>div{position:relative;text-shadow:none}

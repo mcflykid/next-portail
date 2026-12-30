@@ -2,6 +2,11 @@ import {portalClock} from '/portal/cache.js';
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
+export const allowEmpty = true;
+
+export function headerView({panel,data}) {
+  panel.toggleAttribute('data-single',data.plex?.length===1);
+}
 
 export function reading({ d }) {
   return [d.plex?.length,d.plex?.length===1 && d.playback>0?Math.min(100,100*d.plex[0].position/d.playback):undefined];
@@ -24,6 +29,12 @@ export function onClose() {
   titleObserver?.disconnect();
   titleObserver=null;
   titleStart=null;
+}
+export function onError() {
+  if(document.activeElement?.closest('.plex-controls')) {
+    activePanel?.querySelector('header button').focus({preventScroll:true});
+  }
+  onClose();
 }
 
 function trackTitle(info,text,element) {
@@ -50,16 +61,18 @@ function trackTitle(info,text,element) {
 
 export function detailView(context) {
   const {x,list,line,element,panel,content,ticks} = context;
-  const count = x.length;
+  const count = x?.length ?? 0;
   panel.removeEventListener('keydown',navigate);
   const focused=document.activeElement?.closest('.plex-controls button');
   if(focused && count<2) panel.querySelector('header button').focus({preventScroll:true});
   if(!count) {
     onClose();
     panel.style.removeProperty('--plex-color');
-    line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
+    if(x==null) line('Données indisponibles');
+    else line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
     return;
   }
+  panel.toggleAttribute('data-single',count===1);
   const previous = content.querySelector('.player');
   const current = previous?.stream;
   const matches=f=>current.streamRef ? f.streamRef===current.streamRef :

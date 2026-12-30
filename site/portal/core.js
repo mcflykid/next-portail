@@ -49,9 +49,14 @@ async function display(moduleId) {
   const id=widget?.detailKey ?? moduleId;
   const sample=widget?.detailView?.sample?.(data);
   const version=sample?.expired ? null : data.versions?.[id];
-  // Une fiche de la veille ne doit rester ni visible ni réutilisable en cas d'échec.
-  if(widget?.sheetDay && currentSheet && currentSheet.day!==widget.sheetDay(data)) {
+  const scope=JSON.stringify(data.catalogScopes?.[id]);
+  // Ne jamais réafficher un fournisseur retiré ou le calendrier de la veille,
+  // même si la prochaine fiche tarde à arriver ou échoue.
+  if(currentSheet && (currentSheet.scope!==scope ||
+     (widget?.sheetDay && currentSheet.day!==widget.sheetDay(data)))) {
     currentSheet=null;
+    if(content.contains(document.activeElement)) panel.querySelector('header button').focus({preventScroll:true});
+    widget?.onError?.();
     stopTicker();
     readings.replaceChildren();
     content.textContent='Chargement…';
@@ -88,7 +93,7 @@ async function display(moduleId) {
         items.every(item=>item && typeof item==='object' && widget.validateItem?.(item)!==false) : undefined;
       const sheet=await readSheet(id,version,filename,validate);
       if(sheetRequest!==request || closing || selected?.dataset.key!==moduleId) return;
-      currentSheet={...sheet,sampledAt:sampledAt()};
+      currentSheet={...sheet,scope,sampledAt:sampledAt()};
       sheetRetry=null;
       updateFooter(moduleId);
     } catch(error) {
@@ -192,11 +197,13 @@ function bindPanel(button,id,name) {
     document.body.classList.toggle('pointer-open', event.detail > 0);
     selected = button;
     rest();
+    panel.dataset.module=id;
     const heading=panel.querySelector('h2');
     heading.textContent=name;
     const link=links[services.findIndex(m=>m.id===id)];
     try {
       const widget=widgets.get(id);
+      panel.toggleAttribute('data-sheet',!!data.versions?.[widget?.detailKey ?? id]);
       if(link && widget?.openLabel) {
         const open=link.cloneNode(false);
         open.removeAttribute('data-key');
@@ -206,7 +213,7 @@ function bindPanel(button,id,name) {
         open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
         heading.append(open);
       }
-      widget?.headerView?.({heading,link});
+      widget?.headerView?.({heading,link,panel,data});
     } catch {
       heading.textContent=name;
     }

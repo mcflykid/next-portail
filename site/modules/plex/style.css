@@ -3,7 +3,7 @@
 :is(.player) i {display:grid;place-items:center;aspect-ratio:1;background:#162337;color:var(--hi);font:24px system-ui}
 :is(.player) > div {flex:1;min-width:0;margin:0;color:white}
 :is(.player) p {margin:4px 0 0;color:#e3e5ec}
-.player {height:230px;padding:20px;background:#1e2839}
+.player {height:var(--card-height,230px);padding:20px;background:#1e2839}
 .plex-backdrop {position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
 .plex-backdrop .art {width:100%;height:100%;object-fit:cover;object-position:center 36%}
 .plex-backdrop.soft .art {filter:blur(17px);scale:1.18}
@@ -87,7 +87,7 @@ dialog[data-view=plex] {
   .plex-stage .player footer {font-size:10px;flex-wrap:wrap}
 }
 @media(max-height:500px) {
-  .plex-stage .player {height:202px;padding:9px}
+  .plex-stage .player {padding:9px}
   .plex-stage .player :is(.cover,i) {width:17%}
 }
 
@@ -96,7 +96,7 @@ dialog[data-view=plex] {
 .plex-stage .player .plex-specs {margin-bottom:8px;gap:4px}
 .plex-stage .player .plex-specs span {padding:3px 5px}
 @media(max-width:500px) {
-  .plex-stage .player {height:246px;padding:12px}
+  .plex-stage .player {padding:12px}
   .plex-stage .player .plex-specs span {padding:2px 4px;font-size:10px}
   .plex-stage .player .plex-state {margin-top:8px}
 }
@@ -117,3 +117,24 @@ dialog[open] .player strong{font-size:21px;font-weight:620}
 dialog[open] .plex-controls{margin-top:16px}
 nav [data-key=plex] .orbit{color:#ba96ff}
 dialog[open] .player .cover{box-shadow:none}
+
+/* Réserver la carte dès l'ouverture. Une session seule n'a pas de sélecteur. */
+dialog[open][data-view=plex] {
+  --card-height:230px;
+  --frame-height:136px;
+  --controls-height:56px;
+  height:calc(var(--frame-height) + var(--card-height) + var(--controls-height))
+}
+dialog[open][data-view=plex][data-single] {--controls-height:0px}
+@media(max-width:560px) {
+  dialog[open][data-view=plex] {--frame-height:124px;--card-height:246px}
+}
+@media(max-height:500px) {
+  dialog[open][data-view=plex] {
+    --frame-height:100px;
+    --card-height:clamp(132px,calc(92svh - 166px),202px)
+  }
+  dialog[open][data-view=plex] header {padding-block:8px}
+  dialog[open][data-view=plex] .readings {padding-block:7px 12px}
+  dialog[open][data-view=plex] .plex-controls {margin-top:8px}
+}

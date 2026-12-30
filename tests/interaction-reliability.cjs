@@ -1,0 +1,279 @@
+'use strict';
+// node tests/interaction-reliability.cjs DEMO
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const {createHash} = require('node:crypto');
+const playwright = require('playwright');
+const {origin} = require('./measure.cjs');
+
+const root = fs.realpathSync(process.argv[2]);
+assert.equal(fs.readFileSync(path.join(root, '.next-portal-rust'), 'utf8'), 'isolated');
+const files = new Set(fs.readdirSync(root, {recursive:true}));
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const revision = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,20);
+const refresh = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+const dismiss = async page => {
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+};
+
+async function scenario(browser, run) {
+  const page = await browser.newPage({viewport:{width:844,height:390}, isMobile:true,
+    hasTouch:true, reducedMotion:'reduce', serviceWorkers:'block'});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.name));
+  page.setDefaultTimeout(3500);
+  const index = JSON.parse(read('cadrans.json'));
+  const clock = new Date(index.timestamp * 1000);
+  const state = {index, catalog:read('portal/modules.txt')};
+  try {
+    await page.clock.setFixedTime(clock);
+    await page.context().routeWebSocket('**/*', socket => {
+      errors.push('WebSocket bloqué');
+      return socket.close();
+    });
+    await page.context().route('**/*', route => {
+      const url = new URL(route.request().url());
+      const name = url.pathname.slice(1) || 'index.html';
+      if (url.origin !== origin || route.request().method() !== 'GET' || !files.has(name)) {
+        errors.push('Requête hors démo');
+        return route.abort();
+      }
+      if (name === 'cadrans.json') return route.fulfill({json:index,headers:{Date:clock.toUTCString()}});
+      if (name === 'portal/modules.txt') return route.fulfill({body:state.catalog,contentType:'text/plain'});
+      return route.fulfill({path:path.join(root,name)});
+    });
+    await run(page, state);
+    assert.deepEqual(errors, []);
+  } finally { await page.context().close(); }
+}
+
+async function galleries(page, state) {
+  const groups = ['radarr','sonarr','deemix','bookorbit'];
+  const gate = Promise.withResolvers();
+  let requests = 0;
+  await page.route(origin+'/modules/additions/widget.js*', async route => {
+    requests++;
+    await gate.promise;
+    await route.fallback();
+  });
+  try {
+    await page.goto(origin+'/', {waitUntil:'commit'});
+    await page.locator('nav.ready').waitFor();
+    const links = [];
+    for (const id of groups) {
+      const link = page.locator('nav a').filter({hasText:new RegExp('^'+id+'$','i')});
+      assert.equal(await link.getAttribute('aria-haspopup'), null);
+      links.push(await link.elementHandle());
+    }
+    await links[0].focus();
+    // L'import réussit après les deux délais, sans changement de visibilité ni de réseau.
+    await page.waitForTimeout(5100);
+    gate.resolve();
+    await page.waitForFunction(() => document.querySelectorAll('nav [aria-haspopup]').length===19);
+    assert.equal(requests, 1);
+    assert(await links[0].evaluate(a=>a===document.activeElement));
+    for (const [i,link] of links.entries()) {
+      assert(await link.evaluate((a,id)=>a.isConnected && a.dataset.key===id && !!a.href,groups[i]));
+      await link.click();
+      await page.locator('dialog .slide').first().waitFor();
+      await dismiss(page);
+      assert(await link.evaluate(a=>a===document.activeElement));
+    }
+  } finally { gate.resolve(); }
+  // Pendant qu'une autre fenêtre diffère le rechargement, ignorer le retardataire retiré.
+  const second = Promise.withResolvers();
+  await page.route(origin+'/modules/bookorbit/widget.js*', async route => {
+    await second.promise;
+    await route.fallback();
+  });
+  try {
+    await page.reload({waitUntil:'commit'});
+    await page.locator('nav.ready [data-key=cpu]').click();
+    await page.locator('link[href*="/modules/clock/"]').waitFor({state:'attached'});
+    state.catalog = state.catalog.replace(/^(bookorbit|clock) .*\n/gm,'');
+    await refresh(page);
+    await page.waitForFunction(() => !document.querySelector('link[href*="/modules/clock/"]') &&
+      document.querySelector('dialog[open]'));
+    const loaded = page.waitForResponse(origin+'/modules/bookorbit/widget.js*');
+    second.resolve();
+    await (await loaded).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('nav [data-key=bookorbit][aria-haspopup]').count(),0);
+  } finally { second.resolve(); }
+}
+
+async function calendar(page, state) {
+  const {index, catalog} = state;
+  const [day] = JSON.parse(read('details-releases.json'))[0];
+  const pending = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  let rows = [[day,'Film','Première séance',null]];
+  index.versions.releases = revision(rows);
+  await page.route(origin+'/details-releases.json?*',async route=>{
+    const value = rows;
+    if (value[0][2]==='Ancien catalogue') await pending.promise;
+    if (value[0][2]==='Nouvelle séance') await replacement.promise;
+    await route.fulfill({json:value});
+  });
+  try {
+    await page.goto(origin+'/');
+    await page.locator('nav.ready [data-key=releases]').click();
+    await page.getByText('Première séance').waitFor();
+    rows = [[day,'Film','Ancien catalogue',null]];
+    index.versions.releases = revision(rows);
+    const requested = page.waitForRequest(origin+'/details-releases.json?*');
+    await refresh(page);
+    await requested;
+    index.catalogScopes.releases = [false,true];
+    rows = [[day,'Série','Nouvelle séance',null]];
+    index.versions.releases = revision(rows);
+    const next = page.waitForRequest(origin+'/details-releases.json?*');
+    await refresh(page);
+    await next;
+    pending.resolve();
+    assert.equal(await page.getByText('Première séance').count(),0,'Ancien fournisseur retiré');
+    replacement.resolve();
+    await page.getByText('Nouvelle séance').waitFor();
+    assert.equal(await page.locator('dialog .movie').count(),0);
+    await page.locator('.week button:enabled').focus();
+    const reset = page.waitForEvent('framenavigated');
+    state.catalog = catalog.replace(/^(releases|radarr|sonarr) .*\n/gm,'');
+    await refresh(page);
+    await reset;
+    await page.locator('nav.ready').waitFor();
+    assert.equal(await page.locator('nav [data-key=releases],dialog[open]').count(),0);
+    state.catalog = catalog;
+    await refresh(page);
+    await page.locator('nav.ready [data-key=releases]').click();
+    await page.getByText('Nouvelle séance').waitFor();
+    assert.equal(await page.locator('.week button:enabled').getAttribute('data-day'),day);
+  } finally { pending.resolve(); replacement.resolve(); }
+}
+
+async function icons(page, state) {
+  const broken = ['Seerr.svg','seerr.SVG','seerr.jpeg',undefined,['seerr.svg']];
+  for (const icon of broken) {
+    state.catalog = state.catalog.replace(/^seerr (.+)$/m, (_,encoded)=>{
+      const value = JSON.parse(Buffer.from(encoded,'base64'));
+      return 'seerr '+Buffer.from(JSON.stringify({...value,icon})).toString('base64');
+    });
+    await page.goto(origin+'/');
+    await page.locator('nav.ready').waitFor();
+    assert.equal(await page.locator('nav img[src*="/modules/seerr/"]').count(),0,String(icon));
+  }
+}
+
+async function failedLoad(page) {
+  for (const [id,resource] of [['weather','meteo.json'],['plex','details-plex.json'],['bookorbit','nouveautes.json']]) {
+    const gate = Promise.withResolvers();
+    const url = origin+'/'+resource+'*';
+    await page.route(url,async route=>{
+      await gate.promise;
+      await route.fulfill({status:503});
+    });
+    try {
+      const requested = page.waitForRequest(url);
+      await page.goto(origin+'/', {waitUntil:'domcontentloaded'});
+      const trigger = page.locator('nav.ready [data-key='+id+']');
+      await trigger.click();
+      await requested;
+      const close = page.getByRole('button',{name:'Fermer',exact:true});
+      const {x,y,width,height} = await close.boundingBox();
+      await page.mouse.move(x+width/2,y+height/2);
+      await page.mouse.down();
+      gate.resolve();
+      await page.locator('dialog section').filter({hasText:/Météo indisponible|Chargement impossible/}).waitFor();
+      const after = await close.boundingBox();
+      assert(Math.hypot(after.x-x,after.y-y)<=1, id);
+      await page.mouse.up();
+      await page.locator('dialog[open]').waitFor({state:'hidden'});
+      assert(await trigger.evaluate(b=>b===document.activeElement));
+    } finally {
+      gate.resolve();
+      await page.unroute(url);
+    }
+  }
+}
+
+async function plexLandscape(page) {
+  await page.goto(origin+'/');
+  await page.locator('nav.ready button[data-key=plex]').click();
+  const buttons = page.locator('.plex-controls button');
+  await buttons.last().waitFor();
+  assert(await buttons.evaluateAll(nodes => nodes.every(node=>{
+    const r=node.getBoundingClientRect();
+    return [r.top+1,r.bottom-1].every(y=>node.contains(document.elementFromPoint(r.x+r.width/2,y)));
+  })), 'Commandes Plex entièrement visibles en paysage');
+}
+
+async function plex(page, {index}) {
+  const [movie] = JSON.parse(read('details-plex.json'));
+  let rows;
+  function streams(count, extra={}) {
+    rows = Array.from({length:count},(_,i)=>({...movie,streamRef:String(i),...extra}));
+    index.plex = rows.map(()=>({position:25,paused:false}));
+    index.versions.plex = revision(rows);
+    if (count===1) index.playback = movie.duration;
+    else delete index.playback;
+  }
+  await page.route(origin+'/details-plex.json?*',route=>route.fulfill({json:rows}));
+  streams(10);
+  await page.goto(origin+'/');
+  const dial = page.locator('nav.ready button[data-key=plex]');
+  await dial.click();
+  const buttons = page.locator('.plex-controls button');
+  await buttons.last().waitFor();
+  assert.equal(await page.locator('.plex-controls [aria-current]').count(),10);
+  await buttons.last().focus();
+  await page.keyboard.press('Enter');
+  streams(11);
+  await refresh(page);
+  await page.locator('.plex-controls span').filter({hasText:'2 / 11'}).waitFor();
+  assert(await buttons.last().evaluate(b=>b===document.activeElement));
+  streams(1,{buffering:true});
+  await refresh(page);
+  await page.locator('.plex-state').filter({hasText:'Chargement'}).waitFor();
+  assert(await page.locator('dialog header button').evaluate(b=>b===document.activeElement));
+  assert.match(await dial.getAttribute('aria-label'), /\d+ %/);
+  streams(1);
+  index.plex[0].paused = true;
+  await refresh(page);
+  await page.getByText('En pause').waitFor();
+  index.stale.plex = index.timestamp-70;
+  await refresh(page);
+  await page.locator('.plex-state').filter({hasText:'Relevé ancien'}).waitFor();
+  delete index.stale.plex;
+  streams(0);
+  await refresh(page);
+  await page.getByText('Aucune lecture en cours').waitFor();
+  await dismiss(page);
+  const shortcut = page.locator('nav a:has(img[src$="/plex.svg"])');
+  assert(await shortcut.evaluate(a=>a===document.activeElement && !!a.href && !a.hasAttribute('aria-haspopup')));
+  streams(2);
+  await refresh(page);
+  await dial.waitFor();
+  assert(await dial.evaluate(b=>b===document.activeElement));
+  await dial.click();
+  await buttons.first().focus();
+  delete index.plex;
+  delete index.versions.plex;
+  await refresh(page);
+  await page.getByText('Données indisponibles').waitFor();
+  assert(await page.locator('dialog header button').evaluate(b=>b===document.activeElement));
+  await dismiss(page);
+  assert(await shortcut.evaluate(a=>a===document.activeElement));
+}
+
+for (const engine of ['webkit','chromium']) {
+  test(engine, async t => {
+    const browser = await playwright[engine].launch();
+    try {
+      for (const run of [galleries,calendar,icons,failedLoad,plexLandscape,plex]) {
+        await t.test(run.name,()=>scenario(browser,run));
+      }
+    } finally { await browser.close(); }
+  });
+}

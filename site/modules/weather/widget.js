@@ -1,6 +1,8 @@
 export const slot=12;
 export function headerView({heading}) {
   heading.textContent='Météo';
+  // Réserver la prévision jusqu'à la fermeture, y compris si elle échoue.
+  panel.toggleAttribute('data-forecast',weatherAvailable() || awaitingForecast());
 }
 
 export function detailView({list, line}) {
@@ -226,6 +228,9 @@ function renderWeather() {
 
 }
 let weatherTimer, indexRevision, notify;
+function awaitingForecast() {
+  return !!weatherRequest || (!!indexRevision && !nextWeather);
+}
 export function onIndex(index) {
   const revision=index?.weatherRevision;
   if(!notify || !revision || revision===indexRevision) return;
@@ -275,7 +280,12 @@ async function refreshWeather(onChange) {
     nextWeather=weatherRetry(weather);
     scheduleWeather(onChange);
     return;
-  } finally { if(weatherRequest===controller) weatherRequest=null }
+  } finally {
+    if(weatherRequest===controller) {
+      weatherRequest=null;
+      if(!weatherAvailable()) onChange();
+    }
+  }
   const expires=Math.min(weather.updated,weather.time ?? weather.updated)*1000+3600000;
   nextWeather=Math.max(weatherRetry(weather),Math.min(expires-45000,weather.updated*1000+weatherPeriod+15000));
   scheduleWeather(onChange);
@@ -310,7 +320,12 @@ export function forecast(list,line) {
   const foot=document.createElement('footer');
   const feast=element(foot,'span',(weather?.date===date && weather?.celebration)?'Fête du jour · ':'');
   element(feast,'strong',celebration(date)).dataset.feast='';
-  if(!weatherAvailable()) {list.append(solar);line('Météo indisponible');list.append(foot);return}
+  if(!weatherAvailable()) {
+    list.append(solar);
+    line(awaitingForecast()?'Chargement des prévisions…':'Météo indisponible');
+    list.append(foot);
+    return;
+  }
   const icon=(parent,entry)=>{
     const box=element(parent,'span');
     box.innerHTML='<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+weatherShape(entry)+'</svg>';

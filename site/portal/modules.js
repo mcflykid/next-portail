@@ -23,7 +23,7 @@ function decode(line) {
     const url = new URL(m.url);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
         !['lan','server','web'].includes(m.access) || typeof m.name !== 'string' || !m.name.trim() ||
-        !/^[a-z0-9_-]+\.(png|svg)$/i.test(m.icon)) return;
+        typeof m.icon !== 'string' || !/^[a-z0-9_-]+\.(png|svg)$/.test(m.icon)) return;
   } else if (!m.dial) return;
   return { ...m, id };
 }
@@ -42,7 +42,7 @@ const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
 // Un composant défectueux ne doit pas masquer le lien de son application.
 export const modules=catalog;
 export const widgets=new Map();
-const missing=new Map(), pending=new Set(), retired=new Set(), styles=new Map(), attempts=new Map();
+const missing=new Map(), pending=new Map(), retired=new Set(), styles=new Map(), attempts=new Map();
 let mounted,unmounted;
 export function watchWidgets(ready,removed) { mounted=ready; unmounted=removed }
 
@@ -53,24 +53,30 @@ async function load(id,url,retry=false,scheduled=false) {
     if(count>=2 && !scheduled) return;
     attempts.set(id,count+1);
   }
-  pending.add(id);
-  let timer;
+  // Le délai autorise une nouvelle tentative. L'import initial peut encore
+  // réussir, notamment si plusieurs galeries attendent la même dépendance.
+  const request=import(retry ? url+'&retry='+attempts.get(id) : url);
+  pending.set(id,request);
+  function retryLater() {
+    if(pending.get(id)!==request) return;
+    pending.delete(id);
+    if(!retired.has(id)) missing.set(id,url);
+  }
+  const timer=setTimeout(retryLater,5000);
   try {
-    const widget=await Promise.race([
-      import(retry ? url+'&retry='+attempts.get(id) : url),
-      new Promise((resolve,reject)=>{ timer=setTimeout(()=>reject(Error('Délai dépassé')),5000) })
-    ]);
-    if(retired.has(id)) return;
+    const widget=await request;
+    if(retired.has(id) || widgets.has(id)) return;
+    pending.delete(id);
     attempts.delete(id);
     widgets.set(id,widget);
     missing.delete(id);
   } catch {
-    if(!retired.has(id)) missing.set(id,url);
+    if(retired.has(id) || widgets.has(id)) return;
+    retryLater();
     console.warn('Composant indisponible',id);
     return;
   } finally {
     clearTimeout(timer);
-    pending.delete(id);
   }
   mounted?.(id);
 }
@@ -107,6 +113,7 @@ async function checkModules(scheduled=false) {
         retired.add(id);
         styles.get(id)?.remove();
         styles.delete(id);
+        pending.delete(id);
         missing.delete(id);
         attempts.delete(id);
         const widget=widgets.get(id);
