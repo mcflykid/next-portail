@@ -12,7 +12,12 @@
 </head>
 <body>
   <header>
-    <div><img src="icons/next.svg" alt="" width="44" height="36">Next Portail</div>
+    <div><img src="icons/next.svg" alt="" width="44" height="36"><span id="brand">Next Portail</span></div>
+    <div id="pages" role="navigation" aria-label="Pages" hidden>
+      <button type="button" aria-label="Page précédente">‹</button>
+      <span aria-live="polite" aria-atomic="true"></span><small></small>
+      <button type="button" aria-label="Page suivante">›</button>
+    </div>
   </header>
   <main>
     <nav aria-label="Applications"></nav>

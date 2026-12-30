@@ -43,8 +43,10 @@ fn local_http_contract() {
         "portal/indicators.js",
         "portal/layout.js",
         "portal/media.js",
+        "portal/menu.js",
         "portal/modules.js",
         "portal/panels.css",
+        "portal/preferences.js",
         "portal/ui.js",
     ] {
         fs::write(dir.join(name), []).unwrap()

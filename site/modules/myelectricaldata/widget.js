@@ -1,3 +1,4 @@
+import {motion} from '/portal/ui.js';
 export const showReading=true;
 
 export const openLabel = 'Ouvrir MyElectricalData';
@@ -85,7 +86,7 @@ export function detailView({x,list,content,element,line}) {
   const index=week.findIndex(d=>d.toISOString()===last);
   select(index<0?6:index);
   if(focused) queueMicrotask(()=>active.focus({preventScroll:true}));
-  if(!prior && matchMedia('(prefers-reduced-motion:no-preference)').matches) {
+  if(!prior && motion.matches) {
     const start=performance.now();
     function count(t) {
       if(!total.isConnected) return;

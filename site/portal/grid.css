@@ -179,3 +179,119 @@ nav :is(a,button):active .bubble{transform:scale(.97)}
 /* La circonférence vaut 2π × 48,675 dans le repère SVG de 100 unités. */
 nav a .orbit {--part:100%}
 nav .orbit circle:last-child {stroke-dasharray:calc(var(--part)*3.05834) 306}
+
+/* Le fond reste lisible quelle que soit la couleur choisie. Les cadrans
+   gardent leur face noire et leurs couleurs propres dans les deux thèmes. */
+:root {--accent:#65dccc;--spacing:8px;--blur:0px;--surface:#182331;--hint:#adbdcc}
+html:not([data-theme]) body>header {visibility:hidden}
+body:before {
+  background:radial-gradient(ellipse 66% 82% at 50% 34%,
+    color-mix(in srgb,var(--accent) 16%,transparent),transparent 82%),
+    color-mix(in srgb,var(--bg) 78%,#070b13)
+}
+html[data-theme=clair] {
+  color-scheme:light;--ink:#172333;--hint:#44576c;--surface:#fbfdff;--edge:#17345421
+}
+html[data-theme=clair] body:before {
+  background:radial-gradient(ellipse at 50% 8%,#fff9,transparent 67%),
+    linear-gradient(140deg,color-mix(in srgb,var(--accent) 12%,#fff),color-mix(in srgb,var(--bg) 9%,#fff))
+}
+html[data-theme=clair] nav .caption {color:#132338}
+html[data-theme=clair] .bubble {box-shadow:0 3px 8px #13233817}
+nav .bubble {color:#fff}
+nav [data-key] .orbit {color:var(--module-color,var(--hi))}
+nav [data-access=lan] .orbit {color:var(--module-color,#ff6967)}
+nav [data-access=server] .orbit {color:var(--module-color,#ba96ff)}
+nav [data-access=web] .orbit {color:var(--module-color,#6293ff)}
+nav [data-key].tinted .orbit {color:var(--module-color)}
+nav .bubble .monogram {
+  background:color-mix(in srgb,var(--module-color) 20%,#050913)!important;
+  color:var(--module-color);font-size:calc(var(--size)*.36);font-weight:620;letter-spacing:-.05em
+}
+nav .caption {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav div[hidden],#pages[hidden],#actions[hidden] {display:none}
+nav .offset::before {content:"";width:var(--step)}
+nav div.sparse > *,nav .sparse.offset::before {width:min(calc(95vw / var(--columns)),210px)}
+nav div.sparse .caption {
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  white-space:normal;text-wrap:balance;padding-inline:4px;line-height:1.35;
+  font-size:clamp(12px,3vw,14px);margin-top:5px
+}
+nav {touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+nav :is(button,a,[tabindex]):focus-visible,#pages button:focus-visible {
+  outline:2px solid var(--accent);outline-offset:1px
+}
+body>header {width:100%;box-sizing:border-box;gap:12px;z-index:2;min-width:0}
+body>header>div:first-child {min-width:0}
+#brand,#pages span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pages {
+  flex:none;pointer-events:auto;gap:4px;padding:3px;border-radius:26px;
+  border:1px solid var(--edge);background:color-mix(in srgb,var(--surface) 72%,transparent);
+  color:var(--ink);font:550 14px/1.2 system-ui;letter-spacing:-.02em
+}
+#pages button {font:400 25px/1 system-ui;width:38px;height:38px;padding-bottom:4px;border-radius:50%}
+#pages button:enabled:hover,#actions :is(button,a):is(:hover,:focus-visible) {
+  background:color-mix(in srgb,var(--accent) 16%,transparent)
+}
+#pages button:disabled {opacity:.33;cursor:default}
+#pages span {max-width:30vw;text-align:center;padding:0 5px}
+#pages small {color:var(--hint);font-size:.92em;font-variant-numeric:tabular-nums;padding-right:4px}
+#actions {
+  position:fixed;z-index:10;min-width:min(230px,94vw);max-width:min(320px,94vw);max-height:calc(100svh - 16px);
+  overflow:auto;overscroll-behavior:contain;border-radius:20px;box-shadow:0 12px 50px #0004,0 1px 5px #0001;
+  background:var(--surface);color:var(--ink);padding:7px;border:1px solid var(--edge);overflow-wrap:anywhere
+}
+#actions strong {display:block;padding:9px 13px 10px;margin-bottom:4px;border-bottom:1px solid var(--edge);font-size:15px}
+#actions :is(button,a) {
+  display:flex;align-items:center;text-align:left;width:100%;color:inherit;
+  text-decoration:none;border-radius:13px;font-size:14px;min-height:44px;padding:8px 13px
+}
+#actions :focus-visible {outline:1px solid var(--accent);outline-offset:-1px}
+#actions p {color:var(--hint);font-size:13px;margin:10px 13px}
+@media(min-width:1000px) {
+  nav div > * {width:min(11vw,calc(var(--step) + var(--spacing)))}
+}
+@media(max-width:999px) {
+  body>header {height:52px;padding:6px 16px;font-size:20px}
+  body>header img {width:30px}
+  #pages {gap:0;padding:1px;font-size:12px}
+  #pages button {width:34px;height:34px}
+  #pages span {max-width:25vw;padding:0 6px 0 2px}
+}
+@media(max-width:600px) and (orientation:portrait),(max-height:530px) and (orientation:landscape) {
+  :root {
+    --step:min(19.8vw,calc(17.5vw + var(--spacing)));
+    --pitch:clamp(54px,calc((100svh - 68px) / 9),98px);
+    --size:min(calc(var(--step)*.82),calc(var(--pitch) - 17px - min(var(--spacing),12px)))
+  }
+  main {padding:6px 0 8px}
+  nav div {padding-bottom:0}
+  nav .bubble {margin-bottom:3px}
+  nav .caption {letter-spacing:-.025em;font-size:clamp(10px,calc(var(--step)*.145),12px)}
+  nav .dial b {font-size:clamp(9px,calc(var(--size)*.205),13px)}
+}
+@media(max-height:530px) and (orientation:landscape) {
+  :root {
+    --step:min(10.85vw,calc(9vw + var(--spacing)));
+    --pitch:clamp(53px,calc((100svh - 68px) / 5),88px)
+  }
+}
+@media(max-width:360px) {
+  body>header {padding-inline:10px;font-size:17px;gap:6px}
+  body>header>div:first-child {gap:5px}
+  body>header img {width:24px}
+  nav div :is([data-key=freebox-delta],[data-key=homebridge]) .caption {font-size:9px;padding-inline:0}
+  nav div [data-key=myelectricaldata] .caption {max-width:calc(var(--step) + 3px);white-space:nowrap}
+  :root {--size:min(calc(var(--step)*.8),calc(var(--pitch) - 16px - min(var(--spacing),6px)))}
+}
+@media(max-width:500px) {
+  body>header:has(#pages:not([hidden])) #brand {
+    font-size:clamp(14px,4.2vw,17px);line-height:1.12;white-space:normal;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere
+  }
+}
+html[data-motion=off] *,html[data-motion=off] ::before,html[data-motion=off] ::after,
+html[data-motion=off] dialog::backdrop {animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce) {
+  *,::before,::after {animation:none!important;transition:none!important}
+}

@@ -119,8 +119,10 @@
 !site/portal/indicators.js
 !site/portal/layout.js
 !site/portal/media.js
+!site/portal/menu.js
 !site/portal/modules.js
 !site/portal/panels.css
+!site/portal/preferences.js
 !site/portal/ui.js
 !src/cache.rs
 !src/catalog.rs

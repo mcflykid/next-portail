@@ -6,6 +6,8 @@ import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
 import {renderDials} from './indicators.js';
 import {renderDetail,stopTicker} from './details.js';
+import {personalize,status} from './preferences.js';
+import {installMenu} from './menu.js';
 
 let data={},poll,pending,offline=false,suspended=false;
 let currentSheet,sheetRequest,lastGood,sheetRetry;
@@ -29,7 +31,8 @@ function updateFooter(id) {
   }
   const stale=sample ? (sample.stale ? sample.at : null) : data.stale?.[key];
   const stamp=sample?.at ?? stale ?? data.observed?.[key] ?? data.timestamp;
-  freshness.textContent=stale?'Relevé ancien':'';
+  const {state,label}=status(data,id,key,sample);
+  freshness.textContent=stale?'Relevé ancien':state==='fresh'?'':label;
   if(data[key]==null) return;
   try {
     if(widget?.showReading) readingTime(readings,stamp);
@@ -42,7 +45,7 @@ function updateFooter(id) {
 function detail(id) {
   const key=widgets.get(id)?.readingSource ?? widgets.get(id)?.detailKey ?? id;
   const observed=(data.observed?.[key] ?? data.timestamp)*1000;
-  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail);
+  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail,session);
 }
 async function display(moduleId) {
   const widget=widgets.get(moduleId);
@@ -128,7 +131,7 @@ async function display(moduleId) {
   if(widget?.sheetDay) currentSheet.day=widget.sheetDay(data);
   detail(moduleId);
 }
-let selected, closing = false;
+let selected,session,closing = false;
 // Une actualisation ne déplace ni la croix ni la limite du fond cliquable.
 // Rendre la main aux tailles CSS uniquement si le format de l'écran change.
 function sizePanel() {
@@ -150,24 +153,29 @@ function transition(reverse) {
     easing:reverse?'cubic-bezier(.5,0,.8,.5)':'cubic-bezier(.21,.89,.34,1.14)',
     direction:reverse?'reverse':'normal'}).finished;
 }
-async function dismiss() {
-  if (closing || !panel.open) return;
-  closing = true;
+function detachView() {
+  session?.abort();
   sheetRetry=null;
   sheetRequest=null;
   currentSheet=null;
   stopTicker();
+  fit.disconnect();
+  try { widgets.get(selected.dataset.key)?.onClose?.() }
+  catch { console.warn('Nettoyage du module interrompu') }
+}
+async function dismiss() {
+  if (closing || !panel.open) return;
+  closing = true;
   const trigger=selected;
+  detachView();
   try {
-    try { widgets.get(trigger.dataset.key)?.onClose?.() }
-    catch { console.warn('Nettoyage du module interrompu') }
     await transition(true);
   } catch {
     // L'annulation de l'animation ne doit jamais bloquer la fermeture.
   } finally {
     closing=false;
     selected=null;
-    fit.disconnect();
+    session=null;
     panel.close();
     panel.style.removeProperty('height');
     content.replaceChildren();
@@ -186,6 +194,7 @@ panel.onclick = event => {if(event.target === panel) dismiss()};
 function makeDial([id,name,,shape]) {
   const passive=widgets.get(id)?.passive;
   const button = document.createElement(passive?'span':'button');
+  personalize(button,modules.find(m=>m.id===id));
   button.innerHTML = '<span class="bubble"><span class="dial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg><b></b></span></span><span class="caption">'+name+'</span>';
   if(!widgets.has(id) && modules.find(m=>m.id===id)?.assets?.includes('widget.js')) {
     button.dataset.key=id;
@@ -193,57 +202,87 @@ function makeDial([id,name,,shape]) {
   } else if(passive) {
     button.dataset.key=id;
     button.setAttribute('role','img');
+    button.tabIndex=0;
     button.setAttribute('aria-label',name);
   } else bindPanel(button,id,name);
   return button;
 }
 const dials = definitions.map(makeDial);
+// Les modules ne reçoivent qu'un accès aux fiches actives. Une action
+// tardive d'une vue fermée ne peut pas remplacer la suivante.
+function viewSession() {
+  const controller=new AbortController();
+  const {signal}=controller;
+  function openDetail(id) {
+    if(signal.aborted || closing || !panel.open || selected?.dataset.key===id) return false;
+    const target=[...dials,...links].find(n=>n.dataset.key===id && n.isConnected &&
+      !n.hidden && n.hasAttribute('aria-haspopup') && widgets.has(id));
+    if(!target) return false;
+    detachView();
+    content.replaceChildren();
+    reveal(target);
+    present(target,id,target.querySelector('.caption').textContent);
+    return true;
+  }
+  return {signal,openDetail,abort:()=>controller.abort()};
+}
 function bindPanel(button,id,name) {
   button.dataset.key=id;
   button.setAttribute('aria-haspopup','dialog');
   button.onclick = event => {
-    if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if(panel.open || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     document.body.classList.toggle('pointer-open', event.detail > 0);
-    selected = button;
-    rest();
-    panel.dataset.module=id;
-    const heading=panel.querySelector('h2');
-    heading.textContent=name;
-    const link=links[services.findIndex(m=>m.id===id)];
-    try {
-      const widget=widgets.get(id);
-      const source=widget?.detailKey ?? id;
-      panel.toggleAttribute('data-sheet',!!data.versions?.[source]);
-      const count=data[source]?.count;
-      panel.style.setProperty('--item-count',Number.isSafeInteger(count)?Math.max(1,count):1);
-      if(link && widget?.openLabel) {
-        const open=link.cloneNode(false);
-        open.removeAttribute('data-key');
-        open.removeAttribute('aria-haspopup');
-        open.className='open-app';
-        open.textContent='Ouvrir';
-        open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
-        heading.append(open);
-      }
-      widget?.headerView?.({heading,link});
-    } catch {
-      heading.textContent=name;
+    present(button,id,name);
+  };
+}
+function present(button,id,name) {
+  session=viewSession();
+  selected = button;
+  rest();
+  panel.dataset.module=id;
+  const spec=modules.find(m=>m.id===id);
+  panel.dataset.size=['S','M','L','XL'].includes(spec?.size)?spec.size:'';
+  const heading=panel.querySelector('h2');
+  heading.textContent=name;
+  const link=links[services.findIndex(m=>m.id===id)];
+  try {
+    const widget=widgets.get(id);
+    const source=widget?.detailKey ?? id;
+    panel.toggleAttribute('data-sheet',!!data.versions?.[source]);
+    const count=data[source]?.count;
+    panel.style.setProperty('--item-count',Number.isSafeInteger(count)?Math.max(1,count):1);
+    if(link && widget?.openLabel) {
+      const open=link.cloneNode(false);
+      open.removeAttribute('data-key');
+      open.removeAttribute('aria-haspopup');
+      open.className='open-app';
+      open.textContent='Ouvrir';
+      open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
+      heading.append(open);
     }
-    panel.style.setProperty('--hi',button.style.getPropertyValue('--hi') || '#ffbf63');
-    panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
-    display(id);
+    widget?.headerView?.({heading,link});
+  } catch {
+    heading.textContent=name;
+  }
+  panel.style.setProperty('--hi',button.style.getPropertyValue('--module-color') || button.style.getPropertyValue('--hi') || 'var(--accent,#ffbf63)');
+  panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
+  display(id);
+  const replacing=panel.open;
+  if(replacing) panel.querySelector('header button').focus({preventScroll:true});
+  else {
     button.focus({preventScroll:true});
     panel.showModal();
-    sizePanel();
-    content.scrollTop = 0;
-    transition(false).catch(()=>{});
-  };
+  }
+  sizePanel();
+  content.scrollTop = 0;
+  if(!replacing) transition(false).catch(()=>{});
 }
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
 });
-const { rest, syncCenter, replaceDial } = initGrid(dials);
+const { rest, syncCenter, replaceDial, reveal } = initGrid(dials);
+installMenu(refresh,()=>data);
 function render(d) {
   data=renderDials(d,dials,selected);
   reconcileSheets(data.versions);

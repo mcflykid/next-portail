@@ -60,7 +60,7 @@ export function renderDials(d,dials,selected) {
       countTo(b.querySelector('b'),'—');
       console.warn('Cadran indisponible',id);
     } finally {
-      if(selected===b) panel.style.setProperty('--hi',b.style.getPropertyValue('--hi'));
+      if(selected===b) panel.style.setProperty('--hi',b.style.getPropertyValue('--module-color') || b.style.getPropertyValue('--hi'));
     }
   });
   return d;

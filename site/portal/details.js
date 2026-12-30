@@ -4,7 +4,7 @@ import {makeChart} from './media.js';
 
 let ticker;
 export function stopTicker() { clearInterval(ticker) }
-export function renderDetail(moduleId,data,currentSheet,sampleAt,detail) {
+export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session) {
   const widget=widgets.get(moduleId);
   const id=widget?.detailKey ?? moduleId;
   const list=document.createDocumentFragment();
@@ -56,6 +56,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail) {
     if (widget?.detailView) {
       try {
         const result = widget.detailView({ ...view, id, x, items, view, detail, highlight,
+          signal:session?.signal,openDetail:session?.openDetail,
           chart: makeChart(id, view, refreshSeconds),
           element, format, rate, picture, clock, panel, content });
         retained=result===true;

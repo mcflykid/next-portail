@@ -146,3 +146,14 @@ dialog[open][data-module=bookorbit][data-sheet] {height:min(830px,calc(80svh + 6
   dialog[open][data-module=bookorbit] {height:300px}
   dialog[open][data-module=bookorbit] header {padding-block:5px}
 }
+
+dialog[open][data-size=S] {--panel-width:430px}
+dialog[open][data-size=M] {--panel-width:590px}
+dialog[open][data-size=L] {--panel-width:760px}
+dialog[open][data-size=XL] {--panel-width:960px}
+dialog::backdrop {backdrop-filter:blur(var(--blur));-webkit-backdrop-filter:blur(var(--blur))}
+dialog[open] {color-scheme:dark;--edge:#ffffff15;color:#f6f7fb}
+dialog[open] h2 {min-width:0;overflow-wrap:anywhere}
+dialog[open] .open-app {flex:none}
+html[data-theme=clair] dialog::backdrop {background:#33425652}
+html[data-theme=clair] dialog[open] {box-shadow:0 24px 80px #17345147!important}

@@ -1,4 +1,5 @@
 import {portalClock} from '/portal/cache.js';
+import {motion} from '/portal/ui.js';
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
@@ -41,7 +42,7 @@ function trackTitle(info,text,element) {
   titleObserver=new ResizeObserver(()=>{
     const distance=label.offsetWidth-box.clientWidth;
     label.getAnimations().forEach(animation=>animation.cancel());
-    if(distance<=0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if(distance<=0 || !motion.matches) return;
     const duration=Math.max(2000,distance*35)+1800;
     const pause=900/duration;
     const animation=label.animate([
@@ -110,7 +111,7 @@ export function detailView(context) {
     row.setAttribute('aria-label','Lecture '+(index+1)+' sur '+count);
     if(counter) counter.textContent=(index+1)+' / '+count;
     dots.forEach((dot,i)=>dot.setAttribute('aria-current',String(i===index)));
-    if(direction && matchMedia('(prefers-reduced-motion: no-preference)').matches)
+    if(direction && motion.matches)
       row.animate([{opacity:.45,transform:'translateX('+Math.sign(direction)*18+'px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
   }
   if(count>1) {

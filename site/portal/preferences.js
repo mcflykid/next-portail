@@ -1,0 +1,69 @@
+// Ce module ne lit que les champs publics du catalogue déjà chargé.
+const root=document.documentElement;
+const light=matchMedia('(prefers-color-scheme: light)');
+const color=value=>/^#[0-9a-f]{6}$/i.test(value);
+const id=value=>typeof value==='string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value);
+export const categories=[];
+export const shortcuts=[];
+
+export function configure(catalog) {
+  const view=catalog.find(m=>m.id==='clock')?.interface;
+  const settings=view?.apparence;
+  if(settings) {
+    if(typeof settings.titre==='string' && settings.titre.trim()) {
+      document.title=settings.titre;
+      document.querySelector('#brand').textContent=settings.titre;
+    }
+    if(color(settings.fond)) root.style.setProperty('--bg',settings.fond);
+    if(color(settings.accent)) root.style.setProperty('--accent',settings.accent);
+    for(const [field,variable] of [['flou_px','--blur'],['espacement_px','--spacing']]) {
+      const px=settings[field];
+      if(Number.isInteger(px) && px>=0 && px<=64) root.style.setProperty(variable,px+'px');
+    }
+    if(settings.animations===false) root.dataset.motion='off';
+  }
+  function theme() {
+    root.dataset.theme=settings?.theme==='clair' || (settings?.theme==='auto' && light.matches)?'clair':'sombre';
+  }
+  theme();
+  light.addEventListener('change',theme);
+  if(!Array.isArray(view?.categories)) return;
+  for(const entry of view.categories) {
+    if(id(entry?.id) && typeof entry.nom==='string' && Number.isInteger(entry.ordre)) categories.push(entry);
+  }
+  categories.sort((a,b)=>a.ordre-b.ordre);
+  const known=new Set(catalog.map(m=>m.id));
+  for(const link of Array.isArray(view.raccourcis)?view.raccourcis:[]) {
+    if(!id(link?.id) || known.has(link.id) || typeof link.nom!=='string' || !link.nom.trim() ||
+        !categories.some(c=>c.id===link.categorie) || !Number.isInteger(link.ordre)) continue;
+    try {
+      const url=new URL(link.url);
+      if(!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) continue;
+      shortcuts.push({id:link.id,name:link.nom,url:url.href,access:'web',category:link.categorie,
+        order:link.ordre,portrait:link.portrait,short:link.compact,shortcut:true});
+      known.add(link.id);
+    } catch { /* Aucun lien défectueux dans la grille. */ }
+  }
+}
+
+export function personalize(node,module) {
+  node.dataset.key=module.id;
+  if(color(module.color)) {
+    node.classList.add('tinted');
+    node.style.setProperty('--module-color',module.color);
+  }
+}
+
+const labels={fresh:'À jour',stale:'Relevé ancien',partial:'Données partielles',
+  unavailable:'Données indisponibles',waiting:'En attente',unconfigured:'Non configuré'};
+export function status(data,id,source=id,sample) {
+  const info=data.status?.[id] ?? data.status?.[source];
+  // La date et l'état d'une rubrique priment sur la fiche partagée.
+  if(sample) {
+    const state=sample.expired || sample.at==null?'unavailable':sample.stale?'stale':'fresh';
+    return {state,label:labels[state],success:sample.at,attempt:info?.attempt};
+  }
+  const state=data.stale?.[source]!=null?'stale':info?.state;
+  return {label:Object.hasOwn(labels,state)?labels[state]:'',state,
+    success:info?.lastSuccess ?? data.observed?.[source] ?? data.stale?.[source],attempt:info?.attempt};
+}

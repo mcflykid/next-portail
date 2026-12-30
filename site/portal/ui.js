@@ -1,5 +1,9 @@
 const nav = document.querySelector('nav');
-const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+const systemMotion = matchMedia('(prefers-reduced-motion: no-preference)');
+const motion = {
+  get matches() {return systemMotion.matches && document.documentElement.dataset.motion!=='off'},
+  set onchange(listener) {systemMotion.onchange=listener}
+};
 const panel = document.createElement('dialog');
 panel.setAttribute('aria-labelledby','detail-title');
 panel.innerHTML = '<header><h2 id="detail-title"></h2><small></small><button aria-label="Fermer" autofocus>×</button></header><section tabindex="0"></section>';

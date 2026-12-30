@@ -1,4 +1,5 @@
 import {readPortal,loadStyle,retryAssets} from './cache.js';
+import {configure} from './preferences.js';
 // Seuls les composants visuels publiés par le cœur sont chargés ici.
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -16,12 +17,15 @@ function validDial(id, dial) {
 
 function decode(line) {
   const [id, encoded] = line.split(' ');
-  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !encoded || encoded.length > 32768) return;
+  // Seule l'horloge porte aussi les catégories et liens du fichier de 128 Kio,
+  // après conversion des champs publics en JSON puis encodage en base64.
+  const limit=id==='clock' ? 512*1024 : 32768;
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !encoded || encoded.length > limit) return;
   const m = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
   if (m.dial && !validDial(id, m.dial)) return;
   if (m.url) {
     const url = new URL(m.url);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
         !['lan','server','web'].includes(m.access) || typeof m.name !== 'string' || !m.name.trim() ||
         typeof m.icon !== 'string' || !/^[a-z0-9_-]+\.(png|svg)$/.test(m.icon)) return;
   } else if (!m.dial) return;
@@ -38,6 +42,7 @@ const initial = await readCatalog().catch(() => '');
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
   try { return decode(line) || []; } catch { return []; }
 });
+configure(catalog);
 
 // Un composant défectueux ne doit pas masquer le lien de son application.
 export const modules=catalog;

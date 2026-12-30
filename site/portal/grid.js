@@ -1,5 +1,5 @@
 import {widgets} from './modules.js';
-import { arrangeRows } from './layout.js';
+import { arrangePages } from './layout.js';
 import {nav,motion,panel} from './ui.js';
 import {links, services} from './catalog.js';
 
@@ -17,6 +17,43 @@ export function initGrid(dials) {
   const items = [...dials,...links];
   const portrait = matchMedia('(max-width: 600px) and (orientation: portrait)');
   const short = matchMedia('(max-height: 530px) and (orientation: landscape)');
+  const pager=document.querySelector('#pages');
+  const label=pager.querySelector('span');
+  const [back,next]=pager.querySelectorAll('button');
+  const storageKey='portail.page';
+  let pages=[],page=0,saved;
+  try {saved=localStorage.getItem(storageKey)} catch {}
+  function showPage(index,manual=false) {
+    if(!pages[index]) {pager.hidden=true;return}
+    const direction=Math.sign(index-page);
+    const moveFocus=nav.contains(document.activeElement);
+    page=index;
+    saved=pages[page].key;
+    for (const [i,group] of pages.entries()) {
+      for (const row of group.rows) row.hidden=i!==page;
+    }
+    pager.hidden=pages.length<2;
+    label.textContent=pages[page].name;
+    label.nextElementSibling.textContent=(page+1)+'/'+pages.length;
+    back.disabled=page===0;
+    next.disabled=page===pages.length-1;
+    nav.setAttribute('aria-label',pages.length>1?pages[page].name:'Applications');
+    if(!manual) return;
+    try {localStorage.setItem(storageKey,saved)} catch {}
+    rest();
+    viewport.scrollTo(0,0);
+    if(motion.matches && direction) nav.animate([
+      {opacity:.55,transform:'translateX('+direction*32+'px)'},{opacity:1,transform:'none'}
+    ],{duration:180,easing:'ease-out'});
+    dials.forEach(align);
+    if(moveFocus) nav.querySelector('div:not([hidden]) > :is(button,a)')?.focus({preventScroll:true});
+  }
+  function reveal(node) {
+    const index=pages.findIndex(group=>group.rows.includes(node.parentElement));
+    if(index>=0 && index!==page) showPage(index,true);
+  }
+  back.onclick=()=>showPage(page-1,true);
+  next.onclick=()=>showPage(page+1,true);
   function arrange() {
     const focused=nav.contains(document.activeElement)?document.activeElement:null;
     const id=services.find(m=>widgets.get(m.id)?.center)?.id;
@@ -27,12 +64,28 @@ export function initGrid(dials) {
       center=shortcut || dial;
     }
     const mode = short.matches ? 'short' : portrait.matches ? 'portrait' : 'order';
-    const rows = arrangeRows(mode, services, links, dials.filter(b=>!b.hidden), center);
-    nav.replaceChildren(...rows.map(nodes => {
-      const row = document.createElement('div');
-      row.append(...nodes);
-      return row;
-    }));
+    pages=arrangePages(mode, services, links, dials.filter(b=>!b.hidden), center);
+    for(const group of pages) {
+      const {rows}=group;
+      const last=rows.length-1;
+      const offset=last>0 && rows[last-1].length%2===rows[last].length%2;
+      const sparse=rows.length<=3 && rows.every(r=>r.length<=3) && rows.flat().some(n=>n.querySelector('.monogram'));
+      const columns=Math.max(...rows.map(r=>r.length),rows[last].length+Number(offset));
+      group.rows=rows.map((nodes,i)=>{
+        const row=document.createElement('div');
+        if(i===last && offset) row.classList.add('offset');
+        if(sparse) {
+          row.classList.add('sparse');
+          row.style.setProperty('--columns',columns);
+        }
+        row.append(...nodes);
+        return row;
+      });
+    }
+    nav.replaceChildren(...pages.flatMap(group=>group.rows));
+    const keep=focused || (panel.open && nav.querySelector('[data-key="'+panel.dataset.module+'"]'));
+    const preferred=pages.findIndex(group=>keep?group.rows.includes(keep.parentElement):group.key===saved);
+    showPage(Math.max(0,preferred));
     if(focused) {
       const target=focused.isConnected?focused:dials.find(b=>b.dataset.key===focused.dataset.key);
       if(target?.isConnected && !panel.open) target.focus({preventScroll:true});
@@ -70,8 +123,23 @@ export function initGrid(dials) {
                          after.top-y+(y-before.top)*after.height/before.height);
     rest();
   }
+  const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
+  let wheelTime=-Infinity,wheelX=0,turned=false;
   window.addEventListener('wheel',event=>{
-    if(event.metaKey || panel.open || !event.deltaY || event.shiftKey) return;
+    if(event.metaKey || inactive()) return;
+    if(!event.ctrlKey && pages.length>1 && magnification<=1 &&
+       (event.shiftKey || Math.abs(event.deltaX)>Math.abs(event.deltaY))) {
+      event.preventDefault();
+      if(event.timeStamp-wheelTime>180) {wheelX=0;turned=false}
+      wheelTime=event.timeStamp;
+      wheelX+=(event.deltaX || event.deltaY)*(event.deltaMode===1?16:1);
+      if(!turned && Math.abs(wheelX)>42) {
+        turned=true;
+        showPage(page+Math.sign(wheelX),true);
+      }
+      return;
+    }
+    if(!event.deltaY || event.shiftKey) return;
     const overflow=viewport.scrollHeight>viewport.clientHeight+1;
     if(!event.ctrlKey && overflow && !(magnification>1 && event.deltaY>0)) return;
     event.preventDefault();
@@ -79,6 +147,21 @@ export function initGrid(dials) {
     zoomTo(magnification*Math.exp(-Math.max(-100,Math.min(100,delta))*(event.ctrlKey ? .009:.0026)),event.clientX,event.clientY);
   },{passive:false});
   const separation=touches=>Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY);
+  let swipe;
+  viewport.addEventListener('touchstart',event=>{
+    swipe=event.touches.length===1 && magnification<=1 && pages.length>1?event.touches[0]:null;
+  },{passive:true});
+  viewport.addEventListener('touchcancel',()=>{swipe=null});
+  viewport.addEventListener('touchend',event=>{
+    if(!swipe || inactive()) return;
+    const end=event.changedTouches[0];
+    const dx=swipe.clientX-end.clientX, dy=swipe.clientY-end.clientY;
+    swipe=null;
+    if(Math.abs(dx)>44 && Math.abs(dx)>Math.abs(dy)*1.3) {
+      if(event.cancelable) event.preventDefault();
+      showPage(page+Math.sign(dx),true);
+    }
+  },{passive:false});
   nav.addEventListener('touchstart',event=>{
     if(event.touches.length!==2) return;
     event.preventDefault();
@@ -103,7 +186,13 @@ export function initGrid(dials) {
     if(!span) zoomTo(initialZoom*event.scale);
   });
   document.addEventListener('keydown',event=>{
-    if(panel.open || event.metaKey || event.ctrlKey || event.altKey) return;
+    if(inactive() || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    const step={ArrowLeft:-1,ArrowRight:1,PageUp:-1,PageDown:1}[event.key];
+    if(step && pages.length>1) {
+      event.preventDefault();
+      showPage(page+step,true);
+      return;
+    }
     if(event.key==='0'||event.key==='Escape') zoomTo(1);
     if(event.key==='+' || event.key==='-') zoomTo(magnification+(event.key==='+' ? .1:-.1));
   });
@@ -121,7 +210,7 @@ export function initGrid(dials) {
     last = now;
     // Un seul calcul des cibles par déplacement, avant les écritures de style.
     if (point && bubbles.length) {
-      const first=items.findIndex(item=>item.isConnected);
+      const first=items.findIndex(item=>item.isConnected && !item.parentElement.hidden);
       if(first<0) { frame=0; point=null; return; }
       const radius = bubbles[first].getBoundingClientRect().width / (1+levels[first]) / 2;
       let glint;
@@ -232,5 +321,5 @@ export function initGrid(dials) {
     arrange();
     align(button);
   }
-  return {rest,syncCenter,replaceDial};
+  return {rest,syncCenter,replaceDial,reveal};
 }
