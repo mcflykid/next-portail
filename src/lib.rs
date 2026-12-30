@@ -7,6 +7,7 @@ pub mod config;
 mod context;
 pub mod engine;
 mod files;
+pub mod journal;
 mod notifications;
 mod providers;
 mod public;

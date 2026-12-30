@@ -29,6 +29,7 @@ struct Job {
     needs_prepare: bool,
     restored: bool,
     error: Option<(i64, &'static str)>,
+    journal: crate::journal::Collection,
 }
 fn next_due(key: &str, start: (Instant, i64), now: i64, interval: u64, failed: bool) -> Instant {
     let delay = if failed {
@@ -268,6 +269,7 @@ impl Engine {
                         needs_prepare: false,
                         restored: false,
                         error: None,
+                        journal: crate::journal::Collection::default(),
                     },
                 );
                 self.dirty = true;
@@ -358,6 +360,12 @@ impl Engine {
                     ));
                 }
             };
+            job.journal.record(
+                key,
+                w.start.elapsed(),
+                job.error.map(|(_, reason)| reason),
+                job.good.is_some(),
+            );
             job.due = next_due(key, start, now, job.task.interval, job.error.is_some())
                 .max(Instant::now() + Duration::from_millis(250));
             for &source in invalidated {

@@ -1,6 +1,7 @@
 use crate::{
     Context, Result,
     files::{Output, directory, read},
+    journal,
     modules::{PLUGINS, Reader},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -12,6 +13,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::Path,
     sync::Arc,
+    time::Instant,
 };
 
 #[derive(Clone)]
@@ -234,16 +236,13 @@ impl Catalog {
         let mut ids = entries(root)?;
         ids.sort();
         for id in ids.into_iter().filter(|s| valid(s)) {
+            let start = Instant::now();
             let item = match project(&root.join(&id), &id, out, self.entries.get(&id), ctx) {
                 Ok(item) => item,
                 Err("disabled") => continue,
                 Err(reason @ ("manifest" | "link" | "unconfigured" | "refresh")) => {
                     if self.warnings.get(&id) != Some(&reason) {
-                        if reason == "manifest" {
-                            eprintln!("Module ignoré, fichier module.json absent ou non conforme.");
-                        } else {
-                            eprintln!("Module {id} ignoré, vérifier ses paramètres ({reason}).");
-                        }
+                        journal::catalog(start.elapsed(), reason);
                     }
                     warnings.insert(id, reason);
                     continue;

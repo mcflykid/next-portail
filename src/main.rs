@@ -1,6 +1,7 @@
 mod demo;
-use next_portal::{Context, Result, engine::Engine};
+use next_portal::{Context, Result, engine::Engine, journal};
 use std::path::Path;
+use std::time::Instant;
 fn start() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let [option, path] = args.as_slice()
@@ -49,15 +50,12 @@ fn start() -> Result<()> {
     }
 }
 fn main() {
-    std::panic::set_hook(Box::new(|_| eprintln!("Erreur interne du collecteur.")));
+    let start_time = Instant::now();
+    std::panic::set_hook(Box::new(move |_| {
+        journal::fatal("panic", start_time.elapsed())
+    }));
     if let Err(e) = start() {
-        if e == "usage" {
-            eprintln!(
-                "next-portal (--demo | --network) SITE SORTIE [--once]\nnext-portal --check-config FICHIER"
-            )
-        } else {
-            eprintln!("Collecteur interrompu ({e}).")
-        }
+        journal::fatal(e, start_time.elapsed());
         std::process::exit(1)
     }
 }

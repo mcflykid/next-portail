@@ -166,6 +166,7 @@
 !src/demo.rs
 !src/engine.rs
 !src/files.rs
+!src/journal.rs
 !src/lib.rs
 !src/notifications.rs
 !src/notifications/delivery.rs

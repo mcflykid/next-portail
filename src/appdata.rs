@@ -1,11 +1,10 @@
 //! Chargement atomique de l’unique document privé.
 use crate::{
-    Context, Result, files,
+    Context, Result, files, journal,
     modules::DISTRIBUTION,
     settings::{BookOrbit, Diagnostic, EXAMPLE, MAX_BYTES, Module, Settings},
     state::State,
 };
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
@@ -171,7 +170,7 @@ pub fn check(path: &Path) -> Result<()> {
     read_once(path)
         .and_then(|bytes| checked(&bytes))
         .map_err(|error| {
-            log(start, Some(&error), 1);
+            journal::configuration(start.elapsed(), Some(&error));
             "configuration"
         })?;
     Ok(())
@@ -183,19 +182,6 @@ pub(crate) struct Configuration {
     pub settings: Arc<Settings>,
     pub normalized: Vec<u8>,
     failed: bool,
-    sequence: u64,
-}
-
-fn log(start: Instant, error: Option<&Diagnostic>, sequence: u64) {
-    // Les seules chaînes dynamiques viennent de la liste de diagnostics contrôlés.
-    eprintln!(
-        "{}",
-        json!({"time":jiff::Timestamp::now().to_string(),
-        "level":if error.is_some(){"warn"}else{"info"},
-        "component":"configuration","operation":"lecture","correlation":sequence,
-        "duration_ms":start.elapsed().as_millis(),"result":error.map_or("appliquée",|e|e.code),
-        "field":error.map(|e|e.field),"line":error.and_then(|e|e.line)})
-    );
 }
 
 fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
@@ -225,7 +211,7 @@ impl Configuration {
             && previous.is_none()
         {
             let bytes = defaults(ctx).map_err(|e| {
-                log(start, Some(&e), 1);
+                journal::configuration(start.elapsed(), Some(&e));
                 "configuration"
             })?;
             seed(&path, &bytes)?;
@@ -234,11 +220,11 @@ impl Configuration {
         let fingerprint = read.as_ref().ok().map(|v| Sha256::digest(v).into());
         let ((settings, normalized), failed) = match read.and_then(|v| checked(&v)) {
             Ok(settings) => {
-                log(start, None, 1);
+                journal::configuration(start.elapsed(), None);
                 (settings, false)
             }
             Err(error) => {
-                log(start, Some(&error), 1);
+                journal::configuration(start.elapsed(), Some(&error));
                 let fallback = previous.as_deref().ok_or("configuration")?;
                 (checked(fallback).map_err(|_| "configuration")?, true)
             }
@@ -249,7 +235,6 @@ impl Configuration {
             settings: Arc::new(settings),
             normalized,
             failed,
-            sequence: 1,
         })
     }
 
@@ -261,18 +246,17 @@ impl Configuration {
             return false;
         }
         self.fingerprint = hash;
-        self.sequence = self.sequence.saturating_add(1);
         let latest = read.and_then(|v| checked(&v));
         let (settings, bytes) = match latest {
             Ok(valid) => valid,
             Err(error) => {
-                log(start, Some(&error), self.sequence);
+                journal::configuration(start.elapsed(), Some(&error));
                 self.failed = true;
                 return false;
             }
         };
         if self.failed || settings != *self.settings {
-            log(start, None, self.sequence)
+            journal::configuration(start.elapsed(), None)
         }
         self.failed = false;
         if settings == *self.settings {
