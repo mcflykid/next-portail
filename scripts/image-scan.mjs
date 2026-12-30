@@ -347,7 +347,7 @@ export function scanImage(bytes, trusted=caddy) {
       // compris. Vérifier chaque ajout séparément, sans appliquer les suppressions.
       if (i >= 5) projectLayer(layer,expected[i-5],arch);
     }
-    return {arch,layers:saved.length,config:digest,manifest:ref,labels};
+    return {arch,layers:saved.length,ids,config:digest,manifest:ref,labels};
   } catch (error) {
     if (error instanceof ImageError) throw error;
     throw new ImageError('archive illisible ou incompatible');

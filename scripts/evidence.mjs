@@ -17,6 +17,9 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
   check(scan.arch === arch && scan.config === config && scan.layers === 11 &&
     scan.labels['org.opencontainers.image.revision'] === revision &&
     scan.labels['org.opencontainers.image.version'] === version);
+  const root = inspection[0].RootFS;
+  check(root?.Type === 'layers' && Array.isArray(root.Layers) && root.Layers.length === scan.layers &&
+    scan.ids.length === scan.layers && root.Layers.every((id,index)=>id === scan.ids[index]));
   // Docker classique exporte la configuration et les empreintes des couches
   // sans descripteur d’image. Le magasin OCI expose aussi le manifeste natif.
   const local = inspection[0].Descriptor;
@@ -34,6 +37,7 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
 const read = file => JSON.parse(readFileSync(file,'utf8'));
 function application(file) {
   const data = read(file);
+  check(typeof data.resolve?.root === 'string' && data.resolve.root.trim().length);
   const found = data.packages.filter(pkg => pkg.id === data.resolve.root);
   check(found.length === 1 && data.workspace_members.includes(found[0].id) && found[0].name === 'next-portal');
   releaseURL(found[0].version);
@@ -48,7 +52,9 @@ function binary(metadata,output) {
   const programs = records.filter(row => row.reason === 'compiler-artifact' && row.package_id === pkg.id &&
     row.target.name === pkg.name && row.target.kind.length === 1 && row.target.kind[0] === 'bin');
   check(programs.length === 1);
-  const file = programs[0].executable;
+  const {executable:file,profile,filenames,manifest_path:manifest} = programs[0];
+  check(profile?.test === false && Array.isArray(filenames) && filenames.includes(file) &&
+    typeof manifest === 'string' && isAbsolute(manifest) && manifest === pkg.manifest_path);
   check(isAbsolute(file) && basename(file) === pkg.name && !/[\r\n]/.test(file) && lstatSync(file).isFile());
   accessSync(file,constants.X_OK);
   return file;

@@ -297,6 +297,8 @@ function fakeRehearsal(candidate) {
     if (which === 'finished' && change('exit')) c.State.ExitCode = 1;
     if (which === 'helper' && change('extra-write')) c.Mounts.push({...c.Mounts[0],Destination:'/extra',RW:true});
     if (which === 'helper' && change('duplicate-target')) c.Mounts.push({...c.Mounts[0],RW:true});
+    if (which === 'helper' && change('cap-helper')) c.HostConfig.CapAdd=['NET_ADMIN'];
+    if (which === 'service-2' && change('cap-service')) c.HostConfig.CapAdd=['NET_ADMIN'];
     if (which === 'helper' && change('host-helper')) c.HostConfig.NetworkMode = 'bridge';
     if (which === 'helper' && change('wrong-helper-platform')) c.ImageManifestDescriptor.platform.os = 'windows';
     if (which === 'finished' && change('write-after')) c.Mounts[0].RW = true;
@@ -476,7 +478,7 @@ for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifes
   'image-service-2','manifest-service-2','tag-2','image-helper','manifest-helper','image-finished',
   'manifest-finished','exit','start','create','tag-5','labels','candidate-labels','after','writable',
   'inspect-helper','inspect-service','index-classic','unsafe-image-volume','extra-write','duplicate-target',
-  'host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
+  'cap-helper','cap-service','host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
   'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
   'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
   'bad-create-id']) {

@@ -113,6 +113,7 @@ function checkContainer(item,source,mounts,helper) {
   const host = item.HostConfig;
   check(item.Config.User === '1000:1000' && host.ReadonlyRootfs && host.NetworkMode === 'none' &&
     !host.Privileged && host.CapDrop.join() === 'ALL' &&
+    (host.CapAdd == null || (Array.isArray(host.CapAdd) && host.CapAdd.length === 0)) &&
     host.SecurityOpt.some(opt=>/^no-new-privileges[:=]true$/.test(opt) || (helper && opt === 'no-new-privileges')));
   const output = !helper && source === candidate;
   check(Object.keys(host.Tmpfs).length === (output ? 2 : 1) && host.Tmpfs['/tmp'] === tmp &&

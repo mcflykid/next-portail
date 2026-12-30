@@ -15,7 +15,9 @@ function images(classic=false) {
   const labels = {'org.opencontainers.image.revision':revision,'org.opencontainers.image.version':version};
   const build = {'containerimage.config.digest':config};
   const local = {Id:classic ? config : digest,Architecture:arch,Os:'linux',Config:{Labels:{...labels}}};
-  const scan = {arch,config,labels,layers:11};
+  const ids = Array.from({length:11},(_,i)=>'sha256:' + i.toString(16).repeat(64));
+  local.RootFS = {Type:'layers', Layers:[...ids]};
+  const scan = {arch,config,labels,layers:11,ids};
   if (!classic) {
     build['containerimage.digest'] = digest;
     build['containerimage.descriptor'] = {...descriptor};
@@ -33,6 +35,10 @@ for (const classic of [true,false]) {
 }
 for (const [label,mutate] of [
   ['plateforme',f=>{f.scan.arch='amd64';}],
+  ['type du système de fichiers',f=>{f.inspection[0].RootFS.Type='autre';}],
+  ['couche absente dans le moteur',f=>{f.inspection[0].RootFS.Layers.pop();}],
+  ['ordre des couches',f=>{f.inspection[0].RootFS.Layers.reverse();}],
+  ['système de fichiers absent',f=>{delete f.inspection[0].RootFS;}],
   ['couches',f=>{f.scan.layers=10;}],
   ['configuration',f=>{f.scan.config=digest;}],
   ['étiquette révision',f=>{delete f.scan.labels['org.opencontainers.image.revision'];}],
@@ -58,9 +64,10 @@ function compiler(t) {
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const executable = join(dir,'next-portal');
   writeFileSync(executable,''); chmodSync(executable,0o700);
-  const pkg = {name:'next-portal',id:'local',version};
+  const pkg = {name:'next-portal',id:'local',version,manifest_path:join(dir,'Cargo.toml')};
   const meta = {packages:[{name:'another',id:'other'},pkg],resolve:{root:pkg.id},workspace_members:[pkg.id]};
-  const artifact = {reason:'compiler-artifact',package_id:pkg.id,target:{name:pkg.name,kind:['bin']},executable};
+  const artifact = {reason:'compiler-artifact',package_id:pkg.id,target:{name:pkg.name,kind:['bin']},executable,
+    profile:{test:false},filenames:[executable],manifest_path:pkg.manifest_path};
   const output = [{reason:'build-script-executed'},artifact,{reason:'build-finished',success:true}];
   const script=join(dir,'lien.mjs');
   symlinkSync(resolve('scripts/evidence.mjs'),script);
@@ -83,6 +90,10 @@ test('la CLI retrouve uniquement le programme émis par Cargo, même dans un che
 });
 
 for (const [label,mutate] of [
+  ['identifiant nul',f=>{f.meta.resolve.root=f.meta.workspace_members[0]=f.meta.packages[1].id=f.output[1].package_id=null;}],
+  ['autre manifeste',f=>{f.output[1].manifest_path+='.other';}],
+  ['exécutable absent du résultat',f=>{f.output[1].filenames=[];}],
+  ['profil de test',f=>{f.output[1].profile.test=true;}],
   ['autre paquet',f=>{f.output[1].package_id='other';}],
   ['librairie',f=>{f.output[1].target.kind=['lib'];}],
   ['autre binaire',f=>{f.output[1].target.name='essai';}],
