@@ -68,7 +68,7 @@ export function comparisons(parent,data,source,{metric,label,value,unit,factor=1
 }
 
 export function makeChart(id, {list, data}, period=30) {
-  function chart({points=[],thermal=false,field=1,value,title,critical,hint,note}) {
+  function chart({points:history=[],thermal=false,field=1,value,title,critical,hint,note}) {
     const unit=thermal?' °C':' %';
     const row = element(list,'article');
     row.className='chart';
@@ -81,13 +81,17 @@ export function makeChart(id, {list, data}, period=30) {
     function changes() {
       if(!data.comparisons) return;
       if(thermal) {
-        const [at,temp]=points.at(-1) ?? [];
+        const [at,temp]=history.at(-1) ?? [];
         if(!Number.isSafeInteger(at) || data.timestamp-at>180 || !Number.isFinite(temp) || Math.abs(temp-value)>.55) return;
         comparisons(row,data,'system',{metric:'temperature',label:'Écarts de température',value,unit:'°C',max:130,at});
       } else {
         comparisons(row,data,'system',{metric:id,label:id==='cpu'?'Écarts de charge':'Écarts de RAM utilisée',value,unit:'pt',max:100});
       }
     }
+    // CPU et RAM partagent les dates. Le curseur et les statistiques ne
+    // portent que sur les mesures réelles de la colonne affichée.
+    const measured=p=>Number.isFinite(p?.[field]);
+    const points=history.filter(measured);
     if(points.length<2 || points.at(-1)[0]<=points[0][0]) {
       element(row,'p',thermal&&value==null?'Température indisponible':'La courbe apparaîtra au prochain relevé.');
       changes();
@@ -123,7 +127,9 @@ export function makeChart(id, {list, data}, period=30) {
     // Les températures Beszel ont leur propre cadence, à la minute.
     const maxGap=thermal?75:Math.max(75,period*1.5);
     let start, previous;
-    for(const [i,p] of points.entries()) {
+    // Garder les blancs comme ruptures, même entre deux mesures proches.
+    for(const [i,p] of history.entries()) {
+      if(!measured(p)) continue;
       const px = 6+948*(p[0]-first)/(last-first);
       const py = 333-scale*p[field];
       if(!previous) {
@@ -133,7 +139,8 @@ export function makeChart(id, {list, data}, period=30) {
       } else {
         ctx.quadraticCurveTo(previous.px,previous.py,(px+previous.px)/2,(py+previous.py)/2);
       }
-      if(!points[i+1] || points[i+1][0]-p[0]>maxGap) {
+      const next=history[i+1];
+      if(!measured(next) || next[0]-p[0]>maxGap) {
         ctx.lineTo(px,py);
         ctx.stroke();
         ctx.lineTo(px,340);
