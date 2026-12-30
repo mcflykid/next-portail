@@ -5,9 +5,10 @@ use rusqlite::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::cell::Cell;
+use std::fs::{File, Metadata, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const DB_NAME: &str = "portail.sqlite3";
@@ -16,7 +17,9 @@ const PORTAL: i64 = 0x4e50544c;
 const DAY: i64 = 86_400;
 const RETENTION: i64 = 366 * DAY;
 const MAX_INDEX: usize = 8 * 1024 * 1024;
-const SHEETS: [(&str, &str); 6] = [
+const MAX_SHEET: usize = 64 * 1024 * 1024;
+const MAX_CONFIG: usize = 128 * 1024;
+pub(crate) const SHEETS: [(&str, &str); 6] = [
     ("weather", "meteo.json"),
     ("additions", "nouveautes.json"),
     ("plex", "details-plex.json"),
@@ -79,7 +82,37 @@ pub struct Measure {
 
 pub struct State {
     db: Connection,
-    _lock: File,
+    _lock: PrivateLock,
+    root: PathBuf,
+    identity: (u64, u64),
+    mode: &'static str,
+    verified: Cell<i64>,
+}
+
+// Une création de processus concurrente peut temporairement hériter du
+// descripteur avant exec. Libérer explicitement le verrou après la connexion.
+struct PrivateLock(File);
+impl Drop for PrivateLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn private(meta: &Metadata) -> bool {
+    meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o7777 == 0o600
+}
+
+fn check_files(root: &Path, identity: (u64, u64)) -> Result<()> {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        match root.join(format!("{DB_NAME}{suffix}")).symlink_metadata() {
+            Ok(meta)
+                if private(&meta)
+                    && (!suffix.is_empty() || (meta.dev(), meta.ino()) == identity) => {}
+            Err(e) if !suffix.is_empty() && e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err("private file"),
+        }
+    }
+    Ok(())
 }
 
 fn private_file(path: &Path) -> Result<File> {
@@ -93,7 +126,7 @@ fn private_file(path: &Path) -> Result<File> {
         .open(path)
         .map_err(|_| "private file")?;
     let meta = file.metadata().map_err(|_| "private file")?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    if !private(&meta) {
         return Err("private file");
     }
     Ok(file)
@@ -103,7 +136,88 @@ fn db_error(_: rusqlite::Error) -> &'static str {
     "storage"
 }
 
-fn schema(db: &mut Connection, mode: &str) -> Result<()> {
+const V1: &str = "CREATE TABLE runtime(mode TEXT PRIMARY KEY NOT NULL) STRICT;
+    CREATE TABLE documents(
+        name TEXT PRIMARY KEY NOT NULL, revision TEXT NOT NULL, content BLOB NOT NULL
+    ) STRICT;";
+const V2: &str = "CREATE TABLE observations(
+        source TEXT PRIMARY KEY NOT NULL, attempted INTEGER NOT NULL, success INTEGER
+    ) STRICT;
+    CREATE TABLE measures(
+        metric TEXT NOT NULL, day INTEGER NOT NULL, stamp INTEGER NOT NULL, value REAL NOT NULL,
+        PRIMARY KEY(metric, day)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX measures_by_day ON measures(day);";
+
+fn data_version(db: &Connection) -> Result<i64> {
+    db.pragma_query_value(None, "data_version", |r| r.get(0))
+        .map_err(db_error)
+}
+
+// Construire le schéma attendu avec la même SQLite pour vérifier aussi les
+// index automatiques. Seule la mise en forme des déclarations peut différer.
+type Object = (String, String, String, Option<String>);
+fn objects(db: &Connection) -> Result<Vec<Object>> {
+    let mut statement = db
+        .prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")
+        .map_err(db_error)?;
+    let mut rows = statement.query([]).map_err(db_error)?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next().map_err(db_error)? {
+        if result.len() >= 8 {
+            return Err("schema");
+        }
+        let definition = row.get::<_, Option<String>>(3).map_err(db_error)?.map(|s| {
+            s.replace('(', " ( ")
+                .replace(')', " ) ")
+                .replace(',', " , ")
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        result.push((
+            row.get(0).map_err(db_error)?,
+            row.get(1).map_err(db_error)?,
+            row.get(2).map_err(db_error)?,
+            definition,
+        ));
+    }
+    Ok(result)
+}
+
+fn verify(db: &Connection, mode: &str, version: i64) -> Result<()> {
+    let reference = Connection::open_in_memory().map_err(db_error)?;
+    reference.execute_batch(V1).map_err(db_error)?;
+    if version == 2 {
+        reference.execute_batch(V2).map_err(db_error)?;
+    }
+    if objects(db)? != objects(&reference)? {
+        return Err("schema");
+    }
+    let valid: bool = db
+        .query_row(
+            "SELECT count(*)=1 AND min(mode)=?1 FROM runtime",
+            [mode],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
+    if !valid {
+        return Err("foreign mode");
+    }
+    let ok: String = db
+        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+        .map_err(db_error)?;
+    if ok != "ok" {
+        return Err("integrity");
+    }
+    let timestamp = verify_documents(db)?;
+    if version == SCHEMA {
+        verify_attempts(db, timestamp.unwrap_or(0))?;
+    }
+    Ok(())
+}
+
+fn schema(db: &mut Connection, mode: &str) -> Result<i64> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
@@ -120,13 +234,7 @@ fn schema(db: &mut Connection, mode: &str) -> Result<()> {
         if objects != 0 {
             return Err("foreign database");
         }
-        tx.execute_batch(
-            "CREATE TABLE runtime(mode TEXT PRIMARY KEY NOT NULL) STRICT;
-             CREATE TABLE documents(
-               name TEXT PRIMARY KEY NOT NULL, revision TEXT NOT NULL, content BLOB NOT NULL
-             ) STRICT;",
-        )
-        .map_err(db_error)?;
+        tx.execute_batch(V1).map_err(db_error)?;
         tx.execute("INSERT INTO runtime VALUES (?1)", [mode])
             .map_err(db_error)?;
         tx.pragma_update(None, "application_id", PORTAL)
@@ -135,35 +243,24 @@ fn schema(db: &mut Connection, mode: &str) -> Result<()> {
             .map_err(db_error)?;
     } else if id != PORTAL || !(1..=SCHEMA).contains(&v) {
         return Err("incompatible database");
-    }
-    let previous: String = tx
-        .query_row("SELECT mode FROM runtime", [], |r| r.get(0))
-        .map_err(db_error)?;
-    if previous != mode {
-        return Err("foreign mode");
+    } else {
+        verify(&tx, mode, v)?;
     }
     if v < 2 {
-        tx.execute_batch(
-            "CREATE TABLE observations(
-                source TEXT PRIMARY KEY NOT NULL, attempted INTEGER NOT NULL, success INTEGER
-             ) STRICT;
-             CREATE TABLE measures(
-                metric TEXT NOT NULL, day INTEGER NOT NULL, stamp INTEGER NOT NULL, value REAL NOT NULL,
-                PRIMARY KEY(metric, day)
-             ) STRICT, WITHOUT ROWID;
-             CREATE INDEX measures_by_day ON measures(day);"
-        ).map_err(db_error)?;
+        tx.execute_batch(V2).map_err(db_error)?;
         tx.pragma_update(None, "user_version", SCHEMA)
             .map_err(db_error)?;
     }
-    tx.commit().map_err(db_error)
+    let checked = data_version(&tx)?;
+    tx.commit().map_err(db_error)?;
+    Ok(checked)
 }
 
 fn version(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))[..20].to_owned()
 }
 
-fn expected<'a>(frame: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn expected<'a>(frame: &'a Value, key: &str) -> Option<&'a str> {
     if key == "weather" {
         frame["weatherRevision"].as_str()
     } else {
@@ -182,6 +279,119 @@ fn save_document(tx: &Transaction<'_>, name: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn document(
+    db: &Connection,
+    name: &str,
+    max: usize,
+    expected: Option<&str>,
+) -> Result<Option<Vec<u8>>> {
+    let row: Option<(String, Option<Vec<u8>>)> = db
+        .query_row(
+            "SELECT revision, CASE WHEN length(content) BETWEEN 1 AND ?2 THEN content END
+             FROM documents WHERE name=?1",
+            params![name, max as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db_error)?;
+    match row {
+        None if expected.is_none() => Ok(None),
+        Some((digest, Some(bytes)))
+            if expected.is_none_or(|rev| rev == digest) && version(&bytes) == digest =>
+        {
+            Ok(Some(bytes))
+        }
+        _ => Err("integrity"),
+    }
+}
+
+fn validate_frame(frame: &Value) -> Result<i64> {
+    let now = frame["timestamp"]
+        .as_i64()
+        .filter(|v| *v > 0)
+        .ok_or("timestamp")?;
+    if frame.get("weatherRevision").is_some_and(|v| !v.is_string())
+        || frame.get("versions").is_some_and(|v| {
+            !v.as_object().is_some_and(|map| {
+                map.iter().all(|(key, value)| {
+                    value.is_string() && key != "weather" && SHEETS.iter().any(|(k, _)| k == key)
+                })
+            })
+        })
+    {
+        return Err("integrity");
+    }
+    Ok(now)
+}
+
+fn snapshot(db: &Connection) -> Result<Option<Value>> {
+    let Some(bytes) = document(db, "snapshot", MAX_INDEX, None)? else {
+        return Ok(None);
+    };
+    let frame = serde_json::from_slice(&bytes).map_err(|_| "integrity")?;
+    validate_frame(&frame)?;
+    Ok(Some(frame))
+}
+
+fn validate_sheet(key: &str, bytes: &[u8]) -> Result<()> {
+    let expected = if matches!(key, "weather" | "additions") {
+        b'{'
+    } else {
+        b'['
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| "integrity")?;
+    if bytes.trim_ascii_start().first() != Some(&expected)
+        || serde_json::from_str::<serde::de::IgnoredAny>(text).is_err()
+    {
+        return Err("integrity");
+    }
+    Ok(())
+}
+
+fn verify_documents(db: &Connection) -> Result<Option<i64>> {
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
+        .map_err(db_error)?;
+    let settings = document(db, "settings", MAX_CONFIG, None)?;
+    if settings
+        .as_deref()
+        .is_some_and(|bytes| std::str::from_utf8(bytes).is_err())
+    {
+        return Err("integrity");
+    }
+    let mut linked = i64::from(settings.is_some());
+    let frame = snapshot(db)?;
+    if let Some(frame) = frame.as_ref() {
+        linked += 1;
+        for (key, name) in SHEETS {
+            if let Some(rev) = expected(frame, key) {
+                let bytes = document(db, name, MAX_SHEET, Some(rev))?.ok_or("integrity")?;
+                validate_sheet(key, &bytes)?;
+                linked += 1;
+            }
+        }
+    }
+    if count != linked {
+        return Err("integrity");
+    }
+    Ok(frame.and_then(|frame| frame["timestamp"].as_i64()))
+}
+
+fn verify_attempts(db: &Connection, now: i64) -> Result<()> {
+    let invalid: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM observations
+          WHERE attempted NOT BETWEEN 1 AND ?1 OR success NOT BETWEEN 1 AND attempted)",
+            [now],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
+    if invalid {
+        return Err("timestamp");
+    }
+    Ok(())
+}
+
 impl State {
     pub fn open(root: &Path, simulated: bool) -> Result<Self> {
         crate::files::directory(root)?;
@@ -190,15 +400,13 @@ impl State {
         let root = root.canonicalize().map_err(|_| "directory")?;
         let lock = private_file(&root.join(".portal.lock"))?;
         lock.try_lock().map_err(|_| "busy")?;
-        for suffix in ["-journal", "-wal", "-shm"] {
-            match root.join(format!("{DB_NAME}{suffix}")).symlink_metadata() {
-                Ok(meta) if !meta.is_file() || meta.nlink() != 1 => return Err("private file"),
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err("private file"),
-                _ => {}
-            }
-        }
+        let lock = PrivateLock(lock);
         let path = root.join(DB_NAME);
-        let _file = private_file(&path)?;
+        let meta = private_file(&path)?
+            .metadata()
+            .map_err(|_| "private file")?;
+        let identity = (meta.dev(), meta.ino());
+        check_files(&root, identity)?;
         let mut db = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -213,63 +421,74 @@ impl State {
                            PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048;",
         )
         .map_err(db_error)?;
-        let ok: String = db
-            .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
-            .map_err(db_error)?;
-        if ok != "ok" {
-            return Err("integrity");
-        }
-        schema(&mut db, if simulated { "isolated" } else { "network" })?;
+        let mode = if simulated { "isolated" } else { "network" };
+        let verified = Cell::new(schema(&mut db, mode)?);
         let journal: String = db
             .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))
             .map_err(db_error)?;
         if journal != "delete" {
             return Err("journal");
         }
-        Ok(Self { db, _lock: lock })
+        Ok(Self {
+            db,
+            _lock: lock,
+            mode,
+            root,
+            identity,
+            verified,
+        })
     }
 
-    fn document(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>> {
-        let row: Option<(String, Option<Vec<u8>>)> = self
-            .db
-            .query_row(
-                "SELECT revision, CASE WHEN length(content)<=?2 THEN content END
-             FROM documents WHERE name=?1",
-                params![name, max as i64],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
+    // data_version ne change que pour une écriture d'une autre connexion.
+    // Le verrou couvre la vérification et la réutilisation des fiches inchangées.
+    fn checked(&self) -> Result<Transaction<'_>> {
+        check_files(&self.root, self.identity)?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        match row {
-            None => Ok(None),
-            Some((digest, Some(bytes))) if version(&bytes) == digest => Ok(Some(bytes)),
-            _ => Err("integrity"),
+        let current = data_version(&tx)?;
+        if current != self.verified.get() {
+            let id: i64 = tx
+                .pragma_query_value(None, "application_id", |r| r.get(0))
+                .map_err(db_error)?;
+            let v: i64 = tx
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .map_err(db_error)?;
+            if id != PORTAL || v != SCHEMA {
+                return Err("incompatible database");
+            }
+            verify(&tx, self.mode, v)?;
+            self.verified.set(current);
         }
+        Ok(tx)
     }
 
     pub fn configuration(&self) -> Result<Option<Vec<u8>>> {
-        self.document("settings", 128 * 1024)
+        let tx = self.checked()?;
+        document(&tx, "settings", MAX_CONFIG, None)
     }
 
     /// Réhydrater uniquement les fiches liées à l’instantané, dans une zone privée vide.
     pub fn restore(&self, target: &Path) -> Result<Option<Value>> {
         use std::io::Write;
-        let Some(bytes) = self.document("snapshot", MAX_INDEX)? else {
+        self.restore_with(|name, bytes| {
+            File::create_new(target.join(name))
+                .and_then(|mut f| f.write_all(bytes))
+                .map_err(|_| "restore")
+        })
+    }
+
+    pub(crate) fn restore_with(
+        &self,
+        mut write: impl FnMut(&str, &[u8]) -> Result<()>,
+    ) -> Result<Option<Value>> {
+        let tx = self.checked()?;
+        let Some(frame) = snapshot(&tx)? else {
             return Ok(None);
         };
-        let frame: Value = serde_json::from_slice(&bytes).map_err(|_| "integrity")?;
-        if !frame.is_object() {
-            return Err("integrity");
-        }
         for (key, name) in SHEETS {
             if let Some(rev) = expected(&frame, key) {
-                let sheet = self.document(name, 64 * 1024 * 1024)?.ok_or("integrity")?;
-                if version(&sheet) != rev {
-                    return Err("integrity");
-                }
-                File::create_new(target.join(name))
-                    .and_then(|mut f| f.write_all(&sheet))
-                    .map_err(|_| "restore")?;
+                let sheet = document(&tx, name, MAX_SHEET, Some(rev))?.ok_or("integrity")?;
+                write(name, &sheet)?;
             }
         }
         Ok(Some(frame))
@@ -284,18 +503,16 @@ impl State {
         attempts: &[Attempt],
         measures: &[Measure],
     ) -> Result<()> {
-        let now = frame["timestamp"]
-            .as_i64()
-            .filter(|v| *v > 0)
-            .ok_or("timestamp")?;
+        let now = validate_frame(frame)?;
         let bytes = serde_json::to_vec(frame).map_err(|_| "invalid")?;
-        if bytes.len() > MAX_INDEX || config.is_empty() || config.len() > 128 * 1024 {
+        if bytes.len() > MAX_INDEX
+            || config.is_empty()
+            || config.len() > MAX_CONFIG
+            || std::str::from_utf8(config).is_err()
+        {
             return Err("snapshot size");
         }
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db_error)?;
+        let tx = self.checked()?;
         save_document(&tx, "settings", config)?;
         save_document(&tx, "snapshot", &bytes)?;
         for (key, name) in SHEETS {
@@ -314,10 +531,11 @@ impl State {
             if stored {
                 continue;
             }
-            let bytes = crate::files::read(&root.join(name), 64 * 1024 * 1024)?;
+            let bytes = crate::files::read(&root.join(name), MAX_SHEET as u64)?;
             if version(&bytes) != rev {
                 return Err("integrity");
             }
+            validate_sheet(key, &bytes)?;
             save_document(&tx, name, &bytes)?;
         }
         {
@@ -334,7 +552,9 @@ impl State {
                 )
                 .map_err(db_error)?;
             for item in attempts {
-                if item.at <= 0 || item.at > now || item.success.is_some_and(|s| s <= 0 || s > now)
+                if item.at <= 0
+                    || item.at > now
+                    || item.success.is_some_and(|s| s <= 0 || s > item.at)
                 {
                     continue;
                 }
@@ -365,11 +585,12 @@ impl State {
         }
         tx.execute("DELETE FROM measures WHERE day<?1", [first])
             .map_err(db_error)?;
+        verify_attempts(&tx, now)?;
         tx.commit().map_err(db_error)
     }
 
     fn observation(&self, source: &str) -> Result<Option<(i64, Option<i64>)>> {
-        self.db
+        self.checked()?
             .query_row(
                 "SELECT attempted,success FROM observations WHERE source=?1",
                 [source],
@@ -385,8 +606,8 @@ impl State {
         Ok(self.observation(source)?.map(|v| v.0))
     }
     pub fn history(&self, metric: Metric, now: i64) -> Result<Vec<(i64, f64)>> {
-        let mut query = self
-            .db
+        let tx = self.checked()?;
+        let mut query = tx
             .prepare(
                 "SELECT stamp,value FROM measures WHERE metric=?1 AND stamp BETWEEN ?2 AND ?3
              ORDER BY day LIMIT 366",
@@ -409,6 +630,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn restore_callback_only_receives_verified_linked_sheets() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path(), true).unwrap();
+        let sheet = br#"{"hours":[]}"#;
+        std::fs::write(root.path().join("meteo.json"), sheet).unwrap();
+        std::fs::write(root.path().join("details-plex.json"), b"[]").unwrap();
+        let frame = json!({"timestamp":1234,"weatherRevision":version(sheet)});
+        state
+            .checkpoint(b"config", &frame, root.path(), &[], &[])
+            .unwrap();
+        let mut names = Vec::new();
+        let restored = state
+            .restore_with(|name, bytes| {
+                names.push(name.to_owned());
+                assert_eq!(bytes, sheet);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(restored, Some(frame));
+        assert_eq!(names, ["meteo.json"]);
+        assert_eq!(state.restore_with(|_, _| Err("write")), Err("write"));
+    }
+
+    #[test]
     fn migrate_version_one_preserves_its_snapshot() {
         let root = tempfile::tempdir().unwrap();
         let mut db = Connection::open(root.path().join(DB_NAME)).unwrap();
@@ -421,6 +666,12 @@ mod tests {
         save_document(&tx, "snapshot", br#"{"timestamp":1750000000}"#).unwrap();
         tx.commit().unwrap();
         drop(db);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            root.path().join(DB_NAME),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
         let state = State::open(root.path(), false).unwrap();
         assert_eq!(
             state.restore(root.path()).unwrap().unwrap()["timestamp"],

@@ -206,6 +206,7 @@ fn foreign_future_and_corrupt_databases_are_preserved() {
             .pragma_update(None, "user_version", version)
             .unwrap();
         drop(connection);
+        fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
         let before = fs::read(&db).unwrap();
         assert!(State::open(dir.path(), true).is_err());
         assert_eq!(fs::read(&db).unwrap(), before);
@@ -213,8 +214,260 @@ fn foreign_future_and_corrupt_databases_are_preserved() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join(DB_NAME);
     fs::write(&db, b"this is not SQLite").unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(State::open(dir.path(), true).is_err());
     assert_eq!(fs::read(&db).unwrap(), b"this is not SQLite");
+}
+
+#[test]
+fn incomplete_schema_is_not_upgraded_even_with_a_valid_signature() {
+    for (version, statement) in [
+        (
+            1,
+            "DROP TABLE observations; DROP TABLE measures; DROP TABLE documents",
+        ),
+        (
+            1,
+            "DROP TABLE observations; DROP TABLE measures; ALTER TABLE documents DROP COLUMN content",
+        ),
+        (2, "DROP TABLE observations"),
+        (2, "ALTER TABLE measures DROP COLUMN value"),
+        (2, "INSERT INTO runtime VALUES('network')"),
+        (
+            2,
+            "CREATE TRIGGER foreign_write BEFORE DELETE ON documents BEGIN SELECT 1; END",
+        ),
+        (2, "DROP INDEX measures_by_day"),
+        (2, "CREATE TABLE foreign_table(x)"),
+        (2, "ALTER TABLE documents ADD COLUMN extra TEXT"),
+        (
+            2,
+            "DROP TABLE observations; CREATE TABLE observations(source TEXT, attempted INTEGER, success INTEGER)",
+        ),
+        (2, "DELETE FROM runtime"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(State::open(dir.path(), true).unwrap());
+        let path = dir.path().join(DB_NAME);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(statement).unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        drop(db);
+        let before = fs::read(&path).unwrap();
+        assert!(State::open(dir.path(), true).is_err(), "{statement}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
+fn corrupted_documents_block_migration_and_reuse_without_repairing_bytes() {
+    for version in [1, SCHEMA] {
+        for name in ["settings", "snapshot", "details-plex.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(DB_NAME);
+            let mut store = State::open(dir.path(), true).unwrap();
+            let stage = tempfile::tempdir().unwrap();
+            let bytes = br#"[{"title":"Test"}]"#;
+            fs::write(stage.path().join("details-plex.json"), bytes).unwrap();
+            let frame = json!({"timestamp": EPOCH, "versions":{"plex": &format!("{:x}", Sha256::digest(bytes))[..20]}});
+            store
+                .checkpoint(FIRST, &frame, stage.path(), &[], &[])
+                .unwrap();
+            let other = Connection::open(&path).unwrap();
+            if version == 1 {
+                other
+                    .execute_batch(
+                        "DROP TABLE observations; DROP TABLE measures; PRAGMA user_version=1",
+                    )
+                    .unwrap();
+            }
+            assert_eq!(
+                other
+                    .execute(
+                        "UPDATE documents SET content=?1 WHERE name=?2",
+                        rusqlite::params![b"[]", name]
+                    )
+                    .unwrap(),
+                1
+            );
+            drop(other);
+            let corrupted = fs::read(&path).unwrap();
+            if version == SCHEMA {
+                let target = tempfile::tempdir().unwrap();
+                assert!(store.restore(target.path()).is_err());
+                assert!(target.path().read_dir().unwrap().next().is_none());
+                assert!(
+                    store
+                        .checkpoint(FIRST, &frame, stage.path(), &[], &[])
+                        .is_err()
+                );
+            }
+            drop(store);
+            assert!(State::open(dir.path(), true).is_err(), "{name}, v{version}");
+            assert_eq!(fs::read(&path).unwrap(), corrupted);
+        }
+    }
+}
+
+#[test]
+fn changed_database_structure_cannot_run_a_trigger_at_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    save(&mut store, dir.path());
+    let path = dir.path().join(DB_NAME);
+    let other = Connection::open(&path).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER unexpected AFTER UPDATE ON documents BEGIN DELETE FROM runtime; END",
+        )
+        .unwrap();
+    drop(other);
+    let before = fs::read(&path).unwrap();
+    assert!(
+        store
+            .checkpoint(SECOND, &json!({"timestamp": EPOCH+1}), dir.path(), &[], &[])
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn checks_document_links_even_when_individual_hashes_match() {
+    for statement in [
+        "DELETE FROM documents WHERE name='details-plex.json'",
+        "UPDATE documents SET name='details-downloads.json' WHERE name='details-plex.json'",
+        "INSERT INTO documents SELECT 'private',revision,content FROM documents WHERE name='snapshot'",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = State::open(dir.path(), true).unwrap();
+        let bytes = b"[]";
+        fs::write(dir.path().join("details-plex.json"), bytes).unwrap();
+        let frame = json!({"timestamp": EPOCH, "versions":{"plex": &format!("{:x}", Sha256::digest(bytes))[..20]}});
+        store
+            .checkpoint(FIRST, &frame, dir.path(), &[], &[])
+            .unwrap();
+        let path = dir.path().join(DB_NAME);
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch(statement).unwrap();
+        drop(other);
+        assert!(
+            store
+                .checkpoint(FIRST, &frame, dir.path(), &[], &[])
+                .is_err()
+        );
+        drop(store);
+        assert!(State::open(dir.path(), true).is_err());
+    }
+}
+
+#[test]
+fn invalid_or_late_attempts_never_advance_success_beyond_the_finished_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    save(&mut store, dir.path());
+    for (at, success) in [
+        (EPOCH + 1, Some(EPOCH + 2)),
+        (EPOCH + 25, Some(EPOCH + 25)),
+        (EPOCH - 100, None),
+        (EPOCH + 10, None),
+        (EPOCH + 9, None),
+    ] {
+        store
+            .checkpoint(
+                FIRST,
+                &json!({"timestamp": EPOCH+20}),
+                dir.path(),
+                &[Attempt {
+                    source: "plex",
+                    at,
+                    success,
+                }],
+                &[],
+            )
+            .unwrap();
+    }
+    assert_eq!(store.last_attempt("plex").unwrap(), Some(EPOCH + 10));
+    assert_eq!(store.last_success("plex").unwrap(), Some(EPOCH - 5));
+}
+
+#[test]
+fn corrupt_dates_from_another_connection_are_not_restored_or_overwritten() {
+    for sql in [
+        "UPDATE observations SET success=attempted+1",
+        "UPDATE observations SET attempted=attempted+1",
+        "UPDATE observations SET success=0",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::open(dir.path(), true).unwrap();
+        save(&mut state, dir.path());
+        let path = dir.path().join(DB_NAME);
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(state.last_success("plex").is_err());
+        assert!(
+            state
+                .checkpoint(
+                    SECOND,
+                    &json!({"timestamp": EPOCH+10}),
+                    dir.path(),
+                    &[],
+                    &[]
+                )
+                .is_err()
+        );
+        drop(state);
+        assert!(State::open(dir.path(), true).is_err());
+        assert_eq!(before, fs::read(&path).unwrap());
+    }
+}
+
+#[test]
+fn only_json_sheets_can_enter_the_snapshot_even_with_a_matching_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    for bytes in [b"[\"\xff\"]".as_slice(), b"{}", b"[", b"[] []"] {
+        fs::write(dir.path().join("details-plex.json"), bytes).unwrap();
+        let frame = json!({"timestamp": EPOCH, "versions":{"plex": &format!("{:x}", Sha256::digest(bytes))[..20]}});
+        assert!(
+            store
+                .checkpoint(FIRST, &frame, dir.path(), &[], &[])
+                .is_err()
+        );
+        assert!(store.configuration().unwrap().is_none());
+    }
+}
+
+#[test]
+fn changed_permissions_are_checked_even_with_the_same_sqlite_data_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    save(&mut store, dir.path());
+    let path = dir.path().join(DB_NAME);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let before = fs::read(&path).unwrap();
+    assert!(store.configuration().is_err());
+    assert!(
+        store
+            .checkpoint(SECOND, &json!({"timestamp":EPOCH+10}), dir.path(), &[], &[])
+            .is_err()
+    );
+    assert_eq!(before, fs::read(&path).unwrap());
+}
+
+#[test]
+fn world_readable_restore_and_journal_are_refused_before_any_operation() {
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(State::open(dir.path(), true).unwrap());
+        let path = dir.path().join(format!("{DB_NAME}{suffix}"));
+        if !suffix.is_empty() {
+            fs::write(&path, "keep").unwrap();
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(State::open(dir.path(), true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
 }
 
 #[test]
