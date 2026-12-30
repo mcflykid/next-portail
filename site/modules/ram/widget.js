@@ -17,7 +17,9 @@ export function detailView({ x, chart, format, list, data }) {
   chart({...metric,points:x.history,field:2,title:'Mémoire utilisée'});
   if(!list) return;
   const allocation=node(list,'div','allocation');
-  bar(allocation,{...metric,stale});
+  const label='Mémoire actuelle';
+  title(allocation,label);
+  bar(allocation,{...metric,label,stale});
   const legend=node(allocation,'div','keys');
   const used=Number.isFinite(x.used)?format(x.used)+' Go utilisés':'Utilisation indisponible';
   const free=Number.isFinite(x.free)?format(x.free)+' Go disponibles':'Disponibilité inconnue';

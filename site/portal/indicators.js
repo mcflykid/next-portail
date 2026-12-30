@@ -17,11 +17,10 @@ function indicate(node,id,label,d,now,zone) {
   }
   const b=previous || document.createElement('b');
   if(!previous) face.append(b);
-  const {text,detail,tone}=value;
+  const {text,tone}=value;
   if(node.dataset.tone!==tone) node.dataset.tone=tone;
-  const summary=detail ? text+' · '+detail : text;
-  if(b.dataset.value!==summary) {
-    b.dataset.value=summary;
+  if(b.dataset.value!==text) {
+    b.dataset.value=text;
     b.classList.toggle('long',text.length>10);
     if(id==='ram' && text.endsWith(' Go libres')) {
       // Garder les chiffres ensemble. Sur deux lignes l’unité reste lisible.
@@ -31,12 +30,7 @@ function indicate(node,id,label,d,now,zone) {
       amounts.textContent=text.slice(0,-unit.textContent.length-1);
       b.replaceChildren(amounts,' ',unit);
     } else b.textContent=text;
-    if(detail) {
-      const date=document.createElement('small');
-      date.textContent=detail;
-      b.append(date);
-    }
-    node.setAttribute('aria-label',label+' · '+summary);
+    node.setAttribute('aria-label',label+' · '+text);
   }
 }
 

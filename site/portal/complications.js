@@ -42,24 +42,6 @@ function day(seconds, zone) {
   }
 }
 
-function energy(data, now, zone) {
-  const {end, days} = data.myelectricaldata ?? {};
-  const today = day(now, zone);
-  const collected = day(data.observed?.myelectricaldata, zone);
-  if (!today || !collected || typeof end !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(end) ||
-      end >= collected || end >= today || !Array.isArray(days) || days.length !== 7 ||
-      !days.every(count)) return unknown;
-  const date = Date.parse(end);
-  if (!Number.isFinite(date) || new Date(date).toISOString().slice(0,10) !== end) return unknown;
-  // Soustraire les dates civiles, sans retirer 24 h à l’horloge du portail.
-  const [year, month, number] = end.split('-');
-  const detail = Date.parse(today)-date === 86400000 ? 'Hier' :
-    number+'/'+month+(today.startsWith(year) ? '' : '/'+year);
-  const wh = days[6];
-  const value = (wh/1000).toLocaleString('fr-FR', {maximumFractionDigits:wh<100 ? 3 : 1});
-  return {text:value+' kWh', detail, tone:'normal'};
-}
-
 function processor(system) {
   if (!percent(system?.cpu)) return unknown;
   const temperature = Number.isFinite(system.temp) && system.temp>0 && system.temp<130;
@@ -168,12 +150,12 @@ function alerts(data, now) {
 
 const sources = {
   cpu:'system', ram:'system', storage:'storage', raid:'raid', dockhand:'docker_updates',
-  'freebox-delta':'freebox', myelectricaldata:'myelectricaldata', plex:'plex',
+  'freebox-delta':'freebox', plex:'plex',
   seerr:'requests', releases:'releases', alerts:'alerts'
 };
 
 // now est exprimé en millisecondes, les horodatages du collecteur en secondes.
-// null laisse le logo seul. Seule la consommation porte un second libellé de date.
+// null laisse le logo et le titre seuls, y compris pour MyElectricalData.
 export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', refreshSeconds = 5) {
   if (typeof id !== 'string') return null;
   if (!data?.timestamp) return id!=='plex' && Object.hasOwn(sources,id) ? unknown : null;
@@ -190,7 +172,6 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', 
     case 'raid': return raid(data);
     case 'dockhand': return dockhand(data, seconds);
     case 'freebox-delta': return router(data.freebox ?? {});
-    case 'myelectricaldata': return energy(data, seconds, zone);
     case 'seerr': return quantity(data.requests?.count, 'demande');
     case 'releases': {
       const today = day(seconds, zone);

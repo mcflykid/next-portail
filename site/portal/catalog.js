@@ -54,9 +54,7 @@ const links = services.map(service => {
   item.append(bubble);
   const label = document.createElement('span');
   label.className = 'caption';
-  // Le libellé court d’électricité est réservé à la grille.
-  label.textContent=service.shortcut ? name :
-    id==='myelectricaldata' ? 'My Electrical' : name;
+  label.textContent=name;
   item.append(label);
   item.dataset.access = group;
   const access = group === 'web' ? 'lien Internet' : group === 'lan' ? 'réseau local uniquement' : 'service du serveur';

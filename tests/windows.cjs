@@ -155,6 +155,14 @@ async function exercise(browser,engine,viewport) {
           assert.equal(await m.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
         assert.equal(await panel.locator('.chart canvas').count(),id==='cpu'?2:1);
         assert.equal(await panel.locator('[data-bar="1"]').count(),id==='ram'?1:0);
+        if(id==='ram') {
+          assert.equal(await panel.locator('.chart .series-label').textContent(),'Mémoire utilisée');
+          const allocation=panel.locator('.allocation');
+          assert.ok(await allocation.getByText('Mémoire actuelle',{exact:true}).isVisible(),'RAM · libellé de la barre instantanée');
+          const bar=allocation.getByRole('progressbar',{name:'Mémoire actuelle',exact:true});
+          assert.ok(await bar.isVisible(),'RAM · barre nommée et visible avec son libellé');
+          assert.equal(await bar.evaluate(n=>n.value),data.system.ram);
+        }
         const chart=panel.locator('.chart:visible').first();
         const slider=chart.locator('canvas');
         if(touch) await slider.tap();
@@ -172,8 +180,12 @@ async function exercise(browser,engine,viewport) {
       }
       if(id==='storage') {
         assert.deepEqual(await panel.locator('[data-bar]').evaluateAll(a=>a.map(n=>n.dataset.tone)),['good','warning','critical']);
-        assert.match(await text(),/85\s*%/);
-        assert.match(await text(),/95\s*%/);
+        assert.doesNotMatch(await text(),/Remplissage|Dès (85|95)\s*%/);
+        assert.equal(await panel.locator('.legend').count(),0,'Stockage · légende et séparateur retirés');
+        const footer=panel.locator('footer.readings');
+        assert.ok(await footer.locator('time').isVisible(),'Stockage · dernier relevé visible');
+        assert.ok(await footer.evaluate(n=>parseFloat(getComputedStyle(n).borderTopWidth)>0),
+          'Stockage · séparateur du dernier relevé conservé');
       }
       if(['cpu','ram','storage'].includes(id)) {
         const compare=panel.getByRole('button',{name:/Écarts/});

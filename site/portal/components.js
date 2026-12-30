@@ -184,8 +184,6 @@ export function activityMap({list,element,content,history,date,formatCount}) {
   const peak=Math.max(0,...values);
   const box=element(list,'div');
   box.className='watch-history';
-  const top=element(box,'div');
-  element(top,'span','12 derniers mois');
   const days=[];
   const selected=content.querySelector('.watch-history button:focus')?.dataset.date;
   let current;
@@ -195,17 +193,23 @@ export function activityMap({list,element,content,history,date,formatCount}) {
     cell.tabIndex=0;
   }
   for(const half of [0,6]) {
-    const months=element(box,'div');
+    const period=element(box,'div');
+    const months=element(period,'div');
     months.className='watch-months';
-    const grid=element(box,'div');
+    const grid=element(period,'div');
     grid.className='watch-days';
     const first=start(half),last=start(half+6);
     const offset=(new Date(first).getUTCDay()+6)%7;
-    const columns=Math.ceil(((last-first)/day+offset)/7);
+    const count=(last-first)/day,columns=Math.ceil((count+offset)/7);
     for(let i=half;i<half+6;i++) element(months,'span',month.format(start(i)));
     grid.style.gridTemplateColumns='repeat('+columns+',1fr)';
-    for(let i=-offset;first+i*day<last;i++) {
-      if(i<0) {element(grid,'span');continue}
+    for(let i=-offset;i<columns*7-offset;i++) {
+      if(i<0 || i>=count) {
+        const pad=element(grid,'span');
+        pad.className='watch-padding';
+        pad.setAttribute('aria-hidden','true');
+        continue;
+      }
       const t=first+i*day,key=iso(t),n=history[key];
       if(n==null) {element(grid,'span').className='watch-empty';continue}
       const cell=element(grid,'button');
@@ -227,14 +231,13 @@ export function activityMap({list,element,content,history,date,formatCount}) {
       cell.onmouseleave=cell.onblur=()=>{detail.textContent=box.querySelector('button:focus')?.getAttribute('aria-label')||record};
     }
   }
+  const bottom=element(box,'div');
+  bottom.className='watch-summary';
   if(!days.length) {
-    element(top,'span','Historique indisponible');
+    element(bottom,'span','Historique indisponible');
     if(selected) queueMicrotask(()=>content.focus({preventScroll:true}));
     return;
   }
-  element(top,'strong',formatCount(values.reduce((a,b)=>a+b,0)));
-  const bottom=element(box,'div');
-  bottom.className='watch-summary';
   const record='Record · '+formatCount(peak);
   const detail=element(bottom,'span',record);
   const scale=element(bottom,'span','Moins');

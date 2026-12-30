@@ -239,8 +239,11 @@ async function dismiss() {
   }
   syncCenter(data);
 }
+// Le dernier geste décide du repère de retour, y compris quand une
+// fenêtre ouverte au clavier est finalement fermée avec le pointeur.
+panel.addEventListener('pointerdown',()=>document.body.classList.add('pointer-open'),{passive:true});
 document.addEventListener('keydown', event => {
-  if (event.key === 'Tab') document.body.classList.remove('pointer-open');
+  if (event.key === 'Tab' || event.key === 'Escape') document.body.classList.remove('pointer-open');
 });
 panel.querySelector('button').onclick = dismiss;
 panel.oncancel = event => {event.preventDefault(); dismiss()};

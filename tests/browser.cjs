@@ -43,6 +43,48 @@ async function weatherCurve(page) {
   }
 }
 
+async function tautulliCalendar(page) {
+  const box=page.locator('dialog .watch-history');
+  await box.waitFor();
+  await page.evaluate(async()=>{
+    const {renderDetail}=await import('/portal/details.js');
+    renderDetail('tautulli',{tautulli:{'2026-01-01':2,'2026-12-31':3}});
+  });
+  // En 2026 les deux semestres commencent et finissent au milieu d'une semaine.
+  const grids=box.locator('.watch-days');
+  assert.deepEqual(await grids.evaluateAll(items=>items.map(grid=>grid.childElementCount)),[27*7,27*7]);
+  assert.equal(await grids.locator('.watch-empty').count(),363);
+  assert.equal(await grids.locator('button').count(),2);
+  assert(await grids.evaluateAll(items=>items.every((grid,half)=>{
+    const cells=[...grid.children];
+    const first=half===0?3:2,last=first+(half===0?181:184);
+    return cells.every((cell,i)=>{
+      const {width,height}=cell.getBoundingClientRect();
+      if(width<=0 || Math.abs(width-height)>1) return false;
+      if(i>=first && i<last) return cell.matches('button,.watch-empty');
+      return cell.matches('span[aria-hidden=true]') && !cell.textContent &&
+        !cell.matches('[data-date],[data-level],[title],[aria-label],[tabindex]') &&
+        getComputedStyle(cell).boxShadow!=='none';
+    });
+  })),'Deux grilles carrées, sans date ni interaction sur les cases hors période');
+  assert.doesNotMatch(await box.innerText(),/12 derniers mois|5 lectures/);
+  const detail=box.locator('.watch-summary span').first();
+  const first=box.locator('button[data-date="2026-01-01"]');
+  assert.equal(await detail.innerText(),'Record · 3 lectures');
+  await first.hover();
+  assert.equal(await detail.innerText(),'1 janvier 2026 · 2 lectures');
+  await page.mouse.move(1,1);
+  assert.equal(await detail.innerText(),'Record · 3 lectures');
+  await first.focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await detail.innerText(),'31 décembre 2026 · 3 lectures');
+  assert.equal(await box.locator('button:focus').getAttribute('data-date'),'2026-12-31');
+  assert(await box.evaluate(el=>{
+    const section=el.closest('section');
+    return section.scrollHeight<=section.clientHeight+1 && section.scrollWidth<=section.clientWidth+1;
+  }),'Calendrier et légende sans défilement');
+}
+
 async function check(name) {
   const browser = await playwright[name].launch();
   try {
@@ -81,13 +123,16 @@ async function check(name) {
       await page.mouse.move(1,1);
       assert(await page.evaluate(()=>{
         const focused=document.querySelector('nav [data-key]:focus-visible');
-        const visible=!focused || getComputedStyle(focused.querySelector('.orbit path')).stroke==='rgb(255, 255, 255)';
+        const style=focused && getComputedStyle(focused.querySelector('.orbit path'));
+        const visible=!focused || (style.stroke===style.color &&
+          (document.body.classList.contains('pointer-open') ||
+            getComputedStyle(focused.querySelector('.caption')).textDecorationLine==='underline'));
         document.activeElement?.blur();
         return visible;
       }));
       await q('nav.ready').waitFor();
       assert.equal(await q('nav .bubble').count(),30);
-      for(const [id,title] of [['ram','RAM'],['freebox-delta','Freebox'],['myelectricaldata','My Electrical']]) {
+      for(const [id,title] of [['ram','RAM'],['freebox-delta','Freebox'],['myelectricaldata','MyElectricalData']]) {
         assert.equal(await q('nav [data-key='+id+'] .caption').textContent(),title);
       }
       const memory=q('nav [data-key=ram]');
@@ -123,6 +168,7 @@ async function check(name) {
         await q('dialog[open]').waitFor();
         await page.mouse.move(1,1);
         if(id==='weather') await weatherCurve(page);
+        if(id==='tautulli') await tautulliCalendar(page);
         if (groups[id]) {
           await q('dialog .slide').first().waitFor();
           assert.deepEqual(await q('dialog article').evaluateAll(nodes =>

@@ -451,7 +451,36 @@ async function exercise(browser,width,height) {
     await clockCenter(page);
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
-    if(width===1344) await proximity(page,settled);
+    if(width===1344) {
+      await proximity(page,settled);
+      const electricity=page.locator('nav [data-key=myelectricaldata]');
+      // Même si WebKit restaure le focus, le pointeur ne doit pas laisser
+      // d'encadrement. Une fermeture au clavier reste repérable.
+      for(const keyboard of [true,false]) {
+        await electricity.focus();
+        await page.keyboard.press('Enter');
+        const close=page.locator('dialog[open]:not(.moving) button[aria-label=Fermer]');
+        await close.waitFor();
+        if(keyboard) await page.keyboard.press('Escape');
+        else await close.click();
+        await page.locator('dialog[open]').waitFor({state:'hidden'});
+        await page.mouse.move(1,1);
+        await settled();
+        const focus=await electricity.evaluate(n=>{
+          const border=getComputedStyle(n.querySelector('.orbit path'));
+          const caption=getComputedStyle(n.querySelector('.caption'));
+          return {active:n===document.activeElement,stroke:border.stroke,category:border.color,
+            mark:caption.textDecorationLine,outline:getComputedStyle(n).outlineStyle};
+        });
+        assert(focus.active && focus.outline==='none');
+        assert.equal(focus.stroke,focus.category,'Le focus conserve la couleur de la tuile');
+        assert.equal(focus.mark,keyboard?'underline':'none','Le clavier seul signale le retour');
+      }
+    }
+    const electrical=page.locator('nav [data-key=myelectricaldata]');
+    assert.equal(await electrical.locator('.caption').textContent(),'MyElectricalData');
+    assert.equal(await electrical.locator('b').count(),0);
+    assert.doesNotMatch(await electrical.getAttribute('aria-label'),/kWh|Hier/);
     if(width===390) {
       // WebKit peut restaurer :focus-visible après une fermeture au toucher.
       const cpu=page.locator('nav [data-key=cpu]');

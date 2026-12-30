@@ -142,26 +142,22 @@ function energy(end, last = 7098) {
   return {observed:{myelectricaldata:timestamp}, myelectricaldata:{end, days:[900, 0, 0, 0, 0, 0, last]}};
 }
 
-test('MyElectricalData utilise le dernier jour complet en Wh et le calendrier local du portail', () => {
-  const day = energy('2026-03-29');
-  assert.deepEqual(read('myelectricaldata', day), {...normal('7,1 kWh'), detail:'Hier'});
-  assert.deepEqual(read('myelectricaldata', day, 'America/New_York'), unknown);
-  assert.deepEqual(read('myelectricaldata', energy('2026-03-28', 4)), {...normal('0,004 kWh'), detail:'28/03'});
-  assert.deepEqual(read('myelectricaldata', energy('2026-03-28', 0), 'America/New_York'),
-    {...normal('0 kWh'), detail:'Hier'});
-  assert.deepEqual(read('myelectricaldata', energy('2025-12-31')), {...normal('7,1 kWh'), detail:'31/12/2025'});
-  assert.deepEqual(read('myelectricaldata', {...day, observed:{myelectricaldata:timestamp-1000}}), unknown);
-  for (const end of ['2026-03-30', '2026-04-01', '2026-02-29', 'libellé']) {
-    assert.deepEqual(read('myelectricaldata', energy(end)), unknown);
+test('MyElectricalData garde son logo sans transférer de consommation sur la grille', () => {
+  const reading=energy('2026-03-29');
+  for(const sample of [reading,energy('2026-03-28',4),energy('2026-03-28',0),energy('2025-12-31'),
+    {...reading,observed:{myelectricaldata:timestamp-1000}}, {...reading,offline:true},
+    ...['2026-03-30','2026-04-01','2026-02-29','libellé'].map(end=>energy(end)),energy('2026-03-29',-1)]) {
+    for(const zone of ['Europe/Paris','America/New_York','zone-inconnue']) {
+      assert.equal(read('myelectricaldata',sample,zone),null);
+    }
   }
-  assert.deepEqual(read('myelectricaldata', energy('2026-03-29', -1)), unknown);
-  assert.deepEqual(read('myelectricaldata', day, 'zone-inconnue'), unknown);
+  assert.equal(reading.myelectricaldata.days.at(-1),7098,'La fenêtre conserve les relevés');
 });
 
-test('Hier reste le jour civil précédent à la fin de la journée de 25 heures', () => {
+test('Le changement d’heure ne réintroduit pas de chiffre sur le logo', () => {
   const end = Date.parse('2026-10-25T22:30:00Z');
   const data = {...energy('2026-10-24', 2800), timestamp:end/1000, observed:{myelectricaldata:end/1000}};
-  assert.deepEqual(complication('myelectricaldata', data, end), {...normal('2,8 kWh'), detail:'Hier'});
+  assert.equal(complication('myelectricaldata', data, end), null);
 });
 
 test('Les ajouts Plex exigent le groupe et le jour exacts sans inférer la santé d’une application', () => {
@@ -209,10 +205,10 @@ test('Alertes exige le bilan courant, ses constats et sa propre échéance', () 
 });
 
 test('Sans premier relevé les mesures restent inconnues et les liens gardent leur logo', () => {
-  for(const id of ['cpu','ram','raid','freebox-delta','myelectricaldata','releases','seerr','dockhand']) {
+  for(const id of ['cpu','ram','raid','freebox-delta','releases','seerr','dockhand']) {
     assert.deepEqual(complication(id,{},now),unknown);
   }
-  for(const id of ['github','plex','airvpn','c411-site','freetv','tautulli','clock']) {
+  for(const id of ['github','plex','myelectricaldata','airvpn','c411-site','freetv','tautulli','clock']) {
     assert.equal(complication(id,{},now),null);
   }
 });

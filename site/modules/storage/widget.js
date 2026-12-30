@@ -1,4 +1,4 @@
-import {capacity,legend} from '../../portal/components.js';
+import {capacity} from '../../portal/components.js';
 export const slot=4;
 export const showReading = true;
 
@@ -11,7 +11,6 @@ export function detailView({ x, data, list, line, compare }) {
       used:size(v.used)+' utilisés sur '+size(v.total),free:size(v.free)+' disponibles'});
     compare(row,{metric,label:'Écarts d’espace libre · '+label,value:v.free,unit:'Gio'});
   }
-  legend(list,thresholds);
 }
 
 export function storageVolumes(s) {
