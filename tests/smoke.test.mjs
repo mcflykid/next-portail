@@ -325,7 +325,7 @@ function fakeRehearsal(candidate) {
     } else if (cmd.includes('base64')) {
       const header = Buffer.alloc(100);
       header.write('SQLite format 3\0');
-      header.writeUInt32BE(3,60);
+      header.writeUInt32BE(change('pre-origin-schema') ? 3 : 4,60);
       header.writeUInt32BE(0x4e50544c,68);
       return header.toString('base64');
     } else throw Error();
@@ -481,7 +481,7 @@ for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifes
   'cap-helper','cap-service','host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
   'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
   'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
-  'bad-create-id']) {
+  'bad-create-id','pre-origin-schema']) {
   test('la répétition bloque et nettoie les ressources du banc · '+failure, t => {
     const result = run(t,'rehearse',failure);
     assert.equal(result.status,1);
