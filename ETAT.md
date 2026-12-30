@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en cours. Dernière base applicative validée sur copie locale `1681008` pour le collecteur seul. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier noyau vérifié sur copie locale `bae5a94`. Le rapport doit encore être raccordé. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,22 +13,12 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les premières écritures P1-A, B et C ont été intégrées. Réservations en cours
+**Première action inachevée** — renforcer les contre-épreuves de la publication gérée et relier le rapport public à la configuration et au point de reprise privé. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
-- F04 et D06 repris sur d4cb4f9 et revus favorablement par 10, dont 126 tests ciblés. 01 reprend les fichiers Rust pour P2-B, dont appdata, gestion des générations, catalogue, stockage privé, origine du volume et projection publique.
-- 09 revoit P1-C puis complète les sondes de mesure, de fermeture et Safari. 10 contrôle les correctifs de 09 et les incréments Rust.
-- 07 a corrigé quatre pertes de fermeture sur des transitions absentes du premier jeu, avec 44/44 essais supplémentaires passés sur 9569356. Revue de 09 favorable sur cette révision avec les 44 premières ouvertures et les 32 actions fond et Échap. 07 réserve désormais le cœur visuel P2-C selon PLAN, la préférence de mouvement de Plex et MyElectricalData, et la nouvelle recette de personnalisation.
-- 03 a libéré le schéma YAML de 313aba3 puis la persistance sur 65fe5d2. 10 revoit les quatre commits suivant 9569356, dont les nouvelles sondes et la distinction des états du tunnel. 01 reprend la propagation des états indéterminés dans `src/modules/incidents.rs` sur signalement de 10.
-- 04 réserve la projection explicite de l’index public dans `src/public.rs` et ses tests. 01 intègre ses appels et les seuls fichiers servis. 05 a libéré les cadrans AirVPN et Dockhand et 01 a fait refuser la zone fictive Etc/Unknown.
-- 01 réserve aussi `src/{appdata,runtime,publish,sheets}.rs`, les tests d’installation, la projection des fiches, le raccordement des mesures et de leurs dates. 02 prend ensuite le collecteur BookOrbit, les tests de l’ancien classement et les données de démonstration associées. La gestion des permissions de reprise dans `src/modules/export.rs` reste réservée à 01.
-- Relecture 10 sur 65fe5d2. Distinguer une base vierge d’un fichier étranger vide, contrôler le verrou détenu et les mesures historiques, vérifier ensemble réglages et dernier index sans interdire la migration v1. 03 reprend `src/state.rs` et `tests/state.rs` sur ces points et sur le recul d’horloge. 09 reprendra ensuite `tests/measure-interactions.cjs` pour contrôler aussi le rendu avant le relâchement.
-- 02 développe D51 dans le connecteur, les tests médias et les jeux de démonstration. 05 réserve D47–53 dans les modules visuels additions, BookOrbit, Radarr, Sonarr, Deemix et Plex, les nouveaux fichiers `site/portal/artwork.js`, `site/portal/swipe.js`, `tests/galleries*.cjs`. 09 revoit le lot de 07 sur edf287f et reprend la mesure du changement pendant l’appui. 01 intègre les ressources et les contrôles.
-- 03 a libéré la base. 01 reprend `src/state.rs` et `tests/state.rs` pour la réserve sur la nouvelle tentative d’une source active en cas de recul d’horloge.
-- 09 réserve `tests/measure-interactions.cjs` et `tests/measure.test.cjs`. Avis P2-C sur edf287f avec trois défauts à traiter dans le lot P2-C2 par 07, zoom et accès aux bords, flèches hors limites et statut partiel des galeries. 01 prend la cohérence des statuts publics et les illustrations synthétiques de `src/demo.rs` après transfert de 02.
-
-- 10 revoit `72b0cce`, `d3de51f` et `1681008`. 07 reprendra `site/portal/{core,grid,preferences}.js`, `site/portal/grid.css` et `tests/personalization.cjs` pour les quatre retours de 09. 01 réserve les images fictives de `src/demo-art`, leur génération, `src/demo.rs`, les listes Docker et les contrôles d’inventaire et de navigation associés. 08 prendra ensuite Docker hors inventaire, migration et reprise sur une copie autorisée.
-
-**Première action inachevée** — P2-D, intégrer la démonstration illustrée et les sept galeries. En parallèle corriger et vérifier P2-C2 puis intégrer le conditionnement P2-E, l’historique et les journaux. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+- 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
+- 05 garde le lot de corrections sur `site/modules/additions/widget.js`, `site/portal/{core,swipe}.js` et `tests/galleries.cjs`. 07 prendra `site/modules/alerts/` et `tests/alerts.cjs` dès libération. 01 conserve l’enregistrement du module.
+- 02 garde `src/providers.rs` et `src/providers/` pour l’IA strictement facultative. 03 prendra ensuite les notifications privées. 10 revoit indépendamment les quatre lots de 2088ab0 à bae5a94 inclus dans le diff. 09 a rendu son avis et reprendra la sonde de fermeture.
+- Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
 ### Complément de reprise
 
@@ -52,7 +42,7 @@ Revue 10 favorable sur les corrections de f2edfa4 et 756fb54 avec deux améliora
 
 Recette d’intégration de P1 avant les corrections de revue et avant YAML. Le code de 4fc73d8 avec la vérification étendue passe formatage, compilation, Clippy strict, 147 tests Rust, 88 tests Node, contrôle de 31 manifestes, audits Rust et npm, Gitleaks historique et arbre. Sur les deux moteurs, 30 cadrans, 19 fenêtres, les douze scénarios ciblés et les 44 appuis à froid passent avec le même jeu de démo fonctionnel. Cette exécution ne valide ni une future révision ni Docker sur le candidat.
 
-P2-A, schéma et bibliothèque privée prêts à raccorder. Dix tests YAML et neuf tests SQLite réussis dont interruption en pleine transaction, base pleine, migration, version future, horodatage retardé, rétention, séparation des modes et contrôle des fiches. Audit des 129 dépendances verrouillées sans alerte avec la base disponible. Vérifications de l’inventaire et de l’arrêt sur erreur réussies (14 tests Node). Reste à prouver le raccordement réel au collecteur et aux fichiers servis.
+P2-A, schéma et bibliothèque privée prêts à raccorder. Dix tests YAML et neuf tests SQLite réussis dont interruption en pleine transaction, base pleine, migration, version future, horodatage retardé, rétention, séparation des modes et contrôle des fiches. Audit des 129 dépendances verrouillées sans alerte avec la base disponible. Vérifications de l’inventaire et de l’arrêt sur erreur réussies (14 tests Node). Restait à prouver le raccordement réel au collecteur et aux fichiers servis.
 
 P2-A2 sur 65fe5d2, réserves de structure et de permissions de 10 reproduites. La correction vérifie aussi l’intégrité des fiches, les dates et les modifications externes. Sur une copie avec le lot seul, 124 tests de bibliothèque et 16 d’intégration réussis. Une course lors de l’essai d’interruption brutale a nécessité une libération explicite du verrou après fermeture de la connexion. Les 30 répétitions des 16 intégrations suivantes ont réussi. L’activation de la projection publique et les essais de changements du YAML sont en cours sur la branche de travail.
 
@@ -69,3 +59,35 @@ P2-B sur d3de51f. Formatage, compilation, Clippy strict, 225 tests Rust, 17 vér
 6934066, les 28 images JPEG de démonstration sont créées par tracé original hors ligne. Tests de présence et d’unicité en échec avant, puis réussis. 193 fichiers vérifiés, trois tests d’inventaire et le contrat Rust de démo passent. La collecte simulée renvoie zéro source en erreur.
 
 Avis 10 favorable sur 72b0cce. Quatre réserves élevées en cours. 01 reprend `src/{appdata,files,state,publish,engine,public}.rs` pour la création exclusive du YAML, les interruptions en cours de publication, la cohérence index–fiches et le jeton de retrait d’une bibliothèque. 01 reprend aussi la vérification d’une révocation côté navigateur. 07 garde l’exclusivité du cœur visuel.
+
+P2-B2. 01 réserve également `src/modules/export.rs` pour la version privée du périmètre des livres, `src/runtime.rs` pour les réussites des cadrans alimentés par une source commune et les tests associés.
+
+Revue 10 favorable sur 05bf4ca et 6934066. Les deux réserves D51 sur le cache de 1681008 ont trois reproductions sur 8e8440b et un correctif 43a30b7, 165 tests de bibliothèque réussis. Vérification navigateur et relecture à suivre. Trois réserves P2-B sur la reprise reproduites sur 43a30b7 avant correction, 243 essais Rust réussis sur la copie corrigée incluant un cas d’interruption de nettoyage.
+
+08 réserve maintenant `Dockerfile`, `Caddyfile`, `portal-start`, `compose.yaml`, `.env.example`, `scripts/smoke.sh` et `scripts/rehearse.sh`. 01 conserve les listes de fichiers et scripts de vérification, les essais Docker, `src/appdata.rs`, `src/catalog.rs`, `src/runtime.rs`, `tests/appdata.rs`, `tests/transport.rs` et `src/sheets.rs` pour les réserves de 10 sur le contrôle des deux natifs, le dernier succès RAID, les grandes configurations compactes et les métadonnées des illustrations.
+
+Réservation P3-A. 04 prend exclusivement `src/report.rs` et `src/report/`, tests compris, sur le contrat public de b410fa4. 01 intègre les exports Rust, la persistance, les nouveaux champs publics et le contexte Docker. Les revues restent indépendantes. Les modifications de suivi sont regroupées après les tests.
+
+Revue 10 de D16, D45 et F02. États incohérents RAID et mémoire reproduits puis corrigés dans b410fa4, dates séparées des cadrans alimentés par la même source avec reprise SQLite. Installation sans Horloge et YAML compact non conservable acceptés à tort avant 17100ce. La correction vérifie aussi le retrait à chaud et le fichier de reprise. Sur c7a28b6, 243 tests Rust réussis, sur 17100ce, 245.
+
+7637e5a intègre le lot visuel de 05 et les obligations d’inventaire et de recette. Échec attendu du test de sortie de galerie et de l’inventaire avant raccordement, 247 tests Rust et 19 tests Node ciblés passés après. 195 ressources. Recette des 30 cadrans et 19 fenêtres sur WebKit et Chromium à 1440, 390 et 320 réussie. Sur le gel de 05, 22 scénarios et 64 captures de galerie. F03 et les 13 autres scénarios de fiabilité vérifiés aussi sur les anciens relevés. Deux moteurs émulés. Aucun résultat matériel implicite. La version coordonnée du cœur visuel et les tests de retrait restent à vérifier.
+
+01 réserve `tests/interaction-reliability.cjs`, `tests/managed.cjs`, les contrôles d’exécution, Cargo et `src/sheets.rs` pour les régressions restantes. 04 et 08 gardent leurs réservations.
+
+78858a9 correspond aux empreintes des cinq fichiers de 07. 8/8 configurations dans les deux jeux, 96 captures contrôlées. Diagnostic WebKit paysage sur Plex, 34 doubles animations et 7 rebonds sur 34 avant, aucun après. 44 mises à jour pendant l’appui sans déplacement, 32/32 trajectoires réussies sur la copie du lot. Relecture indépendante à suivre.
+
+2088ab0. Contrat des six fiches publiques simulées et recette des deux moteurs réussis sur la projection du collecteur de 7637e5a. La contre-épreuve d’arrêt en cas d’erreur de vérification du site géré a d’abord échoué. Les 17 tests du script passent ensuite. Les 16 parcours de fiabilité dont une révocation pendant une fenêtre ouverte passent sur les deux moteurs. Relecture et reprise avec 78858a9 à faire.
+
+05 reprend les fichiers `site/modules/additions/widget.js`, `site/portal/core.js` et `tests/galleries.cjs` pour D48/D52 lors de la révocation d’une seule rubrique. 01 conserve `src/runtime.rs` pour la reprise D16 depuis une ancienne base et les fichiers de 08 pour le contrôle réel sur banc.
+
+Le premier lien Linux musl sur le banc arm64 a échoué sur le symbole `renameat2`. 01 réserve `src/files.rs` pour corriger l’appel en conservant la garantie de non-écrasement. L’image n’a pas encore été produite sur cette révision. 10 confirme la levée des réserves D51 de confidentialité sur 43a30b7, de l’atomicité sur c7a28b6, des natifs et du contrôle YAML sur 17100ce. B410fa4 à compléter pour les dates héritées lorsque la première lecture échoue.
+
+01 reprend `src/catalog.rs`, `src/config.rs`, `tests/appdata.rs` et les contrôles d’approvisionnement Docker dans `scripts/verify.sh`, `.github/workflows`, `tests/verify.test.mjs` et `scripts/reference.sh`. La tentative de construction de correction est en cours sur la même référence publique, avec deux programmes d’essai placés hors contexte Docker.
+
+Arm64 isolé. Après correction Linux de 07fb528, l’image d’essai du périmètre Docker (manifeste local d682e985…) passe les trois profils, la migration depuis l’index immuable de 0.1.0, les essais de sauvegarde sans manifeste et altérée, les deux restaurations et le retour 0.1.0. Aucun volume ni conteneur résiduel au terme de chaque série. La procédure utilise Compose sans port ni réseau avec un volume du banc. Le montage réel d’un dossier et le banc amd64 restent à vérifier. Les 66 contrôles Node de livraison réussissent. ShellCheck propre. 27d5618, 249 tests Rust sur copie après échec des deux régressions sur manifeste incomplet et date de succès héritée.
+
+02 réserve `src/providers.rs` et `src/providers/`, tests compris, pour le volet fournisseurs et budgets de P3-B. 01 intègre l’API, les autorisations Docker, la persistance et la coordination avec les canaux. 05 détient aussi `site/portal/swipe.js` pour son dernier correctif de geste. 09 revoit 78858a9 et 2088ab0.
+
+51529e1. Deux régressions initiales sur l’exposition des métadonnées des jaquettes. Nouvelle vérification des octets décompressés et réencodage des seuls pixels bornés, 251 tests Rust réussis, Clippy strict et audit des 141 dépendances propres sur le verrou. Les six révisions des fiches de démo correspondent à leur contenu.
+
+bae5a94. 20 cas supplémentaires de synthèse locale (dont les dix premiers en échec avant développement). 271 tests Rust réussis sur copie, Clippy strict, 31 manifestes, 199 fichiers inventoriés. Ce lot ne publie encore aucun bilan. 09 a confirmé 44/44 changements avant relâchement, 32/32 trajectoires et les 16 cas de fiabilité sur le jeu public de 78858a9 et 2088ab0. Trois corrections en cours après revue. Sur un jeu brut, une ouverture ne progressait pas encore à la troisième trame. BD seule est annoncée partielle à tort. La sonde de publication laisse passer trois mutations interdites sur copie, une rubrique inconnue, un marqueur dans un manifeste encodé et un fichier imbriqué supplémentaire.
