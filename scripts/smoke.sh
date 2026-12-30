@@ -169,7 +169,7 @@ probe() {
 }
 probe GET "" 200
 probe HEAD cadrans.json 200
-for file in /out/current/portal/*.js /out/current/portal/*.css; do
+for file in /out/current/portal/*.js /out/current/portal/*.css /out/current/portal/*.webp; do
   test -s "$file"
   probe HEAD "portal/${file##*/}" 200
 done
@@ -181,7 +181,7 @@ for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml p
     .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 backup/manifest.json \
     .public-a/site/cadrans.json .public-b/site/cadrans.json current/cadrans.json \
     icons/Next.svg portal/modules.TXT portal/debug.js portal/components.js.bak modules/clock/Module.json \
-    modules/tautulli/style.css modules/additions/style.css modules/freebox-delta/style.css catalogue; do
+    portal/boitier-perso.webp modules/tautulli/style.css modules/additions/style.css modules/freebox-delta/style.css catalogue; do
   probe GET "$file" 404
   probe HEAD "$file" 404
 done

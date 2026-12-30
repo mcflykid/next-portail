@@ -53,6 +53,28 @@ test('la liste Docker exclut les données privées et contient chaque source req
   assert.notEqual(checkInventory().status,0);
 });
 
+test('seuls les trois boîtiers du carrousel sont admis, intacts et sans métadonnées',t=>{
+  const {root,checkInventory}=inventory(t);
+  const dir=path.join(root,'site/portal');
+  const list=path.join(root,'.dockerignore');
+  const manifest=fs.readFileSync(list,'utf8');
+  for(const kind of ['bluray','cd','dvd']) {
+    const file=path.join(dir,'boitier-'+kind+'.webp');
+    const bytes=fs.readFileSync(file);
+    assert.ok(bytes.length<32*1024);
+    assert.equal(bytes.toString('ascii',0,4),'RIFF');
+    assert.equal(bytes.toString('ascii',8,12),'WEBP');
+    assert.equal(bytes.readUInt32LE(4),bytes.length-8);
+    assert.ok(!['EXIF','XMP ','ICCP'].some(tag=>bytes.includes(Buffer.from(tag))));
+    fs.writeFileSync(file,bytes.subarray(0,-1));
+    assert.notEqual(checkInventory().status,0,kind);
+    fs.writeFileSync(file,bytes);
+  }
+  fs.copyFileSync(path.join(dir,'boitier-cd.webp'),path.join(dir,'boitier-perso.webp'));
+  fs.writeFileSync(list,manifest+'!site/portal/boitier-perso.webp\n');
+  assert.notEqual(checkInventory().status,0);
+});
+
 test('les trois matières en image sont prêtes et ne permettent aucun autre PNG du fond',t=>{
   const {root,checkInventory}=inventory(t);
   const dir=path.join(root,'site/portal');
@@ -119,7 +141,7 @@ test('Caddy accepte chaque élément du cœur et refuse les autres chemins du po
     .matchAll(/^\s+"portal\/([a-z0-9._-]+)",$/gm)].map(m=>m[1]));
   assert.deepEqual([...served].sort(),files);
   assert.deepEqual(files.filter(name=>!allowed.test('/portal/'+name)),[],'Fichier absent de la projection HTTP');
-  for(const name of ['private.js','cache.css','panels.js','components.js.bak','dev.css','../config.yaml','.env',
+  for(const name of ['private.js','boitier-perso.webp','boitier-dvd.jpg','cache.css','panels.js','components.js.bak','dev.css','../config.yaml','.env',
     'appdata/icons/next.svg','portail.sqlite3','carousel.js.map'])
     assert.ok(!allowed.test('/portal/'+name),name);
 });

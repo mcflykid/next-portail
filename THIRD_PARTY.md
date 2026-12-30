@@ -2,6 +2,10 @@
 
 Le code original de Next Portail est sous [Apache-2.0](LICENSE). Les composants tiers conservent leurs licences. Le [Dockerfile](Dockerfile) place `LICENSE`, `ICONS.md`, `THIRD_PARTY.md`, `cargo.txt`, `rust-runtime.txt`, `caddy-go.txt` et `alpine-3.24.4-NOTICE.txt` dans `/usr/share/licenses/next-portail/`. Les liens relatifs de ce document renvoient au dépôt.
 
+## Boîtiers des médias
+
+Les trois fichiers `site/portal/boitier-*.webp` sont des rendus originaux de modèles 3D créés pour Next Portail. Les boîtiers vides ne contiennent aucune affiche ni pochette. L’inscription typographique « Blu-ray » désigne le format. Les illustrations fictives de la démonstration sont distinctes des données de lecture.
+
 ## Composants Rust
 
 L’[inventaire Cargo](licenses/cargo.txt) couvre par précaution tous les paquets tiers de [Cargo.lock](Cargo.lock), y compris les outils de compilation, les tests et les cibles étrangères. La présence d’un paquet dans cette liste ne prouve pas qu’il soit lié au binaire Linux.

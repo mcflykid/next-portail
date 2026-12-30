@@ -20,7 +20,7 @@ function visit(dir) {
       visit(file);
     } else {
       assert(entry.isFile(), 'Ressource spéciale interdite');
-      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
+      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|boitier-(?:bluray|cd|dvd)\.webp|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
         'Ressource hors contrat dans la construction');
       expected.add(file);
     }
@@ -30,6 +30,16 @@ function visit(dir) {
 for (const dir of ['src','site']) {
   assert(lstatSync(dir).isDirectory());
   visit(dir);
+}
+// Seuls les rendus 3D préparés de ces trois supports sont distribuables.
+for(const [kind,digest] of [
+  ['bluray','7fedeca847816a3185e2d5ff2fc61716e3a402b513cfa54aa2632266b77adb84'],
+  ['cd','25b6937f12b01888f64018f23e9236997c3fa86367cc4be7e21b97fba4661810'],
+  ['dvd','4641bcb7b744840b54f4caeb672adbef5313417fea5877b6da05fc9fdfbac567']
+]) {
+  const file='site/portal/boitier-'+kind+'.webp';
+  assert(expected.has(file),'Boîtier manquant');
+  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),digest,'Boîtier modifié');
 }
 // Seuls les trois fichiers opaques préparés avec la distribution sont servis.
 for(const [name,digest] of [

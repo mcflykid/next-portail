@@ -154,6 +154,7 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
                     "categories":settings.categories,"raccourcis":settings.raccourcis});
                 if ctx.simulated() {
                     spec["interface"]["apercu_matieres"] = json!(true);
+                    spec["interface"]["apercu_lectures"] = json!(true);
                 }
             }
         }
@@ -255,6 +256,10 @@ fn material_previews_are_available_only_in_managed_demos() {
         configure(&ctx, "clock", &mut clock).unwrap();
         assert_eq!(
             clock["interface"].get("apercu_matieres"),
+            ctx.simulated().then_some(&Value::Bool(true))
+        );
+        assert_eq!(
+            clock["interface"].get("apercu_lectures"),
             ctx.simulated().then_some(&Value::Bool(true))
         );
     }
