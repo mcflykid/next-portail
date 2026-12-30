@@ -255,26 +255,24 @@ impl Notifications {
         let Ok(timestamp) = Timestamp::from_second(now) else {
             return Value::Null;
         };
-        // Pendant un recul de l'horloge, geler les réservations privées.
-        // Le rapport public est toujours recalculé sur les mesures actuelles.
-        if previous["observedAt"].as_i64().is_some_and(|at| at > now) {
-            return json!({"observedAt":previous["observedAt"],
-                "browser":previous["browser"],"channels":previous["channels"]});
-        }
+        // Pendant un recul, garder les dates d'envoi et enregistrer les
+        // nouveaux candidats. Leur état sera revérifié au rattrapage.
+        let observed = previous["observedAt"].as_i64().unwrap_or(now).max(now);
         let rules = &settings.alertes;
         let local = timestamp.to_zoned_datetime(self.zone.clone());
         let time = format!("{:02}:{:02}", local.hour(), local.minute());
-        let quiet = rules.plages_silencieuses.iter().any(|h| {
-            if h.debut < h.fin {
-                h.debut <= time && time < h.fin
-            } else {
-                h.debut <= time || time < h.fin
-            }
-        });
+        let quiet = observed > now
+            || rules.plages_silencieuses.iter().any(|h| {
+                if h.debut < h.fin {
+                    h.debut <= time && time < h.fin
+                } else {
+                    h.debut <= time || time < h.fin
+                }
+            });
         let mut causes = facts::public(now, result, settings);
         let mut browser = Lane::default();
-        browser.prepare(&previous["browser"], &causes, now, rules, !quiet, true);
-        let mut state = json!({"browser":browser,"channels":{},"observedAt":now});
+        browser.prepare(&previous["browser"], &causes, observed, rules, !quiet, true);
+        let mut state = json!({"browser":browser,"channels":{},"observedAt":observed});
         if !quiet && let Some(signal) = browser.signal(&causes, now) {
             state["notice"] = signal;
         }
@@ -289,7 +287,7 @@ impl Notifications {
             let lines = lane.prepare(
                 &previous["channels"][key.as_str().unwrap_or_default()],
                 &causes,
-                now,
+                observed,
                 rules,
                 !quiet && !self.running.contains_key(&channel),
                 false,

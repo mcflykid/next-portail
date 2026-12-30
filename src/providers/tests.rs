@@ -1100,3 +1100,50 @@ fn an_exact_microdollar_amount_does_not_falsely_block_the_next_request() {
         assert_eq!(b.calls(), 1 + usize::from(allowed));
     }
 }
+
+#[test]
+fn an_array_instead_of_a_named_cost_cannot_release_an_estimate() {
+    for body in [
+        json!({"usage":[0]}),
+        json!([{"cost":0}]),
+        json!([[0]]),
+        json!({"usage":{"cost":"0"}}),
+        json!({"usage":null}),
+    ] {
+        let reply = Some(Response {
+            body: serde_json::to_vec(&body).unwrap(),
+            remaining: None,
+        });
+        let mut b = Bench::new(settings("openrouter"), vec![reply]);
+        b.settle(NOW, &facts(1));
+        assert_eq!(b.calls(), 1);
+        assert_eq!(
+            b.saved["accounting"]["providers"]["openrouter"]["estimated"], 100,
+            "{body}"
+        );
+        assert_eq!(
+            b.saved["accounting"]["providers"]["openrouter"]["measured"],
+            0
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_main_response_does_not_authorize_a_balance_query() {
+    for invalid in [b"".as_slice(), b"{", b"[]", b"false"] {
+        let mut env = settings("deepseek");
+        env.insert("PORTAL_AI_DEEPSEEK_BALANCE".into(), "1".into());
+        let reply = Some(Response {
+            body: invalid.to_vec(),
+            remaining: None,
+        });
+        let mut b = Bench::new(env, vec![reply]);
+        b.settle(NOW, &facts(1));
+        assert_eq!(b.calls(), 1);
+        assert!(b.saved["summary"].is_null());
+        assert_eq!(
+            b.saved["accounting"]["providers"]["deepseek"]["estimated"],
+            200
+        );
+    }
+}

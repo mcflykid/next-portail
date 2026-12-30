@@ -494,6 +494,35 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn confirmation_during_clock_rollback_waits_until_catchup_and_is_rechecked() {
+    for still_active in [true, false] {
+        let mut s = settings();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        s.alertes.silence_s = 200;
+        let mut last = Value::Null;
+        let mut state = Value::Null;
+        let after = if still_active { "stopped" } else { "healthy" };
+        for (t, status) in [
+            (1030, "healthy"),
+            (990, "stopped"),
+            (1020, "stopped"),
+            (1040, after),
+            (1070, after),
+        ] {
+            let (mut worker, _) = simulation();
+            let current = vpn(t, status, &s, &last);
+            let next = worker.prepare(t, &current, &json!([]), &state, &s, true);
+            let expected = still_active && t == 1040;
+            assert_eq!(worker.queued.len(), usize::from(expected), "{t}");
+            assert_eq!(next["notice"]["at"] == t, expected, "{t}");
+            state = next;
+            last = current;
+        }
+    }
+}
+
+#[test]
 fn a_backward_clock_does_not_repeat_the_same_incident_in_any_lane() {
     let mut s = settings();
     s.alertes.canaux = vec![Channel::Ntfy];

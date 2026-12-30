@@ -99,15 +99,25 @@ fn micro_usd(body: &[u8]) -> Option<u64> {
     #[derive(serde::Deserialize)]
     struct Wire<'a> {
         #[serde(borrow)]
-        usage: Fees<'a>,
+        usage: &'a serde_json::value::RawValue,
     }
     #[derive(serde::Deserialize)]
     struct Fees<'a> {
         #[serde(borrow)]
         cost: &'a serde_json::value::RawValue,
     }
+    // Serde accepte également des séquences positionnelles pour une
+    // structure. La facture doit bien contenir les deux champs nommés.
+    if !body.trim_ascii_start().starts_with(b"{") {
+        return None;
+    }
     let response: Wire<'_> = serde_json::from_slice(body).ok()?;
-    let raw = response.usage.cost.get();
+    let usage = response.usage.get();
+    if !usage.starts_with('{') {
+        return None;
+    }
+    let fees: Fees<'_> = serde_json::from_str(usage).ok()?;
+    let raw = fees.cost.get();
     // RawValue a déjà vérifié la syntaxe JSON. Seuls les nombres
     // positifs ou nuls sont admissibles.
     if !raw.as_bytes().first()?.is_ascii_digit() {
@@ -169,7 +179,10 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
     } else {
         None
     };
-    let balance = if job.balance && job.provider.id == Id::DeepSeek {
+    let body = serde_json::from_slice::<Value>(&reply.body)
+        .ok()
+        .filter(Value::is_object);
+    let balance = if job.balance && job.provider.id == Id::DeepSeek && body.is_some() {
         send("https://api.deepseek.com/user/balance", None).and_then(|response| {
             Balance::read(
                 &serde_json::from_slice(&response.body).ok()?,
@@ -185,9 +198,8 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
         remaining: reply.remaining,
         balance,
         selection: if Instant::now() <= job.deadline && !cancel.load(Ordering::Acquire) {
-            serde_json::from_slice(&reply.body)
-                .ok()
-                .and_then(|value| selection(job.provider.id, &value))
+            body.as_ref()
+                .and_then(|value| selection(job.provider.id, value))
         } else {
             None
         },
