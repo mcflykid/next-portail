@@ -26,6 +26,19 @@ fn local_http_contract() {
         )
         .unwrap();
     }
+    // La distribution gérée requiert les deux cadrans natifs. L’absence de
+    // METEO_URL garantit que les quatre requêtes de ce test restent locales.
+    for id in ["clock", "weather"] {
+        let target = modules.join(id);
+        fs::create_dir(&target).unwrap();
+        for resource in ["module.json", "widget.js", "style.css"] {
+            fs::copy(
+                std::path::Path::new("site/modules").join(id).join(resource),
+                target.join(resource),
+            )
+            .unwrap();
+        }
+    }
     for folder in ["icons", "portal"] {
         fs::create_dir(dir.join(folder)).unwrap()
     }

@@ -421,3 +421,87 @@ fn old_volume_keeps_its_contents_but_is_not_a_source_of_public_documents() {
     assert!(!root.join("out/current/nouveautes.json").exists());
     assert!(!demo(root).status.success());
 }
+
+#[test]
+fn compact_document_must_also_fit_the_recovery_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    success(once(root));
+    let before = catalog(root);
+    let path = root.join("appdata/config.yaml");
+    let categories = (2..=1021)
+        .map(|i| format!("{{id: c{i},nom: {},ordre: {i}}}", "z".repeat(98)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let yaml = format!(
+        "version:{}",
+        next_portal::settings::EXAMPLE
+            .split_once("\nversion:")
+            .unwrap()
+            .1
+    )
+    .replace(
+        "categories:\n  - {id: accueil, nom: Accueil, ordre: 1}",
+        &format!("categories: [{{id: accueil,nom: Accueil,ordre: 1}},{categories}]"),
+    );
+    assert!(yaml.len() <= next_portal::settings::MAX_BYTES);
+    let settings = next_portal::appdata::validate(yaml.as_bytes()).unwrap();
+    assert!(serde_saphyr::to_string(&settings).unwrap().len() > next_portal::settings::MAX_BYTES);
+    fs::write(&path, &yaml).unwrap();
+    let result = check_config(&path);
+    assert!(
+        !result.status.success(),
+        "la CLI a annoncé une configuration impossible à conserver"
+    );
+    let restart = once(root);
+    assert!(!String::from_utf8_lossy(&restart.stderr).contains("appliquée"));
+    success(restart);
+    assert_eq!(catalog(root), before);
+    assert_eq!(fs::read_to_string(path).unwrap(), yaml);
+}
+
+#[test]
+fn managed_catalog_never_installs_or_replaces_a_generation_without_both_natives() {
+    use next_portal::{Context, engine::Engine};
+    for id in ["clock", "weather"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let modules = root.join("modules");
+        for item in ["clock", "weather"] {
+            fs::create_dir_all(modules.join(item)).unwrap();
+            for name in ["module.json", "widget.js", "style.css"] {
+                fs::copy(
+                    Path::new("site/modules").join(item).join(name),
+                    modules.join(item).join(name),
+                )
+                .unwrap();
+            }
+        }
+        let mut engine = Engine::managed(
+            Context::mock(120, |_, _| Err("unavailable")),
+            &root.join("out"),
+            &root.join("appdata"),
+        )
+        .unwrap();
+        engine.install(Path::new("site")).unwrap();
+        let hidden = root.join("disabled");
+        fs::rename(modules.join(id), &hidden).unwrap();
+        assert!(engine.scan(&modules).is_err(), "installation sans {id}");
+        assert!(!root.join("out/current").exists());
+        fs::rename(&hidden, modules.join(id)).unwrap();
+        engine.scan(&modules).unwrap();
+        engine.publish().unwrap();
+        let intact = catalog(root);
+        assert_eq!(intact.len(), 2);
+        for name in ["module.json", "widget.js", "style.css"] {
+            let resource = modules.join(id).join(name);
+            fs::rename(&resource, &hidden).unwrap();
+            assert!(engine.scan(&modules).is_err(), "retrait de {id}/{name}");
+            assert_eq!(catalog(root), intact);
+            fs::rename(&hidden, &resource).unwrap();
+            engine.scan(&modules).unwrap();
+            engine.publish().unwrap();
+            assert_eq!(catalog(root), intact);
+        }
+    }
+}

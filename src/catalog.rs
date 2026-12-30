@@ -249,6 +249,22 @@ impl Catalog {
             text.push_str(&format!("{id} {}\n", item.2));
             next.insert(id, item);
         }
+        // Les deux cadrans intégrés portent le calendrier, le thème et la météo.
+        // Un retrait de leurs fichiers n’est jamais une désactivation volontaire.
+        if ctx.appdata.is_some() {
+            for id in ["clock", "weather"] {
+                let (signature, spec, _) = next.get(id).ok_or("native module")?;
+                if spec["dial"][0] != id
+                    || !["widget.js", "style.css"].iter().all(|required| {
+                        signature
+                            .iter()
+                            .any(|(name, .., bytes)| name == required && *bytes > 0)
+                    })
+                {
+                    return Err("native module");
+                }
+            }
+        }
         out.write("portal/modules.txt", text.as_bytes())?;
         for id in entries(&out.root.join("modules"))? {
             if !valid(&id) || next.contains_key(&id) {

@@ -169,7 +169,7 @@ fn read_once(path: &Path) -> std::result::Result<Vec<u8>, Diagnostic> {
 pub fn check(path: &Path) -> Result<()> {
     let start = Instant::now();
     read_once(path)
-        .and_then(|bytes| validate(&bytes))
+        .and_then(|bytes| checked(&bytes))
         .map_err(|error| {
             log(start, Some(&error), 1);
             "configuration"
@@ -196,6 +196,13 @@ fn log(start: Instant, error: Option<&Diagnostic>, sequence: u64) {
         "duration_ms":start.elapsed().as_millis(),"result":error.map_or("appliquée",|e|e.code),
         "field":error.map(|e|e.field),"line":error.and_then(|e|e.line)})
     );
+}
+
+fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
+    let settings = validate(bytes)?;
+    let canonical = normalized(&settings)
+        .map_err(|_| invalid("document", "configuration non reproductible"))?;
+    Ok((settings, canonical))
 }
 
 fn normalized(settings: &Settings) -> Result<Vec<u8>> {
@@ -225,7 +232,7 @@ impl Configuration {
         }
         let read = read_once(&path);
         let fingerprint = read.as_ref().ok().map(|v| Sha256::digest(v).into());
-        let (settings, failed) = match read.and_then(|v| validate(&v)) {
+        let ((settings, normalized), failed) = match read.and_then(|v| checked(&v)) {
             Ok(settings) => {
                 log(start, None, 1);
                 (settings, false)
@@ -233,10 +240,9 @@ impl Configuration {
             Err(error) => {
                 log(start, Some(&error), 1);
                 let fallback = previous.as_deref().ok_or("configuration")?;
-                (validate(fallback).map_err(|_| "configuration")?, true)
+                (checked(fallback).map_err(|_| "configuration")?, true)
             }
         };
-        let normalized = normalized(&settings)?;
         Ok(Self {
             path,
             fingerprint,
@@ -256,11 +262,7 @@ impl Configuration {
         }
         self.fingerprint = hash;
         self.sequence = self.sequence.saturating_add(1);
-        let latest = read.and_then(|v| validate(&v)).and_then(|settings| {
-            let text = normalized(&settings)
-                .map_err(|_| invalid("document", "configuration non reproductible"))?;
-            Ok((settings, text))
-        });
+        let latest = read.and_then(|v| checked(&v));
         let (settings, bytes) = match latest {
             Ok(valid) => valid,
             Err(error) => {
