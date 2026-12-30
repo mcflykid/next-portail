@@ -775,6 +775,19 @@ fn daily_history_enters_active_dials_as_differences_only() {
         let recovered = root.join("restored");
         fs::create_dir(&recovered).unwrap();
         let frame = state.restore(&recovered).unwrap().unwrap();
+        // Comme le collecteur, attribuer ces mesures de démonstration à
+        // l’accès réellement enregistré. Un point sans origine doit rester privé.
+        let metrics = [
+            ("cpu", "system.cpu"),
+            ("ram", "system.ram"),
+            ("temperature", "system.cpu"),
+            ("host-free", "volumes.storage"),
+        ]
+        .map(|(metric, key)| {
+            let proof: [u8; 32] = serde_json::from_value(frame["_origins"][key].clone()).unwrap();
+            (metric, proof)
+        });
+        state.bind_origins(Default::default(), metrics.into());
         let samples = [
             Measure {
                 metric: Metric::Cpu,

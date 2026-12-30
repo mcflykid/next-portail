@@ -177,6 +177,7 @@
 !src/notifications/delivery/tests.rs
 !src/notifications/facts.rs
 !src/notifications/tests.rs
+!src/origins.rs
 !src/providers.rs
 !src/providers/budget.rs
 !src/providers/config.rs

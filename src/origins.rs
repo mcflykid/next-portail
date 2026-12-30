@@ -1,0 +1,340 @@
+//! Les lectures d’une génération utilisent les mêmes accès, y compris si un
+//! fichier est remplacé pendant un appel. SQLite conserve un identifiant privé
+//! par installation. Ni la graine ni ces identifiants ne sont des champs publics.
+use crate::{
+    Context, Result,
+    catalog::Plan,
+    modules::{PLUGINS, SOURCE_INPUTS},
+    state::Metric,
+};
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) type Inputs = BTreeMap<&'static str, Result<String>>;
+pub(crate) type Map = BTreeMap<&'static str, [u8; 32]>;
+pub(crate) type Changes = BTreeSet<&'static str>;
+
+const POSTERS: [(&str, [&str; 2]); 2] = [
+    ("radarr", ["NEXT_RADARR_URL", "RADARR_API"]),
+    ("sonarr", ["NEXT_SONARR_URL", "SONARR_API"]),
+];
+
+fn required(source: &str) -> Option<&'static [&'static str]> {
+    SOURCE_INPUTS.iter().find(|r| r.0 == source).map(|r| r.1)
+}
+
+fn optional(source: &str) -> &'static [&'static str] {
+    match source {
+        "volumes" => &["BESZEL_SYSTEM_ID", "BESZEL_VOLUME"],
+        "system" => &["BESZEL_SYSTEM_ID"],
+        "services" => &["GLUETUN_CONTAINER"],
+        "weather" => &["WEATHER_DAYS"],
+        _ => &[],
+    }
+}
+
+pub(crate) fn capture(ctx: &Context) -> Inputs {
+    let Some(settings) = &ctx.settings else {
+        return Inputs::new();
+    };
+    let selected = |id: &str| settings.modules.iter().any(|m| m.id == id);
+    let mut inputs = Inputs::new();
+    let mut store = |key| {
+        inputs.entry(key).or_insert_with(|| ctx.read_input(key));
+    };
+    for plugin in PLUGINS {
+        for &(source, _) in plugin.sources {
+            let needed = match source {
+                "additions" => ["radarr", "sonarr", "deemix"].into_iter().any(selected),
+                "bookorbit" => {
+                    selected("bookorbit")
+                        && ctx.books().is_some_and(|b| b.groups().next().is_some())
+                }
+                _ => selected(plugin.id),
+            };
+            if needed {
+                for &name in required(source)
+                    .unwrap_or_default()
+                    .iter()
+                    .chain(optional(source))
+                {
+                    store(name);
+                }
+            }
+        }
+    }
+    if selected("releases") || selected("seerr") {
+        for (id, keys) in POSTERS {
+            if selected(id) {
+                for key in keys {
+                    store(key);
+                }
+            }
+        }
+    }
+    inputs
+}
+
+pub(crate) fn allowed(ctx: &Context, source: &str, owner: &str, spec: &Value) -> bool {
+    let Some(keys) = required(source) else {
+        return false;
+    };
+    if !keys.iter().all(|key| crate::config::ready(ctx, key)) {
+        return false;
+    }
+    // Une exigence supplémentaire du manifeste reste restrictive. Les noms
+    // inconnus ne permettent pas de lire d’autres variables du processus.
+    if let Some(req) = spec.get("requires")
+        && !req[source].as_array().is_some_and(|list| {
+            list.iter()
+                .all(|v| v.as_str().is_some_and(|name| keys.contains(&name)))
+        })
+    {
+        return false;
+    }
+    // Sans sélecteur explicite, conserver le choix par défaut. Un fichier
+    // configuré mais absent n’autorise pas un repli vers une autre cible.
+    optional(source).iter().all(|&name| {
+        (name == "BESZEL_VOLUME" && owner != "storage")
+            || (name == "GLUETUN_CONTAINER" && owner != "airvpn")
+            || name == "WEATHER_DAYS"
+            || matches!(ctx.env(name), Ok(_) | Err("unavailable"))
+    })
+}
+
+fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(seed).map_err(|_| "origin")?;
+    let mut part = |value: &[u8]| {
+        mac.update(&(value.len() as u64).to_be_bytes());
+        mac.update(value);
+    };
+    part(b"next-portail/source/v1");
+    part(key.as_bytes());
+    let mut names = required(key).ok_or("origin")?.to_vec();
+    names.extend_from_slice(optional(key));
+    if matches!(key, "releases" | "requests") {
+        for (id, keys) in POSTERS {
+            if ctx.poster_available(id) {
+                names.extend(keys);
+            }
+        }
+    }
+    for name in names {
+        part(name.as_bytes());
+        match ctx.inputs.as_deref().and_then(|v| v.get(name)) {
+            Some(Ok(value)) => {
+                part(b"present");
+                part(value.as_bytes());
+            }
+            _ => part(b"absent"),
+        }
+    }
+    if key == "bookorbit" {
+        for (name, id) in ctx.books().ok_or("origin")?.groups() {
+            part(name.as_bytes());
+            part(&id.to_be_bytes());
+        }
+    }
+    if key == "volumes" {
+        part(&[u8::from(ctx.blocks.is_some())]);
+    }
+    Ok(mac.finalize().into_bytes().into())
+}
+
+pub(crate) fn scope(ctx: &Context, plan: &Plan, seed: &[u8; 32]) -> Result<(Map, Map)> {
+    let mut sources = Map::new();
+    for &source in plan.keys() {
+        sources.insert(source, token(ctx, seed, source)?);
+    }
+    for (source, owner, label) in crate::runtime::SHARED {
+        if let Some(origin) = sources.get(source).copied()
+            && ctx.owns(source, owner)
+        {
+            sources.insert(label, origin);
+        }
+    }
+    let mut metrics = Map::new();
+    for (metric, source) in [
+        (Metric::Cpu, "system.cpu"),
+        (Metric::Ram, "system.ram"),
+        (Metric::Temperature, "system.cpu"),
+        (Metric::LocalFree, "volumes.storage"),
+        (Metric::PortalFree, "volumes.storage"),
+        (Metric::HostFree, "volumes.storage"),
+        (Metric::Down, "freebox"),
+        (Metric::Up, "freebox"),
+        (Metric::Energy, "myelectricaldata"),
+        (Metric::NasFree, "dsm"),
+    ] {
+        if let Some(&origin) = sources.get(source) {
+            metrics.insert(metric.name(), origin);
+        }
+    }
+    Ok((sources, metrics))
+}
+
+// À la reprise, exiger une preuve de l’accès actif avant de restaurer un seul
+// champ. Une v3 n’en possède pas. La migration 0.1.0, limitée aux débuts des
+// incidents à confirmer, n’a ni horodatage de collecte ni fiche à réutiliser.
+pub(crate) fn differences(old: Option<&Map>, frame: &Value, new: &Map) -> Changes {
+    if let Some(map) = old {
+        return map
+            .keys()
+            .chain(new.keys())
+            .copied()
+            .filter(|key| map.get(key) != new.get(key))
+            .collect();
+    }
+    if frame.get("timestamp").is_none() {
+        return Changes::new();
+    }
+    let proof = &frame["_origins"];
+    let mut changes = Changes::new();
+    for key in SOURCE_INPUTS
+        .iter()
+        .map(|r| r.0)
+        .chain(crate::runtime::SHARED.iter().map(|r| r.2))
+    {
+        match (proof.get(key), new.get(key)) {
+            (Some(value), Some(expected)) if value == &json!(expected) => (),
+            (None, None) if proof.is_object() => (),
+            _ => {
+                changes.insert(key);
+            }
+        }
+    }
+    changes
+}
+
+fn forget(node: &mut Value, fields: &[&str]) {
+    if let Some(map) = node.as_object_mut() {
+        for &key in fields {
+            map.remove(key);
+        }
+    }
+}
+
+fn episodes(key: &str) -> &'static [&'static str] {
+    match key {
+        "services.airvpn" => &["airvpn", "collect_airvpn", "vpn_coverage"],
+        "services.dockhand" => &["dockhand", "collect_dockhand", "docker_coverage"],
+        "airvpn" | "location" => &["collect_airvpn", "vpn_coverage"],
+        "docker_updates" => &["collect_dockhand", "docker_coverage"],
+        "volumes.raid" => &["raid", "smart", "collect_raid"],
+        "volumes.storage" => &[
+            "storage",
+            "portal_free",
+            "local_free",
+            "host_free",
+            "collect_storage",
+        ],
+        "system.cpu" => &["cpu", "temperature", "collect_cpu"],
+        "system.ram" => &["ram", "collect_ram"],
+        "weather" => &["weather", "collect_weather"],
+        "bookorbit" => &["bookorbit", "collect_bookorbit"],
+        "additions" => &[
+            "galleries",
+            "radarr",
+            "sonarr",
+            "deemix",
+            "collect_galleries",
+        ],
+        "downloads" => &["c411", "collect_c411"],
+        "freebox" => &["freebox-delta", "collect_freebox-delta"],
+        "dsm" => &["dsm", "nas_free", "collect_dsm"],
+        "myelectricaldata" => &["myelectricaldata", "collect_myelectricaldata"],
+        "tautulli" => &["tautulli", "collect_tautulli"],
+        "requests" => &["seerr", "collect_seerr"],
+        "releases" => &["releases", "collect_releases"],
+        "plex" => &["plex", "collect_plex"],
+        _ => &[],
+    }
+}
+
+pub(crate) fn revoke(frame: &mut Value, changes: &Changes) {
+    for &key in changes {
+        let codes = episodes(key);
+        for path in [
+            "/_report/memory",
+            "/_report/legacy",
+            "/_report/postponed",
+            "/_notifications/browser",
+        ] {
+            if let Some(map) = frame.pointer_mut(path) {
+                forget(map, codes);
+            }
+        }
+        if let Some(channels) = frame
+            .pointer_mut("/_notifications/channels")
+            .and_then(Value::as_object_mut)
+        {
+            for map in channels.values_mut() {
+                forget(map, codes);
+            }
+        }
+        if key.contains('.') {
+            continue;
+        }
+        let fields: &[&str] = match key {
+            "services" => &["services", "vpn", "maintenance"],
+            "volumes" => &["volumes", "storage", "raid", "disks", "operation"],
+            "downloads" => &["downloads", "uploads", "waiting", "speeds"],
+            "system" => &["system", "_cpuHistoryFrom"],
+            "plex" => &["plex", "playback"],
+            "weather" => &["weather", "weatherRevision"],
+            "additions" | "bookorbit" => &[],
+            _ => &[key],
+        };
+        forget(frame, fields);
+        for group in ["observed", "stale", "versions", "failures", "catalogScopes"] {
+            if let Some(node) = frame.get_mut(group) {
+                forget(node, fields);
+            }
+        }
+        // La fiche des nouveautés peut encore servir à l’autre bibliothèque.
+        if key == "bookorbit" {
+            crate::runtime::reset_books(frame);
+            forget(frame, &["_bookScope"]);
+        } else if key == "additions" {
+            if let Some(status) = frame.get_mut("galleryStatus") {
+                forget(status, &["Films", "Séries", "Albums"]);
+            }
+            if let Some(samples) = frame.get_mut("gallerySamples") {
+                forget(samples, &[key]);
+            }
+        }
+    }
+    if let Some(items) = frame.get_mut("incidents").and_then(Value::as_array_mut) {
+        items.retain(|entry| {
+            let kind = entry["kind"].as_str().unwrap_or_default();
+            let source = match kind {
+                "vpn" => "services.airvpn",
+                "services" => "services.dockhand",
+                "raid" | "smart" => "volumes.raid",
+                "weather" => "weather",
+                _ => kind.strip_prefix("api_").unwrap_or(kind),
+            };
+            !changes.contains(source)
+        });
+    }
+}
+
+pub(crate) fn invalidate(ctx: &Context, changes: &Changes) {
+    // Révoquer les générations concernées avant d’effacer les caches communs.
+    // Les lecteurs encore actifs ne peuvent pas repeupler un accès retiré.
+    for &source in changes {
+        let prefixes: &[&str] = match source {
+            "system" | "volumes" => &["system_sample", "beszel_token"],
+            "plex" | "additions" => &["media_plex:", "plex_sections:"],
+            "requests" | "releases" => &["media_poster:", "seerr_"],
+            "bookorbit" => &["bookorbit_"],
+            "dsm" => &["dsm_"],
+            _ => &[],
+        };
+        for prefix in prefixes {
+            ctx.cache.invalidate(prefix);
+        }
+    }
+}

@@ -3,6 +3,7 @@ use crate::{
     catalog::{Catalog, Plan, Task},
     files::Output,
     modules::export,
+    origins,
     runtime::Runtime,
     state::Attempt,
 };
@@ -153,36 +154,57 @@ impl Engine {
         Ok(engine)
     }
     pub fn scan(&mut self, root: &Path) -> Result<()> {
-        if let Some(rt) = self.runtime.as_mut()
-            && rt.config.reload()
-        {
-            let previous = self.ctx.settings.replace(rt.config.settings.clone());
-            if previous.as_ref().and_then(|v| v.bookorbit.as_ref())
-                != rt.config.settings.bookorbit.as_ref()
-            {
-                if let Some(job) = self.jobs.remove("bookorbit") {
-                    job.generation.store(false, Ordering::Release);
-                }
-                self.ctx.cache.invalidate("bookorbit_");
-                self.assets.prune("bookorbit", &self.ctx, false);
-                crate::runtime::reset_books(&mut self.previous);
-                self.out
-                    .write("cadrans.json", self.previous.to_string().as_bytes())?;
+        let mut access_changed = false;
+        if let Some(rt) = self.runtime.as_mut() {
+            if rt.config.reload() {
+                self.ctx.settings = Some(rt.config.settings.clone());
+                self.catalog.invalidate();
+                rt.mark_changed();
+                self.dirty = true;
+                access_changed = true;
             }
-            self.catalog.invalidate();
-            rt.mark_changed();
-            self.dirty = true;
+            let inputs = origins::capture(&self.ctx);
+            if self.ctx.inputs.as_deref() != Some(&inputs) {
+                self.ctx.inputs = Some(Arc::new(inputs));
+                access_changed = true;
+            }
         }
         let old = self.ctx.active.clone();
+        let owners = self.ctx.owners.clone();
         let old_providers = self.ctx.poster_scope.clone();
         let plan = self.catalog.scan(root, &mut self.ctx, &mut self.out)?;
         if old != self.ctx.active {
             self.dirty = true;
         }
+        let mut revoked = origins::Changes::new();
+        if let Some(rt) = self.runtime.as_mut()
+            && (access_changed
+                || old != self.ctx.active
+                || owners != self.ctx.owners
+                || old_providers != self.ctx.poster_scope)
+        {
+            revoked = rt.authorize(&self.ctx, &plan, &mut self.previous)?;
+            if !revoked.is_empty() {
+                for &key in &revoked {
+                    if let Some(job) = self.jobs.remove(key) {
+                        job.generation.store(false, Ordering::Release);
+                        self.assets.prune(key, &self.ctx, false);
+                        export::release(&self.ctx, key, &plan);
+                    }
+                }
+                origins::invalidate(&self.ctx, &revoked);
+                self.out
+                    .write("cadrans.json", self.previous.to_string().as_bytes())?;
+                self.dirty = true;
+            }
+        }
         self.configure(plan, old.as_deref(), old_providers.as_deref());
         export::restrict_system(&self.ctx, &mut self.out, &mut self.previous)?;
         if old.is_none() {
             for (&key, job) in &mut self.jobs {
+                if revoked.contains(key) {
+                    continue;
+                }
                 job.good = self.assets.restore(&self.ctx, key, &self.previous);
                 job.restored = job.good.is_some();
             }

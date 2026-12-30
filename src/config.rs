@@ -158,7 +158,9 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
         {
             sources.retain(|v| v != "bookorbit");
         }
-        return select_sources(ctx, spec);
+        // En mode géré, conserver les sources candidates dans le catalogue.
+        // Les accès par fichier peuvent changer entre deux lectures du YAML.
+        return Ok(());
     }
     // Sans configuration gérée, il n’existe pas de rapport partagé. La
     // démonstration historique conserve ses 30 cadrans et son module commun.

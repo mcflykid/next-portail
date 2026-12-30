@@ -69,6 +69,7 @@ pub struct Context {
     pub(crate) active: Option<Arc<BTreeSet<String>>>,
     pub(crate) owners: Option<Arc<BTreeSet<(&'static str, &'static str)>>>,
     pub(crate) poster_scope: Option<Arc<BTreeSet<String>>>,
+    pub(crate) inputs: Option<Arc<crate::origins::Inputs>>,
     #[cfg(test)]
     pub(crate) poster_ready: fn(&Self, &str) -> bool,
     pub(crate) output: PathBuf,
@@ -105,6 +106,7 @@ impl Context {
             active: None,
             owners: None,
             poster_scope: None,
+            inputs: None,
             #[cfg(test)]
             poster_ready: crate::config::ready,
             output: PathBuf::new(),
@@ -153,22 +155,51 @@ impl Context {
         }
     }
     pub fn env(&self, key: &str) -> Result<String> {
+        if let Some(inputs) = &self.inputs {
+            // Une tâche doit utiliser exactement les accès de sa génération.
+            return inputs.get(key).cloned().unwrap_or(Err("unavailable"));
+        }
+        self.read_input(key)
+    }
+
+    pub(crate) fn read_input(&self, key: &str) -> Result<String> {
         if self.simulated() {
             return Ok("test".into());
         }
-        if let Ok(path) = std::env::var(format!("{key}_FILE"))
+        if let Some(path) = std::env::var_os(format!("{key}_FILE"))
             && !path.is_empty()
         {
+            use std::os::unix::fs::OpenOptionsExt;
             let path = std::path::Path::new(&path);
             if path.parent() != Some(std::path::Path::new("/run/secrets")) {
                 return Err("invalid");
             }
-            let data = crate::files::read(path, 65536)?;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                .open(path)
+                .map_err(|_| "invalid")?;
+            let before = file.metadata().map_err(|_| "invalid")?;
+            if !before.is_file() || before.len() > 65536 {
+                return Err("invalid");
+            }
+            let mut data = Vec::new();
+            (&file)
+                .take(65537)
+                .read_to_end(&mut data)
+                .map_err(|_| "invalid")?;
+            if data.len() as u64 != before.len()
+                || !path.symlink_metadata().is_ok_and(|m| {
+                    m.is_file() && crate::files::identity(&m) == crate::files::identity(&before)
+                })
+            {
+                return Err("invalid");
+            }
             let secret = std::str::from_utf8(&data)
                 .map_err(|_| "invalid")?
                 .trim_end_matches(['\r', '\n']);
             if secret.is_empty() {
-                return Err("unavailable");
+                return Err("invalid");
             }
             return Ok(secret.into());
         }

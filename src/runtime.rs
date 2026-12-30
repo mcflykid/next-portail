@@ -6,6 +6,7 @@ use crate::{
     catalog::Catalog,
     files::{self, Output},
     modules::PLUGINS,
+    origins,
     publish::Publisher,
     state::{Attempt, Measure, Metric, State},
 };
@@ -50,6 +51,8 @@ pub(crate) struct Runtime {
     providers: crate::providers::Providers,
     notifications: crate::notifications::Notifications,
     history: crate::comparisons::History,
+    origins: Option<origins::Map>,
+    epochs: BTreeMap<&'static str, u64>,
     changed: bool,
     dates: BTreeMap<&'static str, (Option<i64>, Option<i64>)>,
 }
@@ -95,7 +98,9 @@ impl Runtime {
         {
             return Err("foreign mode");
         }
-        let state = State::open(&root, ctx.simulated())?;
+        let mut state = State::open(&root, ctx.simulated())?;
+        // Avant le premier inventaire, aucune mesure ni date n’est attribuable.
+        state.bind_origins(BTreeMap::new(), BTreeMap::new());
         let config = Configuration::open(&root, &state, ctx)?;
         let public = Publisher::new(&site)?;
         let mut frame =
@@ -126,6 +131,8 @@ impl Runtime {
                 providers: crate::providers::Providers::new(),
                 notifications: crate::notifications::Notifications::new(),
                 history: crate::comparisons::History::default(),
+                origins: None,
+                epochs: BTreeMap::new(),
                 changed: true,
                 dates: BTreeMap::new(),
             },
@@ -135,6 +142,30 @@ impl Runtime {
 
     pub fn mark_changed(&mut self) {
         self.changed = true
+    }
+
+    pub fn authorize(
+        &mut self,
+        ctx: &Context,
+        plan: &crate::catalog::Plan,
+        previous: &mut Value,
+    ) -> Result<origins::Changes> {
+        let (sources, metrics) = origins::scope(ctx, plan, &self.state.origin_seed()?)?;
+        let changes = origins::differences(self.origins.as_ref(), previous, &sources);
+        self.state.bind_origins(sources.clone(), metrics);
+        self.origins = Some(sources);
+        if !changes.is_empty() {
+            origins::revoke(previous, &changes);
+            self.dates.clear();
+            self.history = crate::comparisons::History::default();
+            self.report = crate::report::Cache::default();
+            for &id in &changes {
+                let key = if id == "bookorbit" { "additions" } else { id };
+                *self.epochs.entry(key).or_default() += 1;
+            }
+            self.mark_changed();
+        }
+        Ok(changes)
     }
 
     pub fn publish(
@@ -147,7 +178,23 @@ impl Runtime {
         continuous: bool,
     ) -> Result<()> {
         let now = crate::int(&frame["timestamp"])?;
+        if let Some(active) = &self.origins {
+            frame["_origins"] = json!(active);
+        }
         let mut public = crate::public::project(ctx, frame);
+        // Une rotation peut laisser les mêmes octets publics. Le navigateur
+        // doit alors détacher l’ancienne lecture. Seul un repère éphémère
+        // par processus, indépendant des clés et de leur empreinte, est émis.
+        for &(key, _) in &crate::state::SHEETS {
+            if crate::state::expected(&public, key).is_some() {
+                let scope = crate::public::scope((
+                    key,
+                    &public["catalogScopes"][key],
+                    self.epochs.get(key),
+                ));
+                public["catalogScopes"][key] = scope;
+            }
+        }
         let measures = measures(&public);
         let scoped = scoped_attempts(ctx, frame, attempts);
         self.dates.retain(|_, (at, success)| {
@@ -405,7 +452,7 @@ pub(crate) fn measures(index: &Value) -> Vec<Measure> {
 
 // Une transaction HTTP peut avoir réussi sans renseigner chacun des cadrans.
 // Leur dernière réussite doit donc être datée séparément, y compris à la reprise.
-const SHARED: [(&str, &str, &str); 6] = [
+pub(crate) const SHARED: [(&str, &str, &str); 6] = [
     ("volumes", "raid", "volumes.raid"),
     ("volumes", "storage", "volumes.storage"),
     ("system", "cpu", "system.cpu"),

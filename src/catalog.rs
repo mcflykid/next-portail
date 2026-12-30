@@ -307,7 +307,10 @@ impl Catalog {
                 continue;
             };
             for &(key, min) in p.sources {
-                if !sources.iter().any(|k| k == key) || !(p.active)(ctx, key) {
+                if !sources.iter().any(|k| k == key)
+                    || (ctx.inputs.is_some() && !crate::origins::allowed(ctx, key, p.id, spec))
+                    || !(p.active)(ctx, key)
+                {
                     continue;
                 }
                 let interval = spec["refreshSeconds"]

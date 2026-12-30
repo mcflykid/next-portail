@@ -365,7 +365,7 @@ fn media(ctx: &Context, frame: &Value, out: &mut Value) {
 
 // Le navigateur a uniquement besoin de tester l’égalité. Comme pour les sessions
 // Plex, le jeton change au redémarrage et n’encode pas les autorisations en clair.
-fn scope(value: impl Hash) -> Value {
+pub(crate) fn scope(value: impl Hash) -> Value {
     static LABELS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
     json!(format!("{:016x}", LABELS.hash_one(value)))
 }

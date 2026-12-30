@@ -306,6 +306,7 @@ fn a_checkpoint_without_an_authorized_thermal_point_cannot_restore_the_scalar() 
     select(root, BOTH);
     let appdata = root.join("appdata");
     let old = json!({"timestamp":T+360,"observed":{"system":T+360},"_cpuHistoryFrom":T+360,
+        "_origins":station_origins(root),
         "system":{"cpu":27,"ram":63,"temp":41,"temperatures":[],"history":[[T+360,27,63]]}});
     State::open(&appdata, true)
         .unwrap()
@@ -325,6 +326,16 @@ fn a_checkpoint_without_an_authorized_thermal_point_cannot_restore_the_scalar() 
     let current = public(root);
     assert_eq!(current["system"]["cpu"], 27);
     assert!(current["system"].get("temp").is_none());
+}
+
+// Les témoins manuels qui *doivent* restaurer la charge CPU réutilisent
+// l’origine de cette installation, sans inventer d’accès ni de clé de test.
+fn station_origins(root: &Path) -> Value {
+    let station = Arc::new(Station::default());
+    let mut engine = open(root, T, &station);
+    let result = engine.once(Path::new("site/modules")).unwrap();
+    assert!(result["_origins"]["system"].is_array());
+    result["_origins"].clone()
 }
 
 fn two_scans_without_publication(restart: bool) {
@@ -382,6 +393,7 @@ fn an_old_mixed_history_is_restricted_even_when_the_unowned_scalar_is_missing() 
     let appdata = root.join("appdata");
     // Ancien état issu de deux scans, avec la RAM uniquement dans l'historique.
     let old = json!({"timestamp":T,"observed":{"system":T},"_cpuHistoryFrom":0,
+        "_origins":station_origins(root),
         "system":{"cpu":27,"history":[[T,27,63]]}});
     State::open(&appdata, true)
         .unwrap()

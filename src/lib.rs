@@ -10,6 +10,7 @@ pub mod engine;
 mod files;
 pub mod journal;
 mod notifications;
+mod origins;
 mod providers;
 mod public;
 mod publish;
