@@ -15,12 +15,12 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les premières écritures P1-A, B et C ont été intégrées. Réservations en cours
 
-- 02 reprend F04 et D06 après revue sur `context.rs`, le passage du périmètre dans `catalog.rs`, le renouvellement des tâches dans `engine.rs`, les modules art, export, releases, seerr, services et `tests/catalog_process.rs`.
+- F04 et D06 repris sur d4cb4f9 et revus favorablement par 10, dont 126 tests ciblés. 01 reprend les fichiers Rust pour P2-B, dont appdata, gestion des générations, catalogue, stockage privé, origine du volume et projection publique.
 - 09 revoit P1-C puis complète les sondes de mesure, de fermeture et Safari. 10 contrôle les correctifs de 09 et les incréments Rust.
-- 07 reprend ses sept fichiers de rendu du lot 3e06ed0 et la recette interaction-reliability. La revue de 09 a reproduit quatre pertes de fermeture sur des transitions absentes du premier jeu. Les passages 1 ↔ 2 lectures Plex et les retours des données de Météo et BookOrbit pendant l’appui sont à corriger et à contrôler séparément.
-- 03 réserve le schéma versionné dans `src/settings.rs`, `src/settings/`, `config.example.yaml` et `tests/config.rs`, ainsi que la déclaration de settings dans lib.rs. 01 prend en charge SQLite, le répertoire privé, l’intégration des dépendances et la relecture.
+- 07 a corrigé quatre pertes de fermeture sur des transitions absentes du premier jeu, avec 44/44 essais supplémentaires passés sur 9569356. Revue de 09 favorable sur cette révision avec les 44 premières ouvertures et les 32 actions fond et Échap. 07 réserve désormais le cœur visuel P2-C selon PLAN, la préférence de mouvement de Plex et MyElectricalData, et la nouvelle recette de personnalisation.
+- 03 a libéré le schéma YAML de 313aba3 et reprend les réserves de 10 dans state.rs et tests/state.rs. 05 reprend la distinction absence et état inconnu du tunnel dans status.rs, AirVPN et tests/widgets.test.cjs. 01 contrôle les fuseaux inconnus et reprend les tests d’installation.
 
-**Première action inachevée** — P1-A2 doit reproduire la perte d’une clé de fournisseur en cours de collecte et la réécriture du périmètre, avant une nouvelle revue. Revoir B à D et les sondes. Poursuivre les essais isolés de persistance et du schéma YAML indépendants. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — P2-B, terminer le raccordement des réglages et de la base au collecteur et publier uniquement la projection anonyme sous le répertoire courant. Deux régressions reproduites sur copie au lot P2-A2, structure SQLite incomplète et permissions insuffisamment privées. Corriger, tester et revoir ces réserves, le cas de zone inconnue, AirVPN et les nouvelles sondes. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 ### Complément de reprise
 

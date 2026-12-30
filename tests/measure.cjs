@@ -86,7 +86,8 @@ function provenance({application, previous}, protocol, playwright) {
   if (!previous) return metadata;
   // Les premiers rapports ne consignaient pas le site mesuré. La sonde froide
   // d'origine omettait aussi les dimensions et la plateforme. Ne rien inférer.
-  const historical = previous.protocol === (protocol === 2 ? 1 : 'early-close/1');
+  const historical = (protocol === 2 && previous.protocol === 1) ||
+    (protocol === 'early-close/2' && previous.protocol === 'early-close/1');
   assert(historical || previous.protocol === protocol, 'Protocole incompatible');
   const unverified = [];
   if (historical && !previous.application) unverified.push('application');

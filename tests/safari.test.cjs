@@ -19,3 +19,13 @@ test('Safari refuse un contexte non vierge ou plusieurs fenêtres au démarrage'
   assert(!dedicated(['a'], 'https://example.invalid/'));
   assert(!dedicated([], 'about:blank'));
 });
+
+test('le rapport Safari identifie les fichiers mesurés même sans session', () => {
+  const {initialReport} = require('./safari.cjs');
+  const application = {sha256:'f'.repeat(64), files:112};
+  const fixtures = {timestamp:100, sha256:'a'.repeat(64)};
+  const report = initialReport({application, fixtures});
+  assert.deepEqual(report.application,application);
+  assert.deepEqual(report.fixtures,fixtures);
+  assert.equal(report.session.created,false);
+});

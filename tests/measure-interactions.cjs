@@ -1,0 +1,188 @@
+'use strict';
+// node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]
+// Contrôles distincts des mesures de performance et de la série historique de 44 appuis.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {createHash} = require('node:crypto');
+const {parseArgs} = require('node:util');
+const {prepare, provenance, origin, viewports, localPage} = require('./measure.cjs');
+const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
+
+const suites = {
+  updates:[{id:'plex',from:2,to:1}, {id:'plex',from:1,to:2}, {id:'bookorbit'}, {id:'weather'}],
+  dismiss:[{id:'cpu',mode:'escape',early:true}, {id:'plex',mode:'backdrop',early:true},
+    {id:'bookorbit',mode:'escape',early:false}, {id:'weather',mode:'backdrop',early:false}]
+};
+
+function dismissErrors(s) {
+  const errors = [];
+  if (!s.action?.trusted || !s.action.direct) errors.push('action absente ou mauvaise cible');
+  if (s.action?.moving !== s.early) errors.push('action hors de la phase attendue');
+  // La dernière trame en mouvement peut précéder un rebond. Exiger une
+  // croissance animée et la vérifier encore à l'instant de l'action.
+  if (!s.opening.some(width => width-s.opening[0] > 1) || !(s.action?.width-s.opening[0] > 1)) {
+    errors.push('ouverture animée non observée');
+  }
+  if (!(s.closing[0]-s.closing.at(-1) > 1)) errors.push('fermeture animée non observée');
+  if (!s.closed) errors.push('fenêtre encore ouverte');
+  if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
+  return errors;
+}
+module.exports = {dismissErrors};
+
+async function update(page, demo, sample) {
+  const {id, from, to, input} = sample;
+  const read = name => JSON.parse(fs.readFileSync(demo.resolve(origin+'/'+name)));
+  const index = read('cadrans.json');
+  const before = structuredClone(index);
+  const resource = {plex:'details-plex.json',bookorbit:'nouveautes.json',weather:'meteo.json'}[id];
+  let changed = false, delivered;
+  if (id === 'plex') {
+    const rows = read(resource);
+    assert.equal(rows.length,2,'Deux lectures de démo requises');
+    assert.equal(index.plex.length,2);
+    for (const [state,n] of [[before,from],[index,to]]) {
+      state.plex = state.plex.slice(0,n);
+      if (n === 1) state.playback = rows[0].duration;
+      else delete state.playback;
+      state.versions.plex = createHash('sha256').update(JSON.stringify(rows.slice(0,n))).digest('hex').slice(0,20);
+    }
+    await page.route(origin+'/'+resource+'?*', route => route.fulfill({json:rows.slice(0,changed ? to : from)}));
+  } else if (id === 'bookorbit') {
+    delete before.versions.additions;
+    delete before.additions;
+    delete before.galleryStatus;
+  } else delete before.weatherRevision;
+  const headers = {Date:new Date(1000*index.timestamp).toUTCString()};
+  await page.route(origin+'/cadrans.json', route => route.fulfill({json:changed ? index : before, headers}));
+  page.on('requestfinished', request => {
+    if (changed && new URL(request.url()).pathname === '/'+resource) delivered ??= performance.now();
+  });
+  await page.goto(origin+'/');
+  const trigger = page.locator('nav.ready [aria-haspopup][data-key="'+id+'"]');
+  const cdp = input === 'touch' ? await page.context().newCDPSession(page) : null;
+  const open = () => cdp ? trigger.tap() : trigger.click();
+  const loaded = n => page.locator({plex:n===1 ? '.plex-single .player' : '.plex-carousel .player',
+    weather:'.weather-now',bookorbit:'.slide'}[id]).first().waitFor();
+  await open();
+  if (id === 'plex') await loaded(from);
+  else await page.locator('dialog section').filter({hasText:/indisponible/i}).waitFor();
+  await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
+    a.pending || a.playState === 'running'));
+  const {result,pressedAt,releasedAt} = await holdClose(page,cdp,id,async () => {
+    changed = true;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(200);
+  });
+  Object.assign(sample,result,{received:delivered >= pressedAt && delivered <= releasedAt});
+  sample.errors.push(...assessHold(sample));
+  // Une fenêtre restée vide ou sur l'ancien relevé ne prouve pas sa stabilité.
+  if (sample.closed) await open();
+  await loaded(to);
+  sample.updated = true;
+}
+
+function trackDismiss(mode) {
+  const dialog = document.querySelector('dialog');
+  const result = window.dismissProbe = {opening:[],closing:[]};
+  const moving = () => dialog.getAnimations().some(a => a.playState === 'running' || a.pending);
+  document.addEventListener(mode === 'escape' ? 'keydown' : 'click', e => {
+    if (!dialog.open || result.action) return;
+    result.focusInside = dialog.contains(document.activeElement);
+    const r = dialog.getBoundingClientRect();
+    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    result.action = {trusted:e.isTrusted, moving:moving(), width:r.width,
+      direct:mode === 'escape' ? e.key === 'Escape' : e.target === dialog && outside};
+  },true);
+  requestAnimationFrame(function tick() {
+    if (dialog.open && moving()) {
+      const positions = result.action ? result.closing : result.opening;
+      positions.push(dialog.getBoundingClientRect().width);
+    }
+    if (!result.action || dialog.open) requestAnimationFrame(tick);
+  });
+}
+
+async function dismiss(page, sample) {
+  const {id,mode,early,input} = sample;
+  await page.goto(origin+'/');
+  const trigger = page.locator('nav.ready [aria-haspopup][data-key="'+id+'"]');
+  await trigger.waitFor();
+  await page.evaluate(trackDismiss,mode);
+  if (mode === 'escape') {
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+  } else if (input === 'touch') await trigger.tap();
+  else await trigger.click();
+  await page.waitForFunction(early => window.dismissProbe.opening.length >= 3 &&
+    (early || !document.querySelector('dialog').getAnimations().some(a => a.pending || a.playState === 'running')),early);
+  if (mode === 'escape') await page.keyboard.press('Escape');
+  else if (input === 'touch') await page.touchscreen.tap(3,3);
+  else await page.mouse.click(3,3);
+  try {
+    await page.locator('dialog[open]').waitFor({state:'hidden',timeout:900});
+  } catch (e) {
+    if (e.name !== 'TimeoutError') throw e;
+  }
+  Object.assign(sample,await page.evaluate(id => ({
+    ...window.dismissProbe, closed:!document.querySelector('dialog[open]'),
+    focusReturned:document.activeElement?.dataset.key === id
+  }),id));
+  sample.errors.push(...dismissErrors(sample));
+}
+
+async function main() {
+  const {values,positionals} = parseArgs({allowPositionals:true, options:{suite:{type:'string'},compare:{type:'string'}}});
+  const {suite} = values;
+  assert(positionals.length === 2 && Object.hasOwn(suites,suite),
+    'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
+  const playwright = require('playwright');
+  const demo = prepare(...positionals,values.compare);
+  const report = {...provenance(demo,suite+'/1',require('playwright/package.json').version),
+    fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
+  if (demo.previous) assert.deepEqual(report.scenarios,demo.previous.scenarios);
+  for (const engine of ['webkit','chromium']) {
+    const browser = await playwright[engine].launch();
+    try {
+      for (const viewport of Object.keys(viewports)) {
+        const mobile = viewport !== 'desktop';
+        for (const scenario of report.scenarios) {
+          const inputs = suite === 'updates' ? (mobile && engine === 'chromium' ? ['mouse','touch'] : ['mouse'])
+            : [scenario.mode === 'escape' ? 'keyboard' : mobile ? 'touch' : 'mouse'];
+          for (const input of inputs) {
+            const sample = {...scenario,engine,version:browser.version(),viewport,input,errors:[]};
+            const previous = demo.previous?.results[report.results.length];
+            if (demo.previous) {
+              for (const key of ['version','engine','viewport','input','id','from','to','mode','early']) {
+                assert.equal(sample[key],previous?.[key], 'Comparaison incompatible, vérifier '+key);
+              }
+              sample.before = {peakDistancePx:previous.peakDistancePx, closed:previous.closed, errors:previous.errors};
+            }
+            const {page,context} = await localPage(browser,demo,viewport,sample.errors,()=>{});
+            try {
+              if (suite === 'updates') await update(page,demo,sample);
+              else await dismiss(page,sample);
+            } catch (e) {
+              sample.errors.push(e.message);
+            } finally { await context.close(); }
+            report.results.push(sample);
+            if (sample.errors.length) {
+              process.exitCode = 1;
+              console.error(engine,viewport,input,scenario,sample.peakDistancePx,sample.errors);
+            }
+          }
+        }
+        report.summary = suite === 'updates' ? coldSummary(report.results) : {attempts:report.results.length};
+        report.summary.passed = report.results.filter(s => !s.errors.length).length;
+        fs.writeFileSync(path.join(demo.destination,'report.json'),JSON.stringify(report,null,2),{mode:0o600});
+      }
+    } finally { await browser.close(); }
+  }
+  console.log(suite,report.summary);
+}
+
+if (require.main === module) main().catch(e => {
+  console.error(e);
+  process.exitCode = 1;
+});

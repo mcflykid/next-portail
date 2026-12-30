@@ -23,6 +23,7 @@ function clickTarget(s) {
 
 function coldSummary(results) {
   const observed = results.filter(s => Array.isArray(s.events));
+  const peaks = observed.filter(s => s.frameSamples > 0 && !s.lostButton).map(s => s.peakDistancePx).filter(Number.isFinite);
   const count = test => observed.length ? observed.filter(test).length : null;
   return {
     attempts:results.length, observed:observed.length,
@@ -31,7 +32,9 @@ function coldSummary(results) {
     missingClicks:count(s => clickTarget(s) === 'absent'),
     stillOpen:count(s => !s.closed), repliesDuringPress:count(s => s.received),
     measuredDrifts:observed.filter(s => Number.isFinite(s.distancePx)).length,
-    maxDriftPx:quantile(observed.map(s => s.distancePx), 1)
+    maxDriftPx:quantile(observed.map(s => s.distancePx), 1),
+    measuredPeaks:peaks.length,
+    peakDriftPx:quantile(peaks, 1)
   };
 }
 
@@ -44,11 +47,82 @@ function assessHold(s) {
   if (target !== 'direct') errors.push(target === 'absent' ? 'clic absent' : 'clic hors croix');
   if (!Number.isFinite(s.distancePx)) errors.push('déplacement non mesuré');
   else if (s.distancePx > 1) errors.push('déplacement de la croix supérieur à 1 px');
+  if (!s.frameSamples || !Number.isFinite(s.peakDistancePx) || s.lostButton) {
+    errors.push('suivi incomplet de la croix pendant l’appui');
+  } else if (s.peakDistancePx > 1 && s.distancePx <= 1) errors.push('déplacement transitoire supérieur à 1 px');
   if (!s.closed) errors.push('fenêtre encore ouverte');
   if (s.closed && !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {assessHold, clickTarget, coldSummary};
+module.exports = {assessHold, clickTarget, coldSummary, holdClose, holdMs};
+
+// La position finale seule masque un déplacement suivi d'un retour en place.
+// Mesurer chaque rendu pendant l'appui et le dernier point au relâchement.
+function trackButton(selector) {
+  const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
+  const point = {x:x+width/2, y:y+height/2};
+  const track = window.closeTrack = {events:[], frameSamples:0, peakDistancePx:0};
+  let frame;
+  const measure = () => {
+    const button = document.querySelector(selector);
+    if (!button) {
+      track.lostButton = true;
+      return;
+    }
+    const r = button.getBoundingClientRect();
+    track.distancePx = Math.hypot(point.x-r.x-r.width/2, point.y-r.y-r.height/2);
+    track.peakDistancePx = Math.max(track.peakDistancePx,track.distancePx);
+  };
+  const tick = () => {
+    track.frameSamples++;
+    measure();
+    frame = requestAnimationFrame(tick);
+  };
+  const signal = new AbortController();
+  for (const type of ['pointerdown','pointerup','pointercancel','click']) {
+    document.addEventListener(type, event => {
+      track.events.push({type, time:performance.now(), pointer:event.pointerType,
+        hit:event.isTrusted && !!event.target.closest(selector)});
+      if (type === 'pointerdown') {
+        measure();
+        frame = requestAnimationFrame(tick);
+      } else if (type === 'pointerup' || type === 'pointercancel') {
+        cancelAnimationFrame(frame);
+        measure();
+        track.stillUnderPointer = !!document.querySelector(selector)?.contains(document.elementFromPoint(point.x,point.y));
+      } else signal.abort();
+    }, {capture:true, signal:signal.signal});
+  }
+  return point;
+}
+
+async function holdClose(page, cdp, id, duringPress) {
+  const point = await page.evaluate(trackButton,close);
+  if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+  else {
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+  }
+  const pressedAt = performance.now();
+  await duringPress();
+  const releasedAt = performance.now();
+  if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+  else await page.mouse.up();
+  try {
+    await page.locator('dialog[open]').waitFor({state:'hidden',timeout:900});
+  } catch (e) {
+    if (e.name !== 'TimeoutError') throw e;
+  }
+  const outcome = await page.evaluate(id => ({
+    ...window.closeTrack, closed:!document.querySelector('dialog[open]'),
+    focusReturned:document.activeElement?.dataset.key === id
+  }),id);
+  const hit = type => outcome.events.some(event => event.type === type && event.hit);
+  const result = {...outcome, point, heldMs:releasedAt-pressedAt,
+    pressed:hit('pointerdown'), released:hit('pointerup'), clicked:hit('click')};
+  result.clickTarget = clickTarget(result);
+  return {result, pressedAt, releasedAt};
+}
 
 async function exercise(browser, demo, sample) {
   const {id, viewport, input, errors} = sample;
@@ -72,52 +146,15 @@ async function exercise(browser, demo, sample) {
     await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
       a.pending || a.playState === 'running'));
     assert(requestedAt != null, 'La ressource attendue n’a pas été demandée');
-    const point = await page.evaluate(selector => {
-      window.events = [];
-      for (const type of ['pointerdown','pointerup','click']) {
-        document.addEventListener(type, event => {
-          window.events.push({type, time:performance.now(), pointer:event.pointerType,
-            hit:event.isTrusted && !!event.target.closest(selector)});
-        }, true);
-      }
-      const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
-      return {x:x+width/2, y:y+height/2};
-    }, close);
-    if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
-    else {
-      await page.mouse.move(point.x, point.y);
-      await page.mouse.down();
-    }
-    const pressedAt = performance.now();
-    gate.resolve();
-    await page.waitForTimeout(holdMs);
-    const after = await page.evaluate(({point, close}) => {
-      const button = document.querySelector(close);
-      if (!button) return null;
-      const r = button.getBoundingClientRect();
-      return {distancePx:Math.hypot(point.x-r.x-r.width/2, point.y-r.y-r.height/2),
-        stillUnderPointer:button.contains(document.elementFromPoint(point.x, point.y))};
-    }, {point, close});
-    const releasedAt = performance.now();
-    if (cdp) await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
-    else await page.mouse.up();
-    try {
-      await page.locator('dialog[open]').waitFor({state:'hidden', timeout:900});
-    } catch (e) {
-      if (e.name !== 'TimeoutError') throw e;
-    }
-    const outcome = await page.evaluate(id => ({
-      events:window.events, closed:!document.querySelector('dialog[open]'),
-      focusReturned:document.activeElement?.dataset.key === id
-    }), id);
-    const hit = type => outcome.events.some(event => event.type === type && event.hit);
-    Object.assign(sample, outcome, after, {
-      point, delayMs:pressedAt-requestedAt, heldMs:releasedAt-pressedAt,
-      responseAfterPressMs:finishedAt == null ? null : finishedAt-pressedAt,
-      received:finishedAt >= pressedAt && finishedAt <= releasedAt,
-      pressed:hit('pointerdown'), released:hit('pointerup'), clicked:hit('click')
+    const {result, pressedAt, releasedAt} = await holdClose(page,cdp,id,async () => {
+      gate.resolve();
+      await page.waitForTimeout(holdMs);
     });
-    sample.clickTarget = clickTarget(sample);
+    Object.assign(sample, result, {
+      delayMs:pressedAt-requestedAt,
+      responseAfterPressMs:finishedAt == null ? null : finishedAt-pressedAt,
+      received:finishedAt >= pressedAt && finishedAt <= releasedAt
+    });
     errors.push(...assessHold(sample));
   } finally {
     gate.resolve();
@@ -153,7 +190,8 @@ async function main() {
           } catch (e) {
             sample.errors.push(e.message);
           }
-          if (previous) sample.before = {distancePx:previous.distancePx, closed:previous.closed,
+          if (previous) sample.before = {distancePx:previous.distancePx, peakDistancePx:previous.peakDistancePx ?? null,
+            closed:previous.closed,
             clickTarget:previous.events ? clickTarget(previous) : null, errors:previous.errors};
           report.results.push(sample);
           console.log(engine, viewport, input, id, sample.distancePx ?? '?', 'px', sample.errors);

@@ -94,7 +94,7 @@ test('une fermeture par le fond et un clic tardif ne valident pas la croix en mo
 
 test('distingue la fermeture effective du clic perdu et du scénario non exercé', () => {
   const result = {pressed:true, clicked:true, released:true, received:true, closed:true, focusReturned:true,
-    distancePx:1, events:[{type:'click', hit:true}]};
+    distancePx:1, peakDistancePx:1, frameSamples:4, events:[{type:'click', hit:true}]};
   assert.deepEqual(assessHold(result), []);
   assert(assessHold({...result, received:false}).length);
   assert(assessHold({...result, pressed:false}).length);
@@ -112,6 +112,39 @@ test('distingue la fermeture effective du clic perdu et du scénario non exercé
   assert.equal(summary.directClicks, 1);
   assert.equal(summary.outsideClicks, 1);
   assert.equal(summary.missingClicks, 1);
+});
+
+test('un retour à la cible avant le relâchement ne masque pas un déplacement intermédiaire', () => {
+  const sample = {pressed:true, clicked:true, released:true, received:true, closed:true, focusReturned:true,
+    distancePx:0, peakDistancePx:28, frameSamples:6, events:[{type:'click', hit:true}]};
+  assert(assessHold(sample).length);
+  assert(assessHold({...sample, peakDistancePx:0, frameSamples:0}).length);
+  assert(assessHold({...sample, peakDistancePx:null}).length);
+  const summary = coldSummary([sample]);
+  assert.equal(summary.maxDriftPx,0);
+  assert.equal(summary.peakDriftPx,28);
+  assert.equal(summary.measuredPeaks,1);
+  assert.equal(coldSummary([{events:[], distancePx:0}]).peakDriftPx,null);
+  const interrupted = coldSummary([{...sample,frameSamples:0,peakDistancePx:0},{...sample,lostButton:true}]);
+  assert.equal(interrupted.measuredPeaks,0);
+  assert.equal(interrupted.peakDriftPx,null);
+});
+
+test('une animation immobile ou un clic dans la fenêtre ne valide pas le fond', () => {
+  const {dismissErrors} = require('./measure-interactions.cjs');
+  const sample = {mode:'backdrop', early:true, closed:true, focusReturned:true, focusInside:true,
+    action:{trusted:true, direct:true, moving:true,width:450}, opening:[200,440], closing:[450,270,120]};
+  assert.deepEqual(dismissErrors(sample),[]);
+  assert(dismissErrors({...sample,action:{...sample.action,direct:false}}).length);
+  assert(dismissErrors({...sample,closing:[450,450]}).length);
+  assert(dismissErrors({...sample,early:false}).length);
+  assert(dismissErrors({...sample,mode:'escape',action:null}).length);
+  // WebKit peut signaler à nouveau la première largeur juste avant le repos.
+  const settled = {...sample,early:false,action:{...sample.action,moving:false,width:590},
+    opening:[94.4,120.5,211.9,607.7,596.1,94.4]};
+  assert.deepEqual(dismissErrors(settled),[]);
+  assert(dismissErrors({...settled,opening:[94.4,94.4]}).length);
+  assert(dismissErrors({...settled,action:{...settled.action,width:94.4}}).length);
 });
 
 test('des phases sans échantillons ne produisent pas de mesures rassurantes', () => {
@@ -135,6 +168,8 @@ test('refuse une autre plateforme ou taille et signale les limites des rapports 
   assert.throws(() => compare({...reference,viewports:{portrait:[390,800]}}), /viewports/);
   assert.throws(() => compare({...reference,application:null}), /empreinte/);
   const historical = compare({playwright:'1.65.1',protocol:'early-close/1'});
+  assert.throws(() => provenance({previous:{playwright:'1.65.1',protocol:'early-close/1'},application},
+    'updates/1','1.65.1'), /Protocole incompatible/);
   assert.deepEqual(historical.reference.unverified,['application','platform','viewports']);
   assert.equal(historical.reference.application,null);
   assert.deepEqual(compare(reference).reference.unverified,[]);

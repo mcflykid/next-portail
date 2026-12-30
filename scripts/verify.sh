@@ -44,6 +44,7 @@ cargo test --locked
 for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs \
   tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
+  tests/measure-interactions.cjs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
   tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs; do
   test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
@@ -66,6 +67,8 @@ if [ "$browser" = 1 ]; then
     node tests/browser.cjs "$out/site"
     node tests/interaction-reliability.cjs "$out/site"
     node tests/early-close.cjs "$out/site" "$out/fermeture"
+    node tests/measure-interactions.cjs "$out/site" "$out/variations" --suite updates
+    node tests/measure-interactions.cjs "$out/site" "$out/animation" --suite dismiss
   )
 fi
 if [ "$release" = 1 ]; then

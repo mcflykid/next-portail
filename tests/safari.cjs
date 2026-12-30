@@ -29,7 +29,12 @@ function requestPath(request, host) {
 function dedicated(handles, url) {
   return handles.length === 1 && ['about:blank','data:,',''].includes(url);
 }
-module.exports = {requestPath, dedicated};
+function initialReport(demo) {
+  return {protocol:'safari/1', application:demo.application, fixtures:demo.fixtures,
+    session:{created:false, deleted:false}, requests:[], samples:[], errors:[], screenshots:0,
+    note:'Safari macOS dans sa fenêtre dédiée. La grille est observée après la navigation WebDriver.'};
+}
+module.exports = {requestPath, dedicated, initialReport};
 
 async function listen(handler) {
   const server = http.createServer(handler);
@@ -306,9 +311,7 @@ async function main() {
   const {values, positionals} = parseArgs({allowPositionals:true, options:{compare:{type:'string'}}});
   assert.equal(positionals.length, 2, 'node tests/safari.cjs DEMO SORTIE [--compare AVANT/report.json]');
   const demo = prepare(...positionals, values.compare);
-  const report = {protocol:'safari/1', fixtures:demo.fixtures, session:{created:false, deleted:false},
-    requests:[], samples:[], errors:[], screenshots:0,
-    note:'Safari macOS dans sa fenêtre dédiée. La grille est observée après la navigation WebDriver.'};
+  const report = initialReport(demo);
   if (demo.previous) assert.equal(demo.previous.protocol,report.protocol);
   const server = await serve(demo, report);
   try {
