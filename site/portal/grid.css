@@ -25,6 +25,29 @@ body:not(:has(nav.ready)) #signature, body:has(dialog[open]) #signature,
 #signature[data-symbol] #np-entier {display:none}
 #np-abeille {filter:drop-shadow(0 2px 3px #4f1b0099)}
 #np-nom {filter:drop-shadow(0 1px 2px #351200)}
+@media (prefers-reduced-motion:no-preference) {
+  body:has(nav.ready) #np-perle {animation:np-etirement 7.8s ease-in-out infinite}
+  /* La visite dure 1,6 s. Le bord droit reste le repère du format compact. */
+  body:has(nav.ready) #np-vol {animation:np-envol 64s linear 8s infinite}
+  #portal-backdrop[data-paused] ~ #signature :is(#np-perle,#np-vol),
+  body:has(dialog[open]) #signature :is(#np-perle,#np-vol),
+  #signature[data-covered] :is(#np-perle,#np-vol) {animation-play-state:paused}
+}
+@keyframes np-etirement {
+  0%,100% {transform:translateY(-11px)}
+  56% {transform:translateY(4px)}
+}
+@keyframes np-envol {
+  0% {opacity:0;transform:translate(calc(100% - 88px),148px) rotate(63deg) scale(.07)}
+  .28% {opacity:1;transform:translate(calc(100% - 67px),137px) rotate(53deg) scale(.18)}
+  .63% {transform:translate(calc(100% - 46px),123px) rotate(42deg) scale(.26)}
+  .93% {transform:translate(calc(100% - 33px),106px) rotate(21deg) scale(.29)}
+  1.22% {transform:translate(calc(100% - 29px),88px) rotate(2deg) scale(.28)}
+  1.54% {transform:translate(calc(100% - 31px),72px) rotate(-8deg) scale(.26)}
+  1.8% {transform:translate(calc(100% - 32px),55px) rotate(4deg) scale(.25)}
+  2.1% {opacity:1;transform:translate(calc(100% - 27px),35px) rotate(21deg) scale(.22)}
+  2.5%,100% {opacity:0;transform:translate(calc(100% - 13px),10px) rotate(33deg) scale(.07)}
+}
 button {font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;appearance:none}
 :focus-visible {outline:3px solid currentColor;outline-offset:4px}
 main {
@@ -42,6 +65,9 @@ nav {
   touch-action:pan-y pinch-zoom;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;
   color:#f8f9fa;line-height:1.08
 }
+/* Après pincement, le navigateur peut déplacer la vue dans les deux axes. */
+main:has(> nav[data-native-pan]) {overscroll-behavior:auto}
+nav[data-native-pan] {touch-action:auto}
 nav > div {height:var(--pitch);display:flex;align-items:center;justify-content:center;flex:none}
 nav > div.offset {padding-left:var(--step)}
 nav > div[hidden],#pages[hidden],#actions[hidden] {display:none}

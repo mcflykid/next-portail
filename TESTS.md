@@ -247,3 +247,11 @@ Le contrôle D5 vérifie les quatre grains, douze reflets et au moins 24 paires 
 ### Gestes de navigation
 
 Sur les huit combinaisons de `tests/personalization.cjs`, la molette, Ctrl ou Commande avec la molette, les événements de geste Safari et le pincement à deux doigts restent à la disposition du navigateur. Vérifier la stabilité des cartes, du cartouche et de la page après ces événements et les touches `+`, `-`, `0` et Échap. Sur Chromium mobile, vérifier le changement effectif de `visualViewport.scale` par pincement et le retour à l’échelle initiale. Vérifier à part le balayage horizontal, le changement de page au clavier et le défilement dans une fenêtre.
+
+Après un pincement sur mobile, parcourir la vue agrandie d’un doigt et vérifier le déplacement horizontal natif sans changement de page. Retrouver la pagination à l’échelle initiale. Vérifier également l’absence d’interception sur WebKit en lui présentant une échelle agrandie.
+
+### Heure et cartouche
+
+Sur `tests/honeycomb.cjs`, relever le bord intérieur de l’alvéole en 24 points répartis sur la largeur de l’heure. Le milieu entre la moyenne de ces mesures et le haut de la ligne de date doit coïncider avec le centre du texte à un pixel près. Contrôler aussi les pixels des chiffres et de la date à plusieurs densités. Vérifier la position commune des autres titres.
+
+Échantillonner le mouvement de la goutte, son retour, le passage bref de la petite abeille et son absence au repos. Vérifier la zone occupée sur les grands et petits écrans, la pause pendant une fenêtre et en arrière-plan, le mode de mouvement réduit, le réglage sans animation, l’image personnelle et le retour du focus.

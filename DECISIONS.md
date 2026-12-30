@@ -166,4 +166,12 @@ Les quatre grains du brossé, du texturé et du carbone sont conservés avec leu
 
 ## 2026-12-30 · Zoom de la grille
 
-Après essai dans Safari, le propriétaire a retiré le zoom interne de D08. La molette déplaçait les alvéoles et faisait disparaître le cartouche. La taille dépend uniquement de la disposition responsive. Le pincement et les raccourcis d’agrandissement restent disponibles dans le navigateur. Les flèches et les gestes horizontaux conservent leur rôle de pagination. La référence historique des icônes décrit toujours la version initiale.
+Après essai dans Safari, le propriétaire a retiré le zoom interne de D08. La molette déplaçait les alvéoles et faisait disparaître le cartouche. La grille adapte la taille des alvéoles aux dimensions de la fenêtre. Le pincement et les raccourcis d’agrandissement restent disponibles dans le navigateur. Les flèches et les gestes horizontaux conservent leur rôle de pagination. La référence historique des icônes décrit toujours la version initiale.
+
+Le premier changement rétablissait le pincement. Une fois la page agrandie, un glissement à un doigt pouvait encore changer de page. De plus, la limitation du défilement dans la grille empêchait de parcourir la vue agrandie. Lorsque l’échelle de la zone visible dépasse un, le navigateur reprend les déplacements dans les deux axes. À l’échelle normale, la pagination retrouve son geste horizontal.
+
+## 2026-12-30 · Heure et animation du rayon
+
+Le calcul fondé sur la pointe haute de l’hexagone donnait trop de place à l’heure. Les chiffres s’étendent aussi sous les deux côtés inclinés. Pour la vérification, relever le bord intérieur sur la largeur du texte et comparer la hauteur libre moyenne au-dessus des chiffres à celle qui précède la date. La ligne de base du SVG est fixe. La date reste sur la ligne de titre des autres cartes.
+
+La coulée conserve son point d’attache. Seule sa perle se déplace, avec ses reflets. Une copie réduite du symbole passe en arrière du nom, à l’intérieur du même SVG, pendant 1,6 seconde toutes les 64 secondes. Le premier passage commence après huit secondes de visibilité. Le dessin principal reste immobile. Les deux mouvements sont indépendants du fond et s’arrêtent quand la signature est masquée, quand l’onglet est caché ou quand les animations sont désactivées.

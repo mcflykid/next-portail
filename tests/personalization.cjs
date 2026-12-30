@@ -93,9 +93,9 @@ async function gridState(page) {
   });
 }
 
-async function nativeZoom(page) {
+async function nativeZoom(page,engine) {
   const before=await gridState(page);
-  const intercepted=await page.evaluate(()=>{
+  const intercepted=await page.evaluate(webkit=>{
     const nav=document.querySelector('nav');
     const events=[];
     const send=(event,name=event.type)=>{if(!nav.dispatchEvent(event)) events.push(name)};
@@ -113,14 +113,56 @@ async function nativeZoom(page) {
     touch('touchstart',pair,pair);
     touch('touchmove',spread,spread);
     touch('touchend',[],spread);
+    // Sans CDP, simuler uniquement l’échelle signalée par WebKit et vérifier
+    // que le déplacement à un doigt reste à la disposition du navigateur.
+    if(webkit) {
+      try {
+        Object.defineProperty(visualViewport,'scale',{configurable:true,value:1.75});
+        visualViewport.dispatchEvent(new Event('resize'));
+        touch('touchstart',[pair[1]],[pair[1]]);
+        touch('touchmove',[pair[0]],[pair[0]]);
+        touch('touchend',[],[pair[0]]);
+      } finally {
+        delete visualViewport.scale;
+        visualViewport.dispatchEvent(new Event('resize'));
+      }
+    }
     return events;
-  });
+  },engine==='webkit');
   assert.deepEqual(intercepted,[],'Gestes réservés au navigateur');
   assert.deepEqual(await gridState(page),before,'La grille change de taille après un geste natif');
   for(const key of ['+','-','0','Escape']) {
     await page.keyboard.press(key);
     assert.deepEqual(await gridState(page),before,'La touche '+key+' modifie la grille');
   }
+}
+
+async function pinchAndPan(page,cdp,viewport) {
+  const [w,h]=viewports[viewport];
+  const before=await gridState(page);
+  const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+  const fingers=span=>[{x:w/2-span,y:h/2},{x:w/2+span,y:h/2}];
+  await send('touchStart',...fingers(30));
+  for(const span of [45,60,75,90]) await send('touchMove',...fingers(span));
+  await send('touchEnd');
+  await page.waitForFunction(()=>visualViewport.scale>1);
+  assert.deepEqual(await gridState(page),before,'Le pincement a déplacé la grille');
+  const visible=await page.evaluate(()=>({
+    left:visualViewport.offsetLeft,width:visualViewport.width,height:visualViewport.height
+  }));
+  for(const [i,part] of [.75,.65,.55,.45,.35,.25].entries()) {
+    await send(i?'touchMove':'touchStart',{x:visible.width*part,y:visible.height/2});
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+  }
+  await send('touchEnd');
+  assert.equal(await page.locator('#pages small').textContent(),before.page,'Le déplacement a tourné la page');
+  // Atteindre le bord droit avant de rétablir l’échelle évite une course avec l’inertie.
+  await page.waitForFunction(left=>visualViewport.offsetLeft>left+1 &&
+    visualViewport.offsetLeft+visualViewport.width>=innerWidth-1,visible.left);
+  assert.deepEqual(await gridState(page),before,'Le déplacement natif a déplacé la grille');
+  await cdp.send('Emulation.resetPageScaleFactor');
+  await page.waitForFunction(()=>visualViewport.scale===1 && visualViewport.offsetLeft===0);
+  assert.deepEqual(await gridState(page),before,'La grille a changé après le retour à l’échelle initiale');
 }
 
 // Sur WebKit, une ouverture encore active pouvait reprendre la main après
@@ -191,6 +233,9 @@ async function exercise(browser,engine,viewport) {
     await ready();
     await capture('historique');
     const baseline=await geometry(page,30);
+    const cdp=engine==='chromium' && viewport!=='desktop'?await context.newCDPSession(page):null;
+    if(cdp) await pinchAndPan(page,cdp,viewport);
+    if(engine==='webkit') await nativeZoom(page,engine);
     if(viewport==='landscape') await earlyReturn(page,engine);
     let catalog=configured('clair',false,'S');
     let reads=0;
@@ -262,7 +307,7 @@ async function exercise(browser,engine,viewport) {
       await page.evaluate(()=>window.dispatchEvent(new WheelEvent('wheel',{deltaX:-120,cancelable:true})));
     } else await page.mouse.wheel(-120,0);
     await q('nav [data-key=cpu]').waitFor();
-    await nativeZoom(page);
+    await nativeZoom(page,engine);
     await geometry(page,31);
     if(viewport!=='desktop') {
       await q('#pages button:last-child').tap();
@@ -270,8 +315,7 @@ async function exercise(browser,engine,viewport) {
       await q('#pages button:first-child').tap();
       await geometry(page,31);
     }
-    if(engine==='chromium' && viewport!=='desktop') {
-      const cdp=await context.newCDPSession(page);
+    if(cdp) {
       const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
       const {x,y,width,height}=await cpu.locator('.bubble').boundingBox();
       await send('touchStart',{x:x+width/2,y:y+height/2});
@@ -291,15 +335,13 @@ async function exercise(browser,engine,viewport) {
       assert.equal(await q('#pages small').innerText(),'2/2');
       await page.keyboard.press('ArrowLeft');
       await geometry(page,31);
-      const before=await gridState(page);
-      const fingers=span=>[{x:w/2-span,y:h/2},{x:w/2+span,y:h/2}];
-      await send('touchStart',...fingers(30));
-      for(const span of [45,60,75,90]) await send('touchMove',...fingers(span));
+      await pinchAndPan(page,cdp,viewport);
+      await send('touchStart',{x:w*.75,y:h*.6});
+      await send('touchMove',{x:w*.25,y:h*.6});
       await send('touchEnd');
-      await page.waitForFunction(()=>visualViewport.scale>1);
-      assert.deepEqual(await gridState(page),before,'Le pincement a déplacé la grille');
-      await cdp.send('Emulation.resetPageScaleFactor');
-      await page.waitForFunction(()=>visualViewport.scale===1);
+      await geometry(page,2);
+      await page.keyboard.press('ArrowLeft');
+      await geometry(page,31);
       await cdp.detach();
     }
     await q('nav [data-key=radarr]').evaluate(a=>{

@@ -72,9 +72,23 @@ function geometry(compact) {
         const middle=(bounds.top+bounds.height/2-r.top)/r.height;
         check(middle>=.35 && middle<=.45,'Heure non centrée au-dessus de la date');
         const edge=paths[0];
-        const top=edge.getBoundingClientRect().top+parseFloat(getComputedStyle(edge).strokeWidth)*edge.getScreenCTM().d/2;
+        // Les chiffres occupent aussi les deux pans inclinés. Mesurer le bord
+        // intérieur sur toute la largeur de l’heure, pas uniquement à la pointe.
+        const inverse=edge.getScreenCTM().inverse();
+        const roof=Array.from({length:24},(_,i)=>{
+          const x=bounds.left+(i+.5)*bounds.width/24;
+          let top=r.top,bottom=y;
+          while(bottom-top>.1) {
+            const mid=(top+bottom)/2;
+            const p=new DOMPoint(x,mid).matrixTransform(inverse);
+            if(edge.isPointInFill(p) && !edge.isPointInStroke(p)) bottom=mid;
+            else top=mid;
+          }
+          return bottom;
+        });
+        const top=roof.reduce((sum,v)=>sum+v,0)/roof.length;
         const dateTop=node.querySelector('.caption').getBoundingClientRect().top;
-        near(bounds.top+bounds.height/2,(top+dateTop)/2,'Centrage vertical entre le bord intérieur et la date');
+        near(bounds.top+bounds.height/2,(top+dateTop)/2,'Centrage vertical entre les pans et la date');
         check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
           node.querySelector('.caption').textContent),'Date française sur la ligne de titre');
       }
@@ -234,7 +248,7 @@ function signature() {
     if(b.left>=bounds.right+2 || b.top>=bounds.bottom+2) continue;
     // Le bord inférieur remonte sous le nom. Vérifier les silhouettes
     // effectivement peintes jusque dans les coins, y compris le filet de miel.
-    for(const shape of logo.querySelectorAll('#np-rayon, #np-miel-bord')) {
+    for(const shape of logo.querySelectorAll('#np-rayon, #np-filet, #np-miel-bord')) {
       if(!shape.getClientRects().length) continue;
       const inverse=shape.getScreenCTM().inverse();
       for(let y=b.top-2;y<=bounds.bottom;y++)
@@ -246,6 +260,53 @@ function signature() {
   if(document.querySelector('link[rel=icon]')?.getAttribute('href')!=='/icons/next.svg')
     return 'Favicon absent';
   return 'ok';
+}
+
+// Échantillonner une période CSS sans attendre la prochaine visite de l’abeille.
+function signatureMotion() {
+  const logo=document.querySelector('#signature');
+  const drop=logo.querySelector('#np-miel-bord');
+  const visitor=logo.querySelector('#np-vol');
+  if(!visitor?.querySelector('use[href="#np-abeille"]')) throw Error('Abeille de passage absente');
+  const box=logo.getBoundingClientRect();
+  const unit=box.height/206;
+  const [honey,flight]=[drop.closest('g'),visitor].map(n=>n.getAnimations()[0]);
+  if(!honey || !flight) throw Error('Mouvement du cartouche absent');
+  const timing=flight.effect.getTiming();
+  if(timing.iterations!==Infinity || timing.duration<30000 || timing.delay<1000)
+    throw Error('Le passage doit rester rare');
+  const shapes=[...document.querySelectorAll('nav > div:not([hidden]) .orbit, #pages:not([hidden])')]
+    .map(e=>e.getBoundingClientRect());
+  const center=el=>{
+    const b=el.getBoundingClientRect();
+    if(b.left<box.left-1 || b.right>box.right+1 || b.top<box.top-1 || b.bottom>box.bottom+1 ||
+       shapes.some(r=>r.left<b.right && r.right>b.left && r.top<b.bottom && r.bottom>b.top))
+      throw Error('Trajectoire hors cartouche ou sur la grille');
+    return [b.x+b.width/2,b.y+b.height/2];
+  };
+  const measure=(animation,step)=>{
+    // Changer seulement le temps. Un appel à play() prendrait la main sur
+    // animation-play-state et empêcherait la pause CSS à l’ouverture.
+    const start=animation.currentTime;
+    const {duration,delay}=animation.effect.getTiming();
+    const points=[];
+    for(let i=0;i<=200;i++) {
+      animation.currentTime=delay+i*duration/200;
+      step(points);
+    }
+    animation.currentTime=start;
+    return points;
+  };
+  const ys=measure(honey,a=>a.push(center(drop)[1]));
+  const distance=(Math.max(...ys)-Math.min(...ys))/unit;
+  if(distance<8 || distance>25 || Math.abs(ys[0]-ys.at(-1))>.1 ||
+     ys.some((y,i)=>i && Math.abs(y-ys[i-1])>unit))
+    throw Error('Étirement et retour de la goutte');
+  const trail=measure(flight,a=>{
+    if(Number(getComputedStyle(visitor).opacity)>.08) a.push(center(visitor));
+  });
+  if(trail.length<3 || trail.length>12 || trail.at(-1)[0]<=trail[0][0] ||
+     trail.at(-1)[1]>=trail[0][1]-60*unit) throw Error('Trajectoire ou durée du passage');
 }
 
 async function exercise(browser,width,height) {
@@ -261,6 +322,7 @@ async function exercise(browser,width,height) {
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
     assert.equal(await page.evaluate(signature),'ok');
+    await page.evaluate(signatureMotion);
     const before=await page.evaluate(positions);
     const book=page.locator('nav [data-key=bookorbit]');
     for(const target of [page.locator('nav [data-key=alerts]'),book]) {
@@ -276,6 +338,8 @@ async function exercise(browser,width,height) {
     const dialog=page.locator('dialog[open][data-module=bookorbit]');
     await dialog.locator('.slide').first().waitFor();
     assert(!await page.locator('#signature').isVisible(),'Signature visible sur la fenêtre');
+    assert.deepEqual(await page.locator('#signature').evaluate(el=>
+      el.getAnimations({subtree:true}).map(a=>a.playState)),['paused','paused']);
     assert(await dialog.evaluate(n=>n.contains(document.activeElement)),'Focus dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.locator('dialog[open]').waitFor({state:'hidden'});
@@ -379,6 +443,12 @@ async function appearance(browser) {
     assert.deepEqual(active,names.map(name=>name+' '+state));
   };
   const sweep=['portal-east','portal-south'];
+  const badge=async state=>{
+    const active=await page.locator('#signature').evaluate(el=>
+      el.getAnimations({subtree:true}).map(a=>a.playState));
+    assert.deepEqual(active,state?[state,state]:[],'Animation du rayon');
+    if(!state) assert.equal(await page.locator('#np-vol').evaluate(n=>getComputedStyle(n).opacity),'0');
+  };
   const modes={pulse:['portal-pulse'],balayage:sweep,balayage_libre:sweep,fixe:[]};
   const native=async (mode,material)=>{
     assert.equal(await layer.getAttribute('data-mode'),mode);
@@ -451,6 +521,7 @@ async function appearance(browser) {
     assert.notEqual(axes[0].duration,axes[1].duration,'Le balayage libre varie sa trajectoire');
     await page.evaluate(()=>{document.documentElement.dataset.motion='off'});
     await motion([]);
+    await badge();
     await page.evaluate(()=>{delete document.documentElement.dataset.motion});
     await native('balayage_libre','carbone');
     await fragment('inconnu');
@@ -461,6 +532,7 @@ async function appearance(browser) {
     await picture(photo,photoURL);
     assert.equal(await page.evaluate(signature),'ok','Signature sur le fond personnel');
     await motion([]);
+    await badge('running');
     await fragment('carbone/balayage_libre');
     await picture(photo,photoURL);
     await motion([]);
@@ -481,6 +553,7 @@ async function appearance(browser) {
             document.dispatchEvent(new Event('visibilitychange'));
           });
           await motion(names,'paused');
+          await badge('paused');
           await Promise.all([page.waitForResponse(origin+'/portal/modules.txt'),page.evaluate(()=>{
             delete document.hidden;
             document.dispatchEvent(new Event('visibilitychange'));
@@ -488,8 +561,10 @@ async function appearance(browser) {
           await motion(names);
           await page.emulateMedia({reducedMotion:'reduce'});
           await motion([]);
+          await badge();
           await page.emulateMedia({reducedMotion:'no-preference'});
           await motion(names);
+          await badge('running');
         }
         await visit(mode,material,icon,background);
         await picture(logo,logoURL);

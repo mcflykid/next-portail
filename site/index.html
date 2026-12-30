@@ -111,11 +111,19 @@
       <path d="M47 25 58 8Q62 2 77 4M95 13 103 29 120 29M134 25 146 6 155 4M192 30 214 28M229 12 238 9M317 12 322 5 337 4M399 19 407 6Q412 2 426 5M442 15 449 27M441 146 436 151 420 150M133 174 127 177 112 176"
         fill="none" stroke="#fff1a7" stroke-width="2.6" stroke-linecap="round"/>
       <use href="#np-rayon" fill="url(#np-ombre)"/>
-      <path id="np-miel-bord" fill="url(#np-coulee)" d="M13 118C18 110 24 118 32 118Q44 116 48 129L53 139Q41 130 40 146L40 162C40 172 49 177 47 188C45 201 25 202 24 189C22 179 32 170 32 156L31 141Q31 131 21 130C12 130 10 126 13 118Z"/>
-      <path d="M36 156Q35 169 27 179C16 201 48 205 47 185Q47 179 40 169L38 158Z" fill="url(#np-goutte)"/>
+      <!-- Le filet reste accroché à la cire. La perle garde son volume et ses reflets. -->
+      <path id="np-filet" fill="url(#np-coulee)" d="M13 118C18 110 24 118 32 118Q44 116 48 129L53 139Q41 130 40 146V161H32L31 141Q31 131 21 130C12 130 10 126 13 118Z"/>
+      <g id="np-perle">
+        <path id="np-miel-bord" fill="url(#np-coulee)" d="M31.8 154H40V162C40 172 49 177 47 188C45 201 25 202 24 189C22 179 32 170 32 156Z"/>
+        <path d="M36 156Q35 169 27 179C16 201 48 205 47 185Q47 179 40 169L38 158Z" fill="url(#np-goutte)"/>
+        <path d="M27 187Q27 182 30 179" fill="none" stroke="#fff6c1" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M33 194Q40 196 43 189" fill="none" stroke="#ffed9c" stroke-width="2"/>
+      </g>
       <path d="M12 107Q16 117 29 113Q40 110 46 123C41 132 32 126 28 126Q13 127 12 107Z" fill="url(#np-peau)" opacity=".8"/>
-      <path d="M16 116Q20 119 27 118M30 118Q37 117 40 121M33 140 34 154M27 187Q27 182 30 179" fill="none" stroke="#fff6c1" stroke-width="2.5" stroke-linecap="round"/>
-      <path d="M33 194Q40 196 43 189" fill="none" stroke="#ffed9c" stroke-width="2"/>
+      <path d="M16 116Q20 119 27 118M30 118Q37 117 40 121M33 140 34 154" fill="none" stroke="#fff6c1" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <g id="np-vol" opacity="0">
+      <use href="#np-abeille" transform="translate(-108 -90)"/>
     </g>
     <g id="np-abeille" transform="translate(15 16) scale(1.4)">
       <g id="np-lisere" fill="none" stroke="#ffffff" stroke-width="1.42" stroke-linecap="round" stroke-linejoin="round">

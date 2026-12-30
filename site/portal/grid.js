@@ -172,10 +172,15 @@ export function initGrid(dials) {
   }
   dials.forEach(align);
 
+  // Après un pincement, laisser le navigateur parcourir la page agrandie.
+  const nativePan=()=>window.visualViewport?.scale>1;
+  const syncPan=()=>nav.toggleAttribute('data-native-pan',nativePan());
+  window.visualViewport?.addEventListener('resize',syncPan);
+  syncPan();
   const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
   let wheelTime=-Infinity,wheelX=0,turned=false;
   window.addEventListener('wheel',event=>{
-    if(event.ctrlKey || event.metaKey || inactive() || pages.length<2) return;
+    if(event.ctrlKey || event.metaKey || inactive() || pages.length<2 || nativePan()) return;
     if(!event.shiftKey && Math.abs(event.deltaX)<=Math.abs(event.deltaY)) return;
     event.preventDefault();
     if(event.timeStamp-wheelTime>180) {wheelX=0;turned=false}
@@ -188,13 +193,13 @@ export function initGrid(dials) {
   },{passive:false});
   let swipe;
   viewport.addEventListener('touchstart',event=>{
-    swipe=event.touches.length===1 && pages.length>1?event.touches[0]:null;
+    swipe=event.touches.length===1 && pages.length>1 && !nativePan()?event.touches[0]:null;
   },{passive:true});
   viewport.addEventListener('touchcancel',()=>{swipe=null});
   viewport.addEventListener('touchend',event=>{
     const start=swipe;
     swipe=null;
-    if(!start || event.touches.length || event.changedTouches.length!==1 || inactive()) return;
+    if(!start || event.touches.length || event.changedTouches.length!==1 || inactive() || nativePan()) return;
     const end=event.changedTouches[0];
     const dx=start.clientX-end.clientX, dy=start.clientY-end.clientY;
     if(Math.abs(dx)>44 && Math.abs(dx)>Math.abs(dy)*1.3) {
