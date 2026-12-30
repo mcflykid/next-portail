@@ -74,6 +74,32 @@ case "$name $1" in
     test "$#" = 3 && test "$2" = --check || exit 99
     test "$(cat "$3")" = metadata
     release_step notices 53 ;;
+  'sh scripts/attest.sh') exec /bin/sh "$@" ;;
+  'node scripts/inventory.mjs')
+    test "$#" = 8
+    test "$DOCKER_DEFAULT_PLATFORM" = "linux/$5"
+    test "$6" = "$revision"
+    test "$7" = 0.2.0
+    test "$(cat "$2")" = "save-$5"
+    test "$(cat "$3")" = "build-$5"
+    test "$(cat "$4")" = "inspect-$DOCKER_CONTEXT-$5"
+    test "$8" = "$(dirname "$2")/$5.spdx.json"
+    release_step "inventaire-$DOCKER_CONTEXT-$5" 81
+    case "$FAILURE" in
+      rapport-absent) ;;
+      rapport-remplacé) echo remplacé >"$8" ;;
+      rapport-lien) echo rapport >"$HOME/lien"; ln -s "$HOME/lien" "$8" ;;
+      *) echo rapport >"$8" ;;
+    esac
+    ident=$(proof_id)
+    if test "$FAILURE" = inventaire-divergent; then ident=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi
+    echo "id=$ident"
+    echo "config=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    echo layers=11
+    echo "binary_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    if test "$FAILURE" = inventaire-tronqué; then exit 0; fi
+    echo sbom=sha256:9d3488bbe8cf674f738791e0a932bdaf43d1ebe4463aaebb114fd576e8aafc46
+    if test "$FAILURE" = inventaire-doublon; then echo "id=$ident"; fi ;;
   'node scripts/evidence.mjs')
     case "$2" in
       binary)
@@ -126,7 +152,7 @@ case "$name $1" in
   'sh scripts/reference.sh')
     arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
     release_step "référence-$DOCKER_CONTEXT-$arch" 63 ;;
-  'sh scripts/smoke.sh'|'sh scripts/rehearse.sh')
+  'sh scripts/smoke.sh'|'sh scripts/rotation.sh'|'sh scripts/rehearse.sh')
     arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
     test "$#" = 3
     test "$2" = "next-portail:verify-$revision-$arch"
@@ -402,12 +428,12 @@ const checks = [
   ['metadata',50],['notices',53],['compilation',51],['binary',54],
   ['exemples',57],['version',55],['security',62],['moving',58],['moving-alerts',59],['t8',60],
   ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
-  ['save-amd64',71],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
+  ['save-amd64',71],['inventaire-banc-fictif-amd64',81],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
   ['id-invité-amd64',56],['référence-invité-amd64',63],['smoke-invité-amd64',64],
-  ['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
-  ['plateforme-arm64',69],['save-arm64',71],['id-banc-fictif-arm64',56],
+  ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
+  ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],
   ['référence-banc-fictif-arm64',63],['smoke-banc-fictif-arm64',64],
-  ['rehearse-banc-fictif-arm64',64],['head-final',67]
+  ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['head-final',67]
 ];
 const controls = result => [...result.trace.matchAll(/^contrôle (\S+)$/gm)].map(match=>match[1]);
 
@@ -428,6 +454,17 @@ for (const [index,[failure,code]] of checks.entries()) {
   });
 }
 
+for (const failure of ['rapport-absent','rapport-remplacé','rapport-lien','inventaire-divergent',
+  'inventaire-tronqué','inventaire-doublon']) {
+  test('un inventaire inutilisable bloque les essais et l’envoi · '+failure,t=>{
+    const result=fixture(t,failure,{dual:true})('--release');
+    assert.equal(result.code,1,result.err);
+    assert.ok(controls(result).includes('inventaire-banc-fictif-amd64'));
+    assert.doesNotMatch(result.trace,/image load|sh scripts\/reference|docker push|imagetools create/);
+    assert.deepEqual(result.files,['sentinelle']);
+  });
+}
+
 for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-final',67]]) {
   test('le crochet contrôle le commit émis et les erreurs Git, ' + (failure || 'succès'),t=>{
     const result=fixture(t,failure,{hook:true})();
@@ -439,7 +476,7 @@ for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-fin
 }
 
 for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
-  for (const stage of ['chargement','référence-invité-amd64','smoke-invité-amd64','rehearse-invité-amd64']) {
+  for (const stage of ['chargement','référence-invité-amd64','smoke-invité-amd64','rotation-invité-amd64','rehearse-invité-amd64']) {
     test('F11, le sous-shell interrompt la recette sur '+signal+' à '+stage,t=>{
       const result=fixture(t,stage+'-'+signal,{dual:true})('--release');
       assert.equal(result.code,code,result.err);

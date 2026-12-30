@@ -134,7 +134,10 @@ if [ "$release" = 1 ]; then
     platform=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')
     test "$platform" = "linux/$arch"
     docker image save -o "$archive" "$image"
-    tested=$(node scripts/evidence.mjs id "$archive" "$build" "$inspect" "$arch" "$revision" "$version")
+    sh scripts/attest.sh "$archive" "$build" "$inspect" "$arch" "$revision" "$version" \
+      "$evidence/$arch.spdx.json" > "$evidence/$arch.proof"
+    tested=$(sed -n 's/^id=//p' "$evidence/$arch.proof")
+    test -n "$tested"
     # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
     (
       # Le sous-shell réinitialise les pièges, y compris pour un signal qui
@@ -151,6 +154,7 @@ if [ "$release" = 1 ]; then
       fi
       sh scripts/reference.sh
       sh scripts/smoke.sh "$image" "$tested"
+      sh scripts/rotation.sh "$image" "$tested"
       sh scripts/rehearse.sh "$image" "$tested"
     )
   done
