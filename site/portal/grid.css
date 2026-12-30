@@ -159,7 +159,7 @@ nav .caption.extended {
   nav :is(a,button):hover .orbit path {fill:color-mix(in srgb,currentColor 18%,#05070a)}
   nav :is(a,button):hover .caption {color:white}
 }
-@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
   html:not([data-motion=off]) nav :is(a,button) .orbit path {
     fill:color-mix(in srgb,currentColor calc(var(--proximity,0)*22%),#000);
     transition:fill .16s ease-out

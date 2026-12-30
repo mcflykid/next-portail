@@ -378,6 +378,20 @@ async function exercise(browser,width,height) {
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
     if(width===1344) await proximity(page,settled);
+    if(width===390) {
+      // WebKit peut restaurer :focus-visible après une fermeture au toucher.
+      const cpu=page.locator('nav [data-key=cpu]');
+      const size=()=>cpu.evaluate(n=>n.querySelector('.dial svg').getBoundingClientRect().width);
+      const initial=await size();
+      assert(initial>0);
+      await cpu.tap();
+      await page.locator('dialog[open][data-module=cpu]:not(.moving) button[aria-label=Fermer]').tap();
+      await page.locator('dialog[open]').waitFor({state:'hidden'});
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      await settled();
+      assert(await cpu.evaluate(n=>n===document.activeElement));
+      assert.equal(await size(),initial,'Aucun agrandissement après fermeture au toucher');
+    }
     const before=await page.evaluate(positions);
     const book=page.locator('nav [data-key=bookorbit]');
     for(const target of [page.locator('nav [data-key=alerts]'),book]) {

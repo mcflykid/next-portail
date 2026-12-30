@@ -113,6 +113,10 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - **D7, changement de mois sans historique.** Le 31 décembre à 23 h 30 UTC, les deux moteurs terminaient le calendrier en décembre malgré le passage en janvier à Paris. Le calcul du jour du portail corrige ce seul repli. La date d’une mesure reste prioritaire. Les deux reproductions et les six parcours intégrés des 19 fenêtres passent après correction.
 
+- **D7, retour tactile.** 10 a levé la réserve de calendrier sur `b6b760f`, revue `77d9ecc58a1e84096403ee851fa32eba0a1f628e58f52c09402378617d311456`. Les 56 ouvertures depuis l’origine et les cinq renvois vers l’authentification réussissent. Les nuages de la fenêtre Météo occupent volontairement deux largeurs en arrière-plan. Contrôler leur masque, leur absence d’interception et le cadrage du contenu visible. 07 relève un agrandissement résiduel au retour tactile de CPU sous WebKit. 01 reprend `site/portal/grid.css` et `tests/honeycomb.cjs` pour ce cas.
+
+- **D7, pointeur précis.** Sur WebKit tactile, le pictogramme de CPU mesurait 34,30 px avant ouverture et 36,94 px après fermeture. Le navigateur rétablissait le focus visible et sa mise à l’échelle. Restreindre l’animation de proximité aux pointeurs précis avec survol conserve la restitution du focus et la taille initiale. Les deux reproductions et les 14 parcours de grille passent. Les 30 cibles au pointeur gardent toutes au moins 2 px entre le texte et le dessin. Le remplissage de Seedbox réagit en conservant la taille et l’alternance des deux indications de transfert.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise
