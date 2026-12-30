@@ -201,6 +201,21 @@ fn gallery_owner(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn retain_plex_groups(fields: &mut Value, keep: impl Fn(&str) -> bool + Copy) -> bool {
+    let data = &mut fields["additions"];
+    for field in ["groups", "counts", "sections", "sectionScopes"] {
+        if let Some(map) = data[field].as_object_mut() {
+            map.retain(|name, _| keep(name));
+        }
+    }
+    for field in ["failedGroups", "limitedGroups", "revokedGroups"] {
+        if let Some(list) = data[field].as_array_mut() {
+            list.retain(|v| v.as_str().is_some_and(keep));
+        }
+    }
+    data["groups"].as_object().is_some_and(|g| !g.is_empty())
+}
+
 // Un changement de génération annule la collecte sans effacer les autres propriétaires.
 pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
     match key {
@@ -216,24 +231,9 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
             });
             fields[key]["cpu"].is_number() || fields[key]["ram"].is_number()
         }
-        "additions" => {
-            let keep = |s: &str| {
-                gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
-            };
-            for field in ["groups", "counts", "sections", "sectionScopes"] {
-                if let Some(map) = fields[key][field].as_object_mut() {
-                    map.retain(|name, _| keep(name));
-                }
-            }
-            for field in ["failedGroups", "limitedGroups", "revokedGroups"] {
-                if let Some(list) = fields[key][field].as_array_mut() {
-                    list.retain(|v| v.as_str().is_some_and(keep));
-                }
-            }
-            fields[key]["groups"]
-                .as_object()
-                .is_some_and(|g| !g.is_empty())
-        }
+        "additions" => retain_plex_groups(fields, |s| {
+            gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
+        }),
         "services" => {
             if let Some(map) = fields.as_object_mut() {
                 map.retain(|name, _| {
@@ -263,6 +263,27 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
 }
 
 impl Assets {
+    pub fn revoke_plex_groups(
+        &mut self,
+        revoked: &[Value],
+        fields: &mut Value,
+        old: &mut Value,
+    ) -> bool {
+        let keep = |name: &str| {
+            !matches!(gallery_owner(name), Some(("additions", _)))
+                || !revoked.iter().any(|group| group == name)
+        };
+        // La fiche peut déjà être séparée du relevé. Une nouvelle panne avant
+        // publication ne doit pas non plus reprendre la dernière date du groupe.
+        self.groups.retain(|name, _| keep(name));
+        self.revision = None;
+        if let Some(statuses) = old.get_mut("galleryStatus").and_then(Value::as_object_mut) {
+            statuses.retain(|name, _| keep(name));
+        }
+        fields["additions"]["partial"] = json!(true);
+        retain_plex_groups(fields, keep)
+    }
+
     pub fn prune(&mut self, key: &str, ctx: &Context, active: bool) {
         let size = self.groups.len();
         self.groups.retain(|name, _| {

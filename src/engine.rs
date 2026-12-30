@@ -329,6 +329,23 @@ impl Engine {
             match result {
                 Ok(mut value) if value.is_object() => {
                     if export::delay(key, w.started_at, now, job.task.interval) == 0 {
+                        // Le refus d’accès reste valable au changement de jour.
+                        if key == "additions"
+                            && let Some(revoked) = value[key]["revokedGroups"]
+                                .as_array()
+                                .filter(|v| !v.is_empty())
+                            && let Some((_, fields)) = job.good.as_mut()
+                        {
+                            if !self
+                                .assets
+                                .revoke_plex_groups(revoked, fields, &mut self.previous)
+                            {
+                                job.good = None;
+                                job.needs_prepare = false;
+                                job.restored = false;
+                            }
+                            self.dirty = true;
+                        }
                         // Le résultat appartient à la veille. Reprendre sans le publier.
                         job.due = Instant::now();
                         continue;
@@ -1293,6 +1310,129 @@ fn unavailable_optional_history_and_filtered_location() {
     assert_eq!(d["additions"]["limitedGroups"], json!(["Séries"]));
     assert_eq!(d["location"], json!({"country":"France","city":"Test"}));
     assert!(!d.to_string().contains("excluded"));
+}
+
+#[test]
+fn plex_midnight_withdraws_a_prepared_gallery() {
+    check_midnight_revocation(true);
+}
+
+#[test]
+fn plex_midnight_withdraws_a_pending_gallery() {
+    check_midnight_revocation(false);
+}
+
+#[cfg(test)]
+fn check_midnight_revocation(prepared: bool) {
+    let midnight = crate::config::timezone()
+        .to_timestamp(jiff::civil::date(2026, 12, 30).at(0, 0, 0, 0))
+        .unwrap()
+        .as_second();
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for id in ["additions", "radarr", "sonarr", "bookorbit"] {
+        let path = root.path().join(id);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(
+            path.join("module.json"),
+            r#"{"sources":["additions","bookorbit"]}"#,
+        )
+        .unwrap();
+    }
+    let books = crate::settings::BookOrbit {
+        livres: Some(3),
+        ..Default::default()
+    };
+    let offline = |at| Context::mock(at, |_, _| Err("timeout")).with_books(books.clone());
+    let mut engine = Engine::open(offline(midnight - 2), out.path()).unwrap();
+    engine.scan(root.path()).unwrap();
+    let observed = midnight - 60;
+    for (key, groups, counts) in [
+        (
+            "bookorbit",
+            json!({"Livres":[{"title":"Roman"}]}),
+            json!({"Livres":1}),
+        ),
+        (
+            "additions",
+            json!({"Films":[{"title":"Retiré","cover":"ancienne"}],"Séries":[{"title":"Saison"}]}),
+            json!({"Films":3,"Séries":2}),
+        ),
+    ] {
+        let job = engine.jobs.get_mut(key).unwrap();
+        job.good = Some((
+            observed,
+            json!({(key):{"day":"2026-12-29","groups":groups,"counts":counts}}),
+        ));
+        job.needs_prepare = true;
+        job.due = Instant::now() + Duration::from_secs(30);
+    }
+    let gallery = out.path().join("nouveautes.json");
+    if prepared {
+        assert_eq!(engine.publish().unwrap()["additions"]["counts"]["Films"], 3);
+        assert!(
+            std::fs::read_to_string(&gallery)
+                .unwrap()
+                .contains("Retiré")
+        );
+    }
+    let mut after = offline(midnight + 1);
+    after.output = out.path().into();
+    after.active = engine.ctx.active.clone();
+    after.owners = engine.ctx.owners.clone();
+    engine.ctx = after;
+    engine.dirty = false;
+    let mut reader = Context::mock(midnight - 2, |_, path| {
+        if path == "/library/sections" {
+            Ok(br#"<MediaContainer size="2"><Directory key="1" type="movie"/><Directory key="2" type="show"/></MediaContainer>"#.to_vec())
+        } else if path.contains("/1/all?") {
+            Err("auth")
+        } else {
+            assert!(path.contains("/2/all?"));
+            Ok(br#"<MediaContainer><Video type="episode" ratingKey="1" grandparentRatingKey="2" grandparentTitle="Tardive" addedAt="99"/></MediaContainer>"#.to_vec())
+        }
+    });
+    reader.active = engine.ctx.active.clone();
+    let cutoff = Instant::now() - Duration::from_secs(3);
+    engine.workers.insert(
+        "additions",
+        Worker {
+            handle: thread::spawn(move || {
+                (
+                    midnight + 1,
+                    crate::modules::additions::read(&reader, "additions"),
+                )
+            }),
+            generation: engine.jobs["additions"].generation.clone(),
+            start: cutoff,
+            started_at: midnight - 2,
+        },
+    );
+    engine.tick(cutoff, Some("additions")).unwrap();
+    assert!(engine.workers.is_empty());
+    let check = |frame: &Value| {
+        let sheet: Value = serde_json::from_slice(&std::fs::read(&gallery).unwrap()).unwrap();
+        assert!(sheet["Films"].is_null(), "préparée = {prepared}");
+        assert!(frame["galleryStatus"]["Films"]["at"].is_null());
+        assert_eq!(sheet["Séries"][0]["title"], "Saison");
+        assert_eq!(sheet["Livres"][0]["title"], "Roman");
+        assert_eq!(frame["galleryStatus"]["Séries"]["at"], observed);
+        assert_eq!(frame["additions"]["day"], "2026-12-30");
+        assert_eq!(frame["additions"]["counts"], json!({}));
+        assert!(frame["additions"]["today"].is_null());
+    };
+    let dirty = engine.dirty;
+    check(engine.publish().unwrap());
+    assert!(dirty);
+    assert!(engine.jobs["additions"].completed.is_none());
+    check(engine.once(root.path()).unwrap());
+    assert_eq!(
+        engine.jobs["additions"].error,
+        Some((midnight + 1, "timeout"))
+    );
+    drop(engine);
+    let mut restart = Engine::open(offline(midnight + 2), out.path()).unwrap();
+    check(restart.once(root.path()).unwrap());
 }
 
 #[test]
