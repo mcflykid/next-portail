@@ -58,10 +58,12 @@ async function inspect(args) {
   check(Array.isArray(items) && items.length === 1);
   return items[0];
 }
-function platform(descriptor,arch) {
+function platform(item,descriptor,arch) {
+  const variant = arch === 'arm64' ? 'v8' : 'v1';
+  check(item.Variant === undefined || item.Variant === variant);
   const p = descriptor?.platform;
   if (p !== undefined) check(p.os === 'linux' && p.architecture === arch &&
-    (p.variant === undefined || p.variant === (arch === 'arm64' ? 'v8' : 'v1')));
+    (p.variant === undefined || p.variant === variant));
 }
 async function checkImage() {
   const selection = env.DOCKER_DEFAULT_PLATFORM ? ['--platform',env.DOCKER_DEFAULT_PLATFORM] : [];
@@ -72,7 +74,7 @@ async function checkImage() {
   env.DOCKER_DEFAULT_PLATFORM ||= 'linux/'+arch;
   check(env.DOCKER_DEFAULT_PLATFORM === 'linux/'+arch);
   if (item.Descriptor) check(item.Descriptor.digest === candidate);
-  platform(item.Descriptor,arch);
+  platform(item,item.Descriptor,arch);
   return Boolean(item.Descriptor);
 }
 async function owned(target) {
@@ -86,9 +88,10 @@ async function checkContainer(descriptor,state) {
   const host = item.HostConfig;
   check(item.Image === candidate && (item.Platform === undefined || item.Platform === 'linux') &&
     (descriptor ? item.ImageManifestDescriptor?.digest === candidate : !item.ImageManifestDescriptor));
-  platform(item.ImageManifestDescriptor,env.DOCKER_DEFAULT_PLATFORM.split('/')[1]);
+  platform(item,item.ImageManifestDescriptor,env.DOCKER_DEFAULT_PLATFORM.split('/')[1]);
   check(item.State.Status === state && item.Config.User === '1000:1000' &&
     host.ReadonlyRootfs === true && host.NetworkMode === 'none' && host.Privileged === false &&
+    host.PidsLimit === 64 && host.Memory === 128 * 1024 * 1024 &&
     host.CapDrop.join() === 'ALL' && !host.CapAdd?.length &&
     host.SecurityOpt.some(opt=>/^no-new-privileges([:=]true)?$/.test(opt)) &&
     !host.Binds?.length && !item.Mounts.length && Object.keys(host.Tmpfs).length === tmpfs.length &&
@@ -229,39 +232,54 @@ observe() {
   "echo 'phase "+index+"'\n"+action+"\nobserve "+state+" "+(title ?? '-')+"\n").join('') +
   'stop\ncd /out/current\nprivate_check Jonquille\necho termine\n';
 
+const privateMarker = /fictif-[12]|_origins|_sourceScope|origin-seed|\/run\/secrets|127\.0\.0\.1:8887|X-Plex-Token/;
+function publicJSON(line,title) {
+  const value = JSON.parse(line);
+  // Les noms de champs comme les valeurs peuvent contenir des échappements Unicode.
+  const decoded = JSON.stringify(value);
+  check(!privateMarker.test(decoded));
+  for (const film of ['Jonquille','Iris']) {
+    if (film !== title) check(!decoded.includes('Film-'+film));
+  }
+  return value;
+}
+
 // La sortie de docker exec est consommée en mémoire, jamais recopiée dans
 // le terminal. Exiger une preuve complète et cohérente à chaque transition.
 function verify(raw) {
-  check(!/fictif-[12]|_origins|_sourceScope|origin-seed|\/run\/secrets|127\.0\.0\.1:8887|X-Plex-Token/.test(raw));
+  check(!privateMarker.test(raw));
   const lines = raw.split('\n');
   let previous;
   for (const [index,[label,,state,title]] of scenarios.entries()) {
     phase = label;
     check(lines.shift() === 'phase '+index);
-    const data = JSON.parse(lines.shift());
+    const data = publicJSON(lines.shift(),title);
     const sheet = lines.shift();
     const status = data.status.plex;
-    check(status.state === state && Number.isSafeInteger(data.timestamp) && data.timestamp > 0);
+    // L’action suit la publication précédente, y compris lors d’un redémarrage.
+    // Les dates ont une précision d’une seconde et peuvent donc être égales.
+    const earliest = previous?.timestamp ?? 1;
+    check(status.state === state && Number.isSafeInteger(data.timestamp) && data.timestamp >= earliest);
     if (state === 'unconfigured') check(status.attempt === null);
-    else check(Number.isSafeInteger(status.attempt) && status.attempt > 0 && status.attempt <= data.timestamp);
+    else check(Number.isSafeInteger(status.attempt) && status.attempt >= earliest && status.attempt <= data.timestamp);
     if (!title) {
       check(sheet === '-' && status.lastSuccess === null && !('plex' in data) && !('playback' in data) &&
         !('plex' in data.versions) && !('plex' in data.observed) && !('plex' in data.stale));
     } else {
-      const rows = JSON.parse(sheet);
+      const rows = publicJSON(sheet,title);
       check(Array.isArray(rows) && rows.length === 1 && rows[0].title === 'Film-'+title &&
         data.versions.plex === createHash('sha256').update(sheet).digest('hex').slice(0,20) &&
         Array.isArray(data.plex) && data.plex.length === 1 &&
         data.plex[0].position === (title === 'Jonquille' ? 2 : 3) &&
         Number.isSafeInteger(status.lastSuccess) && status.lastSuccess > 0 && status.lastSuccess <= status.attempt);
       if (state === 'fresh') {
-        check(data.observed.plex === status.lastSuccess && !('plex' in data.stale));
+        check(status.lastSuccess >= earliest && data.observed.plex === status.lastSuccess && !('plex' in data.stale));
       } else {
         check(data.stale.plex === status.lastSuccess && !('plex' in data.observed) &&
           status.attempt > status.lastSuccess && previous.success === status.lastSuccess && previous.sheet === sheet);
       }
     }
-    previous = {sheet,success:status.lastSuccess};
+    previous = {sheet,success:status.lastSuccess,timestamp:data.timestamp};
   }
   check(lines.length === 1 && lines[0] === 'termine');
 }
