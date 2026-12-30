@@ -7,11 +7,34 @@ case "$image" in -*) exit 2 ;; esac
 unset DOCKER_HOST
 candidate=$(docker image inspect --format '{{.Id}}' "$image")
 id=
+probe_id=
 cleanup() {
+  if [ -n "$probe_id" ]; then docker rm -f "$probe_id" >/dev/null; fi
   if [ -n "$id" ]; then docker stop -t 10 "$id" >/dev/null; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+# Un dossier dont les droits sont trop ouverts doit échouer avant la collecte.
+# Ne pas prendre un plantage quelconque pour une preuve de ce refus.
+for rights in 0755 0777; do
+  probe_id=$(docker run --pull=never -d --read-only --network none --cap-drop=ALL \
+    --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+    --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
+    --tmpfs "/appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=$rights" \
+    "$image" --network)
+  i=0
+  until [ "$(docker inspect --format '{{.State.Status}}' "$probe_id")" = exited ]; do
+    i=$((i + 1))
+    [ "$i" -lt 4 ] || { echo "Dossier non privé accepté ($rights)." >&2; exit 1; }
+    sleep 1
+  done
+  test "$(docker inspect --format '{{.State.ExitCode}}' "$probe_id")" = 1
+  docker logs "$probe_id" 2>&1 | grep -q 'Vérifiez les montages privés'
+  docker rm "$probe_id" >/dev/null
+  probe_id=
+done
+echo 'Dossiers 0755 et 0777 refusés.'
 for mode in minimal partial demo; do
   set -- --network
   modules=clock

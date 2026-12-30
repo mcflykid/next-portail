@@ -37,7 +37,8 @@ if ! awk '
     $5 == "/out" && $(NF-2) == "tmpfs" { temporary = 1 }
     END { exit !(data && temporary) }
 ' /proc/self/mountinfo || [ "$(stat -c '%u:%g:%a' /out)" != 1000:1000:700 ] ||
-    [ ! -d /appdata ] || [ ! -w /appdata ]; then
+    [ ! -d /appdata ] || [ ! -w /appdata ] ||
+    [ "$(stat -c '%u:%g:%a' /appdata)" != 1000:1000:700 ]; then
     echo "Vérifiez les montages privés /appdata et /out (tmpfs, 1000:1000, 0700)." >&2
     exit 1
 fi
