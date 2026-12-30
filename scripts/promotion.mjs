@@ -9,7 +9,7 @@ const images = ['application/vnd.oci.image.manifest.v1+json',
   'application/vnd.docker.distribution.manifest.v2+json'];
 const indexes = ['application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json'];
-const digest = value => /^sha256:[0-9a-f]{64}$/.test(value);
+const digest = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
 const stable = value => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value);
 
 class PromotionError extends Error {}
@@ -53,13 +53,23 @@ export function registry(token, request=fetch) {
   return {read, write};
 }
 
-function checkIndex(index, platforms) {
+async function readChildren(client, index, platforms) {
   const entries = index.data.manifests;
-  requireValid(indexes.includes(index.mediaType) && entries?.length === 2 &&
-    platforms.amd64 !== platforms.arm64 && architectures.every(arch =>
-      digest(platforms[arch]) && entries.some(item => item.platform?.os === 'linux' &&
-        item.platform.architecture === arch && item.digest === platforms[arch])),
+  requireValid(indexes.includes(index.mediaType) && Array.isArray(entries) &&
+    entries.length === 2 && platforms.amd64 !== platforms.arm64,
     'Index différent des deux images Linux vérifiées');
+  const children = new Map();
+  for (const arch of architectures) {
+    const descriptor = entries.find(item => item.platform?.architecture === arch);
+    requireValid(descriptor?.platform.os === 'linux' && digest(platforms[arch]) &&
+      descriptor.digest === platforms[arch], 'Architecture ou empreinte incorrecte pour ' + arch);
+    const child = await client.read(descriptor.digest);
+    requireValid(images.includes(child.mediaType) && digest(child.data.config?.digest) &&
+      descriptor.mediaType === child.mediaType &&
+      descriptor.size === Buffer.byteLength(child.body), 'Descripteur natif invalide pour ' + arch);
+    children.set(arch, child);
+  }
+  return children;
 }
 
 async function checkPrevious(client, previous, next) {
@@ -72,10 +82,12 @@ async function checkPrevious(client, previous, next) {
   const difference = parts.findIndex((value, i) => value !== old[i]);
   requireValid(difference >= 0 && parts[difference] > old[difference], 'Version non croissante');
   const saved = await client.read(previous.version);
-  checkIndex(saved, previous.platforms);
   requireValid(saved.digest === previous.digest &&
-    (await client.read('latest')).digest === previous.digest,
-    'L’image précédente ne correspond plus à la référence de reprise');
+    (await client.read('sha-' + previous.revision)).digest === previous.digest,
+    'La version ou la révision de reprise a changé');
+  await readChildren(client, saved, previous.platforms);
+  requireValid((await client.read('latest')).digest === previous.digest,
+    'L’image courante ne correspond plus à la référence de reprise');
 }
 
 export function pushDigest(output) {
@@ -84,9 +96,46 @@ export function pushDigest(output) {
   return matches[0][1];
 }
 
-export async function verifyNative(client, ref, config, pushed) {
+// Docker classique expose souvent la configuration comme ID, containerd le manifeste.
+export function localImage(build, inspection, arch, revision, version) {
+  requireValid(Array.isArray(inspection) && inspection.length === 1 &&
+    architectures.includes(arch), 'Une seule image native est attendue');
+  const [local] = inspection;
+  requireValid(local.Os === 'linux' && local.Architecture === arch, 'Plateforme locale incorrecte');
+  if (revision !== undefined || version !== undefined) {
+    const labels = local.Config?.Labels;
+    requireValid(/^[0-9a-f]{40}$/.test(revision) && stable(version) &&
+      labels?.['org.opencontainers.image.revision'] === revision &&
+      labels['org.opencontainers.image.version'] === version, 'Labels de publication incorrects');
+  }
+  const manifest = build['containerimage.digest'];
+  const built = build['containerimage.descriptor'];
+  for (const descriptor of [built, local.Descriptor]) {
+    if (descriptor === undefined) continue;
+    requireValid(digest(manifest) && descriptor.digest === manifest &&
+      images.includes(descriptor.mediaType) && (!descriptor.platform ||
+        (descriptor.platform.os === 'linux' && descriptor.platform.architecture === arch)),
+      'Descripteur local différent du manifeste construit');
+  }
+  if (built && local.Descriptor) {
+    requireValid(built.mediaType === local.Descriptor.mediaType &&
+      built.size === local.Descriptor.size, 'Descripteurs locaux contradictoires');
+  }
+  const declared = build['containerimage.config.digest'];
+  const annotation = local.Descriptor?.annotations?.['config.digest'];
+  const config = declared === undefined ? annotation : declared;
+  requireValid(digest(config) && (annotation === undefined || config === annotation) &&
+    (declared !== undefined || config !== manifest), 'Configuration absente ou contradictoire');
+  const id = local.Id;
+  requireValid(digest(id) && (id === config || id === manifest), 'Identifiant local incohérent');
+  return {id, config};
+}
+
+export async function verifyNative(client, ref, config, pushed, localId) {
   const manifest = await client.read(ref);
   requireValid(manifest.digest === pushed, 'Le registre ne renvoie pas le manifeste poussé');
+  // Selon le magasin local, l’ID désigne la configuration ou le manifeste natif.
+  requireValid(localId === config || localId === pushed, 'L’identifiant de l’image locale a changé');
   requireValid(images.includes(manifest.mediaType) && digest(config) &&
     manifest.data.config?.digest === config, 'La configuration de l’image testée a changé');
   return manifest.digest;
@@ -95,18 +144,12 @@ export async function verifyNative(client, ref, config, pushed) {
 export async function promote(client, previous, next, candidate) {
   await checkPrevious(client, previous, next);
   const index = await client.read(candidate);
-  checkIndex(index, next.platforms);
   const revision = 'sha-' + next.revision;
   const targets = new Map();
-  for (const arch of architectures) {
-    const child = await client.read(next.platforms[arch]);
-    const descriptor = index.data.manifests.find(item => item.platform.architecture === arch);
-    requireValid(images.includes(child.mediaType) && descriptor.mediaType === child.mediaType &&
-      descriptor.size === Buffer.byteLength(child.body), 'Descripteur natif invalide pour ' + arch);
+  for (const [arch, child] of await readChildren(client, index, next.platforms)) {
     targets.set(revision + '-' + arch, child);
   }
   targets.set(revision, index);
-  targets.set(next.version, index);
 
   // Refuser tout conflit avant la première écriture, puis revérifier à chaque étape.
   async function missing(ref, manifest) {
@@ -114,19 +157,36 @@ export async function promote(client, previous, next, candidate) {
     requireValid(!current || current.digest === manifest.digest, 'Tag déjà attribué ' + ref);
     return !current;
   }
+  async function checkRelease() {
+    for (const [ref, manifest] of targets) {
+      requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
+    }
+    await readChildren(client, index, next.platforms);
+    await checkPrevious(client, previous, next);
+  }
+  await missing(next.version, index);
   for (const [ref, manifest] of targets) await missing(ref, manifest);
   for (const [ref, manifest] of targets) {
     if (await missing(ref, manifest)) await client.write(ref, manifest);
   }
-  for (const [ref, manifest] of targets) {
-    requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
-  }
-  await checkPrevious(client, previous, next);
+  await checkRelease();
+  if (await missing(next.version, index)) await client.write(next.version, index);
+  targets.set(next.version, index);
+  await checkRelease();
   await client.write('latest', index);
   return index.digest;
 }
 
-async function main(mode, env) {
+async function main(mode, env, args) {
+  if (mode === 'local') {
+    requireValid(args.length === 3 || args.length === 5,
+      'Usage local METADONNEES INSPECTION ARCH [REVISION VERSION]');
+    const [build, inspect, arch, revision, version] = args;
+    const {id, config} = localImage(JSON.parse(readFileSync(build)), JSON.parse(readFileSync(inspect)),
+      arch, revision, version);
+    process.stdout.write('id=' + id + '\nconfig=' + config + '\n');
+    return;
+  }
   requireValid(['guard', 'native', 'publish'].includes(mode), 'Mode inconnu');
   requireValid(env.IMAGE === image && env.GITHUB_ACTOR && env.TOKEN, 'Contexte de publication absent');
   const previous = JSON.parse(readFileSync(new URL('./previous-release.json', import.meta.url)));
@@ -145,7 +205,7 @@ async function main(mode, env) {
   } else if (mode === 'native') {
     requireValid(architectures.includes(env.ARCH), 'Architecture inconnue');
     const pushed = pushDigest(readFileSync(0, 'utf8'));
-    const result = await verifyNative(client, env.STAGING, env.CONFIG_DIGEST, pushed);
+    const result = await verifyNative(client, env.STAGING, env.CONFIG_DIGEST, pushed, env.TESTED_ID);
     appendFileSync(env.GITHUB_OUTPUT, env.ARCH + '=' + result + '\n');
   } else {
     const result = await promote(client, previous, next, env.CANDIDATE);
@@ -159,7 +219,7 @@ async function main(mode, env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv[2], process.env).catch(error => {
+  main(process.argv[2], process.env, process.argv.slice(3)).catch(error => {
     console.error(error instanceof PromotionError ? error.message : 'Erreur de registre ou de métadonnées.');
     process.exitCode = 1;
   });

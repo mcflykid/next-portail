@@ -39,6 +39,9 @@ for (const id of components) {
   }
 }
 
+assert(!readdirSync('.').some(s => s.toLowerCase() === 'dockerfile.dockerignore'),
+  'Un fichier concurrent contournerait le contexte approuvé');
+assert(lstatSync('.dockerignore').isFile());
 const rules = readFileSync('.dockerignore','utf8').split(/\r?\n/).filter(s => s && !s.startsWith('#'));
 assert.equal(rules.shift(),'**','Le contexte Docker doit être fermé par défaut');
 for (const rule of rules) {

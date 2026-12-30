@@ -14,7 +14,7 @@ function fixture(t, failure = '') {
   fs.writeFileSync(path.join(temp, 'sentinelle'), 'garder');
   const log = path.join(root, 'steps');
   fs.writeFileSync(log, '');
-  for (const command of ['node', 'cargo', 'docker', 'npm', 'gitleaks', 'cargo-audit']) {
+  for (const command of ['node', 'cargo', 'docker', 'git', 'sh']) {
     fs.writeFileSync(path.join(root, command), `#!/bin/sh
 set -eu
 name=$(basename "$0")
@@ -30,15 +30,37 @@ case "$name $1" in
     if test "$FAILURE" = browser; then exit 25; fi ;;
   'cargo clippy')
     if test "$FAILURE" = clippy; then exit 26; fi ;;
+  'git status')
+    if test "$FAILURE" = status; then exit 77; fi
+    if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
+    touch "$HOME/status" ;;
+  'git rev-parse') echo abcd ;;
+  'docker buildx')
+    if test "$2" = inspect; then
+      echo 'Driver: docker'
+      if test "$FAILURE" = builder; then
+        echo 'Endpoint: autre'
+      else
+        echo 'Endpoint: banc-fictif'
+      fi
+    fi ;;
+  'docker image')
+    case "$3" in
+      *-arm64) echo linux/arm64 ;;
+      *-amd64) echo linux/amd64 ;;
+    esac ;;
   'docker '*)
+    if test "$FAILURE" = final || test "$FAILURE" = builder; then exit 0; fi
     exit 27 ;;
+  'sh -n') exec /bin/sh "$@" ;;
 esac
 exit 0
 `, {mode: 0o700});
   }
   return (...args) => {
     const run = spawnSync('/bin/sh', ['scripts/verify.sh', ...args], {
-      env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root},
+      env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
+        NEXT_TEST_DOCKER_CONTEXT: 'banc-fictif'},
       encoding: 'utf8', timeout: 10000
     });
     assert.ifError(run.error);
@@ -69,6 +91,27 @@ test('la livraison s’arrête si Clippy rejette le code', t => {
 
 test('une livraison ne peut réussir sans vérification Docker', t => {
   const result = fixture(t)('--release');
-  assert.notEqual(result.code, 0);
+  assert.equal(result.code, 27);
+  assert.match(result.trace, /docker version/);
   assert.doesNotMatch(result.trace, /docker push|imagetools create/);
+});
+
+test('une erreur Git sans sortie est bloquante dès le premier contrôle', t => {
+  const result = fixture(t, 'status')('--release');
+  assert.equal(result.code, 77);
+  assert.doesNotMatch(result.trace, /docker |cargo /);
+});
+
+test('une erreur Git après les deux répétitions bloque toujours l’envoi', t => {
+  const result = fixture(t, 'final')('--release');
+  assert.equal(result.code, 78, result.err);
+  assert.equal(result.trace.match(/^sh scripts\/rehearse\.sh /gm)?.length, 2);
+  assert.equal(result.trace.match(/^git status /gm)?.length, 2);
+});
+
+test('un constructeur relié à un autre moteur ne peut recevoir le contexte', t => {
+  const result = fixture(t, 'builder')('--release');
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.trace, /docker buildx inspect banc-fictif/);
+  assert.doesNotMatch(result.trace, /docker buildx build /);
 });

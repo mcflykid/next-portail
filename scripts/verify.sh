@@ -12,18 +12,28 @@ for option in "$@"; do
   esac
 done
 
-if [ "$release" = 1 ]; then
-  test -z "$(git status --porcelain --untracked-files=normal)" || {
+verify_tree() {
+  state=$(git status --porcelain --untracked-files=normal)
+  test -z "$state" || {
     echo "Livraison bloquée. L’arbre doit correspondre au commit à vérifier." >&2
     exit 1
   }
+}
+if [ "$release" = 1 ]; then
+  verify_tree
   revision=$(git rev-parse --verify HEAD)
   command -v docker >/dev/null || { echo "Banc Docker requis." >&2; exit 1; }
   # Le choix du banc est local. Aucune connexion par défaut à un hôte distant.
   : "${NEXT_TEST_DOCKER_CONTEXT:?Indiquer explicitement le contexte Docker de test isolé}"
-  unset DOCKER_HOST
+  unset DOCKER_HOST BUILDX_BUILDER
   export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_CONTEXT"
   docker version >/dev/null
+  builder=$(docker buildx inspect "$DOCKER_CONTEXT")
+  printf '%s\n' "$builder" | awk -v expected="$DOCKER_CONTEXT" '
+    $1=="Driver:" && $2=="docker" { local_driver=1 }
+    $1=="Endpoint:" { count++; if ($2==expected) matched=1 }
+    END { exit !(local_driver && count==1 && matched) }
+  '
   docker compose --env-file .env.example config --quiet
 fi
 
@@ -31,6 +41,11 @@ cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs \
+  tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
+  tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs; do
+  test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
+done
 node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
 for file in portal-start scripts/*.sh .githooks/pre-push; do sh -n "$file"; done
 node scripts/check-assets.mjs
@@ -50,14 +65,39 @@ if [ "$browser" = 1 ]; then
   )
 fi
 if [ "$release" = 1 ]; then
+  umask 077
+  evidence=$(mktemp -d "${TMPDIR:-/tmp}/next-images.XXXXXXXX")
+  trap 'rm -rf -- "$evidence"' EXIT
+  trap 'exit 1' HUP INT TERM
+  version=$(cargo metadata --no-deps --format-version 1 --locked)
+  version=$(printf '%s' "$version" | node -pe 'JSON.parse(require("fs").readFileSync(0)).packages[0].version')
   for arch in amd64 arm64; do
     image="next-portail:verify-$revision-$arch"
-    docker buildx build --platform "linux/$arch" --pull --load \
-      --label "org.opencontainers.image.revision=$revision" -t "$image" .
-    test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = "linux/$arch"
-    sh scripts/smoke.sh "$image"
-    sh scripts/rehearse.sh "$image"
+    export DOCKER_DEFAULT_PLATFORM="linux/$arch"
+    docker buildx build --builder "$DOCKER_CONTEXT" --platform "linux/$arch" --pull --load \
+      --provenance=false --metadata-file "$evidence/build.json" \
+      --label "org.opencontainers.image.revision=$revision" \
+      --label "org.opencontainers.image.version=$version" -t "$image" .
+    docker image inspect "$image" > "$evidence/inspect.json"
+    node scripts/promotion.mjs local "$evidence/build.json" "$evidence/inspect.json" \
+      "$arch" "$revision" "$version"
+    platform=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')
+    test "$platform" = "linux/$arch"
+    # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
+    (
+      if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
+        docker image save -o "$evidence/image.tar" "$image"
+        export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
+        docker image load -i "$evidence/image.tar"
+        docker image inspect "$image" > "$evidence/guest.json"
+        node scripts/promotion.mjs local "$evidence/build.json" "$evidence/guest.json" \
+          "$arch" "$revision" "$version"
+      fi
+      sh scripts/smoke.sh "$image"
+      sh scripts/rehearse.sh "$image"
+    )
   done
-  test "$revision" = "$(git rev-parse --verify HEAD)"
-  test -z "$(git status --porcelain --untracked-files=normal)"
+  current=$(git rev-parse --verify HEAD)
+  test "$revision" = "$current"
+  verify_tree
 fi

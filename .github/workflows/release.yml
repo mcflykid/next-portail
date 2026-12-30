@@ -8,6 +8,9 @@ on:
         required: true
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 env:
   IMAGE: ghcr.io/mcflykid/next-portail
   VERSION: ${{ inputs.version }}
@@ -34,9 +37,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$VERSION"
-          test "$(git rev-parse --verify "refs/tags/v$VERSION^{commit}")" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)" = "$GITHUB_SHA"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          test "$version" = "$VERSION"
+          local_sha=$(git rev-parse --verify "refs/tags/v$VERSION^{commit}")
+          test "$local_sha" = "$GITHUB_SHA"
+          remote_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)
+          test "$remote_sha" = "$GITHUB_SHA"
       - name: Vérifier la version croissante et l’image de reprise avant de construire
         env:
           TOKEN: ${{ github.token }}
@@ -77,14 +83,9 @@ jobs:
           docker buildx build --pull --load --provenance=false --metadata-file "$RUNNER_TEMP/build.json" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$VERSION" -t "$IMAGE:$STAGING" .
-          docker image inspect "$IMAGE:$STAGING" | jq -e '.[0] |
-            .Os == "linux" and .Architecture == env.ARCH and
-            .Config.Labels["org.opencontainers.image.version"] == env.VERSION and
-            .Config.Labels["org.opencontainers.image.revision"] == env.GITHUB_SHA'
-          id=$(docker image inspect "$IMAGE:$STAGING" --format '{{.Id}}')
-          config=$(jq -er '."containerimage.config.digest"' "$RUNNER_TEMP/build.json")
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "config=$config" >> "$GITHUB_OUTPUT"
+          docker image inspect "$IMAGE:$STAGING" > "$RUNNER_TEMP/inspect.json"
+          node scripts/promotion.mjs local "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/inspect.json" \
+            "$ARCH" "$GITHUB_SHA" "$VERSION" >> "$GITHUB_OUTPUT"
           sh scripts/smoke.sh "$IMAGE:$STAGING"
           sh scripts/rehearse.sh "$IMAGE:$STAGING"
       - name: Inventorier les composants de l’image vérifiée
@@ -101,8 +102,9 @@ jobs:
           TESTED_ID: ${{ steps.build.outputs.id }}
           CONFIG_DIGEST: ${{ steps.build.outputs.config }}
         run: |
-          test "$(docker image inspect "$IMAGE:$STAGING" --format '{{.Id}}')" = "$TESTED_ID"
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          current_id=$(docker image inspect "$IMAGE:$STAGING" --format '{{.Id}}')
+          test "$current_id" = "$TESTED_ID"
+          printf '%s\n' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$STAGING" > "$RUNNER_TEMP/push.log"
           node scripts/promotion.mjs native < "$RUNNER_TEMP/push.log"
   publish:
@@ -123,9 +125,9 @@ jobs:
           ARM64: ${{ needs.native.outputs.arm64 }}
           CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          set -o pipefail
           [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]]
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          [[ "$AMD64" != "$ARM64" ]]
+          printf '%s\n' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create -t "$IMAGE:$CANDIDATE" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$IMAGE:$CANDIDATE"
           docker buildx imagetools inspect --raw "$IMAGE:$CANDIDATE" | jq -e '([.manifests[].platform.architecture] | sort) == ["amd64","arm64"]'

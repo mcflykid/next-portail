@@ -75,3 +75,28 @@ Aucun appel réel. Injecter échecs, délais, retours tardifs, panne du principa
 ## T10 et T11 · Documentation et mise en service
 
 T10 exécute les exemples des fiches avec le validateur Rust de l’application, vérifie les liens, les visuels fictifs et les attributions. T11 recoupe version, digest, commit, protections de branche, revue, tests indépendants et autorisations. Conserver la version précédente et les données datées avant toute bascule. Vérifier après bascule uniquement par lecture légère le portail anonyme, les intégrations et le maintien des protections externes. Si la bascule est incertaine, établir d’abord l’état effectif. Un retour arrière ne remplace jamais des données plus récentes sans protection.
+
+### Mesures T1 de la version 0.1.0
+
+Avec Playwright 1.65.1 et le code applicatif eacf1db, la démo historique a donné les valeurs ci-dessous. Les durées sont en millisecondes. Les colonnes indiquent le premier affichage de la grille, la médiane de stabilisation de la fenêtre, le 95e centile de fermeture et celui des intervalles entre images. Jeu JSON de référence de SHA-256 `105f46b5969cecba73ddcc5492647dca5e23f53b3f3041716693353471159744` conservé hors dépôt.
+
+| Moteur | Dimensions | Grille | Ouverture | Fermeture | Images |
+|---|---|---:|---:|---:|---:|
+| WebKit | 1440 × 910 | 130 | 261 | 228 | 19 |
+| WebKit | 390 × 844 | 81 | 265 | 225 | 18 |
+| WebKit | 844 × 390 | 112 | 264 | 227 | 19 |
+| WebKit | 320 × 568 | 81 | 265 | 225 | 17 |
+| Chromium | 1440 × 910 | 130 | 270 | 218 | 17 |
+| Chromium | 390 × 844 | 97 | 272 | 236 | 17 |
+| Chromium | 844 × 390 | 98 | 272 | 237 | 17 |
+| Chromium | 320 × 568 | 81 | 272 | 235 | 17 |
+
+La référence compte 83 requêtes initiales par configuration et aucune nouvelle lecture de fiche sur 14 réouvertures. Sur Chromium, ces réouvertures utilisent 589 à 845 ms de thread principal. Après collecte mémoire, elles ajoutent environ 104 à 108 Kio au tas et six nœuds, sans écouteur supplémentaire. WebKit ne donne pas les compteurs CDP.
+
+**Seuils de réexamen avant changement.** Pour un même jeu, moteur, ordre et format, confirmer sur trois passes toute hausse de plus de 50 ms au démarrage, 6 ms sur la médiane du contenu à chaud, 17 ms sur le 95e centile du premier rendu, 25 ms sur la médiane d’ouverture ou le 95e centile de fermeture. Les écarts à chaud entre deux tours de référence atteignent respectivement 5, 13, 20 et 19 ms au 95e centile. Examiner tout 95e centile des intervalles d’image au-dessus de 25 ms, toute hausse de plus de 25 % de temps CPU et toute croissance de tas supérieure à 200 Kio en 14 cycles. Isoler les nouvelles ressources par fonctionnalité. Consigner, corriger ou justifier en revue toute régression confirmée. Aucune perte de focus, de cible ou redemande injustifiée n’est admise. Une donnée indisponible ne permet aucune conclusion de performance.
+
+**Sonde à froid.** Lancer `node tests/early-close.cjs "$OUT" "$SONDE"`. Retenir chaque ressource jusqu’à l’appui sur la croix, puis l’envoyer avant relâchement sans bouger le pointeur. Viser une dérive maximale de 1 px après stabilisation et un clic effectif sur la commande. Rejouer sur le candidat avec `--compare` et le rapport privé de référence pour conserver exactement les mêmes données. Si un schéma change, vérifier aussi un jeu natif du candidat.
+
+**Avant tout envoi local**, inspecter le crochet existant et le résultat de `git config --get core.hooksPath`. En l’absence de crochet préexistant, activer `git config --local core.hooksPath .githooks` et vérifier `test -x .githooks/pre-push`. Conserver tout autre crochet et intégrer les contrôles sans le neutraliser. Lancer les vérifications sur un arbre propre avec `NEXT_TEST_DOCKER_CONTEXT` désignant le seul banc isolé autorisé. Le constructeur natif du contexte doit être disponible. Les outils d’audit restent hors de l’image.
+
+Pour Safari macOS, `node tests/safari.cjs --status` interroge le pilote. Puis `node tests/safari.cjs "$OUT" "$SAFARI"` crée sa propre session vierge sur la démo, sans toucher aux onglets personnels. Le statut prêt ne constitue pas un essai Safari. Une absence de session doit être signalée. Ne jamais activer une option système pour contourner un refus.

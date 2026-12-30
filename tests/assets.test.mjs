@@ -36,6 +36,10 @@ test('F10, le même nom avec une casse différente est refusé même sur macOS',
 
 test('la liste Docker exclut les données privées et contient chaque source requise', t => {
   const {root,checkInventory} = inventory(t);
+  const override = path.join(root,'Dockerfile.dockerignore');
+  fs.writeFileSync(override, '!appdata/config.yaml\n');
+  assert.notEqual(checkInventory().status,0,'ne pas remplacer le contexte approuvé');
+  fs.unlinkSync(override);
   const file = path.join(root,'.dockerignore');
   const previous = fs.readFileSync(file,'utf8');
   for (const extra of ['!.env','!**','!src/**','!site/../config.yaml','!appdata/config.yaml']) {
