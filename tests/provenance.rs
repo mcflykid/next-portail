@@ -195,3 +195,37 @@ fn removing_access_retires_the_public_sheet_and_its_status() {
     assert_eq!(next["status"]["plex"]["state"], "unconfigured");
     revoked(&temp, &next);
 }
+
+fn permission_denied(code: u16) {
+    let (temp, station, first) = established();
+    // Le même jeton et le même serveur ont explicitement refusé la lecture.
+    // La date réelle reste utile au diagnostic mais le contenu est retiré.
+    for expected in [code, 503] {
+        station.response.store(expected, Ordering::Release);
+        let next = sample(&temp, &station.addr, "fictif-1", false);
+        assert!(next["plex"].is_null(), "après un refus {code}");
+        assert!(next["playback"].is_null());
+        for section in ["observed", "stale", "versions", "catalogScopes"] {
+            assert!(next[section]["plex"].is_null(), "{section}");
+        }
+        let status = &next["status"]["plex"];
+        assert_eq!(status["state"], "unavailable");
+        assert_eq!(status["lastSuccess"], first["observed"]["plex"]);
+        assert!(status["attempt"].is_number());
+        assert!(!temp.path().join("out/current/details-plex.json").exists());
+    }
+    station.response.store(200, Ordering::Release);
+    let next = sample(&temp, &station.addr, "fictif-1", true);
+    assert_eq!(next["status"]["plex"]["state"], "fresh");
+    assert_eq!(next["versions"]["plex"], first["versions"]["plex"]);
+}
+
+#[test]
+fn refused_credential_revokes_the_sheet_before_offline_restart() {
+    permission_denied(401);
+}
+
+#[test]
+fn forbidden_library_revokes_the_sheet_before_offline_restart() {
+    permission_denied(403);
+}

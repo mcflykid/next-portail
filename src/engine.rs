@@ -349,13 +349,12 @@ impl Engine {
                     job.good = Some((observed_at, value));
                 }
                 failure => {
-                    if key == "bookorbit"
-                        && matches!(
-                            failure,
-                            Err("BookOrbit library missing"
-                                | "BookOrbit library mismatch"
-                                | "auth")
-                        )
+                    if matches!(failure, Err("auth"))
+                        || (key == "bookorbit"
+                            && matches!(
+                                failure,
+                                Err("BookOrbit library missing" | "BookOrbit library mismatch")
+                            ))
                     {
                         // Une indisponibilité transitoire et la perte d’une
                         // autorisation n’ont pas la même politique de reprise.
@@ -363,9 +362,21 @@ impl Engine {
                         job.restored = false;
                         job.needs_prepare = false;
                         self.assets.prune(key, &self.ctx, false);
-                        self.ctx.cache.invalidate("bookorbit_cover:");
-                        self.ctx.cache.invalidate("bookorbit_page:");
-                        crate::runtime::clear_books(&mut self.previous);
+                        match key {
+                            "bookorbit" => {
+                                self.ctx.cache.invalidate("bookorbit_");
+                                crate::runtime::clear_books(&mut self.previous);
+                            }
+                            "additions" => {
+                                self.ctx.cache.invalidate("plex_sections:");
+                                self.ctx.cache.invalidate("media_plex:");
+                            }
+                            "plex" => self.ctx.cache.invalidate("media_plex:"),
+                            "requests" => self.ctx.cache.invalidate("seerr_"),
+                            "dsm" => self.ctx.cache.invalidate("dsm_"),
+                            "system" | "volumes" => self.ctx.cache.invalidate("system_sample"),
+                            _ => (),
+                        }
                     }
                     job.completed = Some((stamp, None));
                     job.error = Some((
@@ -712,11 +723,17 @@ fn rejected_library_revokes_every_book_without_erasing_other_galleries() {
     ] {
         let root = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
-        let ctx =
-            Context::mock(250, move |_, _| Err(reason)).with_books(crate::settings::BookOrbit {
-                livres: Some(3),
-                ..Default::default()
-            });
+        let ctx = Context::mock(250, move |service, _| {
+            Err(if service == "bookorbit" {
+                reason
+            } else {
+                "timeout"
+            })
+        })
+        .with_books(crate::settings::BookOrbit {
+            livres: Some(3),
+            ..Default::default()
+        });
         let mut engine = Engine::open(ctx, out.path()).unwrap();
         for id in ["additions", "bookorbit", "radarr"] {
             let path = root.path().join(id);
@@ -1270,4 +1287,111 @@ fn unavailable_optional_history_and_filtered_location() {
     assert_eq!(d["additions"]["limitedGroups"], json!(["Séries"]));
     assert_eq!(d["location"], json!({"country":"France","city":"Test"}));
     assert!(!d.to_string().contains("excluded"));
+}
+
+#[test]
+fn separate_or_simultaneous_denials_withdraw_only_the_affected_galleries() {
+    for (plex, books) in [(true, false), (false, true), (true, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let modules = root.path();
+        for id in ["additions", "bookorbit", "radarr"] {
+            let path = modules.join(id);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(
+                path.join("module.json"),
+                r#"{"sources":["additions","bookorbit"]}"#,
+            )
+            .unwrap();
+        }
+        let permissions = crate::settings::BookOrbit {
+            livres: Some(3),
+            ..Default::default()
+        };
+        let ctx = Context::mock(250, move |service, _| {
+            let denied = (plex && service == "plex") || (books && service == "bookorbit");
+            Err(if denied { "auth" } else { "timeout" })
+        })
+        .with_books(permissions.clone());
+        let mut engine = Engine::open(ctx, out.path()).unwrap();
+        engine.scan(modules).unwrap();
+        for (key, group) in [("bookorbit", "Livres"), ("additions", "Films")] {
+            let job = engine.jobs.get_mut(key).unwrap();
+            job.good = Some((
+                220,
+                json!({(key):{"day":"1970-01-01",
+                "groups":{(group):[{"title":group}]},"counts":{(group):1}}}),
+            ));
+            job.needs_prepare = true;
+        }
+        let gallery = out.path().join("nouveautes.json");
+        engine.publish().unwrap();
+        let original = std::fs::read_to_string(&gallery).unwrap();
+        assert!(original.contains("Livres") && original.contains("Films"));
+        for restart in [false, true] {
+            if restart {
+                drop(engine);
+                let offline =
+                    Context::mock(275, |_, _| Err("timeout")).with_books(permissions.clone());
+                engine = Engine::open(offline, out.path()).unwrap();
+            }
+            let data = engine.once(modules).unwrap();
+            assert_eq!(gallery.exists(), !(plex && books));
+            let sheet: Value = if gallery.exists() {
+                serde_json::from_slice(&std::fs::read(&gallery).unwrap()).unwrap()
+            } else {
+                Value::Null
+            };
+            for (group, denied) in [("Livres", books), ("Films", plex)] {
+                if denied {
+                    assert!(data["galleryStatus"].get(group).is_none());
+                    assert!(data["additions"]["counts"][group].is_null());
+                    assert!(sheet.get(group).is_none());
+                } else {
+                    assert_eq!(data["galleryStatus"][group]["at"], 220);
+                    assert_eq!(data["additions"]["counts"][group], 1);
+                    assert_eq!(sheet[group][0]["title"], group);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_denied_seerr_list_cannot_recover_the_previous_success_during_the_next_outage() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("seerr")).unwrap();
+    std::fs::write(
+        root.join("seerr/module.json"),
+        r#"{"sources":["requests"]}"#,
+    )
+    .unwrap();
+    let ctx = Context::mock(100, |_, _| Err("auth"));
+    let mut engine = Engine::open(ctx, out.path()).unwrap();
+    engine.scan(root).unwrap();
+    let job = engine.jobs.get_mut("requests").unwrap();
+    job.good = Some((95, json!({"requests":[1,[{"title":"Chèvrefeuille"}]]})));
+    job.needs_prepare = true;
+    engine
+        .ctx
+        .cache_put("seerr_title:movie:1", json!("Chèvrefeuille"), 3600);
+    engine.publish().unwrap();
+    let path = out.path().join("details-requests.json");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Chèvrefeuille")
+    );
+    for restart in [false, true] {
+        if restart {
+            drop(engine);
+            engine = Engine::open(Context::mock(140, |_, _| Err("timeout")), out.path()).unwrap();
+        }
+        let data = engine.once(root).unwrap();
+        assert!(data["requests"].is_null() && data["versions"]["requests"].is_null());
+        assert!(!path.exists());
+        assert!(engine.ctx.cache_get("seerr_title:movie:1").is_none());
+    }
 }
