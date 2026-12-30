@@ -449,14 +449,7 @@ impl Assets {
             return None;
         }
         let mut v = json!({});
-        let checked = |name: &str, version: &str| -> Option<Value> {
-            use sha2::{Digest, Sha256};
-            let bytes = crate::files::read(&ctx.output.join(name), 64 * 1024 * 1024).ok()?;
-            if &format!("{:x}", Sha256::digest(&bytes))[..20] != version {
-                return None;
-            }
-            serde_json::from_slice(&bytes).ok()
-        };
+        let checked = |name: &str, version: &str| checked_sheet(ctx, name, version);
         match key {
             "additions" | "bookorbit" => {
                 let gallery = checked("nouveautes.json", old["versions"]["additions"].as_str()?)?;
@@ -532,6 +525,34 @@ impl Assets {
         Some((stamp, v))
     }
 }
+fn checked_sheet(ctx: &Context, name: &str, version: &str) -> Option<Value> {
+    use sha2::{Digest, Sha256};
+    let bytes = crate::files::read(&ctx.output.join(name), 64 * 1024 * 1024).ok()?;
+    if &format!("{:x}", Sha256::digest(&bytes))[..20] != version {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+// Une demande appartient à Seerr, son affiche à Radarr ou Sonarr.
+// Conserver la date du relevé même si la fiche doit être réécrite.
+pub fn restrict_posters(ctx: &Context, fields: &mut Value, denied: [bool; 2]) -> Option<bool> {
+    if let Some(revision) = fields["_revision"].as_str() {
+        let rows = checked_sheet(ctx, "details-requests.json", revision)?;
+        let count = fields["requests"]["count"].as_u64()?;
+        *fields = json!({"requests":[count,rows]});
+    } else if fields["requests"]["count"] == 0 {
+        // Aucune fiche à réécrire pour une liste déjà publiée sans entrée.
+        return Some(false);
+    }
+    for row in fields.get_mut("requests")?.get_mut(1)?.as_array_mut()? {
+        if denied[usize::from(row["series"].as_bool()?)] {
+            row["cover"] = Value::Null;
+        }
+    }
+    Some(true)
+}
+
 pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
     use sha2::{Digest, Sha256};
     let Some(revision) = v["_revision"].as_str() else {

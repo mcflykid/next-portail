@@ -358,7 +358,8 @@ fn media(ctx: &Context, frame: &Value, out: &mut Value) {
     for (key, id) in [("requests", "seerr"), ("releases", "releases")] {
         if ctx.owns(key, id) && frame[key]["count"].is_u64() {
             out[key] = fields(&frame[key], &["count"], &[]);
-            out["catalogScopes"][key] = scope((key, &frame["catalogScopes"][key]));
+            let denied = (key == "requests").then(|| &frame["_deniedPosters"]);
+            out["catalogScopes"][key] = scope((key, &frame["catalogScopes"][key], denied));
         }
     }
 }

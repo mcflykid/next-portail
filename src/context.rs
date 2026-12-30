@@ -72,6 +72,7 @@ pub struct Context {
     pub(crate) active: Option<Arc<BTreeSet<String>>>,
     pub(crate) owners: Option<Arc<BTreeSet<(&'static str, &'static str)>>>,
     pub(crate) poster_scope: Option<Arc<BTreeSet<String>>>,
+    pub(crate) calendar_denials: std::sync::OnceLock<crate::modules::releases::Denials>,
     pub(crate) inputs: Option<Arc<crate::origins::Inputs>>,
     #[cfg(test)]
     pub(crate) poster_ready: fn(&Self, &str) -> bool,
@@ -109,6 +110,7 @@ impl Context {
             active: None,
             owners: None,
             poster_scope: None,
+            calendar_denials: std::sync::OnceLock::new(),
             inputs: None,
             #[cfg(test)]
             poster_ready: crate::config::ready,

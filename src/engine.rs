@@ -2,7 +2,7 @@ use crate::{
     Context, Result,
     catalog::{Catalog, Plan, Task},
     files::Output,
-    modules::export,
+    modules::{export, releases},
     origins,
     runtime::Runtime,
     state::Attempt,
@@ -40,8 +40,9 @@ fn next_due(key: &str, start: (Instant, i64), now: i64, interval: u64, failed: b
     };
     start.0 + Duration::from_secs(delay)
 }
+type Reading = (i64, Result<Value>, Option<releases::Denials>);
 struct Worker {
-    handle: JoinHandle<(i64, Result<Value>)>,
+    handle: JoinHandle<Reading>,
     generation: Arc<AtomicBool>,
     start: Instant,
     started_at: i64,
@@ -88,6 +89,7 @@ pub struct Engine {
     finished: Receiver<&'static str>,
     previous: Value,
     assets: export::Assets,
+    denied_posters: [bool; 2],
     runtime: Option<Runtime>,
     dirty: bool,
 }
@@ -141,6 +143,7 @@ impl Engine {
             finished,
             previous,
             assets: export::Assets::default(),
+            denied_posters: [false; 2],
             runtime: None,
             dirty: true,
         })
@@ -205,6 +208,13 @@ impl Engine {
                 self.out
                     .write("cadrans.json", self.previous.to_string().as_bytes())?;
                 self.dirty = true;
+            }
+        }
+        for (i, app) in releases::PROVIDERS.iter().enumerate() {
+            if !plan.contains_key("releases") || !self.ctx.poster_available(app) {
+                self.denied_posters[i] = false;
+            } else if old.is_none() {
+                self.denied_posters[i] = self.previous["_deniedPosters"][i] == true;
             }
         }
         // La colonne voisine peut avoir une preuve valide dans le même relevé.
@@ -331,15 +341,30 @@ impl Engine {
     fn tick(&mut self, cutoff: Instant, first: Option<&'static str>) -> Result<()> {
         for key in first.into_iter().chain(self.finished.try_iter()) {
             let w = self.workers.remove(key).ok_or("worker")?;
-            let (stamp, result) = w
+            let (stamp, result, calendar) = w
                 .handle
                 .join()
-                .unwrap_or_else(|_| (self.ctx.now(), Err("invalid")));
+                .unwrap_or_else(|_| (self.ctx.now(), Err("invalid"), None));
             let Some(job) = self.jobs.get_mut(key) else {
                 continue;
             };
             if !Arc::ptr_eq(&job.generation, &w.generation) {
                 continue;
+            }
+            if let Some(checks) = calendar {
+                for (prior, check) in self.denied_posters.iter_mut().zip(checks) {
+                    if let Some(denied) = check {
+                        *prior = denied;
+                    }
+                }
+            }
+            if matches!(key, "requests" | "releases") {
+                // Une réponse Seerr en vol peut avoir rempli le cache après le refus.
+                for (i, app) in releases::PROVIDERS.iter().enumerate() {
+                    if self.denied_posters[i] {
+                        self.ctx.cache.invalidate(&format!("media_poster:{app}:"));
+                    }
+                }
             }
             let start = (w.start, w.started_at);
             job.last_start = Some(start);
@@ -486,6 +511,21 @@ impl Engine {
             .take(6usize.saturating_sub(self.workers.len()))
         {
             let mut ctx = self.ctx.budget(60);
+            if key == "requests"
+                && !self.workers.contains_key("releases")
+                && self
+                    .jobs
+                    .get("releases")
+                    .is_some_and(|job| job.due > cutoff)
+                && let Some(scope) = &mut ctx.poster_scope
+            {
+                // Entre deux vérifications du calendrier, éviter les lectures refusées.
+                for (i, app) in releases::PROVIDERS.iter().enumerate() {
+                    if self.denied_posters[i] {
+                        Arc::make_mut(scope).remove(*app);
+                    }
+                }
+            }
             ctx.alive = Some(job.generation.clone());
             let reader = job.task.read;
             let start = Instant::now();
@@ -496,7 +536,7 @@ impl Engine {
                 .spawn(move || {
                     let _completion = Completion(notify, key);
                     let value = reader(&ctx, key);
-                    (ctx.now(), value)
+                    (ctx.now(), value, ctx.calendar_denials.into_inner())
                 })
                 .map_err(|_| "worker")?;
             self.workers.insert(
@@ -519,6 +559,9 @@ impl Engine {
         let now = self.ctx.now();
         let mut data =
             json!({"timestamp":now,"failures":{},"observed":{},"stale":{},"versions":{}});
+        if self.denied_posters.contains(&true) {
+            data["_deniedPosters"] = json!(self.denied_posters);
+        }
         for (&key, job) in &mut self.jobs {
             let error = job.error.or_else(|| {
                 let at = job.good.as_ref()?.0 + job.task.interval as i64 + 60;
@@ -540,10 +583,20 @@ impl Engine {
                 continue;
             }
             // Conserver l'ancienne fiche pendant tout le délai de regroupement.
+            let readable = if key == "requests"
+                && self.denied_posters.contains(&true)
+                && (job.needs_prepare || self.previous["_deniedPosters"] != data["_deniedPosters"])
+            {
+                let filtered = export::restrict_posters(&self.ctx, fields, self.denied_posters);
+                job.needs_prepare = filtered == Some(true);
+                filtered.is_some()
+            } else {
+                true
+            };
             if job.needs_prepare {
                 export::prepare(&mut self.assets, &mut self.out, key, fields)?;
                 job.needs_prepare = false;
-            } else if !export::intact(&mut self.out, key, fields) {
+            } else if !readable || !export::intact(&mut self.out, key, fields) {
                 job.good = None;
                 job.restored = false;
                 job.error = Some((now, "invalid"));
@@ -1421,6 +1474,7 @@ fn check_midnight_revocation(prepared: bool) {
                 (
                     midnight + 1,
                     crate::modules::additions::read(&reader, "additions"),
+                    None,
                 )
             }),
             generation: engine.jobs["additions"].generation.clone(),
