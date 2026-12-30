@@ -145,6 +145,10 @@ struct Trace {
     raid_signal: Option<RaidSignal>,
     #[serde(default)]
     confirmed_raid: Option<RaidSignal>,
+    // L’heure du symptôme affiché peut changer pendant un même épisode.
+    // La déduplication et l’avis de retour restent liés à l’épisode initial.
+    #[serde(default)]
+    episode_since: Option<i64>,
 }
 impl Trace {
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
@@ -180,6 +184,8 @@ impl Trace {
                         .flatten()
                         .all(|t| (1..=v.last).contains(&t))
                     && (v.active >= Warning) == v.since.is_some()
+                    && v.episode_since
+                        .is_none_or(|t| v.since.is_some_and(|s| (1..=s).contains(&t)))
             })
             .unwrap_or(Self {
                 policy,
@@ -298,6 +304,7 @@ impl Trace {
             let confirmed = (same && self.active == row.level)
                 || (fresh && at - start >= i64::from(s.alertes.confirmation_s));
             if confirmed {
+                let episode = self.episode_since.or(self.since);
                 if !same {
                     self.since = None;
                     self.confirmed_raid = self.raid_signal;
@@ -308,9 +315,10 @@ impl Trace {
                         .filter(|t| *t > 0 && *t <= start)
                         .unwrap_or(start),
                 );
-                if !same || self.active < row.level {
+                self.episode_since = episode.or(Some(since));
+                if self.active < row.level {
                     events.push(json!({"code":row.code,"kind":"open","level":row.level,
-                        "at":at,"since":since,"text":row.fact}));
+                        "at":at,"since":self.episode_since,"text":row.fact}));
                 }
                 self.active = row.level;
                 row.since = Some(since);
@@ -328,11 +336,12 @@ impl Trace {
             if fresh && at - start >= i64::from(s.alertes.retablissement_s) {
                 let text = row.recovery();
                 events.push(json!({"code":row.code,"kind":"recovery","level":Level::Ok,
-                    "at":at,"since":self.since,"text":text}));
+                    "at":at,"since":self.episode_since.or(self.since),"text":text}));
                 self.recovered = Some(at);
                 self.coverage = 0;
                 self.slots.clear();
                 self.since = None;
+                self.episode_since = None;
                 self.active = Level::Ok;
                 self.confirmed_raid = None;
                 self.raid_signal = None;
@@ -577,6 +586,7 @@ pub(crate) fn update(
     let mut facts = Vec::new();
     let mut significant = Vec::new();
     let (problems, normal) = rows.split_at(rows.partition_point(|r| r.level != Level::Ok));
+    let has_event = level >= Warning || !recoveries.is_empty();
     for (row, section) in problems
         .iter()
         .map(|r| (r, "incidents"))
@@ -600,7 +610,16 @@ pub(crate) fn update(
             row.since,
             (section == "recoveries").then_some(row.at)
         ]));
-        if facts.len() < 12 {
+        // Lors d'un événement, les autres usages, attentes et situations
+        // provisoires ne quittent pas la synthèse locale. Un relevé sans
+        // événement est de toute façon refusé par le préparateur IA.
+        let trace = &memory[row.code];
+        let confirmed = row.level >= Warning
+            && trace["active"] == json!(row.level)
+            && trace["candidate"] == trace["active"]
+            && trace["started"].is_i64()
+            && trace["raid_signal"] == trace["confirmed_raid"];
+        if facts.len() < 12 && (!has_event || section == "recoveries" || confirmed) {
             facts.push(
                 json!({"index":facts.len(),"section":section,"level":row.level,"text":row.fact}),
             );

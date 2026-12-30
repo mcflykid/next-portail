@@ -44,6 +44,8 @@ pub(crate) struct Runtime {
     state: State,
     public: Publisher,
     report: crate::report::Cache,
+    providers: crate::providers::Providers,
+    notifications: crate::notifications::Notifications,
     history: crate::comparisons::History,
     changed: bool,
     dates: BTreeMap<&'static str, (Option<i64>, Option<i64>)>,
@@ -118,6 +120,8 @@ impl Runtime {
                 state,
                 public,
                 report: crate::report::Cache::default(),
+                providers: crate::providers::Providers::new(),
+                notifications: crate::notifications::Notifications::new(),
                 history: crate::comparisons::History::default(),
                 changed: true,
                 dates: BTreeMap::new(),
@@ -176,7 +180,9 @@ impl Runtime {
         public["status"] = statuses(ctx, frame, &self.dates, now);
         let prior_points = self.history.project(&self.state, &mut public, &measures)?;
         let settings = &self.config.settings;
-        if ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts") {
+        let active = ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts");
+        let enabled = active && !ctx.simulated();
+        let mut result = if active {
             let legacy;
             let prior = if previous["_legacy"] == true {
                 legacy = crate::report::migrate(previous, now);
@@ -192,11 +198,49 @@ impl Runtime {
             } else {
                 &public
             };
-            let mut result = crate::report::update(facts, settings, prior, &mut self.report);
-            public["alerts"] = result["report"].take();
-            frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
+            crate::report::update(facts, settings, prior, &mut self.report)
         } else {
             self.report = crate::report::Cache::default();
+            Value::Null
+        };
+        // Le bilan local suffit toujours. Une sélection éventuelle est
+        // réinterprétée par Providers sur les faits connus de cette révision.
+        // Même sans module, clôturer la comptabilité d'un essai déjà réservé.
+        let mut ledger = self
+            .providers
+            .prepare(now, &result, &previous["_providers"], enabled);
+        let notices = self.notifications.prepare(
+            now,
+            &result,
+            &ledger["notices"],
+            &previous["_notifications"],
+            settings,
+            enabled,
+        );
+        if active {
+            if enabled
+                && ledger["revision"] == result["revision"]
+                && let Some(summary) = ledger["summary"].as_str().filter(|s| !s.is_empty())
+            {
+                result["report"]["summary"] = json!(summary);
+            }
+            if enabled
+                && let Some(signal) = public_notice(&notices["notice"], &result["report"], now)
+            {
+                result["report"]["notice"] = signal;
+            }
+            public["alerts"] = result["report"].take();
+            frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
+        }
+        if active || !previous["_providers"].is_null() {
+            if let Some(saved) = ledger.as_object_mut() {
+                saved.remove("summary");
+                saved.remove("notices");
+            }
+            frame["_providers"] = ledger;
+        }
+        if notices.is_object() {
+            frame["_notifications"] = notices;
         }
         self.state.checkpoint(
             &self.config.normalized,
@@ -207,9 +251,31 @@ impl Runtime {
         )?;
         self.public
             .publish(ctx, catalog, &mut public, self.changed)?;
+        // Rien ne sort avant la transaction durable et la publication.
+        self.providers.dispatch();
+        self.notifications.dispatch();
         self.changed = false;
         Ok(())
     }
+}
+
+fn public_notice(signal: &Value, report: &Value, now: i64) -> Option<Value> {
+    let at = signal["at"].as_i64()?;
+    if !(1..=now).contains(&at) || now - at >= 90 {
+        return None;
+    }
+    let kind = match signal["kind"].as_str()? {
+        "critical" if report["level"] == "critical" => "critical",
+        "recovery"
+            if report["recoveries"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty()) =>
+        {
+            "recovery"
+        }
+        _ => return None,
+    };
+    Some(json!({"at":at,"kind":kind}))
 }
 
 pub(crate) fn reset_books(frame: &mut Value) {

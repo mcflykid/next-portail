@@ -1,0 +1,324 @@
+//! Avis facultatifs. Réserver les tentatives dans le même point de reprise
+//! que le relevé avant de transmettre. Une réponse perdue ne prouve pas
+//! qu’un destinataire n’a rien reçu. Ne jamais rejouer un envoi incertain.
+use crate::settings::{Alerts, Channel, Settings};
+use jiff::{Timestamp, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+mod delivery;
+mod facts;
+#[cfg(test)]
+mod tests;
+use delivery::Destination;
+use facts::{Cause, Origin};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Info,
+    Recovery,
+    Warning,
+    Critical,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Mark {
+    kind: Kind,
+    since: i64,
+}
+
+// Les seules clés conservées viennent du vocabulaire fermé des causes
+// actuelles. Aucun texte, montant, compte, ni adresse dans le point de reprise.
+#[derive(Serialize, Deserialize)]
+struct Track {
+    mark: Mark,
+    first: i64,
+    #[serde(default)]
+    cancelled: bool,
+    sent: BTreeMap<Kind, (i64, i64)>,
+}
+
+impl Track {
+    fn resume(previous: &Value, cause: &Cause, now: i64) -> Option<Self> {
+        let old = Self::deserialize(previous).ok().filter(|v| {
+            (1..=now).contains(&v.first)
+                && v.sent
+                    .values()
+                    .all(|&(since, at)| (1..=now).contains(&at) && (0..=at).contains(&since))
+        });
+        if matches!(cause.origin, Origin::Awaiting) {
+            return old;
+        }
+        let same = old.as_ref().is_some_and(|v| v.mark == cause.mark);
+        if !same {
+            match cause.origin {
+                Origin::Opening(false) if old.as_ref()?.mark.since != cause.mark.since => {
+                    return None;
+                }
+                Origin::Recovery(since) => {
+                    let start = since?;
+                    if !old.as_ref()?.sent.iter().any(|(kind, &(origin, _))| {
+                        matches!(kind, Kind::Warning | Kind::Critical) && start == origin
+                    }) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut track = old.unwrap_or(Self {
+            mark: cause.mark,
+            first: now,
+            cancelled: false,
+            sent: BTreeMap::new(),
+        });
+        if !same {
+            track.cancelled = false;
+            // Actualiser le montant d’un avis privé en attente sans faire
+            // repartir son délai à chaque nouvelle mesure.
+            if !matches!(cause.origin, Origin::Private)
+                || track.mark.kind != cause.mark.kind
+                || track
+                    .sent
+                    .get(&track.mark.kind)
+                    .is_some_and(|v| v.0 == track.mark.since)
+            {
+                track.first = now;
+            }
+            track.mark = cause.mark;
+        }
+        Some(track)
+    }
+
+    fn pending(&self, now: i64, silence: u32) -> bool {
+        let Mark { kind, since } = self.mark;
+        // Une baisse de gravité n’est ni une nouvelle panne ni un retour.
+        if kind == Kind::Warning && self.sent.get(&Kind::Critical).is_some_and(|v| v.0 == since) {
+            return false;
+        }
+        self.sent
+            .get(&kind)
+            .is_none_or(|&(previous, at)| since > previous && now - at >= i64::from(silence))
+    }
+}
+
+#[derive(Default, Serialize)]
+#[serde(transparent)]
+struct Lane(BTreeMap<String, Track>);
+
+impl Lane {
+    fn prepare<'a>(
+        &mut self,
+        previous: &Value,
+        causes: &'a [Cause],
+        now: i64,
+        rules: &Alerts,
+        available: bool,
+        browser: bool,
+    ) -> Vec<&'a str> {
+        let mut pending = Vec::new();
+        let mut first = now;
+        // Une estimation peut passer sous le seuil dès réception du coût
+        // mesuré. Ne pas oublier aussitôt la tentative de notification.
+        if !browser {
+            for key in [
+                "budget-global",
+                "budget-openai",
+                "budget-openrouter",
+                "budget-anthropic",
+                "budget-deepseek",
+                "budget-local",
+                "quota-global",
+                "balance-deepseek",
+            ] {
+                if let Ok(track) = Track::deserialize(&previous[key])
+                    && (1..=now).contains(&track.first)
+                    && track.sent.values().any(|&(since, at)| {
+                        (1..=now).contains(&at)
+                            && (0..=at).contains(&since)
+                            && now - at < i64::from(rules.silence_s)
+                    })
+                {
+                    self.0.insert(key.to_owned(), track);
+                }
+            }
+        }
+        for cause in causes {
+            let Some(mut track) = Track::resume(&previous[&cause.key], cause, now) else {
+                continue;
+            };
+            // Le retour reste dans le rapport. La réactivation de l’option
+            // ne doit pas remettre en file un avis délibérément annulé.
+            if track.mark.kind == Kind::Recovery && !rules.avis_retablissement {
+                track.cancelled = true;
+            }
+            if available
+                && !track.cancelled
+                && cause.current
+                && (!browser || cause.mark.kind != Kind::Warning)
+                && track.pending(now, rules.silence_s)
+            {
+                pending.push(cause);
+                first = first.min(track.first);
+            }
+            self.0.insert(cause.key.clone(), track);
+        }
+        if now - first < i64::from(rules.regroupement_s) {
+            return vec![];
+        }
+        pending
+            .into_iter()
+            .map(|cause| {
+                let mark = cause.mark;
+                if let Some(track) = self.0.get_mut(&cause.key) {
+                    track.sent.insert(mark.kind, (mark.since, now));
+                }
+                cause.line.as_str()
+            })
+            .collect()
+    }
+
+    fn signal(&self, causes: &[Cause], now: i64) -> Option<Value> {
+        let (at, kind) = causes
+            .iter()
+            .filter(|c| c.current)
+            .filter_map(|cause| {
+                let Mark { kind, since } = cause.mark;
+                let track = self.0.get(&cause.key).filter(|v| !v.cancelled)?;
+                let &(start, at) = track.sent.get(&kind)?;
+                (matches!(kind, Kind::Critical | Kind::Recovery) && since == start && now - at < 90)
+                    .then_some((at, kind))
+            })
+            .max()?;
+        Some(json!({"kind":kind,"at":at}))
+    }
+}
+
+struct Envelope {
+    channel: Channel,
+    destination: Destination,
+    text: String,
+    expires: Instant,
+}
+
+pub struct Notifications {
+    read: fn(&str) -> Option<String>,
+    zone: TimeZone,
+    send: Arc<dyn Fn(Envelope) + Send + Sync>,
+    queued: Vec<Envelope>,
+    running: BTreeMap<Channel, JoinHandle<()>>,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            read: |key| std::env::var(key).ok(),
+            zone: crate::config::timezone(),
+            send: Arc::new(|job| job.destination.send(&job.text)),
+            queued: Vec::new(),
+            running: BTreeMap::new(),
+        }
+    }
+}
+
+impl Notifications {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appeler avant l’écriture SQLite. Le prochain passage annule un lot
+    /// non validé, y compris en cas de retrait de l’autorisation.
+    pub fn prepare(
+        &mut self,
+        now: i64,
+        result: &Value,
+        notices: &Value,
+        previous: &Value,
+        settings: &Settings,
+        enabled: bool,
+    ) -> Value {
+        self.queued.clear();
+        self.running.retain(|_, task| !task.is_finished());
+        if !enabled || now <= 0 || !settings.modules.iter().any(|m| m.id == "alerts") {
+            return Value::Null;
+        }
+        let Ok(timestamp) = Timestamp::from_second(now) else {
+            return Value::Null;
+        };
+        let rules = &settings.alertes;
+        let local = timestamp.to_zoned_datetime(self.zone.clone());
+        let time = format!("{:02}:{:02}", local.hour(), local.minute());
+        let quiet = rules.plages_silencieuses.iter().any(|h| {
+            if h.debut < h.fin {
+                h.debut <= time && time < h.fin
+            } else {
+                h.debut <= time || time < h.fin
+            }
+        });
+        let mut causes = facts::public(now, result, settings);
+        let mut browser = Lane::default();
+        browser.prepare(&previous["browser"], &causes, now, rules, !quiet, true);
+        let mut state = json!({"browser":browser,"channels":{}});
+        if !quiet && let Some(signal) = browser.signal(&causes, now) {
+            state["notice"] = signal;
+        }
+        let mut lanes = BTreeMap::new();
+        causes.extend(facts::private(timestamp, notices));
+        for channel in rules.canaux.iter().copied().collect::<BTreeSet<_>>() {
+            let Some(destination) = Destination::read(channel, self.read) else {
+                continue;
+            };
+            let key = json!(channel);
+            let mut lane = Lane::default();
+            let lines = lane.prepare(
+                &previous["channels"][key.as_str().unwrap_or_default()],
+                &causes,
+                now,
+                rules,
+                !quiet && !self.running.contains_key(&channel),
+                false,
+            );
+            lanes.insert(channel, lane);
+            if !lines.is_empty() {
+                // Ne pas commencer un lot si une transaction lente peut
+                // avoir franchi la minute d’entrée dans une plage de silence.
+                let lifetime = if rules.plages_silencieuses.is_empty() {
+                    10
+                } else {
+                    (60 - local.second() as u64).min(10)
+                };
+                self.queued.push(Envelope {
+                    channel,
+                    destination,
+                    text: format!("Next Portail\n{}", lines.join("\n")),
+                    expires: Instant::now() + Duration::from_secs(lifetime),
+                });
+            }
+        }
+        state["channels"] = json!(lanes);
+        state
+    }
+
+    /// Uniquement après validation durable. Une seule tâche par destination,
+    /// sans attente et sans file en arrière-plan.
+    pub fn dispatch(&mut self) {
+        for item in self.queued.drain(..) {
+            let channel = item.channel;
+            let send = self.send.clone();
+            if let Ok(task) = thread::Builder::new().spawn(move || {
+                if Instant::now() < item.expires {
+                    send(item);
+                }
+            }) {
+                self.running.insert(channel, task);
+            }
+        }
+    }
+}

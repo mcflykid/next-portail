@@ -167,6 +167,17 @@
 !src/engine.rs
 !src/files.rs
 !src/lib.rs
+!src/notifications.rs
+!src/notifications/delivery.rs
+!src/notifications/delivery/tests.rs
+!src/notifications/facts.rs
+!src/notifications/tests.rs
+!src/providers.rs
+!src/providers/budget.rs
+!src/providers/config.rs
+!src/providers/facts.rs
+!src/providers/tests.rs
+!src/providers/transport.rs
 !src/public.rs
 !src/publish.rs
 !src/report.rs

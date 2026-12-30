@@ -1,0 +1,614 @@
+use super::*;
+use crate::{
+    report,
+    settings::{Channel, Module, QuietHours},
+};
+use serde_json::json;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+fn settings() -> Settings {
+    let mut s = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+    s.modules = ["alerts", "airvpn", "freebox-delta"]
+        .into_iter()
+        .map(Module::new)
+        .collect();
+    s.alertes.confirmation_s = 30;
+    s.alertes.retablissement_s = 30;
+    s.alertes.regroupement_s = 10;
+    s.alertes.silence_s = 0;
+    s
+}
+
+fn vpn(t: i64, state: &str, s: &Settings, previous: &Value) -> Value {
+    let data = json!({"timestamp":t,"vpn":state,"observed":{"vpn":t},
+        "status":{"airvpn":{"state":"fresh","attempt":t,"lastSuccess":t}}});
+    report::build(&data, s, previous)
+}
+
+fn confirmed(t: i64, s: &Settings) -> Value {
+    let first = vpn(t - 30, "stopped", s, &Value::Null);
+    let result = vpn(t, "stopped", s, &first);
+    assert_eq!(result["events"][0]["kind"], "open");
+    result
+}
+
+#[test]
+fn browser_waits_for_confirmed_group_and_verified_recovery_across_restart() {
+    let s = settings();
+    let mut worker = Notifications::new();
+    let mut last = Value::Null;
+    let mut previous = Value::Null;
+    for (t, status, expected) in [
+        (1000, "stopped", None),
+        (1030, "stopped", None),
+        (1039, "stopped", None),
+        (1040, "stopped", Some("critical")),
+        (1050, "stopped", None),
+        (1060, "unknown", None),
+        (1070, "healthy", None),
+        (1100, "healthy", None),
+        (1110, "healthy", Some("recovery")),
+        (1120, "healthy", None),
+    ] {
+        if t == 1039 || t == 1050 || t == 1110 {
+            worker = Notifications::new();
+        }
+        let current = vpn(t, status, &s, &last);
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        if let Some(kind) = expected {
+            assert_eq!(state["notice"], json!({"kind":kind,"at":t}));
+        } else {
+            assert_ne!(state["notice"]["at"], t);
+        }
+        last = current;
+        previous = serde_json::from_str(&state.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn withdrawn_or_unknown_reading_cannot_emit_a_delayed_incident_or_a_recovery() {
+    let s = settings();
+    let mut worker = Notifications::new();
+    let current = confirmed(1000, &s);
+    let pending = worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    let unknown = vpn(1010, "unknown", &s, &current);
+    let held = worker.prepare(1010, &unknown, &json!([]), &pending, &s, true);
+    assert!(held["notice"].is_null());
+    let returned = vpn(1020, "stopped", &s, &unknown);
+    let state = worker.prepare(1020, &returned, &json!([]), &held, &s, true);
+    assert_eq!(state["notice"], json!({"kind":"critical","at":1020}));
+    let gone = report::build(&json!({"timestamp":1030}), &s, &Value::Null);
+    let state = worker.prepare(1030, &gone, &json!([]), &state, &s, true);
+    assert!(state["notice"].is_null());
+    let state = worker.prepare(1030, &returned, &json!([]), &pending, &s, false);
+    assert!(state["notice"].is_null());
+}
+
+fn synthetic(key: &str) -> Option<String> {
+    Some(
+        match key {
+            "NEXT_NOTIFY_WEBHOOK" | "NEXT_NOTIFY_NTFY" => "1",
+            "NEXT_NOTIFY_WEBHOOK_URL" => "https://hooks.example.invalid/private-marker",
+            "NEXT_NOTIFY_NTFY_URL" => "https://notify.example.invalid/private-marker",
+            "NEXT_NOTIFY_NTFY_TOKEN" => "private-marker",
+            _ => return None,
+        }
+        .to_owned(),
+    )
+}
+
+fn simulation() -> (Notifications, mpsc::Receiver<Envelope>) {
+    let (sender, receiver) = mpsc::channel();
+    let mut worker = Notifications::new();
+    worker.read = synthetic;
+    worker.zone = jiff::tz::TimeZone::get("Europe/Paris").unwrap();
+    worker.send = Arc::new(move |item| {
+        let _ = sender.send(item);
+    });
+    (worker, receiver)
+}
+
+fn received(queue: &mpsc::Receiver<Envelope>) -> Envelope {
+    queue
+        .recv_timeout(Duration::from_secs(2))
+        .expect("envoi simulé")
+}
+
+#[test]
+fn quiet_hours_cross_midnight_and_cover_both_occurrences_of_a_repeated_hour() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    s.alertes.plages_silencieuses = vec![QuietHours {
+        debut: "23:00".into(),
+        fin: "03:00".into(),
+    }];
+    let (mut worker, queue) = simulation();
+    for (date, quiet) in [
+        ("2026-10-24T20:59:59Z", false),
+        ("2026-10-24T21:00:00Z", true),
+        ("2026-10-25T00:30:00Z", true),
+        ("2026-10-25T01:30:00Z", true),
+        ("2026-10-25T02:00:00Z", false),
+    ] {
+        let t = date.parse::<jiff::Timestamp>().unwrap().as_second();
+        let state = worker.prepare(t, &confirmed(t, &s), &json!([]), &Value::Null, &s, true);
+        assert_eq!(state["notice"].is_null(), quiet, "{date}");
+        assert_eq!(worker.queued.is_empty(), quiet, "{date}");
+    }
+    worker.dispatch();
+    assert_eq!(received(&queue).channel, Channel::Ntfy);
+}
+
+#[test]
+fn private_delivery_requires_both_permissions_and_never_relays_old_or_external_text() {
+    let mut s = settings();
+    s.alertes.regroupement_s = 0;
+    let mut current = confirmed(1000, &s);
+    current["events"][0]["text"] = json!("EXTERNAL @everyone https://example.invalid/");
+    current["events"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"code":"EXTERNAL","kind":"open","level":"critical","at":1000,"since":970}));
+    let (mut worker, queue) = simulation();
+    let prior = json!({"notice":{"kind":"EXTERNAL","at":999},"payload":"EXTERNAL"});
+    let state = worker.prepare(1000, &current, &json!([]), &prior, &s, true);
+    assert!(worker.queued.is_empty());
+    assert_eq!(state["notice"], json!({"kind":"critical","at":1000}));
+    s.alertes.canaux = vec![
+        Channel::Telegram,
+        Channel::Discord,
+        Channel::Smtp,
+        Channel::Webhook,
+    ];
+    let state = worker.prepare(1000, &current, &json!([]), &prior, &s, true);
+    assert!(!state.to_string().contains("private-marker"));
+    assert!(!state.to_string().contains("EXTERNAL"));
+    assert_eq!(worker.queued.len(), 1);
+    assert!(queue.try_recv().is_err());
+    worker.dispatch();
+    worker.dispatch();
+    let item = received(&queue);
+    assert_eq!(item.channel, Channel::Webhook);
+    assert!(item.text.contains("VPN"));
+    assert!(!item.text.contains("EXTERNAL"));
+    let (mut after, _) = simulation();
+    let restarted = after.prepare(1000, &current, &json!([]), &state, &s, true);
+    assert!(after.queued.is_empty());
+    s.alertes.canaux.push(Channel::Ntfy);
+    after.prepare(1000, &current, &json!([]), &restarted, &s, true);
+    assert_eq!(after.queued.len(), 1);
+    after.prepare(1000, &current, &json!([]), &restarted, &s, false);
+    assert!(after.queued.is_empty());
+}
+
+#[test]
+fn cancelled_commit_or_revocation_discards_uncommitted_work() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Webhook];
+    s.alertes.regroupement_s = 0;
+    let current = confirmed(1000, &s);
+    let (mut worker, queue) = simulation();
+    worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    assert_eq!(worker.queued.len(), 1);
+    worker.read = |_| None;
+    worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    worker.dispatch();
+    assert!(worker.queued.is_empty());
+    worker.read = synthetic;
+    worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    s.alertes.canaux.clear();
+    let state = worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    worker.dispatch();
+    assert!(worker.queued.is_empty());
+    assert!(queue.try_recv().is_err());
+    assert!(!state.to_string().contains("webhook"));
+}
+
+#[test]
+fn a_single_batch_combines_confirmed_causes_and_rechecks_after_quiet_hours() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Webhook];
+    s.alertes.plages_silencieuses = vec![QuietHours {
+        debut: "01:00".into(),
+        fin: "01:18".into(),
+    }];
+    let (mut worker, queue) = simulation();
+    let mut previous = Value::Null;
+    let mut last = Value::Null;
+    for t in [990, 1020, 1030, 1040, 1060, 1080] {
+        let online = t < 1030;
+        let status = json!({"state":"fresh","attempt":t,"lastSuccess":t});
+        let current = report::build(
+            &json!({"timestamp":t,"vpn":"stopped","freebox":{"online":online},
+            "observed":{"vpn":t,"freebox":t},"status":{"airvpn":status,"freebox-delta":status}}),
+            &s,
+            &last,
+        );
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        if t < 1080 {
+            assert!(worker.queued.is_empty());
+            assert!(state["notice"].is_null());
+        } else {
+            assert_eq!(state["notice"], json!({"kind":"critical","at":1080}));
+            assert_eq!(worker.queued.len(), 1);
+        }
+        previous = state;
+        last = current;
+    }
+    worker.dispatch();
+    let item = received(&queue);
+    assert_eq!(item.text.matches("VPN").count(), 1);
+    assert_eq!(item.text.matches("Internet").count(), 1);
+}
+
+#[test]
+fn financial_notices_remain_private_and_escalate_only_once_per_period() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    s.alertes.silence_s = 300;
+    let budget = json!({"kind":"budget","provider":"openai","period":"1970-01","level":"warning",
+        "unit":"microUSD","spent":850000,"limit":1000000,"measured":500000,"estimated":350000});
+    let quota = json!({"kind":"quota","provider":"global","period":"1970-01-01","level":"critical",
+        "unit":"requests","spent":7,"limit":7});
+    let balance = json!({"kind":"balance","provider":"deepseek","level":"info","at":950,"currency":"CNY","amount":"14.27"});
+    let mut notices = json!([budget, quota, balance, budget]);
+    let (mut worker, queue) = simulation();
+    let current = vpn(1000, "healthy", &s, &Value::Null);
+    let state = worker.prepare(1000, &current, &notices, &Value::Null, &s, true);
+    assert!(state["notice"].is_null());
+    assert!(!state.to_string().contains("14.27"));
+    assert_eq!(worker.queued.len(), 1);
+    worker.dispatch();
+    let item = received(&queue);
+    assert_eq!(item.text.matches("OpenAI").count(), 1);
+    assert!(item.text.contains("0,5") && item.text.contains("0,35"));
+    assert!(item.text.contains("7") && item.text.contains("requêtes"));
+    assert!(item.text.contains("14,27 CNY"));
+    let (mut worker, queue) = simulation();
+    let state = worker.prepare(1000, &current, &notices, &state, &s, true);
+    assert!(worker.queued.is_empty());
+    notices[0]["level"] = json!("critical");
+    let state = worker.prepare(1000, &current, &notices, &state, &s, true);
+    assert!(state["notice"].is_null());
+    worker.dispatch();
+    let item = received(&queue);
+    assert!(item.text.contains("OpenAI"));
+    assert!(!item.text.contains("CNY"));
+    let (mut worker, _) = simulation();
+    worker.prepare(1000, &current, &notices, &state, &s, true);
+    assert!(worker.queued.is_empty());
+}
+
+#[test]
+fn invalid_or_absent_private_notices_never_generate_a_diagnosis_or_recovery() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut worker, _) = simulation();
+    let current = vpn(100000, "healthy", &s, &Value::Null);
+    let mut notices = json!([{"kind":"balance","provider":"deepseek","level":"warning","currency":"USD","amount":"-0.10","at":99999}]);
+    let state = worker.prepare(100000, &current, &notices, &Value::Null, &s, true);
+    assert_eq!(worker.queued.len(), 1);
+    worker.prepare(100000, &current, &json!([]), &state, &s, true);
+    assert!(worker.queued.is_empty());
+    for (field, value) in [
+        ("provider", json!("EXTERNAL")),
+        ("amount", json!("EXTERNAL")),
+        ("currency", json!("EXTERNAL")),
+        ("amount", json!("1e7")),
+        ("at", json!(100001)),
+        ("at", json!(1)),
+    ] {
+        let old = notices[0][field].take();
+        notices[0][field] = value;
+        let state = worker.prepare(100000, &current, &notices, &Value::Null, &s, true);
+        assert!(worker.queued.is_empty());
+        assert!(!state.to_string().contains("EXTERNAL"));
+        notices[0][field] = old;
+    }
+}
+
+#[test]
+fn a_busy_channel_cannot_block_collection_or_another_destination() {
+    let mut s = settings();
+    s.alertes.regroupement_s = 0;
+    s.alertes.canaux = vec![Channel::Ntfy, Channel::Webhook];
+    let (mut worker, _) = simulation();
+    let (send, recv) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    worker.send = Arc::new(move |item| {
+        if item.channel == Channel::Ntfy {
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        }
+        let _ = send.send(item);
+    });
+    let current = confirmed(1000, &s);
+    let state = worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
+    worker.dispatch();
+    assert_eq!(received(&recv).channel, Channel::Webhook);
+    let other = confirmed(1100, &s);
+    worker.prepare(1100, &other, &json!([]), &state, &s, true);
+    assert!(!worker.queued.iter().any(|e| e.channel == Channel::Ntfy));
+    resume.send(()).unwrap();
+    assert_eq!(received(&recv).channel, Channel::Ntfy);
+}
+
+#[test]
+fn confirmed_raid_degradation_between_critical_and_recovery_preserves_the_episode() {
+    let mut s = settings();
+    s.modules.push(Module::new("raid"));
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut worker, _) = simulation();
+    let mut last = Value::Null;
+    let mut previous = Value::Null;
+    for (t, status, expected) in [
+        (1000, "offline", None),
+        (1030, "offline", Some("critical")),
+        (1060, "busy", None),
+        (1090, "busy", None),
+        (1120, "healthy", None),
+        (1150, "healthy", Some("recovery")),
+    ] {
+        let current = report::build(
+            &json!({"timestamp":t,"raid":status,"observed":{"raid":t},
+            "status":{"raid":{"state":"fresh","attempt":t,"lastSuccess":t}}}),
+            &s,
+            &last,
+        );
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        assert_eq!(state["notice"]["kind"].as_str(), expected, "{t}");
+        assert_eq!(worker.queued.len(), usize::from(expected.is_some()), "{t}");
+        previous = state;
+        last = current;
+    }
+}
+
+#[test]
+fn repeat_silence_survives_the_next_confirmation_but_allows_verified_recovery() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    s.alertes.silence_s = 200;
+    let (mut worker, _) = simulation();
+    let mut last = Value::Null;
+    let mut previous = Value::Null;
+    for (t, status, expected) in [
+        (970, "stopped", None),
+        (1000, "stopped", Some("critical")),
+        (1020, "healthy", None),
+        (1050, "healthy", Some("recovery")),
+        (1080, "stopped", None),
+        (1110, "stopped", None),
+        (1160, "stopped", None),
+        (1199, "stopped", None),
+        (1200, "stopped", Some("critical")),
+    ] {
+        let current = vpn(t, status, &s, &last);
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        assert_eq!(worker.queued.len(), usize::from(expected.is_some()), "{t}");
+        assert_eq!(state["notice"]["kind"].as_str(), expected, "{t}");
+        previous = state;
+        last = current;
+    }
+}
+
+#[test]
+fn successive_balance_measurements_refresh_the_amount_without_deferring_the_batch_forever() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Webhook];
+    s.alertes.regroupement_s = 180;
+    let (mut worker, queue) = simulation();
+    let mut previous = Value::Null;
+    for t in [1000, 1060, 1120, 1180] {
+        let notices = json!([{"kind":"balance","provider":"deepseek","level":"info","at":t,
+            "currency":"USD","amount":t.to_string()}]);
+        let current = vpn(t, "healthy", &s, &Value::Null);
+        previous = worker.prepare(t, &current, &notices, &previous, &s, true);
+        assert!(previous["notice"].is_null());
+        assert_eq!(worker.queued.len(), usize::from(t == 1180), "{t}");
+    }
+    worker.dispatch();
+    let item = received(&queue);
+    assert!(item.text.contains("1180 USD"));
+    assert!(!item.text.contains("1000"));
+}
+
+#[test]
+fn expired_browser_notice_disappears_even_during_an_uninterrupted_outage() {
+    let mut s = settings();
+    s.alertes.regroupement_s = 0;
+    let mut worker = Notifications::new();
+    let mut previous = Value::Null;
+    let mut last = Value::Null;
+    for t in [970, 1000, 1040, 1089, 1090, 1100] {
+        let current = vpn(t, "stopped", &s, &last);
+        previous = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        if (1000..1090).contains(&t) {
+            assert_eq!(previous["notice"], json!({"kind":"critical","at":1000}));
+        } else {
+            assert!(previous["notice"].is_null());
+        }
+        last = current;
+    }
+}
+
+#[test]
+fn contradictory_amounts_or_expired_periods_never_trigger_private_warnings() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let current = vpn(1000, "healthy", &s, &Value::Null);
+    let (mut worker, _) = simulation();
+    let valid = json!({"kind":"budget","unit":"microUSD","provider":"global","level":"warning",
+        "period":"1970-01","spent":8,"measured":8,"estimated":0,"limit":10});
+    for (field, value) in [
+        ("limit", json!(0)),
+        ("limit", json!(11)),
+        ("limit", json!(8)),
+        ("estimated", json!(10)),
+        ("period", json!("1969-12")),
+        ("unit", json!("requests")),
+        ("provider", json!("not-an-api")),
+    ] {
+        let mut modified = valid.clone();
+        modified[field] = value;
+        worker.prepare(1000, &current, &json!([modified]), &Value::Null, &s, true);
+        assert!(worker.queued.is_empty(), "{field}");
+    }
+}
+
+#[test]
+fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
+    for (disabled, grouping) in [(1060, 0), (1060, 10), (1070, 10)] {
+        let mut s = settings();
+        assert!(s.alertes.avis_retablissement);
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = grouping;
+        let (mut worker, _) = simulation();
+        let mut previous = Value::Null;
+        let mut last = Value::Null;
+        for t in [970, 1000, 1010, 1030, 1060, 1070, 1080, 1100] {
+            s.alertes.avis_retablissement = t != disabled;
+            let current = vpn(t, if t < 1030 { "stopped" } else { "healthy" }, &s, &last);
+            previous = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+            if t == 1000 + i64::from(grouping) {
+                assert_eq!(previous["notice"]["kind"], "critical");
+                assert_eq!(worker.queued.len(), 1);
+            }
+            if t >= 1060 {
+                assert_eq!(current["report"]["recoveries"][0]["at"], 1060);
+                assert!(
+                    previous["notice"].is_null(),
+                    "{disabled} / {grouping} / {t}"
+                );
+                assert!(worker.queued.is_empty(), "{disabled} / {grouping} / {t}");
+            }
+            last = current;
+        }
+    }
+}
+
+#[test]
+fn muting_recovery_does_not_cancel_the_previous_critical_silence() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.avis_retablissement = false;
+    s.alertes.regroupement_s = 0;
+    s.alertes.silence_s = 200;
+    let (mut worker, _) = simulation();
+    let mut previous = Value::Null;
+    let mut last = Value::Null;
+    for t in [970, 1000, 1020, 1050, 1080, 1110, 1160, 1200] {
+        let current = vpn(
+            t,
+            if (1020..1080).contains(&t) {
+                "healthy"
+            } else {
+                "stopped"
+            },
+            &s,
+            &last,
+        );
+        previous = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        let due = matches!(t, 1000 | 1200);
+        assert_eq!(worker.queued.len(), usize::from(due), "{t}");
+        assert_eq!(
+            previous["notice"]["kind"].as_str(),
+            due.then_some("critical"),
+            "{t}"
+        );
+        last = current;
+    }
+}
+
+fn regression_raid_path(
+    path: &[(i64, &str)],
+    group: u32,
+) -> Vec<(i64, String, Option<String>, usize)> {
+    let mut s = settings();
+    s.modules.push(Module::new("raid"));
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = group;
+    let (mut worker, _) = simulation();
+    let mut last = Value::Null;
+    let mut previous = Value::Null;
+    let mut notes = Vec::new();
+    for &(t, status) in path {
+        let current = report::build(
+            &json!({"timestamp":t,"raid":status,"observed":{"raid":t},
+            "status":{"raid":{"state":"fresh","attempt":t,"lastSuccess":t}},"disks":[{"slot":1,"state":"sync","ok":true}]}),
+            &s,
+            &last,
+        );
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        notes.push((
+            t,
+            current["report"]["level"].as_str().unwrap().to_owned(),
+            state["notice"]["kind"].as_str().map(str::to_owned),
+            worker.queued.len(),
+        ));
+        previous = state;
+        last = current;
+    }
+    notes
+}
+#[test]
+fn regression_raid_critical_notice_for_new_unconfirmed_symptom() {
+    let notes = regression_raid_path(
+        &[(1000, "degraded"), (1030, "degraded"), (1040, "offline")],
+        10,
+    );
+    assert_eq!(notes[2].1, "warning");
+    assert!(notes[2].2.is_none() && notes[2].3 == 0, "{notes:?}");
+}
+#[test]
+fn regression_raid_no_browser_recovery_if_preceded_by_a_new_warning() {
+    let notes = regression_raid_path(
+        &[
+            (1000, "offline"),
+            (1030, "offline"),
+            (1060, "busy"),
+            (1090, "busy"),
+            (1120, "healthy"),
+            (1150, "healthy"),
+        ],
+        0,
+    );
+    assert_eq!(notes[1].2.as_deref(), Some("critical"));
+    assert_eq!(notes[5].2.as_deref(), Some("recovery"), "{notes:?}");
+}
+#[test]
+fn regression_private_daily_quota_below_limit_must_not_claim_suspension() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut worker, _) = simulation();
+    let budget = json!([{"provider":"global","kind":"quota","level":"critical",
+                         "period":"1970-01-01","unit":"requests","spent":0,"limit":100}]);
+    let _ = worker.prepare(1000, &Value::Null, &budget, &Value::Null, &s, true);
+    assert_eq!(worker.queued.len(), 0);
+}
+#[test]
+fn regression_disappearing_budget_must_not_erase_channel_silence() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    s.alertes.silence_s = 300;
+    let (mut worker, _) = simulation();
+    let mut last = Value::Null;
+    let mut queued = Vec::new();
+    let series = crate::providers::tests::regression_budget_lifecycle();
+    assert_eq!(series[0].1[0]["level"], "critical");
+    assert_eq!(series[1].1, json!([]));
+    assert_eq!(series[2].1[0]["level"], "critical");
+    for (now, budget) in series {
+        last = worker.prepare(now, &Value::Null, &budget, &last, &s, true);
+        queued.push(worker.queued.len());
+    }
+    assert_eq!(queued, vec![1, 0, 0]);
+}

@@ -7,6 +7,8 @@ pub mod config;
 mod context;
 pub mod engine;
 mod files;
+mod notifications;
+mod providers;
 mod public;
 mod publish;
 pub mod report;

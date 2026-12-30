@@ -911,3 +911,101 @@ fn first_projection_after_clock_rollback_keeps_the_new_attempt() {
         assert_eq!(result["lastSuccess"], json!(available.then_some(t)));
     }
 }
+
+#[test]
+fn the_demo_cannot_dispatch_or_reset_a_reserved_cost_or_publish_a_private_record() {
+    use next_portal::state::State;
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    install_alert_settings(root);
+    let data = root.join("appdata");
+    let file = data.join("config.yaml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("canaux: []", "canaux: [webhook]"),
+    )
+    .unwrap();
+    let offline = || {
+        let result = Command::new(env!("CARGO_BIN_EXE_next-portal"))
+            .env_clear()
+            .env("PORTAL_APPDATA", &data)
+            .env("PORTAL_AI_ALERTS", "1")
+            .env("PORTAL_AI_ORDER", "local")
+            .env("PORTAL_AI_LOCAL_FREE", "1")
+            .env("PORTAL_AI_LOCAL_MODEL", "private-sentinel-test")
+            .env(
+                "PORTAL_AI_LOCAL_URL",
+                "http://127.0.0.1:1/v1/chat/completions",
+            )
+            .env("NEXT_NOTIFY_WEBHOOK", "1")
+            .env(
+                "NEXT_NOTIFY_WEBHOOK_URL",
+                "https://example.invalid/private-sentinel-test",
+            )
+            .args(["--demo", "site"])
+            .arg(root.join("out"))
+            .arg("--once")
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("private-sentinel-test"));
+        success(result);
+        let public = index(root);
+        for key in [
+            "_report",
+            "facts",
+            "events",
+            "_providers",
+            "_notifications",
+            "notices",
+            "accounting",
+        ] {
+            assert!(public.get(key).is_none());
+        }
+        assert!(!public.to_string().contains("private-sentinel-test"));
+        assert!(public["alerts"].get("notice").is_none());
+    };
+    offline();
+    let restored = root.join("saved");
+    fs::create_dir(&restored).unwrap();
+    {
+        let mut state = State::open(&data, true).unwrap();
+        let mut frame = state.restore(&restored).unwrap().unwrap();
+        let ledger = &mut frame["_providers"]["accounting"];
+        assert_eq!(ledger["pending"], false);
+        assert_eq!(ledger["serial"], 0);
+        assert_eq!(ledger["requests"], 0);
+        ledger["serial"] = json!(1);
+        ledger["requests"] = json!(1);
+        ledger["pending"] = json!(true);
+        ledger["providers"] = json!({"openai":{"requests":1,"daily":1,"estimated":50,"measured":0,"remaining":null,"at":0}});
+        frame["_providers"]["attempt"] = json!("a".repeat(64));
+        frame["_providers"]["summary"] = json!("private-sentinel-test");
+        frame["_notifications"] = json!({"channels":{"webhook":"private-sentinel-test"}});
+        frame["_report"]["report"] = json!({"title":"private-sentinel-test"});
+        state
+            .checkpoint(&fs::read(&file).unwrap(), &frame, &restored, &[], &[])
+            .unwrap();
+    }
+    for active in [true, false, true] {
+        fs::write(
+            &file,
+            config("Démonstration", if active { ALERTS } else { "" }),
+        )
+        .unwrap();
+        offline();
+        assert_eq!(index(root).get("alerts").is_some(), active);
+        let state = State::open(&data, true).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let frame = state.restore(scratch.path()).unwrap().unwrap();
+        let account = &frame["_providers"]["accounting"];
+        assert_eq!(account["providers"]["openai"]["estimated"], 50);
+        assert_eq!(account["serial"], 1);
+        assert_eq!(account["pending"], false);
+        assert!(!frame.to_string().contains("private-sentinel-test"));
+        assert!(frame.get("_notifications").is_none());
+        assert_eq!(frame.get("_report").is_some(), active);
+    }
+}
