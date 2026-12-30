@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P3 en consolidation, préparation de P4. Dernier lot Rust vérifié sur copie locale `abde812` (397 tests Rust, format et Clippy strict, 216 fichiers de construction). Les fournisseurs et canaux privés sont raccordés à la transaction de publication. Les destinataires et réponses restent simulés pour toute la recette. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P3 en consolidation, préparation de P4. Dernier lot Rust vérifié sur copie locale `6e32c51` (423 tests Rust, format et Clippy strict, 218 fichiers de construction). Les fournisseurs et canaux privés sont raccordés à la transaction de publication. Les destinataires et réponses restent simulés pour toute la recette. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,11 +13,11 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-**Première action inachevée** — sur données de test, vérifier le refus des envois expirés et le mode ponctuel, puis la collecte des services aux dates décalées. Reprendre la recette et les preuves documentaires sur démo intégrée. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections du dépôt.
+**Première action inachevée** — sur le banc Docker privé, corriger et rejouer le guide de sauvegarde sur un conteneur arrêté. Recouper ensuite le contrôle des illustrations et des exemples, des licences et des images avec les scripts de vérification et de promotion. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections du dépôt.
 
 - 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
-- 02, 04, 05, 06, 07, 08 et 09 ont remis leurs lots. 04 et 06 préparent les données publiques de provenance Alpine et Go hors dépôt. 01 reprend `scripts/previews.cjs`, les images des guides et les tests documentaires. 10 assure les revues indépendantes des corrections de dates, des alertes de collecte et de la distribution.
-- 02 et 03 ont libéré leurs fichiers. 01 prend les ajustements de la revue P3-B par 10. Les reprises et les preuves de chaque revue sont consignées en fin de journal.
+- 08 a remis le lot de vérification des images à 01. 01 conserve les workflows, les scripts de recette et les tests associés, dont `tests/backup.test.mjs`, les guides, les scripts de contrôle des versions et des sources.
+- 04 et 06 ont remis les données publiques de provenance Alpine et Go hors dépôt. 06 relève les composants de Rust liés au binaire. 10 assure les revues indépendantes de la cadence, des acteurs et de l’intégration. 09 a repris les deux tests d’exemples après avis de 05. 02, 03, 04, 05 et 07 ont libéré leurs fichiers.
 - Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
 ### Complément de reprise
@@ -195,3 +195,32 @@ dde32bf. Le coût exact de 123 millionièmes était compté 124, et deux avis é
 - abde812. Deux erreurs de lecture des journaux sur binaire reproduites avec un faux serveur HTTP local et une mauvaise configuration. 397 essais Rust réussis, avec diagnostics JSON et contrôle des marqueurs privés.
 
 01 réserve `src/dispatch.rs`, les deux familles de tests d’émission, `tests/journal.rs` et les contrôles de construction liés. Les dossiers de remise par les rôles sont privés. Ne jamais intégrer les journaux ou les relevés d’exploitation au projet.
+
+03 réserve `src/report/collection.rs`, `src/runtime.rs` et les essais de cadrans associés pour dissocier une mesure principale de ses enrichissements, après revue de f2b236f par 10. Les changements de modes ponctuels de 01 dans `src/runtime.rs` attendent la libération de ce fichier.
+
+02 reprend `src/journal.rs`, `src/engine.rs` uniquement sur le traitement du retour de tâche et `tests/journal.rs` à la suite de la revue de abde812. 01 conserve `src/main.rs` et attend le gel de 02 pour la suite du mode ponctuel.
+
+- be0c753. Trois départs tardifs reproduits. 400 essais Rust et 217 fichiers de contexte, puis deux projections acceptées et leurs 39 mutations refusées. L’annulation d’un avis juste avant son départ et la libération de la seule part jamais lancée d’une double réservation font l’objet de deux corrections supplémentaires.
+- ea85aa7. 31 fiches, 34 exemples complets passés par le validateur Rust. Démo avec Alertes produite sur be0c753. Les 33 captures de la même projection ont été reproduites à l’octet près sous WebKit. Les guides en français et anglais précisent les choix de diffusion. Les corrections de contrôle sur liens de référence et PNG tronqués sont en préparation.
+
+06 réserve `tests/examples.cjs`, `tests/examples.test.mjs` et `docs/previews.sha256` pour les contre-épreuves proposées par 10. 01 conserve `scripts/previews.cjs` et les workflows. 02 a remis ses fichiers pour la couverture des sources partagées. 03 conserve les deux fichiers de la cadence. 01 conserve les acteurs privés et leurs tests pour la correction des bornes.
+
+- f18db4c. Après échecs reproduits sur les cadences et la journalisation d’un résultat partiel, 410 tests Rust dont 3 sur les journaux du binaire. Les preuves de couverture des seuls compléments activés restent internes. Les raccordements de 01 utilisent les sources effectivement détenues.
+- a8dc046. L’avis pouvait encore partir après retrait du canal. Le quota était annoncé avant le règlement de la tentative. La requête de solde jamais amorcée restait comptée. Les trois échecs ont été reproduits puis corrigés. 414 tests Rust après intégration. Le contrôle qui attendait deux estimations sur un seul départ vérifie désormais la libération de la part sans départ prouvé. Les deux estimations restent exigées si la seconde réponse est perdue ou après une reprise incertaine. Le scénario de silence financier change le plafond après règlement pour tester deux franchissements réels.
+
+02 et 03 ont libéré leurs fichiers. 01 reprend `src/runtime.rs`, `src/engine.rs` et les acteurs privés, avec `src/runtime/dispatch_tests.rs` pour les modes et les échecs de transaction.
+
+- ac2a242. Deux échecs du mode ponctuel réseau reproduits sur doubles avant changement. 417 essais Rust. Les deux erreurs forcées, perte du verrou et publication impossible après la transaction SQLite, ne déclenchent aucun envoi. Relecture de 10 avec réserve sur la reprise en continu après une transition observée uniquement en mode ponctuel.
+- 39d81d6. Après sept mutations sur les liens et illustrations, 29 essais Node sur le contrôle des fiches, 34 exemples du validateur Rust et 31 fiches documentaires. Relecture de 05 en cours. Aucun lien externe n’est visité par le contrôle automatique.
+
+01 réserve `src/report/collection.rs` et les fichiers de coordination et d’avis pour les retours de 10. Couvrir les compléments configurés seuls, les reprises interrompues, la désactivation du rétablissement en cours d’envoi, la réservation de quota et la reprise en service. Les modes réseau de test utilisent exclusivement des émetteurs injectés.
+
+- 3119da6. Deux échecs reproduits. Plus d’épisode de service en présence des seuls compléments et aucune confirmation engagée avant le dernier échec de collecte avéré. 419 essais Rust.
+- e7e36a2. Les trois échecs de rétablissement révoqué, de perte d’un incident simultané et de doublon après réservation sont reproduits et corrigés. 422 essais Rust. Un test concurrent attendait un départ sans en vérifier le début. Il attend désormais l’entrée effective dans le transport double avant de modifier les faits. L’autre ordre reste couvert par les essais d’annulation. Le délai de deux secondes et les exigences sur les deux canaux n’ont pas été relâchés.
+- La relecture de 05 sur la documentation confirme les 33 PNG et les exemples. Restent le cas du conteneur déjà arrêté dans la procédure de sauvegarde, le contrôle du nom exact des variables et des droits, et la vérification des exemples réels intégrée à la commande de livraison.
+
+09 réserve `tests/examples.cjs` et `tests/examples.test.mjs` pour les trois contre-épreuves proposées par 05. 01 conserve tous les guides, y compris les commandes de restauration, et `scripts/verify.sh`. 06 continue la vérification du socle Rust hors dépôt.
+
+- 6e32c51. La perte d’un avis de retour est reproduite en passant du service au mode ponctuel et de nouveau au service. Après correction, 423 tests Rust dont cinq situations de reprise de mode, sans toucher à une destination externe. La marque privée pour le prochain service se limite à l’origine et à la nature de la transition encore vérifiable. Aucun texte n’est conservé. Un arrêt déjà signalé ne repart pas et un retour sans ouverture reste muet. 34 exemples du binaire acceptés sur copie.
+- Sur le banc Compose, le conteneur de démo de référence s’arrête normalement. La commande de sauvegarde d’origine ne rend ensuite aucun identifiant. La sélection des conteneurs arrêtés donne bien les 64 caractères attendus. L’exécution de la procédure d’origine s’est donc arrêtée avant copie. Le projet et son volume dédiés ont été retirés. Correctif et recette à faire.
+- 08 a remis ses deux fichiers de promotion. Les trois manifestes publics de 0.1.0 relus par empreinte correspondent à la référence. Les sondes isolées des deux constructeurs Rust identifient les 14 fichiers attendus par architecture, le lien statique par défaut et la révision 4fe83d837 de Rust 1.101.0.
