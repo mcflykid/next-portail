@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ToSpan};
-use next_portal::{Context, date};
+use next_portal::{Context, date, settings::BookOrbit};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -36,13 +36,32 @@ pub fn context() -> Context {
      ("plex","/status/sessions")=>return Ok(br#"<MediaContainer><Video type="movie" title="Horizon" year="2026" viewOffset="12000" duration="60000"><Media selected="1" videoResolution="4k" bitrate="2500"/><Player state="playing"/></Video><Track type="track" title="Test" grandparentTitle="Artiste" duration="150000"><Media audioCodec="mp3"/><Player state="paused"/></Track></MediaContainer>"#.to_vec()),
      ("plex","/library/sections")=>return Ok(br#"<MediaContainer><Directory key="1" type="movie"/><Directory key="2" type="show"/><Directory key="3" type="artist"/></MediaContainer>"#.to_vec()),
      ("plex",p) if p.starts_with("/library/sections/")=>{
-       let kind=if p.contains("type=4"){"episode"}else if p.contains("type=9"){"album"}else{"movie"};
+       let (kind,base)=if p.contains("type=4"){("episode",601)}else if p.contains("type=9"){("album",701)}else{("movie",501)};
        let mut xml=String::from("<MediaContainer>");
-       for i in 0..2{xml.push_str(&format!(r#"<Video type="{kind}" ratingKey="{i}" grandparentRatingKey="{i}" title="Horizon {i}" grandparentTitle="Horizon {i}" parentIndex="1" index="1" addedAt="{}"/>"#,now-i-2))}
+       for i in 0..4 {
+           let id=base+i;
+           let thumb=format!("/library/metadata/{id}/thumb");
+           xml.push_str(&format!(r#"<Video type="{kind}" ratingKey="{id}" grandparentRatingKey="{id}" title="Horizon {i}" grandparentTitle="Horizon {i}" parentIndex="1" index="1" addedAt="{}" thumb="{thumb}" parentThumb="{thumb}" grandparentThumb="{thumb}"/>"#,now-i-2))
+       }
        return Ok(format!("{xml}</MediaContainer>").into_bytes())
      }
-     ("bookorbit","/api/v1/libraries")=>json!([{"id":1,"name":"Mangas"},{"id":2,"name":"Comics"},{"id":3,"name":"Livres"}]),
-     ("bookorbit",p) if p.ends_with("/books")=>json!({"total":2,"page":0,"size":50,"items":[{"id":1,"title":"Horizon 0","addedAt":iso},{"id":2,"title":"Horizon 1","addedAt":iso}]}),
+     ("bookorbit","/api/v1/libraries")=>json!([
+         {"id":1,"name":"Manga"},{"id":2,"name":"Comics"},{"id":3,"name":"Livres"},{"id":4,"name":"BD"},
+         {"id":5,"name":"Livres audio","bookCount":500},{"id":6,"name":"Inconnue","bookCount":600}
+     ]),
+     ("bookorbit",p) if p.ends_with("/books")=>{
+        let library=match p {
+            "/api/v1/libraries/1/books"=>1,
+            "/api/v1/libraries/2/books"=>2,
+            "/api/v1/libraries/3/books"=>3,
+            "/api/v1/libraries/4/books"=>4,
+            _=>return Err("catalog"),
+        };
+        let items=(0..4).map(|i|json!({
+            "id":library*100+i+1,"title":format!("Horizon {i}"),"addedAt":now-i-2
+        })).collect::<Vec<_>>();
+        json!({"total":4,"page":0,"size":50,"items":items})
+     },
      ("tautulli",_)=>json!({"response":{"result":"success","data":{"categories":[today.to_string()],"series":[{"data":[3]}]}}}),
      ("seerr",p) if p.contains("request?")=>json!({"results":[{"id":1,"status":1,"media":{"mediaType":"movie","tmdbId":1,"status":3}}],"pageInfo":{"pages":1}}),
      ("seerr",_)=>json!({"title":"Horizon"}),
@@ -51,6 +70,11 @@ pub fn context() -> Context {
      _=>return Err("unavailable")
    };
    Ok(d.to_string().into_bytes())
+ }).with_books(BookOrbit {
+     bd: Some(4),
+     comics: Some(2),
+     livres: Some(3),
+     manga: Some(1),
  }).realtime()
 }
 #[cfg(test)]
@@ -69,7 +93,32 @@ mod tests {
         assert_eq!(d["vpn"], "healthy");
         assert_eq!(d["maintenance"]["total"], 2);
         assert_eq!(d["requests"]["count"], 1);
-        assert_eq!(d["additions"]["counts"].as_object().unwrap().len(), 6);
+        let groups = [
+            "Albums", "BD", "Comics", "Films", "Livres", "Manga", "Séries",
+        ];
+        assert_eq!(
+            d["additions"]["counts"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            groups
+        );
+        let gallery: serde_json::Value =
+            serde_json::from_slice(&fs::read(tmp.path().join("nouveautes.json")).unwrap()).unwrap();
+        assert_eq!(gallery.as_object().unwrap().len(), groups.len());
+        let mut refs = std::collections::BTreeSet::new();
+        for group in groups {
+            let cards = gallery[group].as_array().unwrap();
+            assert_eq!(cards.len(), 4);
+            for (i, card) in cards.iter().enumerate() {
+                assert_eq!(card["title"], format!("Horizon {i}"));
+                let key = card["ref"].as_str().unwrap();
+                assert!(refs.insert(key));
+                assert_eq!(key.len(), 20);
+                assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
+        }
         assert_eq!(d["dsm"]["cpu"], 17);
         assert_eq!(d["freebox"]["temperature"], 35.);
         assert_eq!(d["raid"], "healthy");

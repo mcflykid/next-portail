@@ -65,6 +65,61 @@ fn tautulli_publishes_only_daily_totals() {
 }
 
 #[test]
+fn bookorbit_without_explicit_permission_is_not_scheduled() {
+    use crate::{catalog::Catalog, files::Output, settings::BookOrbit};
+    use std::fs;
+
+    let source = tempfile::tempdir().unwrap();
+    for (name, spec) in [
+        ("bookorbit", json!({})),
+        ("additions", json!({"sources":["bookorbit"]})),
+    ] {
+        let path = source.path().join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("module.json"), spec.to_string()).unwrap();
+    }
+    let idle = Context::mock(180000, |_, _| panic!("aucune requête attendue"));
+    let enabled = idle.clone().with_books(BookOrbit {
+        manga: Some(1),
+        ..Default::default()
+    });
+    let mut managed = enabled.clone();
+    managed.settings = Some(
+        crate::appdata::validate(crate::settings::EXAMPLE.as_bytes())
+            .unwrap()
+            .into(),
+    );
+    for (mut ctx, scheduled) in [
+        (idle.clone(), false),
+        (idle.clone().with_books(BookOrbit::default()), false),
+        (
+            idle.with_books(BookOrbit {
+                manga: Some(1),
+                livres: Some(1),
+                ..Default::default()
+            }),
+            false,
+        ),
+        (managed, false),
+        (enabled, true),
+    ] {
+        assert_eq!(modules::additions::active(&ctx, "bookorbit"), scheduled);
+        let dest = tempfile::tempdir().unwrap();
+        let mut output = Output::open(dest.path(), true).unwrap();
+        let mut catalog = Catalog::default();
+        for _ in 0..2 {
+            let plan = catalog.scan(source.path(), &mut ctx, &mut output).unwrap();
+            assert_eq!(plan.contains_key("bookorbit"), scheduled);
+            if !scheduled {
+                assert!(modules::additions::read(&ctx, "bookorbit").is_err());
+                assert!(!dest.path().join("nouveautes.json").exists());
+                assert!(ctx.cache_get("bookorbit_library_ids").is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn bookorbit_reads_mock_library_without_external_media() {
     let ctx = Context::mock(1_798_500_000, |service, path| {
         if service == "bookorbit" && path == "/api/v1/libraries" {
@@ -74,10 +129,10 @@ fn bookorbit_reads_mock_library_without_external_media() {
             return Ok(json!({"total":1,"page":0,"size":50,"items":[{"id":5,"title":"Livre test","addedAt":"2026-12-29T10:00:00Z","publishedYear":2026}]}).to_string().into_bytes());
         }
         Err("unexpected fake request")
-    });
+    }).with_books(crate::settings::BookOrbit { manga: Some(1), ..Default::default() });
     let result = modules::additions::read(&ctx, "bookorbit").unwrap();
     assert_eq!(
-        result["bookorbit"]["groups"]["Mangas"][0]["title"],
+        result["bookorbit"]["groups"]["Manga"][0]["title"],
         "Livre test"
     );
 }
