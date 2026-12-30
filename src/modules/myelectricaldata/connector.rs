@@ -42,7 +42,7 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     let mut points = BTreeMap::new();
     for p in rows(&series["points"])? {
         let day = crate::parse_day(string(&p["d"])?).map_err(|_| "invalid")?;
-        if day < today && points.insert(day, int(&p["v"])?).is_some() {
+        if (start..today).contains(&day) && points.insert(day, int(&p["v"])?).is_some() {
             return Err("invalid");
         }
     }
@@ -62,7 +62,7 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
 #[test]
 fn duplicate_day_is_not_a_valid_week() {
     for duplicate in [1, 999] {
-        let ctx = Context::mock(1_800_000_000, move |_, path| {
+        let ctx = Context::mock(1_798_200_000, move |_, path| {
             let mut points = (1..=14)
                 .map(|i| json!({"d":format!("2026-12-{i:02}"),"v":i}))
                 .collect::<Vec<_>>();
@@ -81,7 +81,7 @@ fn duplicate_day_is_not_a_valid_week() {
 #[test]
 fn two_weeks() {
     for n in [13, 14] {
-        let ctx = Context::mock(1_800_000_000, move |_, path| {
+        let ctx = Context::mock(1_798_200_000, move |_, path| {
             let d = if path == "/api/pdl" {
                 json!([{"is_active":true,"has_consumption":true,"usage_point_id":"123"}])
             } else {
@@ -94,6 +94,40 @@ fn two_weeks() {
             assert!(d.is_err())
         } else {
             assert_eq!(d.unwrap()["myelectricaldata"]["previous"], 28)
+        }
+    }
+}
+
+#[test]
+fn fourteen_complete_days_must_all_belong_to_the_requested_interval() {
+    // Le 25 décembre à midi UTC. La première date admise est le 1er.
+    for (oldest, accepted) in [
+        ("2026-11-30", false),
+        ("2026-12-01", true),
+        ("2026-12-11", true),
+    ] {
+        let start = crate::parse_day(oldest).unwrap();
+        let ctx = Context::mock(1_798_200_000, move |_, path| {
+            let data = if path == "/api/pdl" {
+                json!([{"is_active":true,"has_consumption":true,"usage_point_id":"123"}])
+            } else {
+                assert!(path.contains("start=2026-12-01&end=2026-12-25"));
+                let mut points = (0..14)
+                    .map(|i| json!({"d":start.checked_add(i.days()).unwrap().to_string(),"v":i}))
+                    .collect::<Vec<_>>();
+                for day in ["2026-12-25", "2026-12-26"] {
+                    points.push(json!({"d":day,"v":9999}));
+                }
+                json!({"grandeur":[{"unite":"Wh","points":points}]})
+            };
+            Ok(json!({"success":true,"data":data}).to_string().into_bytes())
+        });
+        let result = read(&ctx, "");
+        assert_eq!(result.is_ok(), accepted, "{oldest}");
+        if accepted {
+            let data = &result.unwrap()["myelectricaldata"];
+            assert_eq!(data["previous"], 21);
+            assert_eq!(data["days"], json!([7, 8, 9, 10, 11, 12, 13]));
         }
     }
 }
