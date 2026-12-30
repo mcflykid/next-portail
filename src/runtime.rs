@@ -256,11 +256,17 @@ pub(crate) fn measures(index: &Value) -> Vec<Measure> {
             value,
         });
     }
-    if index["observed"]["myelectricaldata"].is_number()
+    if let Some(at) = index["observed"]["myelectricaldata"].as_i64()
+        && index["timestamp"]
+            .as_i64()
+            .is_some_and(|t| (1..=t).contains(&at))
         && let Some(day) = index["myelectricaldata"]["end"]
             .as_str()
             .and_then(|s| crate::parse_day(s).ok())
+        && crate::date(at).is_ok_and(|today| day < today)
         && let Some(days) = index["myelectricaldata"]["days"].as_array()
+        && days.len() == 7
+        && days.iter().all(Value::is_u64)
     {
         use jiff::ToSpan;
         for (n, item) in days.iter().rev().take(7).enumerate() {

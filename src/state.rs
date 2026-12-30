@@ -16,6 +16,9 @@ pub const SCHEMA: i64 = 2;
 const PORTAL: i64 = 0x4e50544c;
 const DAY: i64 = 86_400;
 const RETENTION: i64 = 366 * DAY;
+// Le connecteur lit 24 jours et en exige 14 consécutifs terminés.
+// La dernière journée complète peut donc dater de onze jours.
+const METER_LAG_DAYS: i64 = 11;
 const MAX_INDEX: usize = 8 * 1024 * 1024;
 const MAX_SHEET: usize = 64 * 1024 * 1024;
 const MAX_CONFIG: usize = 128 * 1024;
@@ -444,7 +447,25 @@ fn first_day(now: i64) -> i64 {
     now.saturating_sub(RETENTION).div_euclid(DAY) + 1
 }
 
+// Conserver au maximum 366 journées du compteur. Un arrêt de collecte
+// ne doit pas geler la conservation de la série indéfiniment.
+fn first_meter_day(db: &Connection, latest: i64) -> Result<i64> {
+    let last: Option<i64> = db
+        .query_row(
+            "SELECT max(day) FROM measures WHERE metric='energy'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    let today = latest.div_euclid(DAY);
+    let lag = today
+        .saturating_sub(last.unwrap_or(today))
+        .clamp(0, METER_LAG_DAYS);
+    Ok(first_day(latest) - lag)
+}
+
 fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
+    let meter_first = first_meter_day(db, latest)?;
     let mut query = db
         .prepare("SELECT metric,day,stamp,value FROM measures")
         .map_err(db_error)?;
@@ -466,7 +487,12 @@ fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
             || at <= 0
             || at > latest
             || at.div_euclid(DAY) != day
-            || day < first_day(latest)
+            || day
+                < if metric == Metric::Energy {
+                    meter_first
+                } else {
+                    first_day(latest)
+                }
         {
             return Err("measure");
         }
@@ -729,7 +755,12 @@ impl State {
                 .map_err(db_error)?;
             for m in measures {
                 let day = m.at.div_euclid(DAY);
-                if day < first || m.at > now || m.at <= 0 || !m.metric.accepts(m.value) {
+                let lower = if m.metric == Metric::Energy {
+                    first - METER_LAG_DAYS
+                } else {
+                    first
+                };
+                if day < lower || m.at > now || m.at <= 0 || !m.metric.accepts(m.value) {
                     continue;
                 }
                 insert
@@ -737,8 +768,12 @@ impl State {
                     .map_err(db_error)?;
             }
         }
-        tx.execute("DELETE FROM measures WHERE day<?1", [first])
-            .map_err(db_error)?;
+        let meter_first = first_meter_day(&tx, latest)?;
+        tx.execute(
+            "DELETE FROM measures WHERE day<?1 AND (metric!='energy' OR day<?2)",
+            [first, meter_first],
+        )
+        .map_err(db_error)?;
         verify_attempts(&tx, latest)?;
         self.lock.check(&self.root)?;
         tx.commit().map_err(db_error)?;

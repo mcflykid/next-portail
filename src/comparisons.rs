@@ -61,7 +61,7 @@ impl History {
             // Les points antérieurs au jour observé ne sont plus écrits par
             // le collecteur. À la rotation de jour, relire les dates réelles.
             if self.by_metric.get(name).is_none_or(|v| v.day != day) {
-                let points = state.history(m.metric, now)?;
+                let points = state.history(m.metric, m.at)?;
                 self.by_metric.insert(name, Daily { day, points });
             }
             let series = &self.by_metric[name].points;
@@ -307,4 +307,60 @@ fn the_temperature_clock_and_a_zero_observation_are_independent() {
                 .any(|m| m.metric == Metric::Cpu && m.value == 0.)
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn yearly_electricity_refers_to_the_last_meter_day_even_after_an_idle_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::open(dir.path(), true).unwrap();
+    let zone = crate::config::timezone();
+    let noon = |date: &str| {
+        zone.to_timestamp(crate::parse_day(date).unwrap().at(12, 0, 0, 0))
+            .unwrap()
+            .as_second()
+    };
+    let now = noon("2026-12-30");
+    let end = noon("2026-12-29");
+    let samples = ["2026-12-22", "2026-11-29", "2025-12-29"].map(|d| Measure {
+        metric: Metric::Energy,
+        at: noon(d),
+        value: 17.,
+    });
+    state
+        .checkpoint(
+            b"valid",
+            &json!({"timestamp":end}),
+            dir.path(),
+            &[],
+            &samples,
+        )
+        .unwrap();
+    let mut p = json!({"timestamp":now,"observed":{"myelectricaldata":now},
+        "myelectricaldata":{"end":"2026-12-29","days":[12,13,14,15,16,17,18],"previous":105}});
+    let measures = crate::runtime::measures(&p);
+    assert_eq!(measures.len(), 7);
+    assert_eq!(measures[0].at, end);
+    for incoming in [&[][..], &measures[..]] {
+        state
+            .checkpoint(
+                b"current",
+                &json!({"timestamp":now}),
+                dir.path(),
+                &[],
+                incoming,
+            )
+            .unwrap();
+        let mut current = p.clone();
+        History::default()
+            .project(&state, &mut current, &measures)
+            .unwrap();
+        let entry = &current["comparisons"]["energy"];
+        assert_eq!(entry["at"], end);
+        for key in ["week", "month", "year"] {
+            assert_eq!(entry[key]["delta"], 1., "{key}");
+        }
+    }
+    p["myelectricaldata"]["end"] = json!("2026-12-31");
+    assert!(crate::runtime::measures(&p).is_empty());
 }

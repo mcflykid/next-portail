@@ -728,3 +728,60 @@ fn interruption_mid_transaction_preserves_the_previous_checkpoint() {
     assert_eq!(state.configuration().unwrap().unwrap(), FIRST);
     assert_eq!(state.last_success("plex").unwrap(), Some(EPOCH - 5));
 }
+
+#[test]
+fn delayed_energy_keeps_at_most_366_meter_days_and_expires_when_disabled() {
+    const DAY: i64 = 86_400;
+    let dir = tempfile::tempdir().unwrap();
+    let end = EPOCH - 2 * DAY;
+    let samples = (0..395)
+        .map(|d| Measure {
+            metric: Metric::Energy,
+            at: end - d * DAY,
+            value: d as f64,
+        })
+        .collect::<Vec<_>>();
+    let mut store = State::open(dir.path(), true).unwrap();
+    store
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":EPOCH}),
+            dir.path(),
+            &[],
+            &samples,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = State::open(dir.path(), true).unwrap();
+    let series = store.history(Metric::Energy, end).unwrap();
+    assert_eq!(series.len(), 366);
+    assert_eq!(series[0], (end - 365 * DAY, 365.));
+    assert_eq!(*series.last().unwrap(), (end, 0.));
+    store
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":EPOCH+DAY}),
+            dir.path(),
+            &[],
+            &[Measure {
+                metric: Metric::Energy,
+                at: end + DAY,
+                value: 29.,
+            }],
+        )
+        .unwrap();
+    let series = store.history(Metric::Energy, end + DAY).unwrap();
+    assert_eq!(series.len(), 366);
+    assert_eq!(series[0], (end - 364 * DAY, 364.));
+    assert_eq!(store.history(Metric::Energy, end).unwrap().len(), 365);
+    store
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":EPOCH+380*DAY}),
+            dir.path(),
+            &[],
+            &[],
+        )
+        .unwrap();
+    assert!(store.history(Metric::Energy, end + DAY).unwrap().is_empty());
+}
