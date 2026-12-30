@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -125,7 +128,7 @@ impl Lane {
         rules: &Alerts,
         available: bool,
         browser: bool,
-    ) -> (Vec<&'a str>, Value) {
+    ) -> (Vec<&'a Cause>, Value) {
         let mut pending = Vec::new();
         let mut first = now;
         // Une mesure normale entre deux épisodes, ou un coût révisé
@@ -180,17 +183,13 @@ impl Lane {
             return (vec![], Value::Null);
         }
         let before = if browser { Value::Null } else { json!(&*self) };
-        let lines = pending
-            .into_iter()
-            .map(|cause| {
-                let mark = cause.mark;
-                if let Some(track) = self.0.get_mut(&cause.key) {
-                    track.sent.insert(mark.kind, (mark.since, now));
-                }
-                cause.line.as_str()
-            })
-            .collect();
-        (lines, before)
+        for cause in &pending {
+            let mark = cause.mark;
+            if let Some(track) = self.0.get_mut(&cause.key) {
+                track.sent.insert(mark.kind, (mark.since, now));
+            }
+        }
+        (pending, before)
     }
 
     fn signal(&self, causes: &[Cause], now: i64) -> Option<Value> {
@@ -209,23 +208,48 @@ impl Lane {
     }
 }
 
+struct Permit {
+    expires: Instant,
+    window: Window,
+    revoked: Arc<AtomicBool>,
+}
+
+impl Permit {
+    fn active(&self) -> bool {
+        self.window.current()
+            && Instant::now() < self.expires
+            && !self.revoked.load(Ordering::Acquire)
+    }
+}
+
+struct Reservation {
+    before: Value,
+    marks: Vec<(String, Mark)>,
+    revoked: Arc<AtomicBool>,
+}
+
+impl Reservation {
+    fn revoke(&self) {
+        self.revoked.store(true, Ordering::Release);
+    }
+}
+
 struct Envelope {
     channel: Channel,
     destination: Destination,
     text: String,
-    expires: Instant,
-    window: Window,
-    before: Value,
+    permit: Permit,
+    reservation: Option<Reservation>,
 }
 
 pub struct Notifications {
     clock: Clock,
     read: fn(&str) -> Option<String>,
     zone: TimeZone,
-    send: Arc<dyn Fn(Envelope) + Send + Sync>,
+    send: Arc<dyn Fn(Envelope) -> bool + Send + Sync>,
     queued: Vec<Envelope>,
     running: BTreeMap<Channel, JoinHandle<bool>>,
-    reservations: BTreeMap<Channel, Value>,
+    reservations: BTreeMap<Channel, Reservation>,
 }
 
 impl Default for Notifications {
@@ -234,7 +258,7 @@ impl Default for Notifications {
             clock: crate::dispatch::system(),
             read: |key| std::env::var(key).ok(),
             zone: crate::config::timezone(),
-            send: Arc::new(|job| job.destination.send(&job.text)),
+            send: Arc::new(|job| job.destination.send(&job.text, &job.permit)),
             queued: Vec::new(),
             running: BTreeMap::new(),
             reservations: BTreeMap::new(),
@@ -242,7 +266,19 @@ impl Default for Notifications {
     }
 }
 
+impl Drop for Notifications {
+    fn drop(&mut self) {
+        self.revoke_all();
+    }
+}
+
 impl Notifications {
+    fn revoke_all(&self) {
+        for reserved in self.reservations.values() {
+            reserved.revoke();
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -263,26 +299,28 @@ impl Notifications {
         // atteste que l'appel n'a pas démarré. Une erreur de transport, une
         // panique ou une reprise après arrêt laissent l'issue incertaine.
         let mut skipped = BTreeMap::new();
-        for (channel, before) in std::mem::take(&mut self.reservations) {
+        for (channel, reserved) in std::mem::take(&mut self.reservations) {
             match self.running.remove(&channel) {
                 Some(task) if !task.is_finished() => {
                     self.running.insert(channel, task);
-                    self.reservations.insert(channel, before);
+                    self.reservations.insert(channel, reserved);
                 }
                 Some(task) => {
                     if matches!(task.join(), Ok(false)) {
-                        skipped.insert(channel, before);
+                        skipped.insert(channel, reserved.before);
                     }
                 }
                 None => {
-                    skipped.insert(channel, before);
+                    skipped.insert(channel, reserved.before);
                 }
             }
         }
         if !enabled || now <= 0 || !settings.modules.iter().any(|m| m.id == "alerts") {
+            self.revoke_all();
             return Value::Null;
         }
         let Ok(timestamp) = Timestamp::from_second(now) else {
+            self.revoke_all();
             return Value::Null;
         };
         // Pendant un recul, garder les dates d'envoi et enregistrer les
@@ -308,8 +346,26 @@ impl Notifications {
         }
         let mut lanes = BTreeMap::new();
         causes.extend(facts::private(timestamp, notices));
+        // Révoquer les lots encore en attente si l'accord, les faits ou
+        // les horaires ont changé depuis le dernier relevé.
+        for (channel, reserved) in &self.reservations {
+            if quiet
+                || !rules.canaux.contains(channel)
+                || reserved.marks.iter().any(|(key, mark)| {
+                    (mark.kind == Kind::Recovery && !rules.avis_retablissement)
+                        || !causes
+                            .iter()
+                            .any(|c| c.current && c.key == *key && c.mark == *mark)
+                })
+            {
+                reserved.revoke();
+            }
+        }
         for channel in rules.canaux.iter().copied().collect::<BTreeSet<_>>() {
             let Some(destination) = Destination::read(channel, self.read) else {
+                if let Some(reserved) = self.reservations.get(&channel) {
+                    reserved.revoke();
+                }
                 continue;
             };
             let key = json!(channel);
@@ -340,13 +396,26 @@ impl Notifications {
                     .as_i64()
                     .unwrap_or(now)
                     .min(now.saturating_add(lifetime as i64));
+                let revoked = Arc::new(AtomicBool::new(false));
+                let text = lines
+                    .iter()
+                    .map(|c| c.line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 self.queued.push(Envelope {
                     channel,
                     destination,
-                    text: format!("Next Portail\n{}", lines.join("\n")),
-                    expires: Instant::now() + Duration::from_secs(lifetime),
-                    window: Window::new(now, until, &self.clock),
-                    before,
+                    text: format!("Next Portail\n{text}"),
+                    permit: Permit {
+                        expires: Instant::now() + Duration::from_secs(lifetime),
+                        window: Window::new(now, until, &self.clock),
+                        revoked: revoked.clone(),
+                    },
+                    reservation: Some(Reservation {
+                        before,
+                        marks: lines.into_iter().map(|c| (c.key.clone(), c.mark)).collect(),
+                        revoked,
+                    }),
                 });
             }
         }
@@ -359,15 +428,14 @@ impl Notifications {
     pub fn dispatch(&mut self) {
         for mut item in self.queued.drain(..) {
             let channel = item.channel;
-            self.reservations.insert(channel, item.before.take());
+            let Some(reserved) = item.reservation.take() else {
+                continue;
+            };
+            self.reservations.insert(channel, reserved);
             let send = self.send.clone();
-            if let Ok(task) = thread::Builder::new().spawn(move || {
-                if Instant::now() >= item.expires || !item.window.current() {
-                    return false;
-                }
-                send(item);
-                true
-            }) {
+            if let Ok(task) =
+                thread::Builder::new().spawn(move || item.permit.active() && send(item))
+            {
                 self.running.insert(channel, task);
             }
         }

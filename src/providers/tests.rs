@@ -927,20 +927,27 @@ pub(crate) fn regression_budget_lifecycle() -> Vec<(i64, Value)> {
         "PORTAL_AI_OPENROUTER_MONTHLY_MICRO_USD".into(),
         "100".into(),
     );
-    let mut zero = reply(PICK).unwrap();
-    set_usage(&mut zero, json!({"cost":0.0}));
-    let mut b = Bench::new(env, vec![Some(zero)]);
+    // Utiliser un vrai franchissement du plafond puis sa modification,
+    // sans traiter une simple réservation en vol comme une alerte fiable.
+    let mut charged = reply(PICK).unwrap();
+    set_usage(&mut charged, json!({"cost":0.000100}));
+    let mut b = Bench::new(env.clone(), vec![Some(charged)]);
     let data = facts(1);
     let mut series = Vec::new();
-    b.tick(now, &data, true);
+    b.settle(now, &data);
     series.push((now, b.saved["notices"].clone()));
+    let raised = settings("openrouter");
+    b.ai.env = Arc::new(move |name| raised.get(name).cloned());
     b.settle(now + 1, &data);
     series.push((now + 1, b.saved["notices"].clone()));
+    b.ai.env = Arc::new(move |name| env.get(name).cloned());
     let mut changed = facts(2);
     changed["facts"][0]["text"] = json!("Le RAID est indisponible.");
     changed["report"]["updatedAt"] = json!(now + 70);
     changed["report"]["validUntil"] = json!(now + 250);
     let after = b.ai.prepare(now + 70, &changed, &b.saved, true);
+    assert_eq!(b.calls(), 1);
+    assert!(b.ai.staged.is_none());
     series.push((now + 70, after["notices"].clone()));
     series
 }
@@ -1142,9 +1149,12 @@ fn an_unreadable_main_response_does_not_authorize_a_balance_query() {
         b.settle(NOW, &facts(1));
         assert_eq!(b.calls(), 1);
         assert!(b.saved["summary"].is_null());
+        // La réponse illisible laisse le premier débit incertain.
+        // Le client qui aurait demandé le solde n'a jamais été appelé.
+        assert_eq!(b.saved["accounting"]["requests"], 1);
         assert_eq!(
             b.saved["accounting"]["providers"]["deepseek"]["estimated"],
-            200
+            100
         );
     }
 }
@@ -1212,6 +1222,51 @@ fn expiry_during_the_first_response_keeps_measured_cost_but_never_falls_back() {
         assert!(b.saved["summary"].is_null());
         if id == "openrouter" {
             assert_eq!(b.saved["accounting"]["providers"][id]["measured"], 25);
+        } else {
+            assert_eq!(b.saved["accounting"]["requests"], 1);
+            assert_eq!(b.saved["accounting"]["providers"][id]["estimated"], 100);
         }
     }
+}
+
+#[test]
+fn provisional_quota_is_never_delivered_on_a_cancelled_reservation() {
+    let mut env = settings("openai");
+    env.insert("PORTAL_AI_DAILY_REQUESTS".into(), "1".into());
+    let mut b = Bench::new(env, vec![]);
+    let data = facts(1);
+    b.saved = b.ai.prepare(NOW, &data, &Value::Null, true);
+    assert_eq!(b.saved["accounting"]["requests"], 1);
+    assert_eq!(b.saved["accounting"]["pending"], true);
+    assert_eq!(b.saved["notices"], json!([]));
+    b.ai.staged.as_mut().unwrap().deadline = Instant::now();
+    b.ai.dispatch();
+    b.settle(NOW + 1, &data);
+    assert_eq!(b.calls(), 0);
+    assert_eq!(b.saved["notices"], json!([]));
+    assert_eq!(b.saved["accounting"]["requests"], 0);
+}
+
+#[test]
+fn deepseek_balance_keeps_both_reservations_if_the_second_response_is_lost() {
+    let mut env = settings("deepseek");
+    env.insert("PORTAL_AI_DEEPSEEK_BALANCE".into(), "1".into());
+    let mut b = Bench::new(env.clone(), vec![reply(PICK), None]);
+    b.settle(NOW, &facts(1));
+    assert_eq!(b.calls(), 2);
+    assert_eq!(b.saved["accounting"]["requests"], 2);
+    assert_eq!(
+        b.saved["accounting"]["providers"]["deepseek"]["estimated"],
+        200
+    );
+    let mut restart = Bench::new(env.clone(), vec![]);
+    let mut first = Bench::new(env, vec![]);
+    restart.saved = first.ai.prepare(NOW, &facts(1), &Value::Null, true);
+    restart.settle(NOW + 2, &facts(1));
+    assert_eq!(restart.calls(), 0);
+    assert_eq!(restart.saved["accounting"]["requests"], 2);
+    assert_eq!(
+        restart.saved["accounting"]["providers"]["deepseek"]["estimated"],
+        200
+    );
 }

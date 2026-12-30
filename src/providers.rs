@@ -269,7 +269,12 @@ impl Providers {
                     break;
                 }
             }
-            view["notices"] = json!(account.notices(&config));
+            // Une réservation peut encore être annulée avant le premier
+            // appel ou corrigée à la lecture des frais. Ne pas annoncer
+            // un seuil transitoire comme un dépassement établi.
+            if !account.pending {
+                view["notices"] = json!(account.notices(&config));
+            }
         }
         if enabled {
             view["occurrences"] = json!(sent);

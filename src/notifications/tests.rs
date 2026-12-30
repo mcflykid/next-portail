@@ -106,6 +106,7 @@ fn simulation() -> (Notifications, mpsc::Receiver<Envelope>) {
     worker.zone = jiff::tz::TimeZone::get("Europe/Paris").unwrap();
     worker.send = Arc::new(move |item| {
         let _ = sender.send(item);
+        true
     });
     (worker, receiver)
 }
@@ -326,6 +327,7 @@ fn a_busy_channel_cannot_block_collection_or_another_destination() {
             let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
         }
         let _ = send.send(item);
+        true
     });
     let current = confirmed(1000, &s);
     let state = worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
@@ -492,6 +494,91 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
             last = current;
         }
     }
+}
+
+#[test]
+fn revoking_permission_cancels_the_reserved_notice_before_network_start() {
+    for case in [
+        "channel",
+        "disabled",
+        "module",
+        "credentials",
+        "quiet",
+        "recovered",
+    ] {
+        let mut s = settings();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        let (mut worker, queue) = simulation();
+        let (ready, barrier) = mpsc::channel();
+        let (wake, wait) = mpsc::channel();
+        let wait = std::sync::Mutex::new(wait);
+        worker.clock = Arc::new(move |t| {
+            let _ = ready.send(());
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(3));
+            t
+        });
+        let current = confirmed(1030, &s);
+        let state = worker.prepare(1030, &current, &json!([]), &Value::Null, &s, true);
+        worker.dispatch();
+        barrier.recv_timeout(Duration::from_secs(2)).unwrap();
+        match case {
+            "channel" => s.alertes.canaux.clear(),
+            "module" => s.modules.retain(|m| m.id != "alerts"),
+            "credentials" => worker.read = |_| None,
+            "quiet" => {
+                s.alertes.plages_silencieuses = vec![QuietHours {
+                    debut: "00:00".into(),
+                    fin: "23:59".into(),
+                }]
+            }
+            _ => {}
+        }
+        let status = if case == "recovered" {
+            "healthy"
+        } else {
+            "stopped"
+        };
+        let next = vpn(1031, status, &s, &current);
+        worker.prepare(1031, &next, &json!([]), &state, &s, case != "disabled");
+        wake.send(()).unwrap();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while worker.running.values().any(|task| !task.is_finished()) {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        assert!(queue.try_recv().is_err(), "{case}");
+    }
+}
+
+#[test]
+fn a_proven_omission_can_resume_once_on_a_new_current_measurement() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut worker, queue) = simulation();
+    let mut current = confirmed(1030, &s);
+    current["report"]["validUntil"] = json!(1031);
+    worker.clock = Arc::new(|t| t + 1);
+    let mut state = worker.prepare(1030, &current, &json!([]), &Value::Null, &s, true);
+    worker.dispatch();
+    let limit = Instant::now() + Duration::from_secs(2);
+    while worker.running.values().any(|task| !task.is_finished()) {
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    }
+    assert!(queue.try_recv().is_err());
+    worker.clock = Arc::new(|t| t);
+    for t in [1035, 1040, 1050] {
+        current = vpn(t, "stopped", &s, &current);
+        state = worker.prepare(t, &current, &json!([]), &state, &s, true);
+        assert_eq!(worker.queued.len(), usize::from(t == 1035));
+        worker.dispatch();
+        if t == 1035 {
+            assert_eq!(received(&queue).channel, Channel::Ntfy);
+        }
+    }
+    assert!(queue.try_recv().is_err());
 }
 
 #[test]

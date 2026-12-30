@@ -217,10 +217,11 @@ impl Accounting {
         };
         // Seul le travailleur vivant peut prouver que le client n'a
         // jamais été appelé. Un arrêt brutal n'autorise aucun remboursement.
-        if receipt.never_started {
-            let count = booking.count;
+        if receipt.unstarted > 0 {
+            let count = receipt.unstarted;
             let reserved = booking.maximum * count;
-            if usage.requests < count
+            if count > booking.count
+                || usage.requests < booking.count
                 || usage.daily < count
                 || usage.estimated < reserved
                 || self.requests < count
@@ -231,14 +232,16 @@ impl Accounting {
             usage.requests -= count;
             usage.daily -= count;
             usage.estimated -= reserved;
-            if usage.requests == 0 {
-                if usage.measured != 0 || usage.estimated != 0 {
-                    return false;
+            if count == booking.count {
+                if usage.requests == 0 {
+                    if usage.measured != 0 || usage.estimated != 0 {
+                        return false;
+                    }
+                    self.providers.remove(&booking.id);
                 }
-                self.providers.remove(&booking.id);
+                self.pending = false;
+                return true;
             }
-            self.pending = false;
-            return true;
         }
         if let Some(cost) = receipt.measured {
             let Some(remainder) = usage.estimated.checked_sub(booking.maximum) else {

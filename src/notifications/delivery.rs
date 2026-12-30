@@ -214,15 +214,16 @@ impl Destination {
         Some(Packet::Https(request, body.into_bytes()))
     }
 
-    pub(super) fn send(self, text: &str) {
+    pub(super) fn send(self, text: &str, permit: &super::Permit) -> bool {
         match self.packet(text) {
-            Some(Packet::Https(request, body)) => {
+            Some(Packet::Https(request, body)) if permit.active() => {
                 let _ = request.send_bytes(&body);
             }
-            Some(Packet::Smtp(transport, mail)) => {
+            Some(Packet::Smtp(transport, mail)) if permit.active() => {
                 let _ = transport.send(&mail);
             }
-            None => {}
+            _ => return false,
         }
+        true
     }
 }

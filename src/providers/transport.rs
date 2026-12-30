@@ -85,7 +85,7 @@ fn selection(id: Id, body: &Value) -> Option<Selection> {
 
 #[derive(Default)]
 pub(super) struct Receipt {
-    pub never_started: bool,
+    pub unstarted: u64,
     pub fallback_allowed: bool,
     pub selection: Option<Selection>,
     pub measured: Option<u64>,
@@ -156,13 +156,13 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
             && !cancel.load(Ordering::Acquire)
             && job.booking.window.current()
     };
-    let mut started = false;
+    let mut started = 0;
     let mut send = |url: &str, body: Option<Value>| {
         let time = job.deadline.checked_duration_since(Instant::now())?;
         if time.is_zero() || !active() {
             return None;
         }
-        started = true;
+        started += 1;
         client(
             Request {
                 id: job.provider.id,
@@ -177,8 +177,8 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
     };
     let Some(reply) = send(&job.provider.url, Some(body(&job))) else {
         return Receipt {
-            never_started: !started,
-            fallback_allowed: started && active(),
+            unstarted: job.booking.count - started,
+            fallback_allowed: started > 0 && active(),
             ..Receipt::default()
         };
     };
@@ -204,7 +204,7 @@ pub(super) fn run(job: Job, client: Client, cancel: Arc<AtomicBool>) -> Receipt 
     };
     let timely = active();
     Receipt {
-        never_started: false,
+        unstarted: job.booking.count - started,
         fallback_allowed: timely,
         measured,
         remaining: reply.remaining,
