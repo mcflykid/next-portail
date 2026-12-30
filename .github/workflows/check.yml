@@ -4,9 +4,18 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      release:
+        description: Exécuter les contrôles de distribution dans le job de publication natif
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   source:
@@ -18,18 +27,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Préparer la chaîne de compilation
         run: |
           rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
           rustup override set 1.101.0
           docker compose --env-file .env.example config --quiet
-          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --ignore-scripts playwright@1.65.1
-          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium webkit
-      - name: Contrôler Rust, JavaScript et les navigateurs
-        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" sh scripts/verify.sh --browser
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium webkit
+          sh scripts/security-tools.sh
+      - name: Contrôler Rust, JavaScript, les navigateurs et la sécurité
+        run: sh scripts/verify.sh --browser --security
 
   distribution:
+    if: ${{ !inputs.release }}
     needs: source
     strategy:
       max-parallel: 1
@@ -45,3 +57,4 @@ jobs:
         run: |
           docker build --pull -t next-portail:test .
           sh scripts/smoke.sh next-portail:test
+          sh scripts/rehearse.sh next-portail:test

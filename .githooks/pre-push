@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+# Vérifier le commit effectivement transmis, y compris derrière un tag annoté.
+head=$(git rev-parse --verify HEAD)
+changes=0
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  [ "$local_ref" != '(delete)' ] || { echo "Suppression distante refusée." >&2; exit 1; }
+  [ "$(git rev-parse --verify "$local_sha^{commit}")" = "$head" ] || {
+    echo "Un seul commit vérifié peut être envoyé à la fois." >&2
+    exit 1
+  }
+  changes=1
+done
+if [ "$changes" = 1 ]; then
+  sh scripts/verify.sh --release
+  test "$head" = "$(git rev-parse --verify HEAD)"
+fi
