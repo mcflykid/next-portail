@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier lot de configuration vérifié sur copie locale `4c81c9d` (298 tests Rust, 27 contrôles Node, format, Clippy strict et Compose). Le cadran Alertes est raccordé au rapport local, les acteurs externes restent en intégration. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier lot Rust vérifié sur copie locale `4a83acf` (361 tests Rust, format et Clippy strict). Les fournisseurs et canaux privés sont raccordés à la transaction de publication. Les destinataires et réponses restent simulés pour toute la recette. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,10 +13,10 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-**Première action inachevée** — intégrer les fournisseurs et les canaux privés à la transaction de publication. Reproduire sur la copie les contre-épreuves de 10 et la reprise de l’état non public avant toute émission simulée. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — vérifier les réserves de coût, silence, temporisation et arrêt ponctuel de P3-B. Raccorder le retour des collectes et l’invalidation d’une bibliothèque remplacée. Régénérer les deux démos et examiner les dernières corrections de 07. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 - 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
-- 07 reprend la validation du rapport et des permissions dans Alertes. 09 revoit les publications et les six fiches comparatives. 06 détient le benchmark, les 31 fiches et les guides sont gelés pour la validation avec les visuels de 01.
+- 07 détient les derniers correctifs de prononciation et de relevé électrique. 09 assurera la relecture. 06 détient les licences et notices. 01 conserve `.gitattributes` et les preuves visuelles de documentation, dont le générateur et les images de démonstration. 08 corrige le contrôle des couches après la revue de 10.
 - 02 et 03 ont libéré leurs fichiers. 01 prend les ajustements de la revue P3-B par 10. Les reprises et les preuves de chaque revue sont consignées en fin de journal.
 - Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
@@ -143,3 +143,30 @@ Retours de revue en cours, 01 garde `src/report*` pour dissocier un état RAID p
 79f6ee8. Les 365 jours de comparaison électrique expiraient avant la dernière journée complète reçue. Deux tests échouaient, dont une série de 364 points au lieu des 366 attendus. Après correction, 297 essais réussis. 1487ee4. Échec de la suppression F11 en premier, puis 40 contrôles Node et la recette des six fiches refaits sur la démo régénérée, 48 ouvertures sur quatre formats et deux moteurs. Relecture de 09 en cours. Après 4ef2a10, il confirme également les deux séries de 34 galeries et les 18 scénarios Alertes. Nouvelles réserves sur rapport altéré et sur une révocation pendant une demande de permission. 07 reprendra `site/modules/alerts/widget.js` et `tests/alerts.cjs`.
 
 01 intègre les fichiers P3-B de 02 et 03 et les tests complémentaires de 10. Les modèles et le booléen YAML ont été contrôlés sans fournisseur actif. Conserver les preuves d’échec avant corrections de la comptabilité et du lien entre un incident et les avis. Revoir séparément les étapes F11 de construction et les validations du navigateur. Les captures des fiches et les contrôles de documentation nécessitent encore la démo intégrée.
+
+05 reprend `site/modules/myelectricaldata/widget.js`, `site/portal/media.js` et `tests/comparisons.cjs` pour les faibles écarts et pour refuser une journée électrique incomplète. 01 réserve le connecteur `src/modules/myelectricaldata/connector.rs` et les essais de rétention liés à la fenêtre réellement demandée. Les 14 cas en échec avant corrections des acteurs privés sont reproduits sur copie de 05d3b4b et des fichiers d’intégration de 01, sans utilisation d’aucun transport réel.
+
+04 réserve `src/report/collection.rs` pour dater les pertes et retours de collecte sur preuves publiques, en particulier le groupe des trois nouveautés, sans les confondre avec une panne du service. 01 conserve le raccordement à `src/report.rs`, aux notifications et à la synthèse.
+
+08 réserve `scripts/image-scan.mjs` et `tests/image-scan.test.mjs` pour vérifier l’inventaire et les contenus interdits dans les couches et métadonnées des images exportées. 01 conserve le raccordement des recettes et des workflows. 01 reprend `scripts/verify.sh` et `tests/verify.test.mjs` pour la distinction des deux navigateurs et des deux générations YAML. Les agents 05 et 07 conservent leurs seuls correctifs visuels.
+
+05 étend la réservation à `site/modules/myelectricaldata/style.css` pour les petits écrans et 01 reprend `site/modules/alerts/widget.js` et `tests/alerts.cjs` après contrôle du gel de 07 pour distinguer la date de tentative et le dernier succès.
+
+01 réserve `src/state.rs`, `src/comparisons.rs`, `tests/state.rs` et les dates de `src/modules/myelectricaldata/connector.rs` pour vérifier le décalage entre journée électrique et UTC. Pour le changement de périmètre BookOrbit, 01 réserve aussi `src/engine.rs` et les essais de migration concernés. Les dossiers de gel 05 et 07 sont repris par 01 pour l’intégration avant relecture.
+
+06 réserve `licenses/cargo.txt`, `THIRD_PARTY.md`, `ICONS.md`, `scripts/licenses.mjs` et `tests/licenses.test.mjs` pour l’inventaire et les notices des ressources distribuées. 01 conserve Cargo, les workflows et la commande commune. Les icônes et les ressources visuelles demeurent gelées.
+
+c0daeda a été revu par 09. 07 réserve `site/modules/alerts/widget.js`, `tests/alerts.cjs`, `site/modules/myelectricaldata/widget.js`, `tests/comparisons.cjs` pour arrêter la parole lors du changement de nature de la date et vérifier la dernière mesure de repli quand la courbe reste affichée. 01 conserve le reste des interventions sur les avis, leur comptabilité et leurs dates.
+
+## Reprise des avis et de la distribution
+
+- 00728fa. 14 contre-épreuves reproduites puis corrigées sur la copie des acteurs 02 et 03. La dernière vérification a passé 355 tests Rust, dont la conservation d’une réservation incertaine en démo. Le formatage, Clippy, le contrôle du contexte à 214 fichiers et l’audit hors ligne du verrou ont réussi. L’étape précédente à 55 sur 56 a été refusée, car elle gardait l'identifiant de la tentative après retrait du module.
+- d8003cc. Les 14 jours consécutifs doivent se situer dans la fenêtre de 24 jours demandée. La date de deux essais de décembre, initialement placée en janvier, a été recentrée pour conserver les doublons et les longueurs 13 et 14. Avis favorable de 10 avec réserve sur l’horloge des tests, traitée en 4a83acf.
+- 40697ed. Après échecs reproduits, une perte partielle ne provoque plus trois tentatives au lieu d’une, une rechute réelle peut être distinguée, un simple rétablissement n’occulte pas une information prioritaire. L’avis du navigateur n’accepte que la dernière révision datée. Relecture favorable de 10 sur ces corrections. Sa revue de 4c81c9d confirme aussi les 47 contrôles des modèles. Les réserves de coût et de temporisation restent ouvertes.
+- c0daeda. La démo privée régénérée a passé 360 tests Rust, 40 contrôles Node ciblés, les 13 et 26 retraits ou altérations du jeu public, 22 groupes Alertes et 48 ouvertures des fiches. Relecture indépendante de 09 sur les deux moteurs, avec deux réserves sur le changement de nature de la date pendant une lecture et sur un ancien relevé électrique sans observation.
+- 5925ece. 52 essais hors ligne et 11 couches du témoin historique arm64, recoupés par 10. Les sources courantes refusent cette ancienne image. Améliorer la reconnaissance des affectations dans l’historique, les durées de la sonde de santé et le rapprochement des empreintes. Cette vérification ne remplace pas l’essai sur les images de livraison.
+- 4a83acf. La perte d’un jour à New York et deux échecs du connecteur à Auckland ont été reproduits. Les limites de jour de quatre fuseaux, les trois cas du connecteur à Auckland et la suite Rust passent après correction. Relecture à faire.
+
+01 réserve `docs/alertes.md`, `scripts/previews.cjs`, `docs/dashboard.png`, `docs/weather.png`, `docs/previews` et les commandes de recette et workflows correspondants. Conserver le répertoire privé de reprise, sans transférer ses journaux ni ses images de contrôle dans Git.
+
+dde32bf. Le coût exact de 123 millionièmes était compté 124, et deux avis étaient émis à tort à la suite d’une brève rechute ou d’un recul d’horloge. Les trois échecs ont été reproduits puis corrigés. 365 tests Rust et 214 ressources du contexte validés. Relecture de 10 en cours. Les contrôles de délai avant émission et le mode ponctuel restent à faire.
