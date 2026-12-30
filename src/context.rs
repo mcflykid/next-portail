@@ -16,6 +16,35 @@ fn docker_only_reads_the_container_summary() {
     let summary = "/containers/json?all=1";
     assert_eq!(ctx.api("docker", summary), Ok(serde_json::json!([])));
     assert_eq!(ctx.post("docker", summary, Value::Null), Err("invalid"));
+    for service in ["Docker", "DOCKER", "dOcKeR", "docker ", "", "unknown"] {
+        assert_eq!(
+            ctx.post(service, summary, Value::Null),
+            Err("invalid"),
+            "{service}"
+        );
+        assert_eq!(
+            ctx.request(&ctx.agent, service, summary, &[], None),
+            Err("invalid"),
+            "{service}"
+        );
+    }
+    for service in ["plex", "seerr", "radarr", "dsm", "freebox", "dockhand"] {
+        assert_eq!(
+            ctx.post(service, "/", Value::Null),
+            Err("invalid"),
+            "{service}"
+        );
+    }
+    for (service, path) in [
+        ("airvpn", "/api/userinfo/"),
+        ("beszel", "/api/collections/users/auth-with-password"),
+        ("bookorbit", "/api/v1/libraries/1/books"),
+    ] {
+        assert_eq!(
+            ctx.post(service, path, Value::Null),
+            Ok(serde_json::json!([]))
+        );
+    }
     for path in [
         "/events",
         "/containers/json",
@@ -39,6 +68,9 @@ pub struct Context {
     pub(crate) alive: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) active: Option<Arc<BTreeSet<String>>>,
     pub(crate) owners: Option<Arc<BTreeSet<(&'static str, &'static str)>>>,
+    pub(crate) poster_scope: Option<Arc<BTreeSet<String>>>,
+    #[cfg(test)]
+    pub(crate) poster_ready: fn(&Self, &str) -> bool,
     pub(crate) output: PathBuf,
     pub(crate) blocks: Option<PathBuf>,
     pub(crate) cache: Arc<Cache>,
@@ -69,6 +101,9 @@ impl Context {
             alive: None,
             active: None,
             owners: None,
+            poster_scope: None,
+            #[cfg(test)]
+            poster_ready: crate::config::ready,
             output: PathBuf::new(),
             blocks: None,
             cache: Arc::default(),
@@ -125,6 +160,35 @@ impl Context {
     pub fn enabled(&self, id: &str) -> bool {
         self.active.as_ref().is_none_or(|a| a.contains(id))
     }
+    fn provider_configured(&self, id: &str) -> bool {
+        #[cfg(not(test))]
+        let ready = crate::config::ready;
+        #[cfg(test)]
+        let ready = self.poster_ready;
+        let name = id.to_ascii_uppercase();
+        ready(self, &format!("NEXT_{name}_URL")) && ready(self, &format!("{name}_API"))
+    }
+
+    pub(crate) fn capture_poster_scope(&mut self) {
+        // Les lecteurs d'une génération partagent ce périmètre, sans mémoriser
+        // de clé ni relire les fichiers de configuration à chaque affiche.
+        let needed = self.enabled("releases") || self.enabled("seerr");
+        let providers = ["radarr", "sonarr"]
+            .into_iter()
+            .filter(|id| needed && self.enabled(id) && self.provider_configured(id))
+            .map(str::to_owned)
+            .collect();
+        self.poster_scope = Some(Arc::new(providers));
+    }
+
+    pub(crate) fn poster_available(&self, id: &str) -> bool {
+        matches!(id, "radarr" | "sonarr")
+            && self.enabled(id)
+            && self.poster_scope.as_deref().map_or_else(
+                || self.provider_configured(id),
+                |providers| providers.contains(id),
+            )
+    }
     pub fn owns(&self, source: &'static str, id: &'static str) -> bool {
         self.owners
             .as_ref()
@@ -165,6 +229,29 @@ impl Context {
         headers: &[(&str, &str)],
         body: Option<(&str, &str)>,
     ) -> Result<Vec<u8>> {
+        // Valider avant toute conversion en nom de variable d’environnement.
+        // Un alias de casse ne doit jamais pouvoir contourner la règle du relais.
+        if !matches!(
+            service,
+            "airvpn"
+                | "beszel"
+                | "bookorbit"
+                | "docker"
+                | "dockhand"
+                | "dsm"
+                | "freebox"
+                | "gluetun"
+                | "myelectricaldata"
+                | "plex"
+                | "radarr"
+                | "seedbox"
+                | "seerr"
+                | "sonarr"
+                | "tautulli"
+                | "weather"
+        ) {
+            return Err("invalid");
+        }
         if self
             .alive
             .as_ref()

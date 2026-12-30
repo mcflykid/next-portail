@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 fn calendar_scope(ctx: &Context) -> Value {
     let providers = ["radarr", "sonarr"];
-    json!(providers.map(|id| super::releases::available(ctx, id)))
+    json!(providers.map(|id| ctx.poster_available(id)))
 }
 
 pub fn invalidated_by(
@@ -44,7 +44,7 @@ pub fn projection_only(key: &str, old: &std::collections::BTreeSet<String>, ctx:
 pub fn release_posters(ctx: &Context, old: &std::collections::BTreeSet<String>) {
     // Invalider après l'arrêt des lecteurs, même si les galeries ont été retirées avant eux.
     for app in ["radarr", "sonarr"] {
-        if old.contains(app) && !ctx.enabled(app) {
+        if old.contains(app) != ctx.poster_available(app) {
             ctx.cache.invalidate(&format!("media_poster:{app}:"));
         }
     }

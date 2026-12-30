@@ -134,11 +134,12 @@ impl Engine {
     }
     pub fn scan(&mut self, root: &Path) -> Result<()> {
         let old = self.ctx.active.clone();
+        let old_providers = self.ctx.poster_scope.clone();
         let plan = self.catalog.scan(root, &mut self.ctx, &mut self.out)?;
         if old != self.ctx.active {
             self.dirty = true;
         }
-        self.configure(plan, old.as_deref());
+        self.configure(plan, old.as_deref(), old_providers.as_deref());
         if old.is_none() {
             for (&key, job) in &mut self.jobs {
                 job.good = self.assets.restore(&self.ctx, key, &self.previous);
@@ -147,12 +148,19 @@ impl Engine {
         }
         Ok(())
     }
-    fn configure(&mut self, plan: Plan, old: Option<&std::collections::BTreeSet<String>>) {
+    fn configure(
+        &mut self,
+        plan: Plan,
+        old: Option<&std::collections::BTreeSet<String>>,
+        old_providers: Option<&std::collections::BTreeSet<String>>,
+    ) {
+        let providers_changed = old_providers != self.ctx.poster_scope.as_deref();
         self.jobs.retain(|key, job| {
             let keep = plan
                 .get(key)
                 .is_some_and(|t| !t.owners.is_disjoint(&job.task.owners));
-            let changed = old.is_some_and(|ids| export::affected(key, ids, &self.ctx))
+            let changed = (providers_changed && matches!(*key, "releases" | "requests"))
+                || old.is_some_and(|ids| export::affected(key, ids, &self.ctx))
                 || plan
                     .get(key)
                     .is_some_and(|task| task.owners != job.task.owners);
@@ -190,8 +198,8 @@ impl Engine {
             }
             keep
         });
-        if let Some(old) = old {
-            export::release_posters(&self.ctx, old);
+        if providers_changed && let Some(old_providers) = old_providers {
+            export::release_posters(&self.ctx, old_providers);
         }
         for (key, task) in plan {
             if let Some(job) = self.jobs.get_mut(key) {
@@ -675,6 +683,120 @@ fn invalid_details_are_not_advertised_even_after_restart() {
             engine.once(root.path()).unwrap()["versions"]["plex"],
             version
         );
+    }
+}
+
+#[test]
+fn loss_of_provider_access_cancels_both_readers_without_retiring_their_links() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for (id, source) in [
+        ("releases", "releases"),
+        ("seerr", "requests"),
+        ("radarr", ""),
+        ("sonarr", ""),
+    ] {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        let spec = if source.is_empty() {
+            std::fs::write(dir.join("app.svg"), "icon").unwrap();
+            json!({"name":"Application","access":"server","url":"https://example.invalid/","icon":"app.svg"})
+        } else {
+            json!({"sources":[source]})
+        };
+        std::fs::write(dir.join("module.json"), spec.to_string()).unwrap();
+    }
+    let now = 1_798_500_000;
+    let day = crate::date(now).unwrap().to_string();
+    let ctx = Context::mock(now, move |service, path| {
+        let d = match service {
+            "radarr" | "sonarr" if path.starts_with("/api/v3/MediaCover/") => {
+                return Ok(vec![255, 216, 255, 1]);
+            }
+            "radarr" => json!([{"id":7,"title":"Retiré","digitalRelease":day}]),
+            "sonarr" => json!([{"seriesId":8,"series":{"title":"Actuel"},"airDate":day}]),
+            "seerr" => {
+                json!({"pageInfo":{"pages":1},"results":[{"id":1,"status":1,"media":{"status":2,"externalServiceId":7}}]})
+            }
+            _ => panic!("service inattendu"),
+        };
+        Ok(d.to_string().into_bytes())
+    });
+    let mut engine = Engine::open(ctx.clone(), out.path()).unwrap();
+    let initial = engine.once(root.path()).unwrap();
+    assert_eq!(initial["releases"]["count"], 2);
+    assert_eq!(initial["requests"]["count"], 1);
+    let keys = ["releases", "requests"];
+    let generations = keys.map(|key| engine.jobs[key].generation.clone());
+    let sheet = |key: &str| out.path().join(format!("details-{key}.json"));
+    let radarr = "media_poster:radarr:7";
+    let sonarr = "media_poster:sonarr:8";
+    assert!(ctx.cache_get(radarr).is_some());
+    assert!(ctx.cache_get(sonarr).is_some());
+    // Deux résultats de l'ancienne génération restent à traiter.
+    for key in keys {
+        engine.jobs.get_mut(key).unwrap().due = Instant::now();
+    }
+    engine.poll().unwrap();
+    assert_eq!(engine.workers.len(), 2);
+    // Simuler le retrait du fichier sans écrire de secret ni modifier l'environnement.
+    let remaining =
+        |ctx: &Context, key: &str| key != "RADARR_API" && crate::config::ready(ctx, key);
+    engine.ctx.poster_ready = remaining;
+    let prior = engine.publish().unwrap();
+    for key in keys {
+        assert_eq!(prior["catalogScopes"][key], json!([true, true]));
+    }
+    engine.scan(root.path()).unwrap();
+    let data = engine.publish().unwrap();
+    for key in keys {
+        assert!(data[key].is_null(), "{key}");
+        assert!(data["versions"][key].is_null());
+        assert_eq!(data["catalogScopes"][key], json!([false, true]));
+        assert!(!sheet(key).exists());
+    }
+    assert!(generations.iter().all(|g| !g.load(Ordering::Acquire)));
+    assert!(ctx.cache_get(radarr).is_none());
+    assert!(ctx.cache_get(sonarr).is_some());
+    for id in ["radarr", "sonarr"] {
+        assert!(
+            out.path()
+                .join("modules")
+                .join(id)
+                .join("module.json")
+                .is_file()
+        );
+    }
+    let check_reduced = |data: &Value| {
+        for key in keys {
+            assert_eq!(data["catalogScopes"][key], json!([false, true]));
+            assert_eq!(data[key]["count"], 1);
+        }
+        let rows = |key: &str| {
+            serde_json::from_slice::<Value>(&std::fs::read(sheet(key)).unwrap()).unwrap()
+        };
+        let releases = rows("releases");
+        assert_eq!(releases.as_array().unwrap().len(), 1);
+        assert_eq!(releases[0][2], "Actuel");
+        assert!(releases[0][3].is_string());
+        let requests = rows("requests");
+        assert_eq!(requests.as_array().unwrap().len(), 1);
+        assert!(requests[0]["cover"].is_null());
+    };
+    check_reduced(engine.once(root.path()).unwrap());
+    assert!(ctx.cache_get(radarr).is_none());
+    drop(engine);
+    let mut offline = Context::mock(now + 5, |_, _| Err("http"));
+    offline.poster_ready = remaining;
+    let mut restart = Engine::open(offline, out.path()).unwrap();
+    check_reduced(restart.once(root.path()).unwrap());
+    // Au retour de Radarr, aucune fiche de la portée réduite ne peut changer d'étiquette.
+    restart.ctx.poster_ready = crate::config::ready;
+    let data = restart.once(root.path()).unwrap();
+    for key in keys {
+        assert_eq!(data["catalogScopes"][key], json!([true, true]));
+        assert!(data[key].is_null());
+        assert!(!sheet(key).exists());
     }
 }
 

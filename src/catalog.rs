@@ -240,6 +240,7 @@ impl Catalog {
         self.warnings = warnings;
         self.entries = next;
         ctx.active = Some(Arc::new(self.entries.keys().cloned().collect()));
+        ctx.capture_poster_scope();
         let mut plan = Plan::new();
         for p in PLUGINS {
             let Some((_, spec, _)) = self.entries.get(p.id) else {

@@ -60,6 +60,28 @@ fn incomplete_folder_retires_module_and_warns_once_until_restored() {
 }
 
 #[test]
+fn cached_posters_require_their_provider_credentials() {
+    if isolated(&[
+        ("NEXT_RADARR_URL", "https://example.invalid/"),
+        ("NEXT_SONARR_URL", "https://example.invalid/"),
+        ("SONARR_API", "test"),
+    ])
+    .is_some()
+    {
+        return;
+    }
+    let ctx = Context::network().budget(0);
+    for app in ["radarr", "sonarr"] {
+        ctx.cache_put(&format!("media_poster:{app}:7"), json!("cached"), 600);
+    }
+    assert_eq!(next_portal::modules::art::poster(&ctx, "radarr", "7"), None);
+    assert_eq!(
+        next_portal::modules::art::poster(&ctx, "sonarr", "7").as_deref(),
+        Some("cached")
+    );
+}
+
+#[test]
 fn calendar_scope_excludes_a_provider_without_api_access_after_restart() {
     // Deux raccourcis restent actifs, mais une seule API reste autorisée.
     // Ne lancer aucun lecteur réseau.

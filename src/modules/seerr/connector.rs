@@ -68,7 +68,7 @@ fn details(ctx: &Context, row: &Value, cover_budget: &mut usize) -> Value {
         .and_then(Value::as_i64);
     let app = if series { "sonarr" } else { "radarr" };
     let cover = external
-        .filter(|_| ctx.enabled(app) && *cover_budget < 6 * 1024 * 1024)
+        .filter(|_| *cover_budget < 6 * 1024 * 1024)
         .and_then(|id| art::poster(ctx, app, &id.to_string()))
         .filter(|image| {
             *cover_budget += image.len();
@@ -202,6 +202,20 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cached_cover_does_not_override_a_revoked_provider() {
+        let mut ctx = Context::mock(1, |_, _| panic!("aucun accès attendu"));
+        ctx.poster_ready = |_, key| key != "RADARR_API";
+        ctx.capture_poster_scope();
+        ctx.poster_ready = |_, _| panic!("inventaire déjà effectué");
+        ctx.cache_put("media_poster:radarr:7", json!("retired"), 600);
+        ctx.cache_put("media_poster:sonarr:8", json!("current"), 600);
+        let mut budget = 0;
+        let movie = json!({"media":{"externalServiceId":7}});
+        let show = json!({"media":{"externalServiceId":8,"mediaType":"tv"}});
+        assert!(details(&ctx, &movie, &mut budget)["cover"].is_null());
+        assert_eq!(details(&ctx, &show, &mut budget)["cover"], "current");
+    }
     #[test]
     fn rejects_short_page_without_total_before_tail() {
         let ctx = Context::mock(1, |_, path| {
