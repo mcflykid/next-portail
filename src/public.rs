@@ -261,6 +261,27 @@ fn services(ctx: &Context, frame: &Value, out: &mut Value) {
     }
 }
 
+// La reprise conserve les dernières mesures réseau. Seule une nouvelle
+// lecture autorisée du journal peut établir le nombre d'appels non lus.
+pub(crate) fn freebox(router: &Value, current: bool) -> Value {
+    let mut data = json!({});
+    for key in [
+        "down",
+        "up",
+        "bandwidth_down",
+        "bandwidth_up",
+        "uptime",
+        "missed",
+    ] {
+        if (key != "missed" || current)
+            && let Some(n) = router[key].as_u64()
+        {
+            data[key] = json!(n);
+        }
+    }
+    data
+}
+
 fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
     let nas = &frame["dsm"];
     if ctx.owns("dsm", "dsm") && nas.is_object() {
@@ -272,19 +293,10 @@ fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
     }
     let router = &frame["freebox"];
     if ctx.owns("freebox", "freebox-delta") && router.is_object() {
-        let mut data = fields(
-            router,
-            &["down", "up", "devices", "temperature", "uptime"],
-            &["online", "fiber"],
-        );
-        chart(
-            router,
-            &mut data,
-            "history",
-            &[true, true, true],
-            &window(frame, "freebox", 900),
-        );
-        out["freebox"] = data;
+        let current = frame["observed"]["freebox"].is_i64()
+            && frame["stale"]["freebox"].is_null()
+            && frame["failures"]["freebox"].is_null();
+        out["freebox"] = freebox(router, current);
     }
     let energy = &frame["myelectricaldata"];
     if ctx.owns("myelectricaldata", "myelectricaldata")
@@ -914,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn restored_charts_respect_their_own_sample_windows() {
+    fn restored_charts_keep_their_sample_window_and_drop_the_old_freebox_series() {
         let ctx = active(&["cpu", "freebox-delta"]);
         let data = project(
             &ctx,
@@ -931,10 +943,37 @@ mod tests {
             data["system"]["temperatures"],
             json!([[15600, 21], [30000, 22]])
         );
-        assert_eq!(
-            data["freebox"]["history"],
-            json!([[29100, 4, 5], [30000, 1, 1]])
-        );
+        assert!(data["freebox"].get("history").is_none());
+    }
+
+    #[test]
+    fn freebox_projects_only_current_measurements_and_never_restores_a_call_count() {
+        let ctx = active(&["freebox-delta"]);
+        let mut frame = json!({"timestamp":100,"observed":{"freebox":99},
+            "freebox":{"down":0,"up":1,"bandwidth_down":8_000_000_000_u64,"bandwidth_up":700_000_000,
+                "uptime":0,"missed":0,"history":[[98,1,2]],"online":true,"fiber":true,
+                "temperature":35,"devices":3,"model":"private","calls":[{"number":"private"}]}});
+        let mut expected = json!({"down":0,"up":1,"bandwidth_down":8_000_000_000_u64,
+            "bandwidth_up":700_000_000,"uptime":0,"missed":0});
+        assert_eq!(project(&ctx, &frame)["freebox"], expected);
+        assert!(project(&active(&[]), &frame).get("freebox").is_none());
+        expected.as_object_mut().unwrap().remove("missed");
+        frame["observed"] = json!({});
+        frame["stale"] = json!({"freebox":99});
+        assert_eq!(project(&ctx, &frame)["freebox"], expected);
+        frame["stale"] = json!({});
+        assert_eq!(project(&ctx, &frame)["freebox"], expected);
+        frame["observed"] = json!({"freebox":99});
+        for invalid in [
+            json!(-1),
+            json!(1.5),
+            json!("4"),
+            json!(null),
+            json!({"private":10}),
+        ] {
+            frame["freebox"]["missed"] = invalid;
+            assert_eq!(project(&ctx, &frame)["freebox"], expected);
+        }
     }
 
     #[test]
@@ -961,8 +1000,7 @@ mod tests {
             data["dsm"],
             json!({"uptime":20,"cpu":2,"ram":10,"latency":3,"volume":{"free":8,"total":20}})
         );
-        assert_eq!(data["freebox"]["history"], json!([[90, 1, 2]]));
-        assert_eq!(data["freebox"]["online"], true);
+        assert_eq!(data["freebox"], json!({"down":1,"up":2,"uptime":9}));
         assert_eq!(
             data["myelectricaldata"],
             json!({"end":"2026-01-01","days":[1,2,3,4,5,6,7],"previous":43})

@@ -451,6 +451,13 @@ impl Assets {
         let mut v = json!({});
         let checked = |name: &str, version: &str| checked_sheet(ctx, name, version);
         match key {
+            "freebox" => {
+                let router = crate::public::freebox(&old[key], false);
+                if !ctx.owns("freebox", "freebox-delta") || router.as_object()?.is_empty() {
+                    return None;
+                }
+                v[key] = router;
+            }
             "additions" | "bookorbit" => {
                 let gallery = checked("nouveautes.json", old["versions"]["additions"].as_str()?)?;
                 let mut groups = json!({});
@@ -560,6 +567,21 @@ fn checked_sheet(ctx: &Context, name: &str, version: &str) -> Option<Value> {
         return None;
     }
     serde_json::from_slice(&bytes).ok()
+}
+
+#[test]
+fn freebox_restore_discards_private_legacy_fields_even_without_a_new_reading() {
+    let ctx = Context::mock(120, |_, _| Err("unavailable"));
+    let mut old = json!({"observed":{"freebox":100},"freebox":{"down":80,"up":12,"uptime":9,
+        "online":true,"fiber":true,"devices":3,"temperature":35,"model":"private",
+        "history":[[100,80,12]],"calls":[{"number":"private"}],"missed":5}});
+    let mut assets = Assets::default();
+    assert_eq!(
+        assets.restore(&ctx, "freebox", &old),
+        Some((100, json!({"freebox":{"down":80,"up":12,"uptime":9}})))
+    );
+    old["freebox"] = json!({"online":false,"history":[[99,1,2]],"missed":3});
+    assert!(assets.restore(&ctx, "freebox", &old).is_none());
 }
 
 // Une demande appartient à Seerr, son affiche à Radarr ou Sonarr.
@@ -897,18 +919,10 @@ pub fn finish(
         data["speeds"] = old["speeds"].clone()
     }
     hide(data, &["outgoing"]);
-    if let Some(t) = data["observed"]["freebox"].as_i64() {
-        data["freebox"]["history"] = points(
-            &old["freebox"]["history"],
-            t,
-            900,
-            61,
-            1,
-            &data["freebox"]["down"],
-            &data["freebox"]["up"],
-        );
-    } else if data["freebox"].is_object() {
-        data["freebox"]["history"] = old["freebox"]["history"].clone()
+    if data["stale"]["freebox"].is_number()
+        && let Some(router) = data.get_mut("freebox")
+    {
+        *router = crate::public::freebox(router, false);
     }
     for key in ["requests", "releases", "downloads", "plex"] {
         if data[key].is_null() {

@@ -49,10 +49,11 @@ pub fn context() -> Context {
      ("airvpn",_)=>json!({"result":"ok","user":{"expiration_days":30},"sessions":[{"device_name":"test","connected_since_unix":now-800,"bytes_write":10000,"bytes_read":400,"speed_write":11400,"speed_read":194}]}),
      ("seedbox",_)=>json!([{"state":"downloading","progress":0.55,"dlspeed":12000,"upspeed":2000,"size":100000000,"amount_left":45000000,"eta":3750,"name":"hidden-example"}]),
      ("freebox","/api/v8/login/")=>json!({"success":true,"result":{"challenge":"mock"}}),
-     ("freebox","/api/v8/login/session/")=>json!({"success":true,"result":{"session_token":"hidden-example"}}),
-     ("freebox","/api/v8/connection/")=>json!({"success":true,"result":{"rate_down":80000,"rate_up":600,"media":"ftth","state":"up"}}),
-     ("freebox","/api/v8/system/")=>json!({"success":true,"result":{"uptime_val":200000,"sensors":[{"id":"temp1","value":35}]}}),
-     ("freebox",_)=>json!({"success":true,"result":[{"active":true}]}),
+     ("freebox","/api/v8/login/session/")=>json!({"success":true,"result":{"session_token":"hidden-example","permissions":{"calls":true}}}),
+     ("freebox","/api/v8/connection/")=>json!({"success":true,"result":{"rate_down":80000,"rate_up":600,"bandwidth_down":8_000_000_000_u64,"bandwidth_up":700_000_000,"state":"up"}}),
+     ("freebox","/api/v8/system/")=>json!({"success":true,"result":{"uptime_val":200000}}),
+     ("freebox","/api/v8/call/log/")=>json!({"success":true,"result":[{"type":"missed","new":true},{"type":"missed","new":false},{"type":"accepted","new":true},{"type":"missed","new":true}]}),
+     ("freebox","/api/v8/login/logout/")=>json!({"success":true}),
      ("dsm","/webapi/query.cgi")=>json!({"success":true,"data":{
          "SYNO.API.Auth":{"path":"auth.cgi","maxVersion":1},
          "SYNO.Core.System":{"path":"entry.cgi","maxVersion":1},
@@ -205,7 +206,11 @@ mod tests {
             }
         }
         assert_eq!(d["dsm"]["cpu"], 17);
-        assert_eq!(d["freebox"]["temperature"], 35.);
+        assert_eq!(
+            d["freebox"],
+            json!({"down":80000,"up":600,"bandwidth_down":8_000_000_000_u64,
+                "bandwidth_up":700_000_000,"uptime":200000,"missed":2})
+        );
         assert_eq!(d["raid"], "healthy");
         assert_eq!(d["system"]["cpu"], 8);
         assert_eq!(d["versions"].as_object().unwrap().len(), 5);

@@ -665,6 +665,11 @@ impl Engine {
                 continuous,
             )?;
         }
+        // Le rapport a lu l'état Internet. La sortie historique et la
+        // démonstration autonome ne conservent que les chiffres du cadran.
+        if let Some(router) = data.get("freebox") {
+            data["freebox"] = crate::public::freebox(router, data["observed"]["freebox"].is_i64());
+        }
         self.out
             .write("cadrans.json", data.to_string().as_bytes())?;
         self.previous = data;
@@ -1191,6 +1196,71 @@ fn restored_monitor_preserves_new_generation_readings() {
     assert_eq!(d["vpn"], "healthy");
     assert_eq!(d["observed"]["airvpn"], 100);
     assert_eq!(d["observed"]["location"], 100);
+}
+
+#[test]
+fn freebox_legacy_sqlite_cache_is_filtered_before_the_first_inventory() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("config.yaml"), crate::settings::EXAMPLE).unwrap();
+    let old = json!({"timestamp":100,"observed":{"freebox":100,"dsm":100},"dsm":{"uptime":88},
+        "freebox":{"online":true,"history":[[95,333,444]],"down":123,"up":42,"uptime":9,
+            "devices":3,"temperature":35,"fiber":true,"model":"private","missed":3,
+            "calls":[{"number":"private"}]}});
+    crate::state::State::open(app.path(), true)
+        .unwrap()
+        .checkpoint(
+            crate::settings::EXAMPLE.as_bytes(),
+            &old,
+            dir.path(),
+            &[],
+            &[],
+        )
+        .unwrap();
+    let engine = Engine::managed(
+        Context::mock(120, |_, _| Err("unavailable")),
+        dir.path(),
+        app.path(),
+    )
+    .unwrap();
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("cadrans.json")).unwrap()).unwrap();
+    for frame in [&engine.previous, &saved] {
+        assert_eq!(frame["freebox"], json!({"down":123,"up":42,"uptime":9}));
+        assert_eq!(frame["dsm"], old["dsm"]);
+    }
+}
+
+#[test]
+fn freebox_outage_drops_the_count_before_any_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let module = dir.path().join("freebox-delta");
+    std::fs::create_dir(&module).unwrap();
+    std::fs::write(module.join("module.json"), r#"{"sources":["freebox"]}"#).unwrap();
+    let offline = || Context::mock(120, |_, _| Err("connection"));
+    let mut engine = Engine::open(offline(), out.path()).unwrap();
+    engine.scan(dir.path()).unwrap();
+    engine.jobs.get_mut("freebox").unwrap().good = Some((
+        110,
+        json!({"freebox":{"down":1,"up":0,"online":true,"missed":3,
+            "temperature":35,"fiber":true,"model":"private","history":[[95,1,0]]}}),
+    ));
+    assert_eq!(
+        engine.publish().unwrap()["freebox"],
+        json!({"down":1,"up":0,"missed":3})
+    );
+    engine.jobs.get_mut("freebox").unwrap().error = Some((120, "connection"));
+    let stale = engine.publish().unwrap();
+    assert_eq!(stale["freebox"], json!({"down":1,"up":0}));
+    assert_eq!(stale["stale"]["freebox"], 110);
+    assert_eq!(stale["failures"]["freebox"]["reason"], "connection");
+    drop(engine);
+    let mut restarted = Engine::open(offline(), out.path()).unwrap();
+    restarted.scan(dir.path()).unwrap();
+    let restored = restarted.publish().unwrap();
+    assert_eq!(restored["freebox"], json!({"down":1,"up":0}));
+    assert_eq!(restored["stale"]["freebox"], 110);
 }
 
 #[test]

@@ -116,6 +116,9 @@ impl Runtime {
         if prior.as_ref().and_then(|s| s.bookorbit.as_ref()) != config.settings.bookorbit.as_ref() {
             reset_books(&mut frame);
         }
+        if let Some(router) = frame.get_mut("freebox") {
+            *router = crate::public::freebox(router, false);
+        }
         ctx.appdata = Some(root);
         ctx.settings = Some(config.settings.clone());
         output.write(
@@ -548,6 +551,19 @@ fn report_input<'a>(
     if prior_points.as_object().is_some_and(|v| !v.is_empty()) {
         input.to_mut()["history"] = prior_points;
     }
+    // L'état Internet sert au bilan privé. Le compteur d'appels ne lui
+    // apporte aucune preuve et ne doit influencer ni le bilan ni ses envois.
+    if let Some(router) = public.get("freebox") {
+        let mut facts = crate::public::fields(router, &["down", "up"], &[]);
+        if ctx.owns("freebox", "freebox-delta")
+            && public["observed"]["freebox"].is_i64()
+            && public["stale"]["freebox"].is_null()
+            && let Some(online) = frame["freebox"]["online"].as_bool()
+        {
+            facts["online"] = json!(online);
+        }
+        input.to_mut()["freebox"] = facts;
+    }
     // Un complément désactivé maintient l’affichage public « partiel ».
     // Seule la confirmation de collecte porte sur les tâches réellement
     // configurées. La preuve reste dans cette copie privée du rapport.
@@ -900,6 +916,35 @@ mod tests {
         assert_eq!(report["events"][0]["kind"], "open");
         assert_eq!(report["events"][0]["code"], format!("collect_{id}"));
         report
+    }
+
+    #[test]
+    fn freebox_outage_reaches_alerts_without_call_data_or_a_public_connection_flag() {
+        let mut ctx = service_context("freebox-delta", &["freebox"]);
+        Arc::make_mut(ctx.settings.as_mut().unwrap())
+            .modules
+            .push(crate::settings::Module::new("freebox-delta"));
+        let mut report = Value::Null;
+        for at in [1000, 1030, 1060] {
+            let frame = json!({"timestamp":at,"observed":{"freebox":at},"freebox":{
+                "online":false,"down":12,"up":3,"missed":17,"uptime":600,"bandwidth_down":9000}});
+            let public = crate::public::project(&ctx, &frame);
+            assert!(public["freebox"].get("online").is_none());
+            assert_eq!(public["freebox"]["missed"], 17);
+            let input = report_input(&ctx, &frame, &public, Value::Null);
+            assert_eq!(input["freebox"], json!({"online":false,"down":12,"up":3}));
+            let samples = measures(&public);
+            assert_eq!(samples.len(), 2);
+            assert!(
+                samples
+                    .iter()
+                    .all(|m| matches!(m.metric, Metric::Down | Metric::Up))
+            );
+            report = service_report(&ctx, "freebox-delta", &frame, "fresh", &report);
+        }
+        assert_eq!(report["report"]["level"], "critical");
+        assert_eq!(report["events"][0]["code"], "freebox-delta");
+        assert!(!report.to_string().contains("missed"));
     }
 
     fn services(at: i64, extra: i64) -> Value {
