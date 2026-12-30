@@ -675,7 +675,9 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     }
     let measured = system["temp"]
         .as_f64()
-        .and_then(|temp| crate::comparisons::temperature_stamp(system, temp));
+        .and_then(|temp| crate::comparisons::temperature_stamp(system, temp))
+        // La mesure peut avoir vieilli pendant la lecture de la courbe.
+        .filter(|t| observed.is_none() || (now.saturating_sub(180)..=now).contains(t));
     if measured.is_none()
         || system
             .get("_tempAt")
@@ -701,6 +703,32 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     history.drain(..history.len().saturating_sub(480));
     system["history"] = Value::Array(history);
 }
+
+#[test]
+fn fresh_publication_rechecks_temperature_age_without_another_collection() {
+    let ctx = Context::mock(1179, |_, _| panic!("aucune nouvelle collecte"));
+    // À la lecture, la température a 179 s. Le même résultat alimente plusieurs publications.
+    let good = json!({"cpu":27,"temp":41,"_tempAt":1000,"temperatures":[[1000,41.0]]});
+    let publish = |now, section: &str, old: &Value| {
+        let mut frame = json!({"timestamp":now,(section):{"system":1179},"system":good});
+        finish_system(&ctx, &mut frame, old, now);
+        frame
+    };
+    let first = publish(1180, "observed", &json!({}));
+    let later = publish(1181, "observed", &first);
+    let stale = publish(1181, "stale", &first);
+    for (frame, expected) in [(&first, Some(41)), (&later, None), (&stale, Some(41))] {
+        let public = crate::public::project(&ctx, frame);
+        for system in [&frame["system"], &public["system"]] {
+            assert_eq!(system["temp"].as_i64(), expected);
+            assert_eq!(system["temperatures"], good["temperatures"]);
+            assert_eq!(system["history"], json!([[1179, 27, null]]));
+            assert_eq!(system["cpu"], 27);
+        }
+    }
+    assert!(later["system"].get("_tempAt").is_none());
+}
+
 pub fn finish(
     assets: &mut Assets,
     ctx: &Context,
