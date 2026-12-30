@@ -24,27 +24,4 @@ export function storageVolumes(s) {
      ['Portail',volume(s?.home),'Données du portail','portal_free']];
   return [...local,['Hôte',volume(s?.data),'Volume de l’hôte suivi par Beszel','host_free']];
 }
-let volumeIndex=0,volumeTimer;
-export function dialView({button, d, panel, usageColor}) {
-  const storage=d.storage;
-  clearInterval(volumeTimer);
-  const volumes=storageVolumes(storage);
-  volumeIndex%=volumes.length;
-  function show() {
-    const [label,v,source]=volumes[volumeIndex];
-    const value=v?Math.round(v.percent)+'%':'—';
-    button.querySelector('.caption').textContent=label;
-    button.querySelector('b').textContent=value;
-    button.style.setProperty('--part',(v?.percent??0)+'%');
-    button.style.setProperty('--hi',!v?'#97a5b4':usageColor(v.percent));
-    button.setAttribute('aria-label','Stockage, '+source+', '+(v?value:'indisponible')+(button.title?', '+button.title:''));
-  }
-  show();
-  if(storage&&!document.hidden)volumeTimer=setInterval(()=>{
-    if(document.hidden||panel.open||button.matches(':focus-visible'))return;
-    volumeIndex=(volumeIndex+1)%volumes.length;
-    show();
-  },5000);
-}
-export function suspend() { clearInterval(volumeTimer) }
 export const allowEmpty=true;

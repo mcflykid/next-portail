@@ -34,26 +34,3 @@ export function detailView({ x, chart, list, data }) {
   chart({...values[0],points:x.history,title:'Charge'});
   chart({...values[1],points:x.temperatures,title:'Température',thermal:true});
 }
-
-let thermal=false,cpuTimer;
-export function dialView({button, d, panel, green, orange, red, usageColor}) {
-  const system=d.system;
-  clearInterval(cpuTimer);
-  if(!Number.isFinite(system?.temp))thermal=false;
-  function show() {
-    const n=thermal?system.temp:system?.cpu;
-    const value=n==null?'—':Math.round(n)+(thermal?'°C':'%');
-    button.querySelector('b').textContent=value;
-    button.style.setProperty('--part',Math.min(100,n??0)+'%');
-    const color = thermal ? (n >= 85 ? red : n >= 75 ? orange : green) : usageColor(n);
-    button.style.setProperty('--hi',n==null?'#97a5b4':color);
-    button.setAttribute('aria-label',(thermal?'Température CPU, ':'Charge CPU, ')+value+(button.title?', '+button.title:''));
-  }
-  show();
-  if(Number.isFinite(system?.temp)&&!document.hidden)cpuTimer=setInterval(()=>{
-    if(document.hidden||panel.open||button.matches(':focus-visible'))return;
-    thermal=!thermal;
-    show();
-  },5000);
-}
-export function suspend() { clearInterval(cpuTimer) }

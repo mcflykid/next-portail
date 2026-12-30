@@ -2,11 +2,6 @@ import {indicators,node,bar,toneAt} from '../../portal/components.js';
 export const slot=3;
 export const showReading = true;
 
-export function reading({ d, green, orange, red }) {
-  const r=d.raid;
-  return [raidState[r],100,r==='healthy'?green:r==='offline'?red:orange];
-}
-
 export function detailView({ x, data, list }) {
   const disks=data.disks||[];
   const members=disks.filter(d=>d.slot);
@@ -33,12 +28,11 @@ export function detailView({ x, data, list }) {
 }
 
 export const related=['disks','operation'];
-const raidState = {healthy:'OK',busy:'Vérif.',degraded:'Dégradé',offline:'Erreur',warning:'Alerte'};
 function drives(list,disks,stale) {
   let external=0;
   for(const disk of disks) {
     const role={missing:'Absent',fault:'En défaut',pending:'Synchronisation en attente',
-      sync:'Synchronisé',spare:'Réserve',other:'Hors RAID'}[disk.state]||'Appartenance inconnue';
+      sync:'Synchronisé',spare:'Réserve'}[disk.state]||'Appartenance inconnue';
     const smart=disk.ok===true?'SMART OK':disk.ok===false?'Erreur SMART':'SMART indisponible';
     const name=disk.slot?'Emplacement '+disk.slot:'Disque '+(++external);
     const label=[name,disk.model,disk.device].filter(Boolean).join(' · ');
