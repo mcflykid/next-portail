@@ -21,16 +21,58 @@ function makeBackdrop() {
       </linearGradient>
       <path id="plate-cell" fill="url(#plate-face)" stroke="url(#plate-edge)"
         d="${cellOutline}"/>
+      <path id="plate-finish" d="${cellOutline}" transform="scale(.985)"/>
+      ${[0,1,2,3].map(i=>`<g id="plate-grain-${i}">
+        <use href="#plate-cell" fill="url(#plate-tile-${i})"/>
+        <use href="#plate-finish"/>
+      </g>`).join('')}
+      <radialGradient id="plate-halo" cx="0" cy="0" r="1">
+        <stop stop-color="#b9c9d0" stop-opacity=".052"/>
+        <stop offset=".56" stop-color="#363b41" stop-opacity=".02"/>
+        <stop offset="1" stop-color="#05070a" stop-opacity=".17"/>
+      </radialGradient>
+      <radialGradient id="plate-soft" cx="0" cy="0" r="1">
+        <stop stop-color="#bebcba" stop-opacity=".033"/>
+        <stop offset=".55" stop-color="#22252a" stop-opacity=".012"/>
+        <stop offset="1" stop-color="#07080a" stop-opacity=".14"/>
+      </radialGradient>
+      <radialGradient id="plate-a" href="#plate-halo" gradientTransform="translate(.25 .27) rotate(-32) scale(.8 1.05)"/>
+      <radialGradient id="plate-b" href="#plate-soft" gradientTransform="translate(1.05 .66) rotate(37) scale(.78 1.25)"/>
+      <radialGradient id="plate-c" href="#plate-halo" gradientTransform="translate(.57 -.21) rotate(15) scale(1.2 .78)"/>
+      <radialGradient id="plate-d" href="#plate-soft" gradientTransform="translate(.43 .4) rotate(-38) scale(.96 1.1)"/>
+      <radialGradient id="plate-e" href="#plate-halo" gradientTransform="translate(.86 .16) rotate(8) scale(.57 1.04)"/>
+      <radialGradient id="plate-f" href="#plate-soft" gradientTransform="translate(-.14 .17) rotate(12) scale(.67 .92)"/>
+      <radialGradient id="plate-g" href="#plate-soft" gradientTransform="translate(.17 .82) rotate(-23) scale(1.03 .68)"/>
+      <radialGradient id="plate-h" href="#plate-halo" gradientTransform="translate(.68 .32) rotate(31) scale(1.15 .82)"/>
+      <radialGradient id="plate-i" href="#plate-halo" gradientTransform="translate(.32 .01) rotate(27) scale(.47 1.25)"/>
+      <radialGradient id="plate-j" href="#plate-soft" gradientTransform="translate(.53 .05) rotate(-14) scale(.89 1.25)"/>
+      <radialGradient id="plate-k" href="#plate-halo" gradientTransform="translate(-.07 .58) rotate(-38) scale(.46 1.26)"/>
+      <radialGradient id="plate-l" href="#plate-soft" gradientTransform="translate(.86 -.12) rotate(16) scale(1.21 .88)"/>
       <g id="plate-row"></g>
     </defs>
     <g id="plate-mesh"></g>
   </svg>`;
   const lines=layer.querySelector('#plate-row');
   const mesh=layer.querySelector('#plate-mesh');
-  // Les quatre quadrants de la même image contiennent des faces différentes.
-  // Les répartir en quinconce évite de répéter la même rayure à chaque case.
-  const layout=['013210232103','231032013012','302103120321','120321301230',
-    '203102032301','310230310213','021303212013'];
+  // Répartition stable sur 23 colonnes et 14 rangées. Chaque paire désigne
+  // un grain (0 à 3) et un reflet fixe (a à l). Le plastique partage les
+  // mêmes reflets. Aucun tirage à l’ouverture ni à chaque déplacement.
+  const layout=[
+    '3e0f2b3h1j0l3k2d3g0h1d0b2k1a3l1b0a1c3i1e2c0g1h',
+    '1l3g0c2i3b2e1h0e1f2a3l1i3j0d2a3e2h0g2k0a3j2a0i',
+    '3d0j2d3a1g0c3i2l3a0l1b2f0e2c3i1k0j3l1j3d2l1f0k',
+    '2g3f1e2k3h1k0b1j2i3c0d1h3k0b2f3g2c0i2f1c0b3e1a',
+    '3c1i2l3c0j2d3l2h3d1g2e3f2d1l3j0k1d3f1k0h3a2i0g',
+    '2j3b0h1f3a1g0c1a0l3k1b0h3g0a2h3a2e0b2j1d0l3h1d',
+    '0e1l2d3g2b0i3b2j3c2i0j2c1k2j3f0i1f3d1g0k3b2f2g',
+    '3k0f1h0e1c2k1e0f1d3l1i3d0f1e2l3e2g0c3a1e0a1i3j',
+    '1c2a3e2j3i0d3h2b3k0g2h0a2i3b0g1a0k3j2f0i2d3h0b',
+    '0l1i0d1b2l1j0a1g2j1k3e1g0k2e3d2c1l0g1c3f1k2a3i',
+    '1f2b3c2f3k0c3l2e0c3l0f2b3j1i0j1f3i2h3d2l0g3b0e',
+    '0j1e0g1l2i1a0f1i2h1a3d0i2k3c2g0h1a0j1h3a1l2g3h',
+    '1d2k3d2h0e3b2g3j0b3k2c1e3f1g0d1j2l3f2k0d2j0k0a',
+    '1b3c1a0d2c1f0h1c2e0f3a2g0l2h0i3h2e0b2a3h1f3c2f'
+  ].map(row=>row.match(/../g));
   const wrap=(index,length)=>(index%length+length)%length;
   let firstColumn, firstRow;
   // WebKit arrondit chaque répétition d'un <pattern> à pas fractionnaire.
@@ -46,8 +88,10 @@ function makeBackdrop() {
     if(lines.firstElementChild?.childElementCount!==columns || column!==firstColumn) {
       firstColumn=column;
       lines.innerHTML=layout.map((order,line)=>{
-        const cells=Array.from({length:columns},(_,i)=>
-          `<use href="#plate-cell" x="${110*i}" fill="url(#plate-tile-${order[wrap(i+column,order.length)]})"/>`);
+        const cells=Array.from({length:columns},(_,i)=>{
+          const [grain,finish]=order[wrap(i+column,order.length)];
+          return `<use href="#plate-grain-${grain}" x="${110*i}" fill="url(#plate-${finish})"/>`;
+        });
         return `<g id="plate-line-${line}">${cells.join('')}</g>`;
       }).join('');
     }

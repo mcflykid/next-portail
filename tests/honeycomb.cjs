@@ -71,6 +71,10 @@ function geometry(compact) {
         const bounds=time.getBoundingClientRect();
         const middle=(bounds.top+bounds.height/2-r.top)/r.height;
         check(middle>=.35 && middle<=.45,'Heure non centrée au-dessus de la date');
+        const edge=paths[0];
+        const top=edge.getBoundingClientRect().top+parseFloat(getComputedStyle(edge).strokeWidth)*edge.getScreenCTM().d/2;
+        const dateTop=node.querySelector('.caption').getBoundingClientRect().top;
+        near(bounds.top+bounds.height/2,(top+dateTop)/2,'Centrage vertical entre le bord intérieur et la date');
         check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
           node.querySelector('.caption').textContent),'Date française sur la ligne de titre');
       }
@@ -287,8 +291,10 @@ async function stableMaterial(page) {
     // présenter l’ancienne plaque plusieurs trames après le nouveau viewport.
     await page.evaluate(([w,h])=>{
       window.plateAligned=false;
-      function updated() {
-        if(innerWidth!==w || innerHeight!==h) return;
+      function updated({detail}) {
+        // Ces quatre tailles franchissent un pas de 154 px. La première
+        // notification peut encore annoncer le pas du format précédent.
+        if(innerWidth!==w || innerHeight!==h || Math.abs(detail.step-154)>.01) return;
         window.removeEventListener('portal-geometry',updated);
         window.plateAligned=true;
       }
@@ -311,7 +317,11 @@ async function stableMaterial(page) {
           if(x<0||y<0||x>innerWidth||y>innerHeight) continue;
           const i=Math.round((x-box.left-box.width/2)*2/box.width);
           const j=Math.round((y-box.top-box.height/2)/row.getBoundingClientRect().height);
-          points[i+','+j]=cell.getAttribute('fill');
+          const grain=cell.getAttribute('href');
+          const finish=cell.getAttribute('fill');
+          if(!document.querySelector(grain) || !document.querySelector(finish.slice(4,-1)))
+            throw Error('Échantillon ou reflet manquant');
+          points[i+','+j]=[grain,finish];
         }
       }
       return points;
@@ -323,8 +333,11 @@ async function stableMaterial(page) {
       const before=await anchors(w,h);
       const after=await anchors(w+dw,h+dh);
       const both=Object.keys(before).filter(key=>Object.hasOwn(after,key));
-      assert(both.length>=20 && new Set(both.map(key=>before[key])).size===4);
-      for(const key of both) assert.equal(after[key],before[key],'Déplacement de la matière en '+key);
+      assert(both.length>=20);
+      assert.equal(new Set(both.map(key=>before[key][0])).size,4,'Quatre grains');
+      assert.equal(new Set(both.map(key=>before[key][1])).size,12,'Douze reflets');
+      assert(new Set(both.map(key=>before[key].join('/'))).size>=24,'Variété des associations');
+      for(const key of both) assert.deepEqual(after[key],before[key],'Déplacement de la matière en '+key);
     }
   } finally {await page.setViewportSize(old)}
 }
@@ -420,6 +433,9 @@ async function appearance(browser) {
     await native('pulse','metal_texture');
     await fragment('metal_brosse/balayage');
     await native('balayage','metal_brosse');
+    await stableMaterial(page);
+    await fragment('plastique');
+    await native('pulse','plastique');
     await stableMaterial(page);
     await fragment('carbone');
     await native('pulse','carbone');
