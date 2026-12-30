@@ -99,7 +99,10 @@ impl Engine {
                     .map_err(|_| "invalid")?
                     .replace(
                         "data-zone=\"Europe/Paris\"",
-                        &format!("data-zone=\"{}\"", crate::config::timezone().name()),
+                        &format!(
+                            "data-zone=\"{}\"",
+                            crate::config::timezone().iana_name().unwrap_or("UTC")
+                        ),
                     )
                     .into_bytes();
             }
@@ -482,7 +485,7 @@ impl Engine {
                     format!(
                         "{} {status} {} {}",
                         std::process::id(),
-                        chrono::Utc::now().timestamp(),
+                        jiff::Timestamp::now().as_second(),
                         std::env::var("PORTAL_RUN").unwrap_or_default()
                     )
                     .as_bytes(),
@@ -684,8 +687,8 @@ fn calendar_expires_at_day_change_without_inventing_a_failure() {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("module.json"), r#"{"sources":["releases"]}"#).unwrap();
     }
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 16).unwrap();
-    let now = crate::day_start_in(today, crate::config::timezone()).unwrap();
+    let today = jiff::civil::date(2026, 1, 16);
+    let now = crate::day_start_in(today, &crate::config::timezone()).unwrap();
     let mut engine = Engine::open(Context::mock(now, |_, _| Err("http")), out.path()).unwrap();
     engine.scan(root.path()).unwrap();
     let path = "details-releases.json";
@@ -717,9 +720,10 @@ fn calendar_expires_at_day_change_without_inventing_a_failure() {
 #[test]
 fn interval_change_keeps_retry_and_midnight_deadlines() {
     let start = Instant::now();
-    let before = chrono::DateTime::parse_from_rfc3339("2026-12-29T23:59:45+01:00")
+    let before = "2026-12-29T23:59:45+01:00"
+        .parse::<jiff::Timestamp>()
         .unwrap()
-        .timestamp();
+        .as_second();
     for interval in [300, 1800] {
         assert_eq!(
             next_due("plex", (start, before), before + 2, interval, true),

@@ -9,8 +9,7 @@ description = "Self-hosted modular dashboard"
 [dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde = { version = "1", features = ["derive"] }
-chrono = "0.4"
-chrono-tz = "0.10"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always", "perf-inline"] }
 url = "2"
 base64 = "0.22"
 roxmltree = "0.21"
@@ -20,7 +19,6 @@ hmac = "0.12"
 ureq = { version = "2.12", features = ["json", "gzip"] }
 libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["ring","std","tls12"] }
-rustls-pemfile = "2"
 
 [dev-dependencies]
 tempfile = "3"

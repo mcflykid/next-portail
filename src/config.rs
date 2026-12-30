@@ -2,11 +2,13 @@ use crate::{Context, Result};
 use serde_json::{Value, json};
 use std::env;
 
-pub fn timezone() -> chrono_tz::Tz {
-    env::var("TZ")
-        .ok()
-        .and_then(|zone| zone.parse().ok())
-        .unwrap_or(chrono_tz::Europe::Paris)
+pub fn timezone() -> jiff::tz::TimeZone {
+    static ZONE: std::sync::OnceLock<jiff::tz::TimeZone> = std::sync::OnceLock::new();
+    ZONE.get_or_init(|| {
+        let name = env::var("TZ").unwrap_or_else(|_| "Europe/Paris".into());
+        jiff::tz::TimeZone::get(&name).unwrap_or(jiff::tz::TimeZone::UTC)
+    })
+    .clone()
 }
 
 fn selected(id: &str) -> bool {

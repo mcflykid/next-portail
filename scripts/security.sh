@@ -10,7 +10,7 @@ test -x "$bin/cargo-audit" && test -x "$bin/gitleaks" || {
   echo "Exécuter sh scripts/security-tools.sh avant l’audit." >&2
   exit 1
 }
-"$bin/cargo-audit" audit --file Cargo.lock
+"$bin/cargo-audit" audit --deny warnings --file Cargo.lock
 npm audit --audit-level=low --include=dev
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/next-scan.XXXXXXXX")

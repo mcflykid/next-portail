@@ -1,6 +1,4 @@
 use crate::{Context, Result, date, files::Output, rows};
-#[cfg(test)]
-use chrono::TimeZone;
 use serde_json::{Value, json};
 
 fn calendar_scope(ctx: &Context) -> Value {
@@ -105,10 +103,10 @@ pub fn delay(key: &str, start: i64, now: i64, interval: u64) -> u64 {
     if !depends_on_catalog(key) {
         return interval;
     }
-    calendar_delay(start, now, interval, crate::config::timezone())
+    calendar_delay(start, now, interval, &crate::config::timezone())
 }
 
-fn calendar_delay(start: i64, now: i64, interval: u64, zone: chrono_tz::Tz) -> u64 {
+fn calendar_delay(start: i64, now: i64, interval: u64, zone: &jiff::tz::TimeZone) -> u64 {
     if let Ok((_, _, next)) = crate::civil_day(start, zone) {
         if now >= next {
             return 0;
@@ -134,10 +132,8 @@ fn calendar_uses_first_real_instant_of_each_civil_day() {
         ("America/Havana", "2020-11-01", "2020-11-01T04:00:00Z", 25),
     ];
     for (name, day, start, hours) in cases {
-        let zone = name.parse::<chrono_tz::Tz>().unwrap();
-        let first = chrono::DateTime::parse_from_rfc3339(start)
-            .unwrap()
-            .timestamp();
+        let zone = &jiff::tz::TimeZone::get(name).unwrap();
+        let first = start.parse::<jiff::Timestamp>().unwrap().as_second();
         let next = first + hours * 3600;
         for stamp in [first, next - 1] {
             let (date, from, until) = crate::civil_day(stamp, zone).unwrap();
@@ -167,9 +163,9 @@ fn calendar_uses_first_real_instant_of_each_civil_day() {
 #[test]
 fn schedule_from_start_and_retry_after_paris_midnight() {
     let midnight = crate::config::timezone()
-        .with_ymd_and_hms(2026, 12, 30, 0, 0, 0)
+        .to_timestamp(jiff::civil::date(2026, 12, 30).at(0, 0, 0, 0))
         .unwrap()
-        .timestamp();
+        .as_second();
     for key in ["additions", "bookorbit", "releases"] {
         assert_eq!(delay(key, midnight - 20, midnight - 15, 300), 20);
         assert_eq!(delay(key, midnight - 5, midnight, 300), 0);

@@ -242,7 +242,6 @@ fn shared_posters_survive_until_the_last_consumer_retires() {
 
 #[test]
 fn calendar_ignores_retired_provider_and_reloads_after_reinsertion() {
-    use chrono::TimeZone;
     let root = tempfile::tempdir().unwrap();
     let out = tempfile::tempdir().unwrap();
     let dir = root.path();
@@ -252,9 +251,9 @@ fn calendar_ignores_retired_provider_and_reloads_after_reinsertion() {
     let gate = Mutex::new(gate);
     let (notify, started) = mpsc::channel();
     let now = next_portal::config::timezone()
-        .with_ymd_and_hms(2026, 1, 15, 12, 0, 0)
+        .to_timestamp(jiff::civil::date(2026, 1, 15).at(12, 0, 0, 0))
         .unwrap()
-        .timestamp();
+        .as_second();
     let covers = AtomicUsize::new(0);
     let ctx = Context::mock(now, move |service, path| match service {
         "radarr" if path.starts_with("/api/v3/calendar?") => {

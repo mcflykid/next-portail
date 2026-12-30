@@ -1,4 +1,3 @@
-use chrono::NaiveDate;
 use serde_json::{Map, Value, json};
 
 use crate::{Context, Result};
@@ -28,8 +27,7 @@ fn daily_counts(data: &Value) -> Result<Map<String, Value>> {
     let mut totals = Map::new();
     for (index, date) in dates.iter().enumerate() {
         let day = date.as_str().ok_or("invalid Tautulli date")?;
-        let parsed =
-            NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| "invalid Tautulli date")?;
+        let parsed = crate::parse_day(day).map_err(|_| "invalid Tautulli date")?;
         let mut total = 0u64;
         for row in &rows {
             let count = row[index].as_u64().ok_or("invalid Tautulli count")?;

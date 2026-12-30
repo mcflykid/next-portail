@@ -12,7 +12,7 @@ fn start() -> Result<()> {
         _ => return Err("usage"),
     };
     if let Ok(zone) = std::env::var("TZ")
-        && zone.parse::<chrono_tz::Tz>().is_err()
+        && jiff::tz::TimeZone::get(&zone).is_err()
     {
         return Err("TZ invalide");
     }

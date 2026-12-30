@@ -131,7 +131,8 @@ impl Context {
             .map_or_else(|| self.enabled(id), |pairs| pairs.contains(&(source, id)))
     }
     pub fn now(&self) -> i64 {
-        self.clock.unwrap_or_else(|| chrono::Utc::now().timestamp())
+        self.clock
+            .unwrap_or_else(|| jiff::Timestamp::now().as_second())
     }
     pub fn previous(&self, name: &str) -> Option<Value> {
         if self.output.as_os_str().is_empty() || name.contains('/') || !name.ends_with(".json") {

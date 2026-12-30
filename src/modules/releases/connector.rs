@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, TimeZone};
+use jiff::ToSpan;
 
 use serde_json::{Value, json};
 
@@ -21,17 +21,13 @@ fn iso_date(value: &Value) -> Option<String> {
     value
         .as_str()?
         .get(..10)
-        .filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+        .filter(|s| crate::parse_day(s).is_ok())
         .map(str::to_owned)
 }
 
 pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
-    let today = crate::config::timezone()
-        .timestamp_opt(ctx.now(), 0)
-        .single()
-        .ok_or("invalid clock")?
-        .date_naive();
-    let end = today + chrono::Duration::days(7);
+    let today = crate::date(ctx.now())?;
+    let end = today.checked_add(7.days()).map_err(|_| "invalid clock")?;
     let mut items = Vec::new();
     for (app, series) in [("sonarr", true), ("radarr", false)] {
         if !available(ctx, app) {

@@ -1,5 +1,3 @@
-use chrono::DateTime;
-
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,13 +21,11 @@ fn stamp(value: &Value) -> Option<i64> {
         return Some(n);
     }
     let raw = value.as_str()?;
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|d| d.timestamp())
+    raw.parse::<jiff::Timestamp>().ok().map(|d| d.as_second())
 }
 
 fn day_info(now: i64) -> Result<(String, i64, i64)> {
-    let (day, first, next) = crate::civil_day(now, crate::config::timezone())?;
+    let (day, first, next) = crate::civil_day(now, &crate::config::timezone())?;
     Ok((day.to_string(), first, next))
 }
 
@@ -838,7 +834,7 @@ mod tests {
     #[test]
     fn invalid_timestamps_do_not_parse_as_dates() {
         assert_eq!(stamp(&json!("bad")), None);
-        assert!(chrono::NaiveDate::parse_from_str("2026-99-99", "%Y-%m-%d").is_err());
+        assert!(crate::parse_day("2026-99-99").is_err());
     }
 }
 

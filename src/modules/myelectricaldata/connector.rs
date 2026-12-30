@@ -6,7 +6,7 @@ pub fn active(ctx: &Context, _: &str) -> bool {
 }
 
 use crate::{date, int, rows, string};
-use chrono::{Days, NaiveDate};
+use jiff::ToSpan;
 use std::collections::BTreeMap;
 
 fn fetch(ctx: &Context, path: &str) -> Result<Value> {
@@ -30,7 +30,7 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
         return Err("invalid");
     }
     let today = date(ctx.now())?;
-    let start = today - Days::new(24);
+    let start = today.checked_sub(24.days()).map_err(|_| "invalid")?;
     let d = fetch(
         ctx,
         &format!("enedis/consumption/daily/{id}?start={start}&end={today}&use_cache=true"),
@@ -41,9 +41,7 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     }
     let mut points = BTreeMap::new();
     for p in rows(&series["points"])? {
-        let day = string(&p["d"])?
-            .parse::<NaiveDate>()
-            .map_err(|_| "invalid")?;
+        let day = crate::parse_day(string(&p["d"])?).map_err(|_| "invalid")?;
         if day < today && points.insert(day, int(&p["v"])?).is_some() {
             return Err("invalid");
         }
@@ -51,7 +49,7 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     let end = *points.keys().next_back().ok_or("invalid")?;
     let mut days = Vec::new();
     for i in (0..14).rev() {
-        let day = end.checked_sub_days(Days::new(i)).ok_or("invalid")?;
+        let day = end.checked_sub(i.days()).map_err(|_| "invalid")?;
         days.push(*points.get(&day).filter(|n| **n >= 0).ok_or("invalid")?);
     }
     let previous = days[..7]

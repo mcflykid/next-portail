@@ -1,14 +1,14 @@
-use chrono::{DateTime, Days};
+use jiff::{Timestamp, ToSpan};
 use next_portal::{Context, date};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub fn context() -> Context {
     let seq = AtomicUsize::new(0);
-    Context::mock(chrono::Utc::now().timestamp(),move|service,path|{
-   let now=chrono::Utc::now().timestamp();
+    Context::mock(jiff::Timestamp::now().as_second(),move|service,path|{
+   let now=jiff::Timestamp::now().as_second();
    let today=date(now)?;
-   let iso=DateTime::from_timestamp(now-2,0).ok_or("invalid")?.to_rfc3339();
+   let iso=Timestamp::from_second(now-2).map_err(|_|"invalid")?.to_string();
    let d=match (service,path){
      ("docker",_)=>json!([{"Names":["/gluetun"],"State":"running","Status":"Up (healthy)"},{"Names":["/hidden-example"],"State":"running","Status":"Up"}]),
      ("dockhand",_)=>json!([{"containers":{"pendingUpdates":1}}]),
@@ -32,7 +32,7 @@ pub fn context() -> Context {
      ("beszel",_)=>json!({"items":[{"created":iso,"stats":{"m":16,"mu":6,"t":{"coretemp_package_id_0":41},"efs":{"RAID6":{"du":10,"d":32}}}}]}),
      ("weather",_)=>json!({"current":{"time":now,"temperature_2m":18,"apparent_temperature":17,"is_day":1,"weather_code":2},"daily":{"time":[now],"sunrise":[now-now%86400+21600],"sunset":[now-now%86400+64800],"temperature_2m_max":[21],"temperature_2m_min":[10]},"hourly":{"time":(1..=24).map(|h|now+h*3600).collect::<Vec<_>>(),"temperature_2m":vec![17;24],"weather_code":vec![2;24],"is_day":vec![1;24],"precipitation_probability":vec![12;24]}}),
      ("myelectricaldata","/api/pdl")=>json!({"success":true,"data":[{"usage_point_id":"123","is_active":true,"has_consumption":true}]}),
-     ("myelectricaldata",_)=>json!({"success":true,"data":{"grandeur":[{"unite":"Wh","points":(1..=14).map(|i|json!({"d":(today-Days::new(i)).to_string(),"v":7000+i*98})).collect::<Vec<_>>()}]}}),
+     ("myelectricaldata",_)=>json!({"success":true,"data":{"grandeur":[{"unite":"Wh","points":(1..=14).map(|i|json!({"d":(today-i.days()).to_string(),"v":7000+i*98})).collect::<Vec<_>>()}]}}),
      ("plex","/status/sessions")=>return Ok(br#"<MediaContainer><Video type="movie" title="Horizon" year="2026" viewOffset="12000" duration="60000"><Media selected="1" videoResolution="4k" bitrate="2500"/><Player state="playing"/></Video><Track type="track" title="Test" grandparentTitle="Artiste" duration="150000"><Media audioCodec="mp3"/><Player state="paused"/></Track></MediaContainer>"#.to_vec()),
      ("plex","/library/sections")=>return Ok(br#"<MediaContainer><Directory key="1" type="movie"/><Directory key="2" type="show"/><Directory key="3" type="artist"/></MediaContainer>"#.to_vec()),
      ("plex",p) if p.starts_with("/library/sections/")=>{

@@ -8,7 +8,32 @@ pub fn active(ctx: &Context, _: &str) -> bool {
 use crate::{int, string};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, Mac};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 use sha1::Sha1;
+
+fn authorities(pem: &[u8]) -> Result<rustls::RootCertStore> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(pem) {
+        roots
+            .add(cert.map_err(|_| "invalid")?)
+            .map_err(|_| "invalid")?;
+    }
+    if roots.is_empty() {
+        return Err("invalid");
+    }
+    Ok(roots)
+}
+
+#[test]
+fn malformed_or_absent_authority_is_never_a_fallback_to_public_roots() {
+    for pem in [
+        "".as_bytes(),
+        b"-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----",
+        b"-----BEGIN CERTIFICATE-----\n??\n",
+    ] {
+        assert!(authorities(pem).is_err());
+    }
+}
 
 fn agent(ctx: &Context) -> Result<ureq::Agent> {
     if ctx.simulated() {
@@ -17,15 +42,7 @@ fn agent(ctx: &Context) -> Result<ureq::Agent> {
     let pem = STANDARD
         .decode(ctx.env("FREEBOX_CA_API")?)
         .map_err(|_| "invalid")?;
-    let mut roots = rustls::RootCertStore::empty();
-    for cert in rustls_pemfile::certs(&mut pem.as_slice()) {
-        roots
-            .add(cert.map_err(|_| "invalid")?)
-            .map_err(|_| "invalid")?;
-    }
-    if roots.is_empty() {
-        return Err("invalid");
-    }
+    let roots = authorities(&pem)?;
     #[expect(deprecated, reason = "Même fournisseur TLS que le client ureq 2")]
     let config = rustls::ClientConfig::builder_with_provider(
         rustls::crypto::ring::default_provider().into(),

@@ -19,11 +19,10 @@ fn calendar_modules() -> tempfile::TempDir {
 
 #[test]
 fn restart_never_restores_yesterdays_calendar() {
-    use chrono::TimeZone;
     let boundary = next_portal::config::timezone()
-        .with_ymd_and_hms(2026, 1, 16, 0, 0, 0)
+        .to_timestamp(jiff::civil::date(2026, 1, 16).at(0, 0, 0, 0))
         .unwrap()
-        .timestamp();
+        .as_second();
     let root = calendar_modules();
     let out = tempfile::tempdir().unwrap();
     let sheet = out.path().join("details-releases.json");

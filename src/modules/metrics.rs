@@ -124,9 +124,10 @@ fn fetch_current(ctx: &Context) -> Result<Value> {
         .next()
         .ok_or("invalid")?;
     // Une réponse HTTP récente peut contenir un échantillon d'une minute figé.
-    let created = chrono::DateTime::parse_from_rfc3339(string(&latest["created"])?)
+    let created = string(&latest["created"])?
+        .parse::<jiff::Timestamp>()
         .map_err(|_| "invalid")?
-        .timestamp();
+        .as_second();
     if !(-30..=180).contains(&ctx.now().saturating_sub(created)) {
         return Err("unavailable");
     }
@@ -182,12 +183,12 @@ pub fn sample(ctx: &Context) -> Result<Value> {
     for row in history {
         if let Some(time) = row["created"]
             .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            && (now - 14400..=now).contains(&time.timestamp())
+            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+            && (now - 14400..=now).contains(&time.as_second())
             && let Ok(v) = parse(&row["stats"])
             && let Some(temp) = temperature(&v)
         {
-            points.insert(time.timestamp(), (temp * 10.).round() / 10.);
+            points.insert(time.as_second(), (temp * 10.).round() / 10.);
         }
     }
     if created <= now
