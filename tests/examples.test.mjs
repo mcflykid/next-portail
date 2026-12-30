@@ -17,25 +17,46 @@ function write(file, value) {
   fs.writeFileSync(target, value);
 }
 
-// Les PNG sont copiés à l’identique. Le petit manuel d’essai n’exige ni Rust ni navigateur.
+// Les manifestes et les PNG sont copiés à l’identique. Les guides réduits
+// permettent d’isoler chaque écart sans Rust ni navigateur.
 before(() => {
   const copy = file => write(file, fs.readFileSync(path.join(repo, file)));
-  for (const file of [manifest, 'docs/dashboard.png', 'docs/weather.png']) copy(file);
-  let index = '![Grille](docs/dashboard.png)\n![Météo](docs/weather.png)\n';
+  for (const file of [manifest, 'docs/dashboard.png', 'docs/weather.png', '.env.example']) copy(file);
+  for (const entry of fs.readdirSync(path.join(repo, 'site/modules'), {withFileTypes: true})) {
+    if (entry.isDirectory()) copy('site/modules/' + entry.name + '/module.json');
+  }
+  let index = '## Modules\n![Grille](docs/dashboard.png)\n![Météo](docs/weather.png)\n';
   for (const entry of fs.readdirSync(path.join(repo, 'docs/previews'), {withFileTypes: true})) {
     assert.ok(entry.isFile() && /^[a-z0-9-]+\.png$/.test(entry.name), 'Aperçu inattendu');
     const name = entry.name;
     const id = path.basename(name, '.png');
     copy('docs/previews/' + name);
-    write('site/modules/' + id + '/module.json', '{}');
-    write('docs/modules/' + id + '.md', '![Aperçu](../previews/' + name + ')\n\n' +
-      '<details>\n<summary>Exemple</summary>\n\n```yaml\nmodules:\n  - id: ' + id + '\n```\n</details>\n');
+    copy('docs/modules/' + id + '.md');
     index += '[' + id + '](docs/modules/' + id + '.md)\n';
   }
   for (const file of ['README.md', 'README.fr.md']) write(file, index);
-  write('docs/guide.md', '# Début\n\n```yaml\nmodules: []\n```\n');
+  // Autre rédaction du raccourci pour éprouver les rubriques indépendamment de la prose publiée.
+  write('docs/modules/github.md', [
+    '# GitHub',
+    '[Liste](../../README.fr.md#modules) · [Guide](../guide.md)',
+    'Retrouvez un dépôt depuis la grille.',
+    '![Aperçu](../previews/github.png)',
+    '## Raccourci',
+    'Un appui sur le logo ouvre GitHub dans un onglet.',
+    'Aucune fenêtre. Les tailles `S`, `M`, `L` et `XL` sont sans effet.',
+    '## Accès et données',
+    'Aucune permission requise. Le portail ne collecte aucun état.',
+    'En cas d’échec, contrôlez votre adresse.',
+    'Au démarrage, `NEXT_LINK_GITHUB` définit le champ `lien` public si `PORTAL_MODULES` contient `github`.',
+    '<details>\n<summary>Exemple</summary>',
+    '[Configurer](../guide.md#modifier-la-configuration)',
+    '```yaml\nmodules:\n  - id: github\n```',
+    '</details>'
+  ].join('\n\n'));
+  const sections = fs.readFileSync(path.join(repo, 'docs/guide.md'), 'utf8').match(/^## .+$/gm);
+  write('docs/guide.md', '# Début\n\n```yaml\nmodules: []\n```\n' + sections.join('\n') + '\n');
   write('docs/benchmark.md', '[Guide](guide.md#début)\n');
-  write('docs/alertes.md', '`[Exemple](absent.md)`\n');
+  write('docs/alertes.md', '`[Exemple](absent.md)`\n\n```yaml\nmodules:\n  - id: alerts\n```\n');
   write('docs/restauration.md', '~~~sh\n![Exemple](absent.png)\n~~~\n');
 });
 after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -44,7 +65,7 @@ test('le témoin accepte 33 aperçus et distingue le code des liens et titres', 
   const {count, examples, errors} = audit(root);
   assert.deepEqual(errors, []);
   assert.equal(count, 31);
-  assert.equal(examples.length, 32);
+  assert.equal(examples.length, 33);
   assert.equal(read(manifest).toString().trim().split('\n').length, 33);
 });
 
@@ -129,7 +150,7 @@ reject('deux fois la même illustration sur la fiche', {
   'docs/modules/cpu.md': data => data + '\n![Copie](../previews/cpu.png)\n'
 }, /visuel en double/);
 reject('illustration uniquement dans du code indenté', {
-  'docs/modules/cpu.md': data => '    ' + data
+  'docs/modules/cpu.md': data => data.toString().replace(/^!\[/m, '    ![')
 }, /syntaxe Markdown/);
 reject('comparatif absent', {'docs/benchmark.md': null}, /benchmark\.md — document absent/);
 for (const [title, addition, reason] of [
@@ -146,3 +167,53 @@ for (const [title, addition, reason] of [
 reject('titre de code dans une autre page', {
   'docs/guide.md': data => data.toString().replace('# Début', '~~~\n# Début\n~~~')
 }, /benchmark\.md — section absente/);
+
+reject('Alertes exige son propre exemple YAML', {
+  'docs/alertes.md': data => data.toString().replace(/```yaml[\s\S]+?```/, '')
+}, /alertes\.md — exemple YAML absent/);
+reject('le YAML du guide Alertes active réellement ce cadran', {
+  'docs/alertes.md': data => data.toString().replace('id: alerts', 'id: weather')
+}, /alertes\.md — aucun exemple n’active ce module/);
+
+// Une modification à la fois sur un exemplaire isolé. Un motif périmé doit aussi échouer.
+for (const [title, id, from, to, reason] of [
+  ['accès absent', 'github', '## Accès et données', '', /Accès et données/],
+  ['titre dans du code', 'github', '## Accès et données', '~~~\n## Accès et données\n~~~', /Accès et données/],
+  ['variable erronée', 'github', 'NEXT_LINK_GITHUB', 'NEXT_LINK_FAUTE', /NEXT_LINK_GITHUB/],
+  ['variable supplémentaire inconnue', 'github', 'NEXT_LINK_GITHUB', 'NEXT_LINK_GITHUB` et `NEXT_LINK_FAUTE', /variable inconnue/],
+  ['autre variable hors rubrique', 'github', '## Raccourci', '`NEXT_LINK_FAUTE`\n\n## Raccourci', /variable inconnue/],
+  ['variable masquée dans un bloc', 'github', '`NEXT_LINK_GITHUB`', '\n```dotenv\nNEXT_LINK_GITHUB=\n```\n', /NEXT_LINK_GITHUB/],
+  ['variable d’un autre service', 'github', 'NEXT_LINK_GITHUB', 'NEXT_LINK_PLEX', /NEXT_LINK_GITHUB/],
+  ['tiret dans l’identifiant', 'c411-site', 'NEXT_LINK_C411_SITE', 'NEXT_LINK_C411', /NEXT_LINK_C411_SITE/],
+  ['nom du service', 'c411', '# Seedbox', '# C411', /nom du module/],
+  ['nom du cadran', 'cpu', '# CPU', '# RAM', /nom du module/],
+  ['usage absent', 'github', /\n\n[^!\[\n]+(?=\n\n!\[)/, '', /usage/],
+  ['geste absent', 'github', /^## Raccourci\n\n[^\n]+/m, '## Raccourci', /interaction/],
+  ['taille absente', 'cpu', '`XL`', '`L`', /tailles/],
+  ['droits absents', 'github', /^(## Accès et données)\n\n[^\n]+/m, '$1', /droits/],
+  ['mot rapide sans mention de l’API', 'github', 'Aucune permission requise.', 'Un lien rapide.', /droits/],
+  ['incident absent', 'github', /^.*échec.*$/m, '', /incident/],
+  ['guide absent', 'github', '[Guide](../guide.md)', '', /lien attendu/],
+  ['champ de lien absent', 'github', '`lien`', '`adresse`', /champ lien/],
+  ['perte du retour vers les modules', 'github', '../../README.fr.md#modules', '../../README.fr.md', /lien attendu/],
+  ['variable d’accès', 'cpu', 'BESZEL_USERNAME', 'BESZEL_PASSWORD', /BESZEL_USERNAME/],
+  ['période du cadran', 'cpu', 'NEXT_REFRESH_CPU', 'NEXT_REFRESH_RAM', /NEXT_REFRESH_CPU/],
+  ['période partagée', 'deemix', 'NEXT_REFRESH_ADDITIONS', 'NEXT_REFRESH_PLEX', /NEXT_REFRESH_ADDITIONS/],
+  ['source Plex partagée', 'radarr', 'PLEX_API', 'BOOKORBIT_API', /PLEX_API/],
+  ['source de livres distincte', 'bookorbit', 'BOOKORBIT_API', 'PLEX_API', /BOOKORBIT_API/],
+  ['variable de calendrier', 'releases', 'SONARR_API', 'RADARR_API', /SONARR_API/],
+]) {
+  reject('fiche ' + id + ', ' + title, {
+    ['docs/modules/' + id + '.md']: data => {
+      const changed = data.toString().replace(from, to);
+      assert.notEqual(changed, data.toString());
+      return changed;
+    }
+  }, reason);
+}
+reject('le modèle de variables fait foi, même si le nom sur la fiche paraît correct', {
+  '.env.example': data => data.toString().replace(/^NEXT_LINK_GITHUB=.*$/m, '')
+}, /github\.md — variable inconnue/);
+reject('le fuseau figure également dans le modèle des variables', {
+  '.env.example': data => data.toString().replace(/^TZ=.*$/m, '')
+}, /clock\.md — variable inconnue/);

@@ -136,7 +136,7 @@ function markdown(file, contents, errors) {
 // Sous-ensemble volontairement strict : liens en ligne, code simple et volets des fiches.
 // Une référence, du HTML libre ou une autre forme non contrôlée font échouer la recette.
 function links(file, text, previews, isFile, page, errors) {
-  const files = new Set(), images = new Set();
+  const files = new Set(), images = new Set(), destinations = new Set();
   const unsupported = file + ' — syntaxe Markdown ou HTML non prise en charge';
   if (/\\[`!\[\]]|``|^ {0,3}~{3,}|^(?: {4}| {0,3}\t).*[\[\]<>]/m.test(text)) errors.push(unsupported);
   const prose = text.replace(/^<\/?details>$|^<summary>[^<>\[\]`]+<\/summary>$/gm, '').replace(/`[^`\n]+`/g, ' ');
@@ -164,11 +164,85 @@ function links(file, text, previews, isFile, page, errors) {
       if (anchor || !previews.includes(local)) errors.push(file + ' — visuel non approuvé');
       else if (images.has(local)) errors.push(file + ' — visuel en double');
       else images.add(local);
-    }
+    } else destinations.add(anchor ? local + '#' + anchor : local);
     if (anchor && (!local.endsWith('.md') || !page(local).headings.includes(anchor)))
       errors.push(file + ' — section absente');
   }
-  return {files, images};
+  return {files, images, destinations};
+}
+
+// Exiger le cadran dans la liste des modules, pas dans une catégorie ou un raccourci.
+function activates(yaml, id) {
+  const entry = new RegExp('^\\s*-\\s*\\{?\\s*id:\\s*' + id + '(?=\\s|,|\\}|$)', 'm');
+  return yaml.some(({value}) => entry.test(value.split(/^modules:\s*$/m)[1]?.split(/^\S/m)[0] || ''));
+}
+
+// Les manifestes indiquent les accès nécessaires à chaque source, y compris les
+// deux branches des ajouts partagés. Quelques options ne conditionnent pas la collecte.
+function variables(id, spec, owner, source) {
+  const suffix = name => name.toUpperCase().replaceAll('-', '_');
+  const names = new Set(Object.values(spec.requires || {}).flat());
+  if (owner !== id) {
+    for (const key of source.requires[id] || source.requires[owner]) names.add(key);
+  }
+  if (spec.url) {
+    names.add('PORTAL_MODULES');
+    names.add('NEXT_LINK_' + suffix(id));
+  }
+  if (source.refreshSeconds && source.sources?.length) names.add('NEXT_REFRESH_' + suffix(owner));
+  if (names.has('NEXT_BESZEL_URL')) names.add('BESZEL_SYSTEM_ID');
+  const options = {
+    airvpn: ['GLUETUN_CONTAINER'], clock: ['TZ'], raid: ['PORTAL_MD'],
+    storage: ['BESZEL_VOLUME'], weather: ['TZ', 'WEATHER_DAYS']
+  };
+  for (const key of options[id] || []) names.add(key);
+  for (const service of ['radarr', 'sonarr']) {
+    if (id === 'releases' || id === service) {
+      names.add('NEXT_' + suffix(service) + '_URL');
+      names.add(suffix(service) + '_API');
+    }
+  }
+  return names;
+}
+
+function checkCard(file, id, text, destinations, registry, model, errors) {
+  const spec = registry.get(id);
+  const [owner, source] = [...registry].find(([, item]) => item.usedBy?.includes(id)) || [id, spec];
+  const shortcut = spec.url && !source.sources?.length;
+  const report = message => errors.push(file + ' — ' + message);
+  const body = text.split(/^<details>$/m)[0].replace(/^(?: {4}| {0,3}\t).*$/gm, '');
+  const titles = [...body.matchAll(/^ {0,3}#[ \t]+(.+)$/gm)];
+  if (titles.length !== 1 || titles[0][1].trim() !== (spec.name || spec.dial?.[1])) report('nom du module incorrect');
+  const [intro, ...parts] = body.split(/^ {0,3}##[ \t]+(.+?)[ \t]*$/m);
+  if (!/\p{L}/u.test(intro.replace(/^ {0,3}#.*$/gm, '').replace(/!?\[.*?\]\(.*?\)/g, ''))) report('usage absent');
+  const sections = new Map();
+  for (let i = 0; i < parts.length; i += 2) sections.set(parts[i], parts[i + 1]);
+  const actions = sections.get(shortcut ? 'Raccourci' : 'Sur la grille') || '';
+  const access = sections.get('Accès et données') || '';
+  if (!access.trim()) report('rubrique Accès et données absente ou vide');
+
+  // Ce contrôle signale une rubrique vidée. La justesse des explications reste à relire.
+  if (!/clic|cliqu|touch|entrée|appu/i.test(actions)) report('interaction absente');
+  if (!/fenêtre/i.test(actions) || !['S', 'M', 'L', 'XL'].every(size => actions.includes('`' + size + '`')))
+    report('fenêtre ou tailles absentes');
+  const rights = shortcut ? /autorisation|permission|jeton|clé|\bAPI\b/i : /autoris|accord|droit|compte|lecture|lire|accès|clé/i;
+  if (!rights.test(access)) report('droits non précisés');
+  if (!/échec|erreur|refus|manqu|expir|ancien|retard|inconnu|indisponible|incomplet|absen|vérifi|partiel/i.test(access))
+    report('incident ou indisponibilité non précisé');
+  if (!access.includes('`lien`')) report('champ lien non documenté');
+  const targets = ['README.fr.md#modules', 'docs/guide.md', 'docs/guide.md#modifier-la-configuration'];
+  if (!shortcut && id !== 'clock') targets.push('docs/guide.md#fenêtres-et-gestes', 'docs/guide.md#fraîcheur-des-relevés');
+  if (id === 'alerts') targets.push('docs/alertes.md');
+  for (const target of targets) if (!destinations.has(target)) report('lien attendu vers ' + target);
+
+  const required = variables(id, spec, owner, source);
+  const names = section => new Set([...section.matchAll(/`([A-Z][A-Z_0-9]*)(?:=[^`\n]*)?`/g)].map(match => match[1]));
+  const mentioned = names(access);
+  for (const name of required) if (!mentioned.has(name)) report('variable attendue ' + name);
+  for (const name of names(text)) {
+    if ((name.includes('_') || required.has(name)) && !model.has(name)) report('variable inconnue dans .env.example');
+    else if (/^NEXT_(LINK|REFRESH)_/.test(name) && !required.has(name)) report('variable d’un autre module');
+  }
 }
 
 function audit(directory) {
@@ -184,8 +258,14 @@ function audit(directory) {
     return pages.get(file);
   }
 
-  const ids = fs.readdirSync(path.join(root, 'site/modules'), {withFileTypes: true}).filter(d => d.isDirectory())
-    .map(d => d.name).filter(id => !JSON.parse(read('site/modules/' + id + '/module.json')).usedBy).sort();
+  const registry = new Map();
+  for (const entry of fs.readdirSync(path.join(root, 'site/modules'), {withFileTypes: true})) {
+    if (entry.isDirectory()) registry.set(entry.name, JSON.parse(read('site/modules/' + entry.name + '/module.json')));
+  }
+  const ids = [...registry.keys()].filter(id => !registry.get(id).usedBy).sort();
+  const model = new Set();
+  if (!isFile('.env.example')) errors.push('.env.example — modèle absent');
+  else for (const [, name] of read('.env.example').matchAll(/^([A-Z][A-Z_0-9]*)=/gm)) model.add(name);
   const previews = ['docs/dashboard.png', 'docs/weather.png', ...ids.map(id => 'docs/previews/' + id + '.png')].sort();
   if (!isFile('docs/previews.sha256')) errors.push('docs/previews.sha256 — manifeste absent');
   else checkPreviews(root, previews, errors);
@@ -203,21 +283,23 @@ function audit(directory) {
     }
     const {yaml, text} = page(file);
     examples.push(...yaml);
-    const {files, images} = links(file, text, previews, isFile, page, errors);
+    const {files, images, destinations} = links(file, text, previews, isFile, page, errors);
     if (readmes.includes(file)) {
       const missing = expected.filter(page => !files.has(page));
       if (missing.length) errors.push(file + ' — ' + missing.length + ' fiches absentes de l’index');
       if (!images.has('docs/dashboard.png')) errors.push(file + ' — grille de démonstration absente');
       if (!images.has('docs/weather.png')) errors.push(file + ' — aperçu mobile de la météo absent');
     }
-    if (file === 'docs/guide.md' && !yaml.length) errors.push(file + ' — exemple YAML absent');
+    if ((file === 'docs/guide.md' || file === 'docs/alertes.md') && !yaml.length)
+      errors.push(file + ' — exemple YAML absent');
+    if (file === 'docs/alertes.md' && yaml.length && !activates(yaml, 'alerts'))
+      errors.push(file + ' — aucun exemple n’active ce module');
     if (expected.includes(file)) {
       const id = path.basename(file, '.md');
+      checkCard(file, id, text, destinations, registry, model, errors);
       if (images.size !== 1 || !images.has('docs/previews/' + id + '.png'))
         errors.push(file + ' — aperçu du module absent ou incorrect');
-      const entry = new RegExp('^\\s*-\\s*\\{?\\s*id:\\s*' + id + '(?=\\s|,|\\}|$)', 'm');
-      if (!yaml.some(({value}) => entry.test(value.split(/^modules:\s*$/m)[1]?.split(/^\S/m)[0] || '')))
-        errors.push(file + ' — aucun exemple n’active ce module');
+      if (!activates(yaml, id)) errors.push(file + ' — aucun exemple n’active ce module');
     }
   }
   return {errors, examples, count: ids.length};
