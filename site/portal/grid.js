@@ -36,8 +36,8 @@ export function initGrid(dials) {
       if(cell.top>=logo.bottom+2) break;
       if(cell.bottom<=logo.top) continue;
       // La pointe sous l’abeille descend plus bas que la branche du nom.
-      if(cell.top<logo.top+147*scale+2) right=Math.min(right,cell.left);
-      else if(cell.left<logo.left+188*scale+2) covered=true;
+      if(cell.top<logo.top+158*scale+2) right=Math.min(right,cell.left);
+      else if(cell.left<logo.left+148*scale+2) covered=true;
     }
     const space=right-logo.left-2;
     const width=space>=464*scale?464:216;

@@ -12,7 +12,7 @@ body {
   margin:0;color:var(--ink);background:var(--bg);height:100svh;height:100dvh;
   display:flex;flex-direction:column;font-variant-numeric:tabular-nums
 }
-/* La signature repose sur son fragment de graphite, quel que soit le fond. */
+/* Le rayon est solidaire de la signature, indépendant du fond choisi. */
 #signature {
   position:fixed;z-index:1;pointer-events:none;user-select:none;overflow:hidden;
   left:max(env(safe-area-inset-left),clamp(2px,1.3vw - 5px,16px));
@@ -22,7 +22,9 @@ body {
 }
 body:not(:has(nav.ready)) #signature, body:has(dialog[open],nav.zoomed) #signature,
 #signature[data-covered] {visibility:hidden}
-#signature[data-symbol] #np-eclat {display:none}
+#signature[data-symbol] #np-entier {display:none}
+#np-abeille {filter:drop-shadow(0 2px 3px #4f1b0099)}
+#np-nom {filter:drop-shadow(0 1px 2px #351200)}
 button {font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;appearance:none}
 :focus-visible {outline:3px solid currentColor;outline-offset:4px}
 main {

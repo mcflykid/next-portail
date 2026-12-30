@@ -217,7 +217,9 @@ function signature() {
   const bee=logo.querySelector('#np-abeille');
   const text=logo.querySelector('#np-nom');
   const honey=logo.querySelector('#np-miel-bord');
-  if(!bee || !text || !honey || !logo.querySelector('#np-graphite')) return 'Fragment de ruche absent';
+  if(!bee || !text || !honey || logo.querySelectorAll('#np-rayon').length!==1 ||
+     !logo.querySelector('#np-alveoles use[href="#np-cavite"]') ||
+     !logo.querySelector('#np-alveoles use[href="#np-nectar"]')) return 'Rayon de cire absent';
   const scale=bounds.height/206;
   if(bounds.x<0 || bounds.y<0 || bounds.x>24 || bounds.y>24 ||
      bounds.height<46 || bounds.height>86 ||
@@ -232,7 +234,7 @@ function signature() {
     if(b.left>=bounds.right+2 || b.top>=bounds.bottom+2) continue;
     // Le bord inférieur remonte sous le nom. Vérifier les silhouettes
     // effectivement peintes jusque dans les coins, y compris le filet de miel.
-    for(const shape of logo.querySelectorAll('.np-plaque, #np-miel-bord')) {
+    for(const shape of logo.querySelectorAll('#np-rayon, #np-miel-bord')) {
       if(!shape.getClientRects().length) continue;
       const inverse=shape.getScreenCTM().inverse();
       for(let y=b.top-2;y<=bounds.bottom;y++)
@@ -457,6 +459,7 @@ async function appearance(browser) {
     await visit('pulse','metal_brosse',icon,background,true);
     await fragment('metal_texture/balayage');
     await picture(photo,photoURL);
+    assert.equal(await page.evaluate(signature),'ok','Signature sur le fond personnel');
     await motion([]);
     await fragment('carbone/balayage_libre');
     await picture(photo,photoURL);

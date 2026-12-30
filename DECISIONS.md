@@ -157,3 +157,9 @@ Le portail embarque la signature dans le document initial. Les identifiants des 
 ## 2026-12-30 · Essai du fragment de ruche
 
 Après essai dans Safari, agrandir de 40 % la seule abeille du portail. Son nouveau support graphite reste sombre sous les deux thèmes. Le nom blanc et le liseré extérieur gardent ainsi leur contraste sur la plaque claire et sur les fonds personnels. Le bord remonte sous le nom pour dégager la grille sur téléphone. Le filet de miel est statique sur le bord gauche. Le maître b2, le favicon et les fichiers des dépôts conservent leurs deux déclinaisons initiales lorsque le support le demande.
+
+## 2026-12-30 · Rayon de cire et reflets fixes
+
+Le propriétaire a écarté le support de graphite. Un seul rayon original réunit les cavités de cire et le miel dans le SVG de la signature. Il est indépendant des fichiers de fond, du choix de matière et de l’animation. Aucun dessin de la référence photographique ou de sa composition n’est incorporé. Les fichiers d’identité pour les autres usages restent identiques.
+
+Les quatre grains du brossé, du texturé et du carbone sont conservés avec leur orientation. Douze reflets fixes avec des centres et une diffusion différents s’appliquent aux faces intérieures. La table de placement préparée sur 23 colonnes et 14 rangées dissocie reflets et grains. Le plastique utilise les douze reflets avec son dégradé. Ce choix évite une nouvelle image, un tirage aléatoire et un traitement de pixels dans le navigateur.

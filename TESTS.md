@@ -241,3 +241,5 @@ Vérifier la lecture et la réécriture indépendante de `carbone` et `balayage_
 ### Signature et conservation du cadrage
 
 Le parcours `tests/honeycomb.cjs` vérifie l’empreinte du favicon, le contraste de la signature sur la plaque claire et sombre, son retrait pendant la consultation et l’espace disponible après fermeture. Comparer les rectangles des cartes avant et après intégration sur les mêmes données. À largeur et hauteur variables, franchir un pas horizontal et une paire de rangées. Attendre la géométrie de la nouvelle taille puis vérifier que chaque face commune garde son échantillon. Tester aussi le zoom et la pagination. Les tests de documentation vérifient les deux signatures locales approuvées et leur sélection par les README.
+
+Le contrôle D5 vérifie les quatre grains, douze reflets et au moins 24 paires différentes dans le champ testé. Les douze associations animées et les quatre fixes sont comparées à données et phase communes. Les bords anticrénelés sont examinés séparément des faces intérieures. Vérifier la lisibilité du rayon par-dessus une image personnelle, les positions de l’horloge et des titres et le retour du focus après une fenêtre.
