@@ -191,3 +191,9 @@ Sur une copie instrumentée avant correction, Chromium a mesuré 594 px dans les
 ### Réouverture de la sortie avec un descripteur hérité
 
 Lancer `cargo test --locked --lib files::output_lock_follows_the_owner_even_with_an_inherited_descriptor`, puis `cargo test --locked --test provenance -- --test-threads=14`. Le premier essai duplique le descripteur d’un dossier temporaire et conserve la copie pendant la fermeture du premier propriétaire. Avant correction, l’ouverture du deuxième échoue avec `busy`. Elle doit réussir immédiatement. Fermer la copie ne doit jamais lever le verrou du deuxième propriétaire. Une ouverture concurrente reste interdite tant que chaque propriétaire est présent. Une dernière ouverture après leur départ doit réussir.
+
+## Réception de la grille 0.3.0
+
+Sur la démo, vérifier les modes de fond, le motif continu en paysage et portrait, la réduction des animations, le zoom, le focus, les gestes et l’absence de recouvrement des zones tactiles. Vérifier les valeurs connues, nulles, anciennes, partielles et absentes. Une activité n’est jamais déduite d’un lien. Une icône personnelle valide doit être prioritaire uniquement pour son module actif. Son retrait ou son invalidation rend la ressource intégrée disponible sans réinstallation. Vérifier l’absence du nom du fond privé et l’impossibilité de lire un autre fichier de configuration.
+
+Comparer les résultats à données égales sur les deux moteurs et sur le banc Linux isolé. Distinguer WebKit automatisé, Safari macOS et appareils physiques. Vérifier, sans clé de production, le refus d’un accès sans session au point d’entrée de développement et la consultation autorisée de la même version. Conserver les preuves privées hors Git.

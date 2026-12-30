@@ -2,6 +2,15 @@
 
 L’objectif est un tableau de bord public francophone, fluide et configurable, qui conserve les usages de l’installation 0.1.0 et s’installe avec Docker et Compose. Cette spécification décrit la cible. [ETAT](ETAT.md) distingue les preuves des travaux à faire. Les arbitrages les plus récents priment sur les anciens.
 
+## Priorité 0.3.0 · 30 décembre 2026
+
+La version intermédiaire 0.2.0 ne sera ni publiée ni installée. Les critères suivants remplacent les exigences antérieures incompatibles. Les parcours transversaux et contrôles de confidentialité restent obligatoires.
+
+- Une seule grille centrée d’alvéoles noires opaques et immobiles, uniformes et emboîtées. Pas d’en-tête, recherche, réorganisation par glisser-déposer ou doublon de statistiques. Bordure unique de catégorie, logo, complication courte et titre aligné sur deux lignes au maximum. Horloge avec heure et date françaises. Les pages, gestes, liens et fenêtres sont conservés.
+- Fond graphite avec lumière ambrée confinée aux rainures. Pulse par défaut ou valeur inconnue, balayage continu ou fixe. Réduction des animations et pause en arrière-plan. Fonds et icônes personnels durables, validés avant projection, retour aux ressources intégrées. Aucun actif privé distribué.
+- Les états requièrent une preuve. Les liens sans mesure restent des logos. Ne pas confondre une source disponible avec une application saine. Ne pas introduire de collecte pour remplir une tuile. Les relevés anciens ou partiels sont signalés et aucun titre personnel Plex ne doit être publié.
+- Développement isolé sous contrôle d’accès individuel, avec données fictives et image locale distincte. Aucune promotion avant validation visuelle et recette de la version intégrée. Conserver la production et les références stables.
+
 ## Distribution et exploitation
 
 | Décision | Critère de réception |

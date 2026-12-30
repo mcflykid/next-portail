@@ -103,3 +103,9 @@ Le test de personnalisation exige désormais cinq rangées en paysage, neuf en p
 Deux tests d’affiches de `tests/provenance.rs` ont reçu `busy` à la réouverture de leur propre dossier temporaire. Cette erreur commune aux deux verrous ne permet pas à elle seule d’identifier le descripteur en cause. Une reproduction isolée confirme qu’une copie du descripteur de sortie suffit à maintenir le dossier occupé après la disparition du propriétaire. Un processus lancé en parallèle peut temporairement détenir une telle copie.
 
 Le verrou du stockage privé était déjà libéré explicitement. Dans `src/files.rs`, une garde libère désormais aussi le verrou de sortie dès la destruction de son propriétaire, y compris si la préparation des sous-dossiers échoue. L’acquisition reste immédiate et exclusive. Aucun délai supplémentaire, aucune nouvelle tentative et aucun changement des fichiers écrits.
+
+## 2026-12-30 · Passage direct aux alvéoles en 0.3.0
+
+La 0.2.0 reste une référence de comparaison. La PR nº 5 est fermée sans fusion, les correctifs locaux postérieurs sont repris à partir de `9a808ae`. L’interface de développement comporte une seule grille en alvéoles. Aucun second moteur d’affichage ou de collecte. Les gestes, le retour du focus, la chronologie des relevés, les fenêtres et les liens gardent leurs garanties. La recette de l’interface évolue quand elle vérifiait une propriété propre à la forme ronde. Toute modification d’un contrôle est expliquée et relue.
+
+Le banc de développement est indépendant. Utiliser uniquement des données fictives, un réseau dédié et des ressources limitées. Contrôler l’accès individuel avant de créer une route. Conserver intactes la production et les références stables. La prochaine publication requiert la validation de la grille et les contrôles de la version intégrée.

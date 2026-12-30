@@ -10,7 +10,19 @@ Livrer le portail Rust et Caddy en une image multiarchitecture. Conserver le reg
 
 Pour chaque ligne, reproduire l’écart par un test ciblé sur copie, constater l’échec, apporter la correction minimale, vérifier l’ensemble touché et le diff, consigner le commit local et demander la revue par une autre personne ou session. Refuser toute neutralisation d’un contrôle. En cas de retour, ouvrir un correctif traçable et refaire les vérifications concernées. Les preuves de version demeurent obligatoires même si un lot est terminé localement.
 
-## Lots dans l’ordre des dépendances
+## Itération 0.3.0 · grille en alvéoles
+
+La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche de travail 0.3 conserve la chaîne de contrôle et les fonctions transversales. Aucun envoi intermédiaire.
+
+| Lot | Dépendance | Travail | Condition de sortie |
+|---|---|---|---|
+| A | Sauvegarde 0.2 | Ressources personnelles et configuration | Sélection sûre, retrait et réapparition des originaux, refus des entrées dangereuses et des modules inactifs |
+| B | Modèles publics | État, texte, géométrie, fond animé | Vérification des états sans données inventées, pavage sur écrans variés et animation limitée aux rainures |
+| C | A et B | Intégration de la grille, des gestes et des fenêtres | Essais sur les deux moteurs, horloge, météo, liens et détails, clavier, focus, rotation, contours et variantes de données |
+| D | C | Banc Linux amd64 isolé et protégé | Construction bornée, limites stables à l’exécution, comparaison sur données fictives, refus anonyme et validation par le destinataire |
+| E | D validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
+
+## Historique des lots 0.2.0
 
 | Lot | Décisions | Dépend de | Auteur → revue | Fichiers réservables | Résultat et preuve attendus |
 |---|---|---|---|---|---|

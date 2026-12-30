@@ -1,6 +1,8 @@
-# Point de reprise · 2026-12-30
+# Point de reprise · 0.3.0 en développement
 
-Branche de préparation `develop/portail-0.2`. Point de départ `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. Candidat 0.2.0. **P4-A validé localement sur `95ce8092f3f83c0ea83abb6a7c2f9286b742598f`**, hors limite Safari macOS et iPhone physique. La [recette de clôture](#recette-p4-a-du-30-décembre-2026) et la [comparaison animée](TESTS.md#comparaison-animée-de-la-version-020) détaillent les résultats et les empreintes des images de test. L’avis sur musl est dans [SECURITY](SECURITY.md). Les services, destinataires et réponses restent simulés pour la recette. [PLAN](PLAN.md) et [TESTS](TESTS.md) fixent les conditions de réception.
+La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée sans fusion. La future 0.3.0 remplace la 0.2.0. Ne pas reprendre son envoi, sa publication ni son déploiement. La branche locale `develop/portail-0.3` part de `9a808aeec1ee27541e1a4a4bf700335299b74c4c`. La branche 0.2 et une archive Git complète vérifiée conservent cet état. La version stable reste `v0.1.0`, `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`.
+
+**Socle vérifié.** Dernière recette complète locale sur `1a4bcaf`. Sur `9a808ae`, 490 tests Rust, 781 tests Node, 32 interactions supplémentaires, 96 fermetures en mouvement, 44 actualisations en plein appui, 32 fermetures au repos et 352 interactions natives avec Alertes. Huit mesures de fluidité au 95ᵉ centile comprises entre 17 et 20 ms. Contrôle interrompu volontairement avant les images de cette révision. Ne pas lui attribuer les résultats Docker antérieurs. Safari macOS et iPhone physique restent distincts des essais Playwright. [PLAN](PLAN.md) et [TESTS](TESTS.md) fixent les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,11 +15,15 @@ Branche de préparation `develop/portail-0.2`. Point de départ `v0.1.0` au comm
 
 ## Réservations et prochaine action
 
-**Première action à la reprise** — pour P4-B, retrouver la [proposition de mise à jour](https://github.com/mcflykid/next-portail/pulls?q=is%3Apr+head%3Adevelop%2Fportail-0.2), les [vérifications](https://github.com/mcflykid/next-portail/actions) et le [jalon de livraison](https://github.com/mcflykid/next-portail/milestones). Vérifier les références locales et distantes avant toute action. À l’ouverture de la PR, `latest` désignait encore l’index de 0.1.0 et aucune bascule n’avait eu lieu. Le crochet doit rejouer la suite sur chaque révision réellement envoyée. Si une proposition est déjà ouverte, reprendre ses contrôles et les discussions sur son dernier commit.
+**Première action à la reprise** — recouper branche, réservations, écarts et dernières preuves de la 0.3.0. Procéder par différences sur un banc de développement isolé. Ne jamais modifier les références stables, lancer une publication ni utiliser la pile de production pendant ces essais.
 
-- 01 assure la qualification de la [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) et le suivi de ses contrôles, détaillés en fin de document. La revue de 10 ne vaut pas approbation GitHub. Maintenir les contrôles requis et toutes les protections.
-- Après intégration, recouper `main`, le tag, la [version GitHub](https://github.com/mcflykid/next-portail/releases) et le [registre](https://github.com/mcflykid/next-portail/pkgs/container/next-portail). Respecter l’[ordre de publication](CONTRIBUTING.md#publier-une-version). Ne jamais rejouer une promotion incertaine. P4-C, mise en service et sauvegarde datée, se suit séparément en privé. Une recette sur données synthétiques ne prouve aucune restauration de données réelles.
-- Les affectations ci-dessous constituent l’historique des reprises. Les réservations de la présente section priment sur les mentions anciennes.
+- 01 coordonne et réserve les six documents de suivi, les versions, le câblage Rust de configuration et publication, les déclarations de fichiers, la grille, la géométrie, le rendu des tuiles, les widgets et l’intégration des tests. La partie exploitation demeure privée.
+- 03 réserve `src/personal_art.rs` et ses tests internes pour la lecture et la validation des ressources personnelles.
+- 05 réserve `site/portal/complications.js` et `tests/complications.test.mjs` pour les libellés, chiffres et états vérifiés.
+- 07 réserve `site/portal/backdrop.js` et `site/portal/backdrop.css` pour le fond et ses deux mouvements.
+- 10 effectue la revue indépendante des changements et des adaptations de recette. Les inscriptions 0.2.0 ci-dessous sont historiques.
+
+## Historique de la préparation 0.2.0
 
 ### Complément de reprise
 
