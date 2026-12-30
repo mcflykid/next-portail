@@ -1,5 +1,5 @@
 'use strict';
-// node tests/galleries.cjs DEMO DOSSIER_NEUF
+// node tests/galleries.cjs DEMO DOSSIER_NEUF [--public]
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -13,6 +13,14 @@ const books=['BD','Comics','Livres','Manga'];
 const groups={radarr:['Films'],sonarr:['Séries'],deemix:['Albums'],bookorbit:books};
 const names=Object.values(groups).flat();
 const native=read('nouveautes.json');
+const managed=process.argv[4]==='--public';
+assert(process.argv.length===4 || (managed && process.argv.length===5));
+if(managed) {
+  const index=read('cadrans.json');
+  assert.match(index.catalogScopes.additions,/^[0-9a-f]{16}$/);
+  assert.equal(index.status.bookorbit.state,'fresh');
+  assert(!Object.hasOwn(index,'incidents'));
+}
 assert.deepEqual(Object.keys(native).sort(),[...names].sort());
 for(const name of names) {
   assert.deepEqual(native[name].map(e=>e.title),[0,1,2,3].map(i=>'Horizon '+i));
@@ -29,6 +37,16 @@ async function scene(browser,engine,viewport,run) {
   const q=s=>page.locator(s);
   const card=name=>q('dialog article[aria-label="'+name+'"]');
   const index=read('cadrans.json');
+  // Les trois simulations de changement de droits ont besoin du protocole
+  // public initial, puis fournissent leurs propres versions successives.
+  // Le jeu historique n’a ni ce jeton ni le statut. Le second passage,
+  // obligatoire, exige les deux champs du collecteur sans adaptation.
+  if(!managed && Array.isArray(index.catalogScopes.additions) &&
+    [permissions,interrupted,configuredSubset].includes(run)) {
+    assert.equal(index.status,undefined);
+    index.catalogScopes.additions=revision(index.catalogScopes.additions).slice(0,16);
+    index.status={bookorbit:{state:'fresh',attempt:index.timestamp,lastSuccess:index.timestamp}};
+  }
   const items=structuredClone(native);
   const streams=read('details-plex.json');
   const refresh=async()=>{
@@ -280,9 +298,18 @@ async function rotation({page,open,close,card,q}) {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await page.emulateMedia({reducedMotion:'reduce'});
+    // Le retour de l’émulation WebKit peut précéder l’événement du média.
+    // Exiger le changement effectif avant d’avancer l’horloge de 11 s.
+    await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      !!document.querySelector('dialog article footer button:disabled'),null,{timeout:1500});
+    assert(await play(first).isDisabled(),'Mouvement réduit pris en compte · '+id);
+    assert.equal(await title(first),'Horizon 2','Changement de préférence · '+id);
     await jump();
     assert.equal(await title(first),'Horizon 2','Animation désactivée · '+id);
     await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: no-preference)').matches &&
+      !document.querySelector('dialog article footer button:disabled'),null,{timeout:1500});
+    assert(await play(first).isEnabled(),'Animation à nouveau disponible · '+id);
     await close();
   }
   await q('html').evaluate(n=>n.dataset.motion='off');

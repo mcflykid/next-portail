@@ -504,7 +504,13 @@ impl Engine {
                     }
                 })
                 .collect();
-            runtime.publish(&self.ctx, &self.catalog, &data, &attempts)?;
+            runtime.publish(
+                &self.ctx,
+                &self.catalog,
+                &mut data,
+                &self.previous,
+                &attempts,
+            )?;
         }
         self.out
             .write("cadrans.json", data.to_string().as_bytes())?;

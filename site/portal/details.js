@@ -56,7 +56,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
     if (widget?.detailView) {
       try {
         const result = widget.detailView({ ...view, id, x, items, view, detail, highlight,
-          signal:session?.signal,openDetail:session?.openDetail,
+          signal:session?.signal,openDetail:session?.openDetail,canOpenDetail:session?.canOpenDetail,
           chart: makeChart(id, view, refreshSeconds),
           element, format, rate, picture, clock, panel, content });
         retained=result===true;

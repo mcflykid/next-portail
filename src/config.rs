@@ -160,6 +160,11 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
         }
         return select_sources(ctx, spec);
     }
+    // Sans configuration gérée, il n’existe pas de rapport partagé. La
+    // démonstration historique conserve ses 30 cadrans et son module commun.
+    if id == "alerts" {
+        return Err("disabled");
+    }
     if ctx.simulated() {
         return Ok(());
     }

@@ -123,6 +123,8 @@ struct Trace {
     coverage: u64,
     #[serde(default)]
     slots: Vec<u64>,
+    #[serde(default)]
+    legacy_since: Option<i64>,
 }
 impl Trace {
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
@@ -149,7 +151,7 @@ impl Trace {
             .filter(|v| {
                 v.policy == policy
                     && (1..=now).contains(&v.last)
-                    && [v.since, v.started, v.recovered]
+                    && [v.since, v.started, v.recovered, v.legacy_since]
                         .into_iter()
                         .flatten()
                         .all(|t| (1..=v.last).contains(&t))
@@ -232,12 +234,20 @@ impl Trace {
         self.last = at;
         let start = self.started.unwrap_or(at);
         let active = self.active >= Warning;
+        if row.level < Warning {
+            self.legacy_since = None;
+        }
         if row.level >= Warning {
             self.recovered = None;
             let confirmed = self.active == row.level
                 || (fresh && at - start >= i64::from(s.alertes.confirmation_s));
             if confirmed {
-                let since = *self.since.get_or_insert(start);
+                let since = *self.since.get_or_insert(
+                    self.legacy_since
+                        .take()
+                        .filter(|t| *t > 0 && *t <= start)
+                        .unwrap_or(start),
+                );
                 if self.active < row.level {
                     events.push(json!({"code":row.code,"kind":"open","level":row.level,
                         "at":at,"since":since,"text":row.fact}));
@@ -282,10 +292,121 @@ impl Trace {
     }
 }
 
+/// L'ancien format suit aussi la collecte technique. Seule la date de
+/// l’épisode ouvert d’un symptôme comparable peut être réutilisée. Une
+/// observation récente doit le confirmer de nouveau avant de le dater.
+pub(crate) fn migrate(previous: &Value, now: i64) -> Value {
+    let mut starts = json!({});
+    for item in previous["incidents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+    {
+        let code = match item["kind"].as_str() {
+            Some("vpn") => "airvpn",
+            Some("raid") => "raid",
+            Some("smart") => "smart",
+            Some("services") => "dockhand",
+            _ => continue,
+        };
+        if !matches!(item.get("end"), Some(Value::Null)) {
+            continue;
+        }
+        let Some(start) = item["start"].as_i64().filter(|s| *s > 0 && *s <= now) else {
+            continue;
+        };
+        let Some(since) = item
+            .get("since")
+            .unwrap_or(&item["start"])
+            .as_i64()
+            .filter(|t| *t >= start && *t <= now)
+        else {
+            continue;
+        };
+        if starts[code].as_i64().is_none_or(|t| since > t) {
+            starts[code] = json!(since);
+        }
+    }
+    json!({"legacy":starts})
+}
+
+fn summarize(rows: &[Reading], recoveries: &[Reading]) -> String {
+    let Some(first) = rows.first() else {
+        return "Aucun relevé récent ne permet encore de vérifier les services.".to_owned();
+    };
+    let mut highlights: Vec<&Reading> = Vec::new();
+    if first.level != Level::Ok {
+        highlights.push(first);
+        if let Some(second) = rows.get(1).filter(|r| r.level >= Warning) {
+            highlights.push(second);
+        }
+    }
+    if let Some(back) = recoveries.first()
+        && !highlights.iter().any(|r| r.module == back.module)
+    {
+        highlights.push(back);
+    }
+    // Donner du contexte sur les usages encore vérifiables. Un courant
+    // d’activité ou une session ouverte ne garantit pas la lecture à distance.
+    let max = if first.level == Level::Ok { 3 } else { 2 };
+    for module in [
+        "plex",
+        "seerr",
+        "bookorbit",
+        "freebox-delta",
+        "weather",
+        "raid",
+        "cpu",
+        "ram",
+    ]
+    .into_iter()
+    .chain(rows.iter().map(|r| r.module))
+    {
+        if highlights.len() >= max {
+            break;
+        }
+        if !highlights.iter().any(|r| r.module == module)
+            && !rows
+                .iter()
+                .any(|r| r.module == module && r.level != Level::Ok)
+            && let Some(ok) = rows
+                .iter()
+                .find(|r| r.module == module && r.level == Level::Ok)
+        {
+            highlights.push(ok);
+        }
+    }
+    highlights
+        .iter()
+        .map(|r| r.fact.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Cache en mémoire du texte commun. Ni une variation de mesure sans
+/// changement de sens ni un accès HTTP ne renouvelle la synthèse.
+#[derive(Default)]
+pub(crate) struct Cache {
+    revision: String,
+    summary: String,
+    updated: i64,
+}
+
 /// `previous` est le résultat privé du cycle précédent. Il peut être nul au
 /// premier démarrage ou après la désactivation du rapport.
 pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
+    update(public, settings, previous, &mut Cache::default())
+}
+
+pub(crate) fn update(
+    public: &Value,
+    settings: &Settings,
+    previous: &Value,
+    cache: &mut Cache,
+) -> Value {
     let now = public["timestamp"].as_i64().unwrap_or_default().max(0);
+    let mut legacy = json!({});
     let mut rows = readings::collect(public, settings, now);
     let mut memory = json!({});
     let mut events = Vec::new();
@@ -301,6 +422,19 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
             continue;
         }
         let mut trace = Trace::restore(&previous["memory"][row.code], now, row.code, settings);
+        if let Some(t) = previous["legacy"][row.code]
+            .as_i64()
+            .filter(|t| *t > 0 && *t <= now)
+        {
+            if row.level == Unknown {
+                legacy[row.code] = json!(t);
+            } else if row.level >= Warning
+                && row.at.is_some_and(|at| t <= at)
+                && (row.code != "raid" || public["raid"] == "degraded")
+            {
+                trace.legacy_since = Some(t);
+            }
+        }
         trace.compare_coverage(row, public);
         if let Some(recovery) = trace.observe(row, settings, now, &mut events) {
             recoveries.push(recovery);
@@ -329,6 +463,12 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
             || (code == "portal_free" && public["storage"]["shared"] == true)
         {
             continue;
+        }
+        if let Some(t) = previous["legacy"][code]
+            .as_i64()
+            .filter(|t| *t > 0 && *t <= now)
+        {
+            legacy[code] = json!(t);
         }
         let mut held = Trace::restore(&previous["memory"][code], now, code, settings);
         if held.active >= Warning {
@@ -367,22 +507,7 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
         Unknown => "Bilan incomplet",
         Level::Ok => "Aucune anomalie détectée",
     };
-    let summary = match rows.first() {
-        None => "Aucun relevé récent ne permet encore de vérifier les services.".to_owned(),
-        Some(first) if level == Level::Ok => recoveries.first().unwrap_or(first).fact.clone(),
-        Some(first) => {
-            let mut text = first.fact.clone();
-            if let Some(second) = rows.get(1).filter(|r| r.level >= Warning) {
-                text.push(' ');
-                text.push_str(&second.fact);
-            } else if let Some(ok) = rows.iter().find(|r| r.level == Level::Ok && !r.resource) {
-                text.push(' ');
-                text.push_str(&ok.fact);
-            }
-            text
-        }
-    };
-    let mut report = json!({"level":level,"title":title,"summary":summary,"updatedAt":now,
+    let mut report = json!({"level":level,"title":title,"updatedAt":now,
         "validUntil":until,"incidents":[],"resources":[],"verified":[],"recoveries":[]});
     let mut facts = Vec::new();
     let mut significant = Vec::new();
@@ -420,5 +545,13 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&significant).expect("faits"))
     );
-    json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events})
+    if cache.revision != revision || cache.updated > now {
+        cache.revision = revision.clone();
+        cache.updated = now;
+        cache.summary = summarize(&rows, &recoveries);
+    }
+    // La fraîcheur date la dernière vérification des faits et des détails,
+    // indépendamment de la dernière reformulation de la synthèse.
+    report["summary"] = json!(cache.summary);
+    json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,"legacy":legacy})
 }

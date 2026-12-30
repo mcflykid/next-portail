@@ -613,3 +613,36 @@ fn a_short_normal_reading_survives_chart_downsampling() {
         assert_eq!(result["report"]["incidents"][0]["since"], 1040);
     }
 }
+
+#[test]
+fn the_shared_summary_covers_separate_uses_without_recomposing_on_a_new_timestamp() {
+    let settings = config(&["freebox-delta", "plex", "seerr"]);
+    let mut cache = Cache::default();
+    let frame = |at| {
+        let mut p = fresh("freebox-delta", "freebox", at);
+        p["freebox"] = json!({"online":true,"down":12,"up":1});
+        for (id, key) in [("plex", "plex"), ("seerr", "requests")] {
+            p["observed"][key] = json!(at);
+            p["status"][id] = p["status"]["freebox-delta"].clone();
+        }
+        p["plex"] = json!([{"paused":true,"title":"private-sentinel-test"}]);
+        p["requests"] = json!({"count":1});
+        p
+    };
+    let first = update(&frame(1500), &settings, &Value::Null, &mut cache);
+    let summary = first["report"]["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("Plex") && summary.contains("demandes"),
+        "{summary}"
+    );
+    assert!(!summary.contains("private-sentinel-test"));
+    let later = update(&frame(1505), &settings, &first, &mut cache);
+    assert_eq!(later["report"]["summary"], summary);
+    assert_eq!(later["report"]["updatedAt"], 1505);
+    assert_eq!(cache.updated, 1500);
+    let mut changed = frame(1510);
+    changed["plex"] = json!([]);
+    let next = update(&changed, &settings, &later, &mut cache);
+    assert_ne!(next["report"]["summary"], summary);
+    assert_eq!(cache.updated, 1510);
+}

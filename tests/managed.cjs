@@ -4,7 +4,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
-const [input,output]=process.argv.slice(2);
+const [input,output,variant]=process.argv.slice(2);
+assert(variant===undefined || variant==='--alerts');
+const alerts=variant==='--alerts';
 assert(input && output);
 const root=fs.realpathSync(input);
 const marker='.next-portal-rust';
@@ -26,7 +28,7 @@ assert.deepEqual(fs.readdirSync(current).sort(),[
 // Le jeu complet active les 30 cadrans historiques et leur module partagé.
 // Les réglages privés ne font jamais partie des manifestes servis.
 const files=fs.readdirSync('site',{recursive:true})
-  .filter(file=>file!=='modules/alerts' && !file.startsWith('modules/alerts/'));
+  .filter(file=>alerts || (file!=='modules/alerts' && !file.startsWith('modules/alerts/')));
 const generated=['cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
   'details-requests.json','meteo.json','nouveautes.json','portal/modules.txt'];
 const tree=fs.readdirSync(current,{recursive:true});
@@ -49,8 +51,8 @@ for(const filename of tree){
 const rows=read('portal/modules.txt').split('\n');
 assert.equal(rows.shift(),'catalog-v1');
 assert.equal(rows.pop(),'');
-const expected=fs.readdirSync('site/modules').filter(id=>id!=='alerts').sort();
-assert.equal(expected.length,31);
+const expected=fs.readdirSync('site/modules').filter(id=>alerts || id!=='alerts').sort();
+assert.equal(expected.length,alerts?32:31);
 assert.deepEqual(rows.map(row=>row.split(' ')[0]),expected);
 for(const line of rows){
   const [id,encoded]=line.split(' ');
@@ -97,7 +99,26 @@ assert.equal(data.status.bookorbit.state,'fresh');
 assert.equal(data.status.raid.state,'fresh');
 assert.equal(data.status.plex.state,'fresh');
 assert.match(data.catalogScopes.additions,/^[0-9a-f]{16}$/);
-assert.equal(read('portal/modules.txt').trimEnd().split('\n').length,32);
+assert.equal(read('portal/modules.txt').trimEnd().split('\n').length,alerts?33:32);
+if(alerts) {
+  const report=data.alerts;
+  assert.equal(report.updatedAt,data.timestamp);
+  assert(report.validUntil>report.updatedAt);
+  assert.equal(report.level,'ok');
+  assert.match(report.summary,/Plex/);
+  assert.match(report.summary,/demandes/);
+  assert.deepEqual(Object.keys(report).sort(),
+    ['incidents','level','recoveries','resources','summary','title','updatedAt','validUntil','verified']);
+  for(const key of ['incidents','resources','verified','recoveries']){
+    assert(Array.isArray(report[key]));
+    for(const entry of report[key]){
+      assert.deepEqual(Object.keys(entry).sort(),['advice','at','level','module','since','text','title']);
+      assert(Object.hasOwn(data.status,entry.module));
+    }
+  }
+  assert(report.verified.length>4 && report.resources.length>3);
+  assert(!JSON.stringify(report).includes('private-sentinel-test'));
+} else assert(!Object.hasOwn(data,'alerts'));
 fs.mkdirSync(destination,{mode:0o700});
 for (const item of fs.readdirSync(current)) {
   fs.cpSync(path.join(current,item),path.join(destination,item),

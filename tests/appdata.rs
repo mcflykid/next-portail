@@ -560,3 +560,191 @@ fn truncated_native_dials_with_or_without_yaml_colors_are_rejected_safely() {
         }
     }
 }
+
+const ALERTS: &str = "  - {id: alerts, categorie: accueil, ordre: 31, taille: L}\n";
+
+#[test]
+fn shared_report_is_enabled_by_yaml_and_never_part_of_the_old_demo() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = Command::new(env!("CARGO_BIN_EXE_next-portal"))
+        .env_clear()
+        .args(["--demo", "site"])
+        .arg(root.join("old"))
+        .arg("--once")
+        .output()
+        .unwrap();
+    success(old);
+    let list = fs::read_to_string(root.join("old/portal/modules.txt")).unwrap();
+    assert_eq!(list.lines().count(), 32);
+    assert!(!list.contains("\nalerts "));
+    success(demo(root));
+    assert_eq!(catalog(root).len(), 31);
+    assert!(index(root).get("alerts").is_none());
+    let path = root.join("appdata/config.yaml");
+    let mut settings = next_portal::appdata::validate(&fs::read(&path).unwrap()).unwrap();
+    let mut module = next_portal::settings::Module::new("alerts");
+    module.ordre = Some(31);
+    settings.modules.push(module);
+    fs::write(&path, settings.to_yaml().unwrap()).unwrap();
+    success(demo(root));
+    let current = catalog(root);
+    assert_eq!(current.len(), 32);
+    assert_eq!(current.iter().filter(|(id, _)| id == "alerts").count(), 1);
+    let data = index(root);
+    let report = &data["alerts"];
+    assert_eq!(report["updatedAt"], data["timestamp"]);
+    assert!(report["validUntil"].as_i64().unwrap() > data["timestamp"].as_i64().unwrap());
+    assert!(
+        report["summary"]
+            .as_str()
+            .is_some_and(|s| s.chars().count() > 25)
+    );
+    assert!(
+        report["resources"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+    );
+    assert!(report["verified"].as_array().is_some_and(|v| !v.is_empty()));
+    // Une lecture anonyme ne fait que relire la génération déjà publiée.
+    let state = next_portal::state::State::open(&root.join("appdata"), true).unwrap();
+    let scratch = root.join("restored");
+    fs::create_dir(&scratch).unwrap();
+    let saved = state.restore(&scratch).unwrap().unwrap();
+    assert!(saved["_report"]["memory"].is_object());
+    assert!(saved["_report"]["revision"].is_string());
+    assert_eq!(index(root)["alerts"], *report);
+    for name in [
+        "history",
+        "_report",
+        "incidents",
+        "events",
+        "memory",
+        "facts",
+        "_providers",
+        "_notifications",
+    ] {
+        assert!(data.get(name).is_none());
+        assert!(report.get(name).is_none() || name == "incidents");
+    }
+}
+
+fn install_alert_settings(root: &Path) {
+    fs::create_dir(root.join("appdata")).unwrap();
+    let modules = format!(
+        "{ALERTS}  - {{id: airvpn, categorie: accueil, lien: 'https://vpn.example.invalid/'}}\n"
+    );
+    fs::write(
+        root.join("appdata/config.yaml"),
+        config("Commun", &modules)
+            .replace("confirmation_s: 120", "confirmation_s: 30")
+            .replace("retablissement_s: 120", "retablissement_s: 30"),
+    )
+    .unwrap();
+}
+
+fn restart_with_tunnel(root: &Path, now: i64, state: &'static str) -> next_portal::engine::Engine {
+    let ctx = next_portal::Context::mock(now, move |name, _| {
+        if name != "docker" || state == "missing" {
+            return Err("unavailable");
+        }
+        let status = if state == "exited" {
+            "Exited"
+        } else {
+            "Up (healthy)"
+        };
+        Ok(serde_json::json!([{"Names":["/gluetun","/private-sentinel-test"],"State":state,"Status":status}])
+            .to_string().into_bytes())
+    });
+    let mut engine =
+        next_portal::engine::Engine::managed(ctx, &root.join("out"), &root.join("appdata"))
+            .unwrap();
+    engine.install(Path::new("site")).unwrap();
+    engine.once(Path::new("site/modules")).unwrap();
+    engine
+}
+
+#[test]
+fn report_resumes_from_private_state_and_drops_disabled_observations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    install_alert_settings(root);
+    let t = 1_780_000_000;
+    drop(restart_with_tunnel(root, t, "exited"));
+    assert_eq!(index(root)["alerts"]["level"], "warning");
+    fs::rename(root.join("out"), root.join("out-before")).unwrap();
+    drop(restart_with_tunnel(root, t + 30, "exited"));
+    let first = index(root);
+    assert_eq!(first["alerts"]["level"], "critical");
+    assert_eq!(first["alerts"]["incidents"][0]["since"], t);
+    assert!(!first.to_string().contains("private-sentinel-test"));
+    drop(restart_with_tunnel(root, t + 45, "missing"));
+    assert_eq!(index(root)["alerts"]["level"], "unknown");
+    assert_eq!(index(root)["alerts"]["recoveries"], serde_json::json!([]));
+    let mut engine = restart_with_tunnel(root, t + 60, "exited");
+    let active = index(root);
+    assert_eq!(active["alerts"]["level"], "critical");
+    assert_eq!(active["alerts"]["incidents"][0]["since"], t);
+    assert_eq!(
+        engine.publish().unwrap()["_report"]["memory"]["airvpn"]["since"],
+        t
+    );
+    assert_eq!(index(root)["alerts"], active["alerts"]);
+    let path = root.join("appdata/config.yaml");
+    fs::write(&path, config("Limité", ALERTS)).unwrap();
+    engine.scan(Path::new("site/modules")).unwrap();
+    let private = engine.publish().unwrap();
+    assert!(private["_report"]["memory"].get("airvpn").is_none());
+    assert!(!index(root)["alerts"].to_string().contains("VPN"));
+    fs::write(&path, config("Retrait", "")).unwrap();
+    engine.scan(Path::new("site/modules")).unwrap();
+    assert!(engine.publish().unwrap().get("_report").is_none());
+    assert!(index(root).get("alerts").is_none());
+    assert!(!root.join("out/current/modules/alerts").exists());
+    drop(engine);
+    drop(restart_with_tunnel(root, t + 100, "exited"));
+    assert!(index(root).get("alerts").is_none());
+}
+
+#[test]
+fn report_imports_only_a_still_relevant_incident_start_from_legacy_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    install_alert_settings(root);
+    let t = 1_780_000_000;
+    let data = root.join("appdata");
+    let legacy = serde_json::json!({"incidents":[
+        {"kind":"vpn","start":t-900,"since":t-600,"end":null,"message":"private-sentinel-test"},
+        {"kind":"api_plex","start":t-500,"end":null,"debug":"private-sentinel-test"}],
+        "_report":{"report":{"summary":"private-sentinel-test"}}});
+    fs::write(data.join(".next-portal-rust"), b"isolated").unwrap();
+    fs::write(data.join("cadrans.json"), legacy.to_string()).unwrap();
+    drop(restart_with_tunnel(root, t, "exited"));
+    assert_ne!(index(root)["alerts"]["level"], "critical");
+    drop(restart_with_tunnel(root, t + 30, "exited"));
+    let public = index(root);
+    assert_eq!(public["alerts"]["level"], "critical");
+    assert_eq!(public["alerts"]["incidents"][0]["since"], t - 600);
+    assert!(!public.to_string().contains("private-sentinel-test"));
+    assert_eq!(
+        fs::read_to_string(data.join("cadrans.json")).unwrap(),
+        legacy.to_string()
+    );
+}
+
+#[test]
+fn the_generated_yaml_accepts_its_own_commented_module_example_verbatim() {
+    let dir = tempfile::tempdir().unwrap();
+    success(once(dir.path()));
+    let file = dir.path().join("appdata/config.yaml");
+    let yaml = fs::read_to_string(&file).unwrap();
+    let example = yaml
+        .lines()
+        .find(|line| line.starts_with("#   - {id: alerts,"))
+        .unwrap()
+        .strip_prefix("# ")
+        .unwrap();
+    let changed = yaml.replace("\nraccourcis:", &format!("\n{example}\nraccourcis:"));
+    fs::write(&file, changed).unwrap();
+    success(check_config(&file));
+}

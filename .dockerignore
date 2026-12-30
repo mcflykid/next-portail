@@ -23,6 +23,9 @@
 !site/modules/airvpn/module.json
 !site/modules/airvpn/style.css
 !site/modules/airvpn/widget.js
+!site/modules/alerts/module.json
+!site/modules/alerts/style.css
+!site/modules/alerts/widget.js
 !site/modules/beszel/beszel.svg
 !site/modules/beszel/module.json
 !site/modules/bookorbit/bookorbit.svg

@@ -387,7 +387,8 @@ impl Settings {
             .split_once("\nversion:")
             .ok_or_else(|| document("modèle invalide", None))?
             .0;
-        let yaml = serde_saphyr::to_string(self)
+        let options = serde_saphyr::ser_options! { compact_list_indent: false };
+        let yaml = serde_saphyr::to_string_with_options(self, options)
             .map_err(|_| document("sérialisation impossible", None))?;
         let text = format!("{header}\n{}\n...\n", yaml.trim_end());
         if text.len() > MAX_BYTES {

@@ -43,6 +43,7 @@ pub(crate) struct Runtime {
     pub config: Configuration,
     state: State,
     public: Publisher,
+    report: crate::report::Cache,
     changed: bool,
     dates: BTreeMap<&'static str, (Option<i64>, Option<i64>)>,
 }
@@ -115,6 +116,7 @@ impl Runtime {
                 config,
                 state,
                 public,
+                report: crate::report::Cache::default(),
                 changed: true,
                 dates: BTreeMap::new(),
             },
@@ -130,20 +132,14 @@ impl Runtime {
         &mut self,
         ctx: &Context,
         catalog: &Catalog,
-        frame: &Value,
+        frame: &mut Value,
+        previous: &Value,
         attempts: &[Attempt],
     ) -> Result<()> {
         let now = crate::int(&frame["timestamp"])?;
         let mut public = crate::public::project(ctx, frame);
         let measures = measures(&public);
         let scoped = scoped_attempts(ctx, frame, attempts);
-        self.state.checkpoint(
-            &self.config.normalized,
-            frame,
-            &ctx.output,
-            &scoped,
-            &measures,
-        )?;
         self.dates.retain(|_, (at, success)| {
             at.is_none_or(|t| t <= now) && success.is_none_or(|t| t <= now)
         });
@@ -169,6 +165,28 @@ impl Runtime {
             }
         }
         public["status"] = statuses(ctx, frame, &self.dates, now);
+        let settings = &self.config.settings;
+        if ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts") {
+            let legacy;
+            let prior = if previous["_legacy"] == true {
+                legacy = crate::report::migrate(previous, now);
+                &legacy
+            } else {
+                &previous["_report"]
+            };
+            let mut result = crate::report::update(&public, settings, prior, &mut self.report);
+            public["alerts"] = result["report"].take();
+            frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
+        } else {
+            self.report = crate::report::Cache::default();
+        }
+        self.state.checkpoint(
+            &self.config.normalized,
+            frame,
+            &ctx.output,
+            &scoped,
+            &measures,
+        )?;
         self.public
             .publish(ctx, catalog, &mut public, self.changed)?;
         self.changed = false;

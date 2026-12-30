@@ -229,10 +229,17 @@ const dials = definitions.map(makeDial);
 function viewSession() {
   const controller=new AbortController();
   const {signal}=controller;
+  // La première vue est construite juste avant showModal(). Ne proposer
+  // qu’une fiche disponible et contrôler de nouveau la cible à l’action.
+  function detailTarget(id) {
+    if(signal.aborted || closing || selected?.dataset.key===id) return;
+    const widget=widgets.get(id);
+    if(!widget || (widget.useDial && !widget.useDial(data))) return;
+    return [...dials,...links].find(n=>n.dataset.key===id && n.isConnected &&
+      !n.hidden && n.hasAttribute('aria-haspopup'));
+  }
   function openDetail(id) {
-    if(signal.aborted || closing || !panel.open || selected?.dataset.key===id) return false;
-    const target=[...dials,...links].find(n=>n.dataset.key===id && n.isConnected &&
-      !n.hidden && n.hasAttribute('aria-haspopup') && widgets.has(id));
+    const target=panel.open && detailTarget(id);
     if(!target) return false;
     detachView();
     content.replaceChildren();
@@ -240,7 +247,7 @@ function viewSession() {
     present(target,id,target.querySelector('.caption').textContent);
     return true;
   }
-  return {signal,openDetail,abort:()=>controller.abort()};
+  return {signal,openDetail,canOpenDetail:id=>!!detailTarget(id),abort:()=>controller.abort()};
 }
 function bindPanel(button,id,name) {
   button.dataset.key=id;
@@ -377,6 +384,8 @@ async function refresh() {
     }
   }
 }
+const activeModules=new Set(modules.map(m=>m.id));
+const isActive=id=>activeModules.has(id);
 render({});
 watchWidgets(id=>{
   try {
@@ -385,7 +394,7 @@ watchWidgets(id=>{
     const widget=widgets.get(id);
     if(index>=0) replaceDial(index,makeDial(definitions[index]));
     else if(service>=0 && widget.detailView) bindPanel(links[service],id,services[service].name);
-    widget.initialize?.();
+    widget.initialize?.({isActive});
     if(!document.hidden) {
       if(data.timestamp) data=validSamples(data,serverNow(),offline);
       renderDials(data,dials,selected);
@@ -393,12 +402,18 @@ watchWidgets(id=>{
     }
   } catch { console.warn('Activation du module interrompue',id) }
 },id=>{
+  activeModules.delete(id);
   if(selected?.dataset.key===id) void dismiss();
   const dial=dials.find(button=>button.dataset.key===id);
   if(dial) dial.hidden=true;
+  // Une synthèse ouverte peut encore contenir des faits de ce module
+  // pendant que la fenêtre diffère le rechargement du registre.
+  for(const widget of widgets.values()) {
+    try {widget.onRetire?.(id)} catch {console.warn('Retrait incomplet',id)}
+  }
 });
 for(const [id,widget] of widgets) {
-  try {widget.initialize?.()} catch {console.warn('Initialisation indisponible',id)}
+  try {widget.initialize?.({isActive})} catch {console.warn('Initialisation indisponible',id)}
 }
 // Laisser les styles et les premières mesures se stabiliser avant le fondu.
 const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
