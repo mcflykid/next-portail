@@ -24,7 +24,7 @@ export function initGrid(dials) {
   let pages=[],page=0,saved;
   try {saved=localStorage.getItem(storageKey)} catch {}
   function showPage(index,manual=false) {
-    if(!pages[index]) {pager.hidden=true;return}
+    if(!pages[index]) return;
     const direction=Math.sign(index-page);
     const moveFocus=nav.contains(document.activeElement);
     page=index;
@@ -65,6 +65,7 @@ export function initGrid(dials) {
     }
     const mode = short.matches ? 'short' : portrait.matches ? 'portrait' : 'order';
     pages=arrangePages(mode, services, links, dials.filter(b=>!b.hidden), center);
+    if(!pages.length) pager.hidden=true;
     for(const group of pages) {
       const {rows}=group;
       const last=rows.length-1;
@@ -117,6 +118,7 @@ export function initGrid(dials) {
     if(!Number.isFinite(scale))return;
     magnification=scale;
     nav.style.zoom=scale;
+    nav.classList.toggle('zoomed',scale>1);
     const after=nav.getBoundingClientRect();
     if(scale<=1)viewport.scrollTo(0,0);
     else viewport.scrollBy(after.left-x+(x-before.left)*after.width/before.width,

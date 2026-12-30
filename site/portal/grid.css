@@ -218,6 +218,7 @@ nav div.sparse .caption {
   font-size:clamp(12px,3vw,14px);margin-top:5px
 }
 nav {touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+nav.zoomed {touch-action:pan-x pan-y}
 nav :is(button,a,[tabindex]):focus-visible,#pages button:focus-visible {
   outline:2px solid var(--accent);outline-offset:1px
 }
@@ -294,4 +295,12 @@ html[data-motion=off] *,html[data-motion=off] ::before,html[data-motion=off] ::a
 html[data-motion=off] dialog::backdrop {animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce) {
   *,::before,::after {animation:none!important;transition:none!important}
+}
+
+@property --arrival {syntax:"<number>";inherits:false;initial-value:1}
+dialog.moving {
+  opacity:var(--arrival);
+  transform:
+    translate(calc(var(--from-x) * (1 - var(--arrival))),calc(var(--from-y) * (1 - var(--arrival))))
+    scale(calc(.16 + .84 * var(--arrival)))
 }

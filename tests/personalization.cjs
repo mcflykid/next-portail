@@ -70,6 +70,53 @@ async function geometry(page,count) {
   return layout.keys;
 }
 
+// Sur WebKit, une ouverture encore active pouvait reprendre la main après
+// la dernière image du retour. Observer aussi la réouverture immédiate.
+async function earlyReturn(page,engine) {
+  const runs=[];
+  for(let i=0;i<3;i++) {
+    await page.evaluate(()=>{
+      const dialog=document.querySelector('dialog');
+      const run=window.early={frames:[]};
+      function frame() {
+        const durations=[],tints=[];
+        for(const animation of dialog.getAnimations()) {
+          // La couleur extraite de la jaquette de Plex a sa propre transition.
+          // Toute autre animation compte, y compris les transitions CSS.
+          const tint=animation instanceof CSSTransition && animation.transitionProperty==='--plex-color';
+          (tint?tints:durations).push(animation.effect.getTiming().duration);
+        }
+        return {width:dialog.getBoundingClientRect().width,opacity:+getComputedStyle(dialog).opacity,
+          closing:dialog.classList.contains('closing'),durations,tints};
+      }
+      dialog.addEventListener('click',()=>{run.action=frame()},{once:true,capture:true});
+      requestAnimationFrame(function tick() {
+        if(dialog.open) run.frames.push(frame());
+        if(dialog.open || !run.frames.length) requestAnimationFrame(tick);
+      });
+    });
+    await page.locator('nav button[data-key=plex]').tap();
+    await page.waitForFunction(()=>window.early.frames.length>=3);
+    await page.touchscreen.tap(3,3);
+    await page.locator('dialog[open]').waitFor({state:'hidden'});
+    runs.push(await page.evaluate(()=>window.early));
+    assert.equal(await page.evaluate(()=>document.activeElement?.dataset.key),'plex');
+  }
+  fs.writeFileSync(path.join(demo.destination,engine+'-retour.json'),JSON.stringify(runs));
+  for(const {frames,action} of runs) {
+    assert.deepEqual(action.durations,[240]);
+    for(const frame of [...frames,action]) assert(frame.tints.length<=1,'Plusieurs couleurs de Plex en transition');
+    const closing=frames.filter(f=>f.closing);
+    assert(closing.length>1 && closing[0].width-closing.at(-1).width>1);
+    let last=action;
+    for(const frame of closing) {
+      assert.deepEqual(frame.durations,[200],'Une seule animation de retour');
+      assert(frame.width<=last.width+1 && frame.opacity<=last.opacity+.01,'Rebond pendant la fermeture');
+      last=frame;
+    }
+  }
+}
+
 async function exercise(browser,engine,viewport) {
   const errors=[];
   const {page,context}=await localPage(browser,demo,viewport,errors,()=>{});
@@ -78,7 +125,10 @@ async function exercise(browser,engine,viewport) {
     await page.keyboard.press('Escape');
     await q('dialog[open]').waitFor({state:'hidden'});
   };
-  const capture = async name=>page.screenshot({path:path.join(demo.destination,engine+'-'+viewport+'-'+name+'.png')});
+  const capture = async name=>{
+    const png=await page.screenshot({path:path.join(demo.destination,engine+'-'+viewport+'-'+name+'.png')});
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],viewports[viewport],name);
+  };
   const ready = async ()=>{
     await page.goto(origin+'/');
     await q('nav.ready').waitFor();
@@ -88,13 +138,15 @@ async function exercise(browser,engine,viewport) {
     await ready();
     await capture('historique');
     const baseline=await geometry(page,30);
+    if(viewport==='landscape') await earlyReturn(page,engine);
     let catalog=configured('clair',false,'S');
     let reads=0;
+    let snapshot={...index,status:{cpu:{state:'partial',attempt:index.timestamp,lastSuccess:index.timestamp-10}}};
     await page.route(origin+'/portal/modules.txt',r=>r.fulfill({body:catalog,contentType:'text/plain'}));
     await page.route(origin+'/modules/alerts/widget.js*',r=>r.fulfill({body:alerts,contentType:'text/javascript'}));
     await page.route(origin+'/cadrans.json',r=>{
       reads++;
-      return r.fulfill({json:{...index,status:{cpu:{state:'partial',attempt:index.timestamp,lastSuccess:index.timestamp-10}}}});
+      return r.fulfill({json:snapshot,headers:{Date:new Date(index.timestamp*1000).toUTCString()}});
     });
     await ready();
     assert.equal(await page.title(),'Maison des sciences');
@@ -134,8 +186,14 @@ async function exercise(browser,engine,viewport) {
     const prior=reads;
     await Promise.all([page.waitForResponse(origin+'/cadrans.json'),menu.getByText('Actualiser la vue').click()]);
     assert(reads>prior);
+    await page.keyboard.press('ArrowLeft');
+    assert(await q('#pages').isVisible());
+    assert.equal(await q('#pages small').innerText(),'1/2');
     await page.keyboard.press('ArrowRight');
     const links=await geometry(page,2);
+    await page.keyboard.press('ArrowRight');
+    assert(await q('#pages').isVisible());
+    assert.equal(await q('#pages small').innerText(),'2/2');
     const portrait=viewport==='portrait'||viewport==='compact';
     assert.equal(links['fiche-0'].x>links['fiche-1'].x,portrait);
     await capture('liens');
@@ -172,6 +230,11 @@ async function exercise(browser,engine,viewport) {
       await send('touchMove',{x:w*.25,y:h*.6});
       await send('touchEnd');
       await geometry(page,2);
+      await send('touchStart',{x:w*.75,y:h*.6});
+      await send('touchMove',{x:w*.25,y:h*.6});
+      await send('touchEnd');
+      assert(await q('#pages').isVisible());
+      assert.equal(await q('#pages small').innerText(),'2/2');
       await page.keyboard.press('ArrowLeft');
       await geometry(page,31);
       const fingers=span=>[{x:w/2-span,y:h/2},{x:w/2+span,y:h/2}];
@@ -179,6 +242,18 @@ async function exercise(browser,engine,viewport) {
       await send('touchMove',...fingers(60));
       await send('touchEnd');
       assert((await cpu.locator('.bubble').boundingBox()).width>width*1.5);
+      if(viewport==='portrait') {
+        const [left,max]=await q('main').evaluate(n=>[n.scrollLeft,n.scrollWidth-n.clientWidth]);
+        assert(left>0 && max>left);
+        for(const [i,x] of [310,290,240,190,130,80].entries()) {
+          await send(i?'touchMove':'touchStart',{x,y:430});
+          await page.evaluate(()=>new Promise(requestAnimationFrame));
+        }
+        await send('touchEnd');
+        await page.waitForFunction(()=>{const n=document.querySelector('main');
+          return n.scrollLeft>=n.scrollWidth-n.clientWidth-1});
+        assert.equal(await q('#pages small').innerText(),'1/2');
+      }
       await page.keyboard.press('0');
       await cdp.detach();
     }
@@ -211,6 +286,9 @@ async function exercise(browser,engine,viewport) {
       await close();
       assert(await q('nav [data-key=bookorbit]').evaluate(n=>n===document.activeElement));
       await geometry(page,31);
+      await page.setViewportSize({width:390,height:844});
+      await q('nav > div:not([hidden])').nth(8).waitFor();
+      await geometry(page,31);
     }
     catalog=configured('auto',false,'M',true);
     await page.emulateMedia({colorScheme:'light'});
@@ -224,6 +302,57 @@ async function exercise(browser,engine,viewport) {
     await capture('suite');
     await page.keyboard.press('PageDown');
     await geometry(page,14);
+    if(viewport==='desktop') {
+      await page.keyboard.press('PageUp');
+      await page.keyboard.press('PageUp');
+      const t=index.timestamp;
+      // Une ancienne publication peut ignorer le statut par application.
+      // Le diagnostic local de la rubrique reste alors la seule référence.
+      assert.deepEqual(await page.evaluate(async at=>{
+        const {status}=await import('/portal/preferences.js');
+        const shared={stale:{additions:at-1},status:{additions:{state:'stale'}}};
+        return [{at},{at,partial:true},{at,stale:true},{expired:true}].map(sample=>
+          status(shared,'bookorbit','additions',sample).label);
+      },t),['À jour','Données partielles','Relevé ancien','Relevé expiré']);
+      for(const state of ['waiting','unconfigured']) {
+        const info=await page.evaluate(async state=>{
+          const {status}=await import('/portal/preferences.js');
+          const data={status:{bookorbit:{state,lastSuccess:null,attempt:null}},stale:{additions:117}};
+          return status(data,'bookorbit','additions');
+        },state);
+        assert.equal(info.state,state);
+        assert.equal(info.success,null);
+      }
+      for(const [state,label] of [['partial','Données partielles'],['waiting','En attente'],
+        ['unconfigured','Non configuré'],['unavailable','Données indisponibles']]) {
+        const partial=state==='partial';
+        snapshot={...index,status:{bookorbit:{state,attempt:t,lastSuccess:partial?t:null}},
+          galleryStatus:partial?{...index.galleryStatus,Comics:{at:t-3620,expired:true,stale:true}}:
+            {Films:{at:t,expired:false,stale:false}}};
+        if(state==='waiting') {
+          delete snapshot.galleryStatus;
+          snapshot.stale={...index.stale,additions:t-15};
+        }
+        await ready();
+        const book=q('nav [data-key=bookorbit]');
+        await book.focus();
+        await page.keyboard.press('Shift+F10');
+        await menu.getByText('Informations').click();
+        assert(await menu.getByText(label,{exact:true}).isVisible(),state);
+        await page.keyboard.press('Escape');
+        await book.click();
+        await q('dialog .freshness').filter({hasText:label}).waitFor();
+        if(!partial) assert.equal(await q('dialog .readings time').count(),0);
+        await close();
+      }
+      snapshot={...index,status:{cpu:{state:'fresh',attempt:t-3620,lastSuccess:t-3620}},
+        observed:{...index.observed,system:t-3620}};
+      await ready();
+      await cpu.click({button:'right'});
+      await menu.getByText('Informations').click();
+      assert(await menu.getByText('Données indisponibles',{exact:true}).isVisible());
+      await page.keyboard.press('Escape');
+    }
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
 }

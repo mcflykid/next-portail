@@ -57,13 +57,24 @@ export function personalize(node,module) {
 const labels={fresh:'À jour',stale:'Relevé ancien',partial:'Données partielles',
   unavailable:'Données indisponibles',waiting:'En attente',unconfigured:'Non configuré'};
 export function status(data,id,source=id,sample) {
-  const info=data.status?.[id] ?? data.status?.[source];
-  // La date et l'état d'une rubrique priment sur la fiche partagée.
-  if(sample) {
-    const state=sample.expired || sample.at==null?'unavailable':sample.stale?'stale':'fresh';
-    return {state,label:labels[state],success:sample.at,attempt:info?.attempt};
+  // Une rubrique n'hérite pas du bilan de ses voisines dans la même fiche.
+  const info=data.status?.[id] ?? (sample ? undefined : data.status?.[source]);
+  let state=info?.state;
+  let success=info?.lastSuccess;
+  // Garder aussi l'absence explicite de dernière réussite.
+  const empty=state==='waiting' || state==='unconfigured' || state==='unavailable';
+  if(!empty && sample) {
+    success??=sample.at;
+    if(sample.expired || sample.at==null) state='unavailable';
+    else if(data.offline) state='stale';
+    else if(state==='partial' || (sample.partial && state!=='stale')) state='partial';
+    else if(sample.stale) state='stale';
+    else state??='fresh';
+  } else if(!empty) {
+    success??=data.observed?.[source] ?? data.stale?.[source];
+    if(data.expiredSamples?.has(source)) state='unavailable';
+    else if(data.stale?.[source]!=null) state='stale';
   }
-  const state=data.stale?.[source]!=null?'stale':info?.state;
-  return {label:Object.hasOwn(labels,state)?labels[state]:'',state,
-    success:info?.lastSuccess ?? data.observed?.[source] ?? data.stale?.[source],attempt:info?.attempt};
+  const label=sample?.expired?'Relevé expiré':Object.hasOwn(labels,state)?labels[state]:'';
+  return {label,state,success,attempt:info?.attempt};
 }

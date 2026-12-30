@@ -25,14 +25,11 @@ function updateFooter(id) {
   const widget=widgets.get(id);
   const key=widget?.readingSource ?? widget?.detailKey ?? id;
   const sample=widget?.detailView?.sample?.(data);
-  if(sample?.expired || (sample && sample.at==null)) {
-    freshness.textContent=sample.expired?'Relevé expiré':'';
-    return;
-  }
+  const {state,label}=status(data,id,key,sample);
+  freshness.textContent=state==='fresh'?'':label;
+  if(state==='waiting' || state==='unconfigured' || state==='unavailable') return;
   const stale=sample ? (sample.stale ? sample.at : null) : data.stale?.[key];
   const stamp=sample?.at ?? stale ?? data.observed?.[key] ?? data.timestamp;
-  const {state,label}=status(data,id,key,sample);
-  freshness.textContent=stale?'Relevé ancien':state==='fresh'?'':label;
   if(data[key]==null) return;
   try {
     if(widget?.showReading) readingTime(readings,stamp);
@@ -141,17 +138,29 @@ function sizePanel() {
 }
 window.addEventListener('resize',sizePanel);
 
+let flight;
 function transition(reverse) {
-  const box = selected.firstElementChild.getBoundingClientRect();
-  const x = box.left + box.width/2 - innerWidth/2;
-  const y = box.top + box.height/2 - innerHeight/2;
-  panel.classList.toggle('closing', reverse);
-  return panel.animate([
-    {transform:'translate('+x+'px,'+y+'px) scale(.16)', opacity:0},
-    {transform:'none',opacity:1}
-  ], {duration:motion.matches ? reverse ? 200 : 240 : 0,
-    easing:reverse?'cubic-bezier(.5,0,.8,.5)':'cubic-bezier(.21,.89,.34,1.14)',
-    direction:reverse?'reverse':'normal'}).finished;
+  if(!motion.matches) return Promise.resolve();
+  // Position et opacité suivent une seule progression, même lorsqu'on
+  // interrompt l'ouverture avant le retour vers l'icône.
+  const current=reverse?getComputedStyle(panel).getPropertyValue('--arrival'):'0';
+  flight?.cancel();
+  const box=selected.firstElementChild.getBoundingClientRect();
+  panel.style.setProperty('--from-x',box.left+box.width/2-innerWidth/2+'px');
+  panel.style.setProperty('--from-y',box.top+box.height/2-innerHeight/2+'px');
+  panel.classList.toggle('closing',reverse);
+  panel.classList.add('moving');
+  const animation=flight=panel.animate({'--arrival':[current,reverse?'0':'1']},{
+    duration:reverse?200:240,
+    easing:reverse?'cubic-bezier(.2,.5,.5,1)':'cubic-bezier(.21,.89,.34,1.14)',
+    fill:'both'});
+  return animation.finished.then(()=>{
+    if(!reverse && flight===animation) {
+      panel.classList.remove('moving');
+      animation.cancel();
+      flight=null;
+    }
+  });
 }
 function detachView() {
   session?.abort();
@@ -177,9 +186,11 @@ async function dismiss() {
     selected=null;
     session=null;
     panel.close();
+    flight?.cancel();
+    flight=null;
     panel.style.removeProperty('height');
     content.replaceChildren();
-    panel.classList.remove('closing');
+    panel.classList.remove('closing','moving');
     trigger?.focus({preventScroll:true});
   }
   syncCenter(data);
@@ -291,11 +302,12 @@ function render(d) {
 }
 // La panne du navigateur ne doit jamais renouveler un relevé déjà ancien.
 function validSamples(source,now,offline=false) {
-  const d={...source,consultedAt:now/1000,offline,stale:{...source.stale},versions:{...source.versions}};
+  const d={...source,consultedAt:now/1000,offline,stale:{...source.stale},versions:{...source.versions},expiredSamples:new Set()};
   function check(key,related=[]) {
     if(d[key]==null)return;
     const stamp=d.stale[key]??d.observed?.[key]??d.timestamp;
     if(!Number.isFinite(stamp) || Math.abs(now-stamp*1000)>=3600000) {
+      d.expiredSamples.add(key);
       for(const field of [key,...related])delete d[field];
       delete d.versions[key];
       delete d.stale[key];
