@@ -4,4 +4,4 @@ const {cards,detailKey,showReading,allowEmpty,sheetName,reuseSheet,onClose,onErr
 export {detailKey,showReading,allowEmpty,sheetName,reuseSheet,onClose,onError};
 
 export const openLabel='Ouvrir BookOrbit';
-export const detailView=cards('Comics','Livres','Mangas');
+export const detailView=cards('BD','Comics','Livres','Manga');

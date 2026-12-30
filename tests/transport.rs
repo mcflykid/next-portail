@@ -46,6 +46,7 @@ fn local_http_contract() {
         "index.html",
         "icons/next.svg",
         "icons/vpn-map.svg",
+        "portal/artwork.js",
         "portal/cache.js",
         "portal/catalog.js",
         "portal/core.js",
@@ -60,6 +61,7 @@ fn local_http_contract() {
         "portal/modules.js",
         "portal/panels.css",
         "portal/preferences.js",
+        "portal/swipe.js",
         "portal/ui.js",
     ] {
         fs::write(dir.join(name), []).unwrap()

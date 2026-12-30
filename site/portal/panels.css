@@ -132,8 +132,8 @@ dialog[open][data-view=additions] {height:400px}
 @media(max-width:360px) {
   dialog[open][data-view=additions] {height:352px}
 }
-/* Trois couvertures dont la hauteur suit celle de l'écran, puis une
-   seule avec sélecteur. Réserver aussi les marges du sélecteur compact. */
+/* Quatre galeries sur ordinateur. Le style du module réserve la place
+   des onglets et limite la hauteur à l’espace effectivement disponible. */
 dialog[open][data-module=bookorbit][data-sheet] {height:min(830px,calc(80svh + 64px))}
 @media(max-height:740px) {
   dialog[open][data-module=bookorbit][data-sheet] {height:460px}

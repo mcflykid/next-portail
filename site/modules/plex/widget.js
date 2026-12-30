@@ -1,5 +1,6 @@
-import {portalClock} from '/portal/cache.js';
+import {portalClock,importShared} from '/portal/cache.js';
 import {motion} from '/portal/ui.js';
+const {artworkColor}=await importShared('/portal/artwork.js');
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
@@ -22,6 +23,7 @@ function navigate(event) {
 let titleObserver, titleStart, activePanel;
 export function onClose() {
   activePanel?.removeEventListener('keydown',navigate);
+  activePanel?.style.removeProperty('--plex-color');
   activePanel=null;
   titleObserver?.disconnect();
   titleObserver=null;
@@ -69,6 +71,7 @@ export function detailView(context) {
     else line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
     return;
   }
+  activePanel=panel;
   const previous = content.querySelector('.player');
   const current = previous?.stream;
   const matches=f=>current.streamRef ? f.streamRef===current.streamRef :
@@ -99,7 +102,7 @@ export function detailView(context) {
         .every(key=>key==='position' || prior[key]===stream[key])) {
       row.syncProgress?.(stream,context.sampleAt,updates,context.refreshSeconds);
     } else {
-      row=renderPlayer(context,list,stream,updates,direction===0?current:null);
+      row=renderPlayer(context,list,stream,updates,direction===0?current:null,index);
       stage.replaceChildren(row);
       backdrop.classList.toggle('soft',!!stream.music || !stream.art);
       backdrop.replaceChildren(...row.querySelectorAll('canvas.art'));
@@ -149,7 +152,6 @@ export function detailView(context) {
       const target=focused.matches(':first-child')?controls.firstChild:focused.matches(':last-child')?controls.lastChild:dots[index];
       queueMicrotask(()=>(target||controls.lastChild).focus({preventScroll:true}));
     }
-    activePanel=panel;
     panel.addEventListener('keydown',navigate);
     if(!existing) bindGestures(stage,box);
   }
@@ -193,7 +195,7 @@ function bindGestures(stage,box) {
   },{passive:false});
 }
 
-function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds},list,f,ticks,previous) {
+function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds,signal},list,f,ticks,previous,index) {
   const row = element(list,'article');
   row.className = 'player'+(f.music?' music':'');
   // Un changement de position ne nécessite pas de décoder les mêmes visuels.
@@ -201,7 +203,18 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   const poster=sameArt && panel.querySelector('.player .cover:not([hidden])');
   const background=sameArt && panel.querySelector('.plex-backdrop .art:not([hidden])');
   if(poster && background) row.append(poster,background);
-  else picture(row,f,f.music?'♫':'▶',f.art||f.cover);
+  else {
+    panel.style.removeProperty('--plex-color');
+    const version=data.versions?.plex;
+    picture(row,f,f.music?'♫':'▶',f.art||f.cover,(canvas,image)=>{
+      if(signal?.aborted || !row.isConnected) return;
+      canvas.getContext('2d').drawImage(image,0,0);
+      if(canvas.className===(f.cover?'cover':'art')) {
+        const color=artworkColor(image,version && 'plex:'+version+':'+index);
+        if(color) panel.style.setProperty('--plex-color',color);
+      }
+    });
+  }
   const info = element(row,'div');
   const paused=f.paused || f.buffering || data.stale?.plex;
   const state=element(info,'div');
@@ -225,14 +238,6 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   if(!f.music) row.classList.add('cinema');
   if(f.cover && (f.movie || f.episode!=null)) row.classList.add('with-poster');
   info.prepend(specs);
-  const cover=row.querySelector('.cover') || row.querySelector('.art');
-  if(cover?.hidden) {
-    const observer=new MutationObserver(()=>{
-      observer.disconnect();
-      if(row.isConnected) tint(cover,row.closest('dialog'));
-    });
-    observer.observe(cover,{attributes:true,attributeFilter:['hidden']});
-  } else if(!cover) panel.style.removeProperty('--plex-color');
   if(f.duration) {
     const track=element(info,'aside');
     track.className='plex-progress';
@@ -272,29 +277,6 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   }
   info.append(state);
   return row;
-}
-
-// Regrouper les teintes saturées sur une miniature, sans conserver l’image.
-function tint(cover,panel) {
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=12;
-  const ctx=canvas.getContext('2d');
-  ctx.drawImage(cover,0,0,12,12);
-  const pixels=ctx.getImageData(0,0,12,12).data;
-  const bins=new Map();
-  for(let i=0;i<pixels.length;i+=4) {
-    const [r,g,b]=pixels.subarray(i,i+3);
-    const chroma=Math.max(r,g,b)-Math.min(r,g,b);
-    if(chroma<24) continue;
-    const key=(r>>6)*16+(g>>6)*4+(b>>6);
-    const bin=bins.get(key)||[0,0,0,0];
-    bin[0]+=chroma; bin[1]+=r*chroma; bin[2]+=g*chroma; bin[3]+=b*chroma;
-    bins.set(key,bin);
-  }
-  const best=[...bins.values()].sort((a,b)=>b[0]-a[0])[0];
-  if(!best) return panel.style.removeProperty('--plex-color');
-  const rgb=best.slice(1).map(v=>Math.round(95+v/best[0]*.63));
-  panel.style.setProperty('--plex-color','rgb('+rgb.join(' ')+')');
 }
 
 export const center=true;

@@ -109,6 +109,7 @@
 !site/modules/weather/module.json
 !site/modules/weather/style.css
 !site/modules/weather/widget.js
+!site/portal/artwork.js
 !site/portal/cache.js
 !site/portal/catalog.js
 !site/portal/core.js
@@ -123,6 +124,7 @@
 !site/portal/modules.js
 !site/portal/panels.css
 !site/portal/preferences.js
+!site/portal/swipe.js
 !site/portal/ui.js
 !src/appdata.rs
 !src/cache.rs

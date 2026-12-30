@@ -78,8 +78,9 @@ dialog[data-view=plex] {
   .player .plex-specs span {font-size:10px}
 }
 @keyframes plex-level {from {transform:scaleY(.2)} to {transform:scaleY(1)}}
+@property --plex-color {syntax:"<color>";inherits:true;initial-value:#ffbf63}
 @media(prefers-reduced-motion:no-preference) {
-  dialog[data-view=plex] {transition:background-color .45s}
+  dialog[data-view=plex] {transition:background-color .45s,--plex-color .45s}
   .plex-progress b {transition:width 1s linear}
   .plex-state .playing em {animation-name:plex-level;animation-duration:.46s;animation-iteration-count:infinite;animation-direction:alternate}
 }

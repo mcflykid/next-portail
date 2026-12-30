@@ -7,7 +7,7 @@ const root = path.resolve(process.argv[2]);
 assert.equal(fs.readFileSync(path.join(root, '.next-portal-rust'), 'utf8'), 'isolated');
 
 const groups = {
-  radarr: ['Films'], sonarr: ['Séries'], bookorbit: ['Comics', 'Livres', 'Mangas'], deemix: ['Albums']
+  radarr: ['Films'], sonarr: ['Séries'], bookorbit: ['BD', 'Comics', 'Livres', 'Manga'], deemix: ['Albums']
 };
 
 async function check(name) {

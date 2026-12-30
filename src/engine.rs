@@ -57,6 +57,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "index.html",
     "icons/next.svg",
     "icons/vpn-map.svg",
+    "portal/artwork.js",
     "portal/cache.js",
     "portal/catalog.js",
     "portal/core.js",
@@ -71,6 +72,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/modules.js",
     "portal/panels.css",
     "portal/preferences.js",
+    "portal/swipe.js",
     "portal/ui.js",
 ];
 
