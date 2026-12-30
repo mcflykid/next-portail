@@ -54,7 +54,7 @@ Vérifier l’installation vierge sans tiers et la migration d’une copie exist
 
 ## T5 · Interactions
 
-Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination manuelle mémorisée, geste tactile, pavé tactile, zoom, pincement, réduction des animations, visibilité, changement d’orientation et perte du réseau.
+Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination manuelle mémorisée, geste tactile, pavé tactile, zoom du navigateur, pincement natif, réduction des animations, visibilité, changement d’orientation et perte du réseau.
 
 ## T6 · Galeries
 
@@ -194,7 +194,7 @@ Lancer `cargo test --locked --lib files::output_lock_follows_the_owner_even_with
 
 ## Réception de la grille 0.3.0
 
-Sur la démo, vérifier les modes de fond, le motif continu en paysage et portrait, la réduction des animations, le zoom, le focus, les gestes et l’absence de recouvrement des zones tactiles. Vérifier les valeurs connues, nulles, anciennes, partielles et absentes. Une activité n’est jamais déduite d’un lien. Une icône personnelle valide doit être prioritaire uniquement pour son module actif. Son retrait ou son invalidation rend la ressource intégrée disponible sans réinstallation. Vérifier l’absence du nom du fond privé et l’impossibilité de lire un autre fichier de configuration.
+Sur la démo, vérifier les modes de fond, le motif continu en paysage et portrait, la réduction des animations, le zoom du navigateur, le focus, les gestes et l’absence de recouvrement des zones tactiles. Vérifier les valeurs connues, nulles, anciennes, partielles et absentes. Une activité n’est jamais déduite d’un lien. Une icône personnelle valide doit être prioritaire uniquement pour son module actif. Son retrait ou son invalidation rend la ressource intégrée disponible sans réinstallation. Vérifier l’absence du nom du fond privé et l’impossibilité de lire un autre fichier de configuration.
 
 Comparer les résultats à données égales sur les deux moteurs et sur le banc Linux isolé. Distinguer WebKit automatisé, Safari macOS et appareils physiques. Vérifier, sans clé de production, le refus d’un accès sans session au point d’entrée de développement et la consultation autorisée de la même version. Conserver les preuves privées hors Git.
 
@@ -240,6 +240,10 @@ Vérifier la lecture et la réécriture indépendante de `carbone` et `balayage_
 
 ### Signature et conservation du cadrage
 
-Le parcours `tests/honeycomb.cjs` vérifie l’empreinte du favicon, le contraste de la signature sur la plaque claire et sombre, son retrait pendant la consultation et l’espace disponible après fermeture. Comparer les rectangles des cartes avant et après intégration sur les mêmes données. À largeur et hauteur variables, franchir un pas horizontal et une paire de rangées. Attendre la géométrie de la nouvelle taille puis vérifier que chaque face commune garde son échantillon. Tester aussi le zoom et la pagination. Les tests de documentation vérifient les deux signatures locales approuvées et leur sélection par les README.
+Le parcours `tests/honeycomb.cjs` vérifie l’empreinte du favicon, le contraste de la signature sur la plaque claire et sombre, son retrait pendant la consultation et l’espace disponible après fermeture. Comparer les rectangles des cartes avant et après intégration sur les mêmes données. À largeur et hauteur variables, franchir un pas horizontal et une paire de rangées. Attendre la géométrie de la nouvelle taille puis vérifier que chaque face commune garde son échantillon. Tester aussi le zoom natif et la pagination. Les tests de documentation vérifient les deux signatures locales approuvées et leur sélection par les README.
 
 Le contrôle D5 vérifie les quatre grains, douze reflets et au moins 24 paires différentes dans le champ testé. Les douze associations animées et les quatre fixes sont comparées à données et phase communes. Les bords anticrénelés sont examinés séparément des faces intérieures. Vérifier la lisibilité du rayon par-dessus une image personnelle, les positions de l’horloge et des titres et le retour du focus après une fenêtre.
+
+### Gestes de navigation
+
+Sur les huit combinaisons de `tests/personalization.cjs`, la molette, Ctrl ou Commande avec la molette, les événements de geste Safari et le pincement à deux doigts restent à la disposition du navigateur. Vérifier la stabilité des cartes, du cartouche et de la page après ces événements et les touches `+`, `-`, `0` et Échap. Sur Chromium mobile, vérifier le changement effectif de `visualViewport.scale` par pincement et le retour à l’échelle initiale. Vérifier à part le balayage horizontal, le changement de page au clavier et le défilement dans une fenêtre.

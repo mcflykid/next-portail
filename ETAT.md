@@ -98,6 +98,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - **Point d’arrêt avant E.** Aperçus du rayon de cire, des quatre matières et de l’heure recentrée remis pour avis. Attendre la validation explicite de cette révision. La réponse antérieure concerne la première grille. Conserver la démo et son retour arrière. Après accord, renouveler les captures publiques avec les seules ressources redistribuables et reprendre la recette intégrée. Aucun envoi ni changement de production à cette étape.
 
+- **D6, retour Safari après D5.** Les quatre matières, leurs variations, les trois mouvements et le rayon ont obtenu l’accord visuel. Le propriétaire retire le zoom interne de la grille, demande une goutte animée et le passage rare d’une abeille mécanique sur le seul cartouche, ainsi qu’une nouvelle vérification du centrage de l’heure. Garder la date, les libellés, les fenêtres, le zoom natif et la pagination. 03 réserve la suppression du zoom interne dans `site/portal/grid.js` et le test de `tests/personalization.cjs`. 07 étudie l’horloge sur copie isolée. 01 conserve `site/portal/grid.css`, `site/index.html`, `site/modules/clock/widget.js`, `tests/honeycomb.cjs`, les autres tests et les documents. Après mise à jour de la démo protégée, attendre un nouvel avis avant E. Aucune opération de publication ni de production.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

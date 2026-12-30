@@ -163,3 +163,7 @@ Après essai dans Safari, agrandir de 40 % la seule abeille du portail. Son nouv
 Le propriétaire a écarté le support de graphite. Un seul rayon original réunit les cavités de cire et le miel dans le SVG de la signature. Il est indépendant des fichiers de fond, du choix de matière et de l’animation. Aucun dessin de la référence photographique ou de sa composition n’est incorporé. Les fichiers d’identité pour les autres usages restent identiques.
 
 Les quatre grains du brossé, du texturé et du carbone sont conservés avec leur orientation. Douze reflets fixes avec des centres et une diffusion différents s’appliquent aux faces intérieures. La table de placement préparée sur 23 colonnes et 14 rangées dissocie reflets et grains. Le plastique utilise les douze reflets avec son dégradé. Ce choix évite une nouvelle image, un tirage aléatoire et un traitement de pixels dans le navigateur.
+
+## 2026-12-30 · Zoom de la grille
+
+Après essai dans Safari, le propriétaire a retiré le zoom interne de D08. La molette déplaçait les alvéoles et faisait disparaître le cartouche. La taille dépend uniquement de la disposition responsive. Le pincement et les raccourcis d’agrandissement restent disponibles dans le navigateur. Les flèches et les gestes horizontaux conservent leur rôle de pagination. La référence historique des icônes décrit toujours la version initiale.

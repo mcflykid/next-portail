@@ -166,7 +166,7 @@ Le portail reconstruit les images avant de les servir. Les formats animés, les 
 
 ## Fenêtres et gestes
 
-Les pages restent en place jusqu’à votre prochaine action. Utilisez les boutons, les flèches gauche et droite, le pavé tactile ou un balayage horizontal à zoom normal. La page choisie est mémorisée dans le navigateur. Pincez la grille, utilisez la molette ou pressez `+` et `-` pour régler le zoom de 75 à 200 %. Hors fenêtre, `0` ou Échap le réinitialise.
+Changez de page avec les boutons, les flèches gauche et droite ou un balayage horizontal au doigt ou au pavé tactile. Le navigateur mémorise votre choix. La grille s’adapte à la taille de l’écran. La molette fait défiler le contenu des fenêtres. Pour agrandir la page, utilisez le pincement ou le zoom de votre navigateur.
 
 Un clic droit, un appui long ou Maj + F10 sur une icône donne accès aux actions disponibles. **Actualiser la vue** relit les données publiques sans forcer une collecte privée. **Informations** donne notamment les dates connues. Sur une application liée, les clics modifiés conservent le comportement du lien. [Plex](modules/plex.md) change de comportement pendant une lecture.
 

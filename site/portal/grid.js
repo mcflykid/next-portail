@@ -172,117 +172,44 @@ export function initGrid(dials) {
   }
   dials.forEach(align);
 
-  // Le zoom reste local à la grille. Les fenêtres conservent leurs dimensions.
-  let magnification=1, initialZoom=1, span=0;
-  function zoomTo(value,x=innerWidth/2,y=innerHeight/2) {
-    const before=nav.getBoundingClientRect();
-    const scale=Math.min(2,Math.max(.75,value));
-    if(!Number.isFinite(scale))return;
-    magnification=scale;
-    nav.style.zoom=scale;
-    nav.classList.toggle('zoomed',scale>1);
-    const after=nav.getBoundingClientRect();
-    if(scale<=1)viewport.scrollTo(0,0);
-    else viewport.scrollBy(after.left-x+(x-before.left)*after.width/before.width,
-                         after.top-y+(y-before.top)*after.height/before.height);
-    alignPlate();
-  }
   const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
   let wheelTime=-Infinity,wheelX=0,turned=false;
   window.addEventListener('wheel',event=>{
-    if(event.metaKey || inactive()) return;
-    if(!event.ctrlKey && pages.length>1 && magnification<=1 &&
-       (event.shiftKey || Math.abs(event.deltaX)>Math.abs(event.deltaY))) {
-      event.preventDefault();
-      if(event.timeStamp-wheelTime>180) {wheelX=0;turned=false}
-      wheelTime=event.timeStamp;
-      wheelX+=(event.deltaX || event.deltaY)*(event.deltaMode===1?16:1);
-      if(!turned && Math.abs(wheelX)>42) {
-        turned=true;
-        showPage(page+Math.sign(wheelX),true);
-      }
-      return;
-    }
-    if(!event.deltaY || event.shiftKey) return;
-    const overflow=viewport.scrollHeight>viewport.clientHeight+1;
-    if(!event.ctrlKey && overflow && !(magnification>1 && event.deltaY>0)) return;
+    if(event.ctrlKey || event.metaKey || inactive() || pages.length<2) return;
+    if(!event.shiftKey && Math.abs(event.deltaX)<=Math.abs(event.deltaY)) return;
     event.preventDefault();
-    const delta=event.deltaY*(event.deltaMode===1?16:1);
-    zoomTo(magnification*Math.exp(-Math.max(-100,Math.min(100,delta))*(event.ctrlKey ? .009:.0026)),event.clientX,event.clientY);
+    if(event.timeStamp-wheelTime>180) {wheelX=0;turned=false}
+    wheelTime=event.timeStamp;
+    wheelX+=(event.deltaX || event.deltaY)*(event.deltaMode===1?16:1);
+    if(!turned && Math.abs(wheelX)>42) {
+      turned=true;
+      showPage(page+Math.sign(wheelX),true);
+    }
   },{passive:false});
-  const separation=touches=>Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY);
   let swipe;
   viewport.addEventListener('touchstart',event=>{
-    swipe=event.touches.length===1 && magnification<=1 && pages.length>1?event.touches[0]:null;
+    swipe=event.touches.length===1 && pages.length>1?event.touches[0]:null;
   },{passive:true});
   viewport.addEventListener('touchcancel',()=>{swipe=null});
   viewport.addEventListener('touchend',event=>{
-    if(!swipe || inactive()) return;
-    const end=event.changedTouches[0];
-    const dx=swipe.clientX-end.clientX, dy=swipe.clientY-end.clientY;
+    const start=swipe;
     swipe=null;
+    if(!start || event.touches.length || event.changedTouches.length!==1 || inactive()) return;
+    const end=event.changedTouches[0];
+    const dx=start.clientX-end.clientX, dy=start.clientY-end.clientY;
     if(Math.abs(dx)>44 && Math.abs(dx)>Math.abs(dy)*1.3) {
       if(event.cancelable) event.preventDefault();
       showPage(page+Math.sign(dx),true);
     }
   },{passive:false});
-  nav.addEventListener('touchstart',event=>{
-    if(event.touches.length!==2) return;
-    event.preventDefault();
-    span=separation(event.touches);
-    initialZoom=magnification;
-  },{passive:false});
-  nav.addEventListener('touchmove',event=>{
-    if(!span || event.touches.length!==2) return;
-    event.preventDefault();
-    const [a,b]=event.touches;
-    zoomTo(initialZoom*separation(event.touches)/span,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2);
-  },{passive:false});
-  nav.addEventListener('touchend',()=>{span=0});
-  nav.addEventListener('touchcancel',()=>{span=0});
-  nav.addEventListener('gesturestart',event=>{
-    if(span) return;
-    event.preventDefault();
-    initialZoom=magnification;
-  });
-  nav.addEventListener('gesturechange',event=>{
-    event.preventDefault();
-    if(!span) zoomTo(initialZoom*event.scale);
-  });
   document.addEventListener('keydown',event=>{
     if(inactive() || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const step={ArrowLeft:-1,ArrowRight:1,PageUp:-1,PageDown:1}[event.key];
     if(step && pages.length>1) {
       event.preventDefault();
       showPage(page+step,true);
-      return;
     }
-    if(event.key==='0'||event.key==='Escape') zoomTo(1);
-    if(event.key==='+' || event.key==='-') zoomTo(magnification+(event.key==='+' ? .1:-.1));
   });
-  // Le survol ne déplace ni le contenu ni la zone d’activation.
-  let drag;
-  nav.addEventListener('click',event=>{
-    if(drag?.moved && event.detail){event.preventDefault();event.stopPropagation()}
-    drag=null;
-  },true);
-  nav.onpointermove = event => {
-    if(drag && event.buttons===1) {
-      const dx=drag.x-event.clientX,dy=drag.y-event.clientY;
-      if(drag.moved||Math.hypot(dx,dy)>6) {
-        if(!drag.moved) nav.setPointerCapture(event.pointerId);
-        drag.moved=true;
-        viewport.scrollTo(drag.left+dx,drag.top+dy);
-        return;
-      }
-    }
-  };
-  nav.onpointerdown=event=>{
-    drag=event.pointerType==='mouse' && magnification>1 && event.button===0 ?
-      {x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop}:null;
-  };
-  nav.ondragstart=event=>{if(drag)event.preventDefault()};
-  nav.onpointercancel=()=>{drag=null};
   function syncCenter(data) {
     const active=widgets.get(centerId)?.useDial?.(data);
     const next = active ? dial : shortcut;

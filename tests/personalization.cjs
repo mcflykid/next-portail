@@ -72,6 +72,57 @@ async function geometry(page,count) {
   return layout.keys;
 }
 
+// Le navigateur peut agrandir la page entière. La grille, son défilement et
+// la signature doivent conserver leurs coordonnées en pixels CSS.
+async function gridState(page) {
+  return page.evaluate(async()=>{
+    await new Promise(requestAnimationFrame);
+    const main=document.querySelector('main');
+    const rect=selector=>{
+      const {x,y,width,height}=document.querySelector(selector).getBoundingClientRect();
+      return [x,y,width,height];
+    };
+    const signature=document.querySelector('#signature');
+    return {
+      grid:rect('nav'),cpu:rect('nav [data-key=cpu] .bubble'),
+      signature:rect('#signature'),symbol:signature.getAttribute('viewBox'),
+      visibility:getComputedStyle(signature).visibility,
+      scroll:[main.scrollLeft,main.scrollTop,main.scrollWidth,main.scrollHeight],
+      page:document.querySelector('#pages small').textContent
+    };
+  });
+}
+
+async function nativeZoom(page) {
+  const before=await gridState(page);
+  const intercepted=await page.evaluate(()=>{
+    const nav=document.querySelector('nav');
+    const events=[];
+    const send=(event,name=event.type)=>{if(!nav.dispatchEvent(event)) events.push(name)};
+    const options={bubbles:true,cancelable:true};
+    for(const modifiers of [{},{ctrlKey:true},{metaKey:true}]) {
+      send(new WheelEvent('wheel',{...options,...modifiers,deltaY:-90}),
+        modifiers.ctrlKey?'Ctrl+molette':modifiers.metaKey?'Commande+molette':'molette');
+    }
+    for(const type of ['gesturestart','gesturechange','gestureend'])
+      send(Object.assign(new Event(type,options),{scale:1.75}));
+    const pair=[{clientX:60,clientY:100},{clientX:140,clientY:100}];
+    const spread=[{clientX:5,clientY:100},{clientX:195,clientY:100}];
+    const touch=(type,touches,changedTouches)=>send(Object.assign(new Event(type,options),
+      {touches,changedTouches}));
+    touch('touchstart',pair,pair);
+    touch('touchmove',spread,spread);
+    touch('touchend',[],spread);
+    return events;
+  });
+  assert.deepEqual(intercepted,[],'Gestes réservés au navigateur');
+  assert.deepEqual(await gridState(page),before,'La grille change de taille après un geste natif');
+  for(const key of ['+','-','0','Escape']) {
+    await page.keyboard.press(key);
+    assert.deepEqual(await gridState(page),before,'La touche '+key+' modifie la grille');
+  }
+}
+
 // Sur WebKit, une ouverture encore active pouvait reprendre la main après
 // la dernière image du retour. Observer aussi la réouverture immédiate.
 async function earlyReturn(page,engine) {
@@ -211,10 +262,7 @@ async function exercise(browser,engine,viewport) {
       await page.evaluate(()=>window.dispatchEvent(new WheelEvent('wheel',{deltaX:-120,cancelable:true})));
     } else await page.mouse.wheel(-120,0);
     await q('nav [data-key=cpu]').waitFor();
-    const zoom=await cpu.locator('.bubble').boundingBox();
-    await page.keyboard.press('+');
-    assert((await cpu.locator('.bubble').boundingBox()).width>zoom.width);
-    await page.keyboard.press('0');
+    await nativeZoom(page);
     await geometry(page,31);
     if(viewport!=='desktop') {
       await q('#pages button:last-child').tap();
@@ -243,24 +291,15 @@ async function exercise(browser,engine,viewport) {
       assert.equal(await q('#pages small').innerText(),'2/2');
       await page.keyboard.press('ArrowLeft');
       await geometry(page,31);
+      const before=await gridState(page);
       const fingers=span=>[{x:w/2-span,y:h/2},{x:w/2+span,y:h/2}];
       await send('touchStart',...fingers(30));
-      await send('touchMove',...fingers(60));
+      for(const span of [45,60,75,90]) await send('touchMove',...fingers(span));
       await send('touchEnd');
-      assert((await cpu.locator('.bubble').boundingBox()).width>width*1.5);
-      if(viewport==='portrait') {
-        const [left,max]=await q('main').evaluate(n=>[n.scrollLeft,n.scrollWidth-n.clientWidth]);
-        assert(left>0 && max>left);
-        for(const [i,x] of [310,290,240,190,130,80].entries()) {
-          await send(i?'touchMove':'touchStart',{x,y:430});
-          await page.evaluate(()=>new Promise(requestAnimationFrame));
-        }
-        await send('touchEnd');
-        await page.waitForFunction(()=>{const n=document.querySelector('main');
-          return n.scrollLeft>=n.scrollWidth-n.clientWidth-1});
-        assert.equal(await q('#pages small').innerText(),'1/2');
-      }
-      await page.keyboard.press('0');
+      await page.waitForFunction(()=>visualViewport.scale>1);
+      assert.deepEqual(await gridState(page),before,'Le pincement a déplacé la grille');
+      await cdp.send('Emulation.resetPageScaleFactor');
+      await page.waitForFunction(()=>visualViewport.scale===1);
       await cdp.detach();
     }
     await q('nav [data-key=radarr]').evaluate(a=>{

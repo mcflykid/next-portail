@@ -20,7 +20,7 @@ body {
   height:clamp(46.64px,5.83vw,85.51px);width:auto;
   filter:drop-shadow(0 2px 3px #0009)
 }
-body:not(:has(nav.ready)) #signature, body:has(dialog[open],nav.zoomed) #signature,
+body:not(:has(nav.ready)) #signature, body:has(dialog[open]) #signature,
 #signature[data-covered] {visibility:hidden}
 #signature[data-symbol] #np-entier {display:none}
 #np-abeille {filter:drop-shadow(0 2px 3px #4f1b0099)}
@@ -39,10 +39,9 @@ nav {
   --cell:calc(var(--step)*1.15470054);
   display:flex;flex-direction:column;flex:none;margin:auto;
   width:calc(var(--columns)*var(--step));padding-block:calc((var(--cell) - var(--pitch))/2);
-  touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;
+  touch-action:pan-y pinch-zoom;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;
   color:#f8f9fa;line-height:1.08
 }
-nav.zoomed {touch-action:pan-x pan-y}
 nav > div {height:var(--pitch);display:flex;align-items:center;justify-content:center;flex:none}
 nav > div.offset {padding-left:var(--step)}
 nav > div[hidden],#pages[hidden],#actions[hidden] {display:none}

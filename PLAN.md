@@ -24,7 +24,8 @@ La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche d
 | D3 | D2 | Matières intégrées et derniers ajustements visuels | Six rendus animés et trois fixes, fond personnel prioritaire, comparaison sur la même grille, vérification de la pile isolée et avis du destinataire |
 | D4 | D3 | Grain, reflets, carbone, Balayage libre, quatre icônes et identité b2 validée | Douze rendus animés et quatre fixes, priorité des fonds personnels, conservation des animations validées, signature sans déplacement et nouvel avis sur dev |
 | D5 | D4 | Variations des quatre matières, heure et rayon de cire | Mouvements, libellés, cartes et dessin de la marque conservés. Accord sur les aperçus corrigés |
-| E | D5 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
+| D6 | D5 | Retrait du zoom interne, animation du rayon et centrage de l’heure | Zoom natif, navigation, cartouche visible, date et grille préservés. Avis sur la démo corrigée |
+| E | D6 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
 
 ## Historique des lots 0.2.0
 
