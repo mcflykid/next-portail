@@ -30,6 +30,7 @@ export function forgetPages(session) {
   state.index=0;
   state.compare=false;
   state.entry=null;
+  state.entryItem=null;
 }
 
 // Mesure au format réel (largeur personnalisée, orientation, police). Les
@@ -105,9 +106,16 @@ export function mountPages(panel,section,session,priorFocus) {
   const controls=document.createElement('div');
   controls.className='frame-actions';
   if(!tables.length) state.compare=false;
-  if(!entries.some(el=>el.dataset.entry===state.entry && el.querySelector('strong')?.textContent===state.entryTitle)) {
-    state.entry=null;
-    state.entryTitle=null;
+  // La liste publique n'expose aucun identifiant de demande. Suivre la
+  // combinaison titre/type seulement si elle reste unique dans les deux listes.
+  const matching=key=>entries.filter(el=>el.dataset.item===key);
+  if(state.entry!=null) {
+    const same=matching(state.entryItem);
+    if(same.length===1) state.entry=same[0].dataset.entry;
+    else {
+      state.entry=state.entryItem=null;
+      state.index=state.origin??0;
+    }
   }
   section.classList.toggle('flow',!energy);
   const periods=tables.length?tableControls(section,tables,state,change):null;
@@ -170,6 +178,7 @@ export function mountPages(panel,section,session,priorFocus) {
         const key=detail?'entry-'+state.entry:'compare';
         state.compare=false;
         state.entry=null;
+        state.entryItem=null;
         state.index=state.origin??0;
         change(key);
       });
@@ -231,7 +240,7 @@ export function mountPages(panel,section,session,priorFocus) {
       state.origin=state.index;
       state.index=0;
       state.entry=entry.dataset.entry;
-      state.entryTitle=entry.querySelector('strong')?.textContent;
+      state.entryItem=matching(entry.dataset.item).length===1?entry.dataset.item:null;
       change('back');
     };
   }

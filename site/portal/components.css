@@ -93,11 +93,13 @@ dialog .chart .y-axis {
   font-variant-numeric:tabular-nums
 }
 .chart .reading {
-  position:absolute;right:0;top:8px;padding:2px 6px;border-radius:6px;
-  background:#243949;color:#f4faff;font-size:13px;pointer-events:none;opacity:0
+  grid-area:3/2/4/4;place-self:center;white-space:nowrap;
+  color:#f4faff;font-size:12px;font-weight:560;font-variant-numeric:tabular-nums;
+  pointer-events:none;opacity:0
 }
+/* Pendant la lecture d'un point, remplacer uniquement le repère central. */
 .chart:has(canvas:is(:focus-visible,[data-selected])) .reading {opacity:1}
-.chart:has(canvas:is(:focus-visible,[data-selected])) .stats {visibility:hidden}
+.chart:has(canvas:is(:focus-visible,[data-selected])) footer span:nth-child(2):not(:last-child) {visibility:hidden}
 .chart p {grid-column:1/-1;margin:auto;max-width:100%;text-align:center;color:var(--muted);font-size:14px}
 .chart:has(p) {min-height:82px}
 dialog .allocation {padding:10px 0}
@@ -132,7 +134,7 @@ dialog > section.flow.paged .drive {flex:0 0 auto}
   dialog .chart {grid-template-columns:46px minmax(0,1fr) auto;column-gap:5px}
   .chart .stats,.chart footer {font-size:11px}
   .chart .stats {gap:6px}
-  .chart .reading {font-size:12px;top:6px}
+  .chart .reading {font-size:11px}
   dialog .capacity {padding:12px 0}
   dialog .capacity-head {font-size:15px}
   .capacity-head b {font-size:22px}
@@ -353,6 +355,30 @@ dialog .report-link {min-height:28px;color:#a8daff}
   .report-entry .report-meta {font-size:10.5px}
   .report-times {display:contents}
   dialog .report-link {font-size:12px;min-height:24px}
+}
+/* Sur un écran très bas, la fiche dispose de toute la hauteur du bilan.
+   Son texte conserve de la place même quand le second pagineur apparaît. */
+@media(orientation:landscape) and (max-height:360px) {
+  .report:has(> .report-groups:not([data-page=""])) {
+    display:grid;grid-template-columns:minmax(0,.9fr) minmax(218px,1.1fr);
+    grid-template-rows:auto minmax(0,1fr);column-gap:12px
+  }
+  .report-groups:not([data-page=""]) {grid-area:1/2/3/3;border-left:1px solid var(--edge);padding-left:12px}
+  .report-groups:not([data-page=""]) .report-group {border-top:0}
+  .report:has(> .report-groups[data-page=""] [data-primary]) {
+    display:grid;grid-template-columns:minmax(0,1.4fr) minmax(164px,1fr);
+    grid-template-rows:auto minmax(0,1fr) auto;column-gap:12px
+  }
+  .report-groups[data-page=""]:has([data-primary]) {display:contents}
+  .report-groups[data-page=""] [data-primary] {grid-area:2/1/4/2;border-top:0}
+  .report-groups[data-page=""]:has([data-primary]) .report-index {grid-area:3/2}
+  .report-navigation {padding-block:2px}
+  dialog .report-back {font-size:12px;padding-inline:6px}
+  .report-navigation:has(.report-back) {flex-wrap:wrap}
+  .report-navigation:has(.report-back) strong {order:1;flex:100%}
+  .report-actions .report-link::after {display:none}
+  .report .step {width:30px;height:28px;min-height:28px;font-size:23px}
+  dialog .report-entry {gap:2px}
 }
 
 /* Calendrier de présence à deux semestres. */

@@ -498,8 +498,15 @@ async function cancelTabs({q,page,card,open,close}) {
   await first.dispatchEvent('pointercancel',pointer);
   await page.keyboard.press('Home');
   assert.equal(await first.getAttribute('aria-selected'),'true');
+  assert(await first.evaluate(node=>node===document.activeElement));
   assert.equal(await offset(),'','Un geste annulé doit replacer sa carte de départ');
-  await page.clock.fastForward(11000);
+  // La carte réapparaît sous le pointeur. Chromium peut lui envoyer une
+  // entrée de souris tardive même sur un écran sans survol.
+  assert(!await page.evaluate(()=>matchMedia('(hover:hover)').matches));
+  await page.clock.fastForward(5500);
+  assert.equal(await title(card('BD')),'Horizon 0','Aucune avance avant la première échéance');
+  await card('BD').dispatchEvent('pointerenter',{pointerType:'mouse',pointerId:1,isPrimary:true});
+  await page.clock.fastForward(5500);
   assert.equal(await title(card('BD')),'Horizon 1','La rotation doit reprendre');
   await close();
 }

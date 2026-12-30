@@ -63,6 +63,7 @@ async function exercise(browser,engine,viewport) {
   const errors=[];
   const {page,context,touch}=await localPage(browser,demo,viewport,errors,()=>{});
   const data=fixture();
+  let interrupted=false;
   const versions=new Map();
   function setRequests(rows) {
     const raw=JSON.stringify(rows);
@@ -91,7 +92,9 @@ async function exercise(browser,engine,viewport) {
         body:versions.get(new URL(r.request().url()).searchParams.get('v')),contentType:'application/json'
       }));
     }
-    await page.route(origin+'/cadrans.json',r=>r.fulfill({json:data,headers:{Date:new Date(data.timestamp*1000).toUTCString()}}));
+    await page.route(origin+'/cadrans.json',r=>r.fulfill(interrupted
+      ?{body:'{"timestamp":',contentType:'application/json'}
+      :{json:data,headers:{Date:new Date(data.timestamp*1000).toUTCString()}}));
     await page.goto(origin+'/');
     for(const id of ['cpu','ram','storage','raid','freebox-delta','dsm','dockhand','c411','airvpn','alerts','tautulli','myelectricaldata','seerr','radarr','sonarr','deemix']) {
       const key=q('nav [data-key="'+id+'"]');
@@ -119,6 +122,24 @@ async function exercise(browser,engine,viewport) {
         assert.deepEqual(await check('Seerr · retour après actualisation'),size);
         assert.ok(await button.isVisible(),'demande actualisée visible');
         assert.ok(await button.evaluate(b=>document.activeElement===b),'focus sur la demande actualisée');
+        await click(button);
+        const inserted={...requests[0],title:'Nouvelle demande'};
+        const moved={...requests[2],percent:71,stalled:false};
+        setRequests([inserted,requests[0],requests[1],moved,...requests.slice(3,7)]);
+        data.observed.requests=++data.timestamp;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('[data-entry="3"] .request-status')?.textContent.includes('71'));
+        const current=panel.locator('.item-detail .request:visible strong');
+        assert.deepEqual(await current.allTextContents(),[moved.title],'le détail suit la demande réordonnée');
+        await click(panel.locator('[data-command=back]'));
+        assert.ok(await panel.locator('[data-entry="3"] button').evaluate(b=>document.activeElement===b),'nouvel emplacement retrouvé');
+        await click(panel.locator('[data-entry="3"] button'));
+        setRequests([inserted,requests[0],requests[1],moved,{...moved,percent:75},...requests.slice(4,7)]);
+        data.observed.requests=++data.timestamp;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('[data-entry="4"] .request-status')?.textContent.includes('75'));
+        assert.equal(await panel.locator('.item-detail').count(),0,'aucun choix arbitraire entre deux demandes identiques');
+        assert.deepEqual(await check('Seerr · demandes homonymes'),size);
       }
       if(id==='cpu' || id==='ram') {
         assert.equal(await panel.locator('.metric').count(),2);
@@ -126,6 +147,20 @@ async function exercise(browser,engine,viewport) {
           assert.equal(await m.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
         assert.equal(await panel.locator('.chart canvas').count(),id==='cpu'?2:1);
         assert.equal(await panel.locator('[data-bar="1"]').count(),id==='ram'?1:0);
+        const chart=panel.locator('.chart:visible').first();
+        const slider=chart.locator('canvas');
+        if(touch) await slider.tap();
+        else await slider.press('ArrowLeft');
+        assert.ok(await chart.locator('.stats').isVisible(),id+' · moyenne et maximum conservés');
+        assert.ok(await chart.evaluate(n=>{
+          const value=n.querySelector('.reading');
+          const v=value.getBoundingClientRect();
+          const times=n.querySelectorAll('footer span');
+          const start=times[0].getBoundingClientRect(),end=times[times.length-1].getBoundingClientRect();
+          return Number(getComputedStyle(value).opacity)>0 && v.width>0 && v.left>=start.right && v.right<=end.left &&
+            v.bottom>=start.top && v.top<=start.bottom;
+        }),id+' · point visible entre les repères sans les couvrir');
+        assert.deepEqual(await check(id+' sélection'),size);
       }
       if(id==='storage') {
         assert.deepEqual(await panel.locator('[data-bar]').evaluateAll(a=>a.map(n=>n.dataset.tone)),['good','warning','critical']);
@@ -156,6 +191,18 @@ async function exercise(browser,engine,viewport) {
         for(const value of ['0,64','0,0048','8 000','700'])
           assert.ok((await text()).replace(/\s/g,' ').includes(value+' Mbit/s'),value);
         assert.equal(await panel.locator('[data-field=missed]').textContent(),'2');
+        // Une réponse interrompue déclenche le repli du navigateur sur le
+        // relevé précédent. Le compteur ne doit alors plus être affirmé.
+        interrupted=true;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('dialog section')?.textContent.includes('Débits au dernier relevé'));
+        assert.equal(await panel.locator('[data-field=missed]').textContent(),'Indisponible');
+        assert.deepEqual(await check(id+' hors ligne'),size);
+        interrupted=false;
+        data.freebox.missed=0;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('[data-field=missed]')?.textContent==='0');
+        assert.ok((await text()).includes('Débits actuels'));
         delete data.freebox.missed;
         await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
         await page.waitForFunction(()=>document.querySelector('[data-field=missed]')?.textContent==='Indisponible');

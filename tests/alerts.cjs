@@ -15,7 +15,6 @@ const start=demo.fixtures.timestamp;
 const dial='nav button[data-key=alerts]';
 const panel='dialog[open][data-module=alerts]';
 const current='dialog[open] .alerts-intro';
-const listen='dialog[open] .alerts-listen';
 const notify='dialog[open] .alerts-notify';
 const groupButton=(page,key)=>page.locator(panel+' button[data-target="'+key+'"]');
 const back=page=>page.getByRole('button',{name:'Retour au bilan',exact:true});
@@ -56,26 +55,17 @@ function projection() {
 }
 
 function simulate() {
-  // Aucune permission, lecture ou notification système, même en cas de régression.
-  const api=window.mock={spoken:[],calls:0,cancels:0,messages:[],permission:localStorage.getItem('mock-permission')||'default',
-    result:'granted',voices:[{localService:false,lang:'fr-FR'},{localService:true,lang:'en-US'}]};
+  // Les API système restent isolées. Même une voix française disponible ne
+  // doit déclencher ni inventaire, ni lecture, ni arrêt d’un lecteur natif.
+  const api=window.mock={voiceReads:0,calls:0,messages:[],permission:localStorage.getItem('mock-permission')||'default',
+    result:'granted'};
   const speech=new EventTarget();
-  speech.synthetic=true;
-  speech.getVoices=()=>api.voices.slice();
-  speech.speak=u=>{
-    if(!u.voice || u.voice.localService!==true || u.lang!=='fr-FR' || !api.voices.includes(u.voice))
-      throw Error('Voix interdite');
-    api.spoken.push(u.text);
-    api.last=u;
-  };
-  speech.cancel=()=>api.cancels++;
-  api.french=()=>{
-    api.voices.push({localService:true,lang:'fr-FR'});
-    speech.dispatchEvent(new Event('voiceschanged'));
-  };
+  speech.getVoices=()=>[{localService:true,lang:'fr-FR'}];
+  api.voicesChanged=()=>speech.dispatchEvent(new Event('voiceschanged'));
+  const services={speechSynthesis:speech,SpeechSynthesisUtterance:class {}};
+  for(const [name,value] of Object.entries(services))
+    Object.defineProperty(window,name,{get(){api.voiceReads++;return value}});
   for(const [name,value] of Object.entries({
-    speechSynthesis:speech,
-    SpeechSynthesisUtterance:class {constructor(text) {this.text=text}},
     Notification:class {
       static synthetic=true;
       static get permission() {return api.permission}
@@ -105,13 +95,14 @@ async function visit(browser,viewport,run,options={}) {
     }
     await page.emulateMedia({reducedMotion:options.reduced?'reduce':'no-preference',colorScheme:options.theme||'dark'});
     await run(page,state);
+    if(!page.isClosed()) assert.equal(await page.evaluate(()=>mock.voiceReads),0,'API vocale intacte');
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
 }
 
 async function ready(page) {
   await page.goto(origin+'/');
-  assert(await page.evaluate(()=>Notification.synthetic && speechSynthesis.synthetic && !navigator.mediaDevices),
+  assert(await page.evaluate(()=>Notification.synthetic && typeof Object.getOwnPropertyDescriptor(window,'speechSynthesis')?.get==='function' && !navigator.mediaDevices),
     'Arrêt obligatoire si les doubles locaux ne sont pas installés');
   await page.locator('nav.ready').waitFor();
   await page.locator('nav').evaluate(n=>Promise.all(n.getAnimations().map(a=>a.finished)));
@@ -250,15 +241,9 @@ async function visitors(browser,name) {
     first??=text;
     assert.equal(text,first,'Même bilan pour chaque contexte anonyme');
     assert.equal(await dialog.locator('a').count(),0);
-    assert.equal(await page.locator(listen).isVisible(),false);
-    assert.deepEqual(await page.evaluate(()=>[mock.spoken.length,mock.calls,mock.messages.length]),[0,0,0]);
+    assert.equal(await dialog.locator('.alerts-listen').count(),0);
+    assert.deepEqual(await page.evaluate(()=>[mock.voiceReads,mock.calls,mock.messages.length]),[0,0,0]);
     await capture(page,name+'-'+viewport+'-bilan');
-    if(viewport==='desktop') {
-      await page.evaluate(()=>mock.french());
-      await page.locator(listen).click();
-      const spoken=await page.evaluate(()=>mock.spoken.join(' '));
-      for(const row of [...index.alerts.verified,...index.alerts.resources]) assert(spoken.includes(row.text));
-    }
     await close(page);
   });
 }
@@ -302,7 +287,6 @@ async function reportPages(browser,name) {
     report.incidents.splice(1,0,other);
     install(state,report);
     await ready(page);
-    await page.evaluate(()=>mock.french());
     await page.locator(dial).click();
     await page.locator(current).waitFor();
     const dialog=page.locator(panel);
@@ -363,21 +347,93 @@ async function reportPages(browser,name) {
   },{mock:true,reduced:true});
 }
 
+function variantCatalog(size) {
+  return original.replace(/^alerts (.+)$/m,(_,encoded)=>{
+    const spec=JSON.parse(Buffer.from(encoded,'base64'));
+    spec.size=size;
+    spec.color='#0055ff';
+    return 'alerts '+Buffer.from(JSON.stringify(spec)).toString('base64');
+  });
+}
+
+// Un paragraphe peut être présent et le dialogue tenir dans l’écran alors
+// que sa zone de lecture, rognée par overflow:clip, ne contient aucune ligne.
+async function landscapeMessages(browser,name) {
+  for(const size of ['démo','S']) await visit(browser,'compact',async(page,state)=>{
+    if(size==='S') state.catalog=variantCatalog(size);
+    await ready(page);
+    await page.locator(dial).tap();
+    await groupButton(page,'resources').tap();
+    const first=index.alerts.resources[0];
+    const read=async(label,text,key='resources',tag='p')=>{
+      const row=visibleRow(page,key),message=row.locator(tag);
+      assert.equal(await message.textContent(),text);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      const {height,line}=await message.evaluate(p=>({
+        height:p.closest('.report-message').clientHeight,line:parseFloat(getComputedStyle(p).lineHeight)
+      }));
+      assert(height>=Math.floor(line),label+' · '+height+' px pour une ligne de '+line+' px');
+      await layout(page);
+      const previous=step(page,'Texte de la fiche',false);
+      for(let i=0;i<30 && await previous.isVisible() && await previous.isEnabled();i++) await previous.tap();
+      await capture(page,name+'-'+size+'-'+label);
+      const seen=new Set(),more=step(page,'Texte de la fiche');
+      for(let i=0;i<30;i++) {
+        await layout(page);
+        const letters=await message.evaluate(p=>{
+          const result=[],range=document.createRange(),n=p.firstChild;
+          for(let i=0;i<n.length;i++) {
+            if(!n.data[i].trim()) continue;
+            range.setStart(n,i);
+            range.setEnd(n,i+1);
+            const r=range.getBoundingClientRect();
+            if(p.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) result.push(i);
+          }
+          return result;
+        });
+        letters.forEach(i=>seen.add(i));
+        if(!await more.isVisible() || await more.isDisabled()) break;
+        await more.tap();
+      }
+      assert.equal(seen.size,text.replace(/\s/g,'').length,label+' · texte intégralement accessible');
+      assert(await row.getByRole('button',{name:/Voir la fiche/}).isVisible());
+      if(key!=='incidents') assert(await back(page).isVisible());
+    };
+    for(const [width,height] of [[568,320],[667,375]]) {
+      await page.setViewportSize({width,height});
+      await read('rotation-'+width,first.text);
+    }
+    await page.setViewportSize({width:320,height:568});
+    const long=first.text+' '+first.text;
+    state.data.alerts.resources[0].text=long;
+    await refresh(page);
+    await page.setViewportSize({width:568,height:320});
+    await read('rotation-long',long);
+    await back(page).tap();
+    await layout(page);
+    assert(await groupButton(page,'resources').evaluate(b=>b===document.activeElement));
+    const report=sample();
+    report.incidents.splice(1,0,{...report.incidents[0],module:'raid',title:'Synchronisation du RAID',
+      text:'La synchronisation du RAID est en cours.',advice:'Vérifiez la progression.',level:'warning'});
+    install(state,report);
+    await refresh(page);
+    await read('rotation-conseil',report.incidents[0].advice,'incidents','aside');
+    await step(page,'Incidents').tap();
+    await read('rotation-incident',report.incidents[1].text,'incidents');
+    await read('rotation-suite',report.incidents[1].advice,'incidents','aside');
+    await close(page);
+  },{mock:true,reduced:true});
+}
+
 async function variants(browser,name) {
   for(const [i,size] of ['S','M','L','XL'].entries()) {
     await visit(browser,'desktop',async(page,state)=>{
-      state.catalog=original.replace(/^alerts (.+)$/m,(_,encoded)=>{
-        const spec=JSON.parse(Buffer.from(encoded,'base64'));
-        spec.size=size;
-        spec.color='#0055ff';
-        return 'alerts '+Buffer.from(JSON.stringify(spec)).toString('base64');
-      });
+      state.catalog=variantCatalog(size);
       const report=sample();
       install(state,report);
       await ready(page);
       await geometry(page);
       await level(page,'critical');
-      await page.evaluate(()=>mock.french());
       await page.locator(dial).click();
       assert.equal(await page.locator(panel).getAttribute('data-size'),size);
       assert.equal(await page.locator(panel).evaluate(d=>d.offsetWidth),[430,590,760,960][i]);
@@ -422,17 +478,13 @@ async function revoke(browser) {
   await visit(browser,'portrait',async(page,state)=>{
     install(state,sample());
     await ready(page);
-    await page.evaluate(()=>mock.french());
     await page.locator(dial).tap();
-    await page.locator(listen).tap();
     const body=page.locator(panel);
     assert((await body.textContent()).includes('Séries'));
     // Retrait d’une galerie qui partage le relevé d’une autre, avant le prochain index.
     state.catalog=original.replace(/^sonarr .*\n/m,'');
     await page.evaluate(()=>dispatchEvent(new Event('online')));
     await level(page,'unknown');
-    assert.equal(await page.evaluate(()=>mock.cancels),1);
-    assert(!await page.locator(listen).isVisible());
     assert(!(await body.textContent()).includes('Séries'));
     assert.equal(await body.locator('article').count(),0);
     assert.equal(await body.locator('footer.readings time').count(),0,'Le retrait invalide aussi le relevé');
@@ -441,52 +493,41 @@ async function revoke(browser) {
   },{mock:true,reduced:true});
 }
 
-async function speech(browser) {
+async function writtenReport(browser) {
   await visit(browser,'portrait',async(page,state)=>{
     const report=sample();
     install(state,report);
     await ready(page);
     await page.locator(dial).tap();
-    const button=page.locator(listen);
-    assert(!await button.isVisible());
-    await page.evaluate(()=>mock.french());
-    assert.equal(await button.innerText(),'Écouter');
-    assert.match(await page.locator(panel+' [data-group=incidents] time').first().innerText(),/^Depuis le /);
-    assert.equal((await page.locator(panel).innerText()).split(report.summary).length,2,'Une seule occurrence du bilan');
-    await button.tap();
-    assert.equal(await button.innerText(),'Arrêter');
-    const words=await page.evaluate(()=>mock.spoken.join(' '));
+    const sheet=page.locator(panel);
+    const written=async()=>{
+      assert.equal(await sheet.locator('.alerts-listen').count(),0,'Commande de lecture vocale retirée');
+      assert.equal(await sheet.getByRole('button',{name:/Écouter|Arrêter la lecture/}).count(),0);
+      assert.equal(await page.evaluate(()=>mock.voiceReads),0,'Aucune consultation du service vocal');
+    };
+    await written();
+    await page.evaluate(()=>mock.voicesChanged());
+    await written();
+    assert.match(await sheet.locator('[data-group=incidents] time').first().innerText(),/^Depuis le /);
+    assert.equal((await sheet.innerText()).split(report.summary).length,2,'Une seule occurrence du bilan');
+    const words=await sheet.textContent();
     for(const text of [report.title,report.summary,...groups.flatMap(k=>report[k].flatMap(x=>[x.title,x.text,x.advice].filter(Boolean)))])
-      assert(words.includes(text),'Lecture complète');
-    await button.tap();
-    const cancelled=()=>page.evaluate(()=>mock.cancels);
-    assert.equal(await cancelled(),1);
-    await button.tap();
+      assert(words.includes(text),'Bilan écrit complet');
+    assert(await page.locator(notify).isVisible());
     await close(page);
-    assert.equal(await cancelled(),2);
     await page.locator(dial).tap();
-    await button.tap();
     install(state,sample(2));
     await refresh(page);
-    assert.equal(await cancelled(),2,'La date seule ne coupe pas la lecture');
+    await written();
     state.data.alerts.summary='Deux incidents indépendants sont signalés.';
     state.data.alerts.incidents.splice(1,0,{...report.incidents[0],module:'raid',title:'RAID',
       text:'Le RAID est dégradé.',advice:null});
     await refresh(page);
-    assert.equal(await cancelled(),3,'Les faits ont changé');
-    assert.equal(await page.locator(panel+' [data-group=incidents] article').count(),2);
-    await button.tap();
-    await page.evaluate(()=>{
-      mock.voices[2].localService=false;
-      speechSynthesis.dispatchEvent(new Event('voiceschanged'));
-    });
-    assert.equal(await cancelled(),4);
-    assert(!await button.isVisible());
-    await page.evaluate(()=>mock.french());
-    await button.tap();
+    assert.equal(await sheet.locator('[data-group=incidents] article').count(),2);
+    assert.equal(await sheet.locator('.alerts-intro p').textContent(),state.data.alerts.summary);
+    await written();
     await visibleRow(page,'incidents').getByRole('button',{name:/Voir la fiche/}).tap();
     await page.locator('dialog[open][data-module=airvpn]').waitFor();
-    assert.equal(await cancelled(),5);
     await close(page,'airvpn');
   },{mock:true,reduced:true});
 }
@@ -495,11 +536,8 @@ async function continuity(browser) {
   await visit(browser,'compact',async(page,state)=>{
     install(state,sample());
     await ready(page);
-    await page.evaluate(()=>mock.french());
     await page.locator(dial).tap();
-    await page.locator(listen).tap();
     await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
-    assert.equal(await page.evaluate(()=>mock.cancels),1);
     assert.match(await page.locator(panel+' header small').innerText(),/\d\d:\d\d/,'Heure du dernier bilan à la coupure');
     assert.match(await page.locator(current).innerText(),/interrompu/i);
     await level(page,'unknown');
@@ -508,16 +546,7 @@ async function continuity(browser) {
     await level(page,'critical');
     assert.equal(await page.locator(dial).getAttribute('aria-label'),'Alertes','Nom accessible stable');
     assert.match(await page.locator(dial).getAttribute('aria-description'),/critique/);
-    await page.locator(listen).tap();
-    await page.evaluate(()=>mock.last.onend());
-    assert.equal(await page.locator(listen).innerText(),'Écouter');
-    await page.locator(listen).tap();
-    await page.evaluate(()=>{
-      speechSynthesis.getVoices=()=>{throw Error('Indisponible')};
-      speechSynthesis.dispatchEvent(new Event('voiceschanged'));
-    });
-    assert.equal(await page.evaluate(()=>mock.cancels),2);
-    assert(!await page.locator(listen).isVisible());
+    assert(await page.locator(notify).isVisible());
   },{mock:true,reduced:true});
 }
 
@@ -528,14 +557,10 @@ async function freshness(browser,name) {
     install(state,report);
     await ready(page);
     await level(page,'critical');
-    await page.evaluate(()=>mock.french());
     await page.locator(dial).tap();
-    await page.locator(listen).tap();
     // Échéance sans aucune nouvelle réponse du serveur.
     await level(page,'unknown');
-    assert.equal(await page.evaluate(()=>mock.cancels),1);
     assert.match(await page.locator(current).innerText(),/ancien|plus à jour|expiré/i);
-    assert(!await page.locator(listen).isVisible());
     assert(!(await page.locator(panel).textContent()).includes(report.summary));
     assert.equal(await page.locator(panel+' footer.readings time').count(),0,'Un bilan expiré garde sa date en tête uniquement');
     assert.match(await page.locator(panel+' header small').innerText(),/\d\d:\d\d/);
@@ -543,11 +568,9 @@ async function freshness(browser,name) {
     install(state,sample(4));
     await refresh(page);
     await level(page,'critical');
-    await page.locator(listen).tap();
     state.data.timestamp=start-300;
     await refresh(page);
     await level(page,'unknown');
-    assert.equal(await page.evaluate(()=>mock.cancels),2);
     assert.match(await page.locator(current).innerText(),/interrompu|hors ligne|connexion|actualisation/i);
     assert.match(await page.locator(panel+' header small').innerText(),/\d\d:\d\d/);
     install(state,sample(5));
@@ -561,7 +584,6 @@ async function freshness(browser,name) {
       Object.assign(state.data.alerts,bad);
       await refresh(page);
       await level(page,'unknown');
-      assert(!await page.locator(listen).isVisible());
     }
     const incomplete=sample(7);
     incomplete.incidents.shift();
@@ -725,17 +747,13 @@ async function permissionRevoked(browser) {
 async function observations(browser) {
   await visit(browser,'desktop',async(page,state)=>{
     await ready(page);
-    await page.evaluate(()=>mock.french());
     await page.locator(dial).click();
-    const button=page.locator(listen);
     const links=page.locator(panel+' [data-group=verified] article button[aria-label^="Voir la fiche"]');
     const clean=async()=>{
       await level(page,'ok');
       assert.equal(await links.count(),15);
-      assert(await button.isVisible());
     };
     await clean();
-    await button.click();
     for(const [name,alter] of [
       ['observation ancienne',d=>d.alerts.verified.find(r=>r.module==='airvpn').at=start-86400],
       ['ressource ancienne',d=>d.alerts.resources[0].at=start-1861],
@@ -755,8 +773,6 @@ async function observations(browser) {
       await refresh(page);
       assert.equal(await page.locator(dial).getAttribute('data-level'),'unknown',name);
       assert.equal(await page.locator(panel+' article').count(),0,name);
-      assert(!await button.isVisible(),name);
-      assert.equal(await page.evaluate(()=>mock.cancels),1,name);
     }
     // Deux observations d’un même ensemble peuvent avoir des couvertures différentes.
     // Une lacune ne périme ni une autre mesure actuelle ni le récit d’un ancien retour.
@@ -775,21 +791,18 @@ async function observations(browser) {
     // Certaines dates signalent une tentative sans dernier relevé réussi.
     const dated=page.locator(panel+' [data-group=unknown] article').first();
     assert.match(await dated.textContent(),/Dernier relevé le/);
-    await button.click();
-    const reading=()=>page.evaluate(()=>[mock.cancels,mock.spoken.length]);
-    assert(await page.evaluate(()=>mock.spoken.at(-1).includes('Dernier relevé le')));
     // Au premier relevé, début et constat peuvent être simultanés. La
     // seconde date qui apparaît au relevé suivant ne change pas le sens.
     report.incidents[0].at=report.incidents[0].since=start;
     await refresh(page);
-    assert.deepEqual(await reading(),[2,2],'Le début a changé');
-    await button.click();
+    const dates=page.locator(panel+' [data-group=incidents] article').first().locator('time');
+    assert.equal(await dates.first().getAttribute('datetime'),new Date(start*1000).toISOString());
     for(let i=1;i<=3;i++) {
       state.now=state.data.timestamp=report.updatedAt=start+i;
       report.validUntil=start+i+60;
       report.incidents[0].at=start+i;
       await refresh(page);
-      assert.deepEqual(await reading(),[2,3],'Une nouvelle heure seule conserve la lecture');
+      assert.equal(await dates.last().getAttribute('datetime'),new Date((start+i)*1000).toISOString());
       assert.equal(await page.locator(panel+' article').count(),8);
       assert.equal(await page.locator(panel+' .alerts-intro').count(),1);
       assert.equal(await page.locator(panel+' .alerts-groups').count(),1);
@@ -799,22 +812,17 @@ async function observations(browser) {
     await refresh(page);
     assert.match(await dated.textContent(),/Vérifié le/);
     assert.doesNotMatch(await dated.textContent(),/Dernier relevé le/);
-    assert.deepEqual(await reading(),[3,3],'La date de tentative remplace le dernier relevé');
-    assert.equal(await button.innerText(),'Écouter');
-    await button.click();
-    const check=await dated.locator('time').last().textContent();
-    assert(await page.evaluate(text=>mock.spoken.at(-1).includes(text),check));
+    assert.equal(await dated.locator('time').last().getAttribute('datetime'),new Date((start-60)*1000).toISOString());
     for(const at of [report.incidents[1].since,start-30]) {
       report.incidents[1].at=state.data.status.radarr.attempt=at;
       await refresh(page);
-      assert.deepEqual(await reading(),[3,4],'La nature de la date reste inchangée');
+      assert.equal(await dated.locator('time').last().getAttribute('datetime'),new Date(at*1000).toISOString());
       assert.equal(await dated.locator('time').count(),at===report.incidents[1].since?1:2);
     }
     report.recoveries[0].at=start-200;
     await refresh(page);
-    assert.deepEqual(await reading(),[4,4],'La date de rétablissement reste significative');
+    assert.equal(await page.locator(panel+' [data-group=recoveries] time').getAttribute('datetime'),new Date((start-200)*1000).toISOString());
     assert.equal(await page.locator(panel+' [data-group=recoveries] time').count(),1);
-    assert(await button.isVisible());
     state.data=structuredClone(index);
     await refresh(page);
     await clean();
@@ -899,7 +907,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [reportPages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
+      for(const check of [reportPages,landscapeMessages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,writtenReport]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

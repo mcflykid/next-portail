@@ -292,8 +292,8 @@ function instrument(expected) {
   if (expected) {
     // Conserver les commandes du bilan sans solliciter de voix ni de permission système.
     const blocked = () => { console.error('Action externe inattendue'); throw Error('Action bloquée'); };
-    const speech = Object.assign(new EventTarget(), {getVoices:()=>[], speak:blocked});
-    Object.defineProperty(window,'speechSynthesis',{value:speech});
+    for (const key of ['speechSynthesis','SpeechSynthesisUtterance'])
+      Object.defineProperty(window,key,{get:blocked});
     Object.defineProperty(window,'Notification',{value:class {
       static permission = 'default';
       static requestPermission = blocked;

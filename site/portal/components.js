@@ -155,6 +155,7 @@ export function posterList(parent,entries,picture) {
   for(const [i,entry] of entries.entries()) {
     const row=node(parent,'article','request');
     row.dataset.entry=String(i);
+    row.dataset.item=JSON.stringify([entry.title,entry.subtitle]);
     picture(row,entry.image);
     const info=node(row,'div','poster-info');
     node(info,'strong',entry.title.length>55?'extended':'',entry.title);

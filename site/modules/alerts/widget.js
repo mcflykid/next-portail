@@ -97,57 +97,6 @@ export function onRetire(id) {
   if(dial && (id==='alerts' || statuses?.[id])) update(unavailable(false));
 }
 
-function voice(selected) {
-  try {
-    if(typeof window.SpeechSynthesisUtterance!=='function') return;
-    return window.speechSynthesis?.getVoices().find(v=>
-      (!selected || v===selected) && v.localService===true && /^fr(?:-[a-z0-9]{2,8})*$/i.test(v.lang));
-  } catch {return undefined}
-}
-
-function reader(root,signal) {
-  const button=action(root,'',null,'action alerts-listen');
-  let utterance;
-  function refresh() {
-    button.hidden=latest.unavailable || !voice();
-    button.textContent=utterance?'Arrêter':'Écouter';
-    button.setAttribute('aria-pressed',String(!!utterance));
-  }
-  function stop() {
-    if(!utterance) return;
-    utterance=null;
-    try {window.speechSynthesis.cancel()} catch {}
-    refresh();
-  }
-  function check() {
-    if(utterance && voice(utterance.voice)?.lang!==utterance.lang) stop();
-    refresh();
-  }
-  button.onclick=event=>{
-    if(!event.isTrusted || signal.aborted) return;
-    if(utterance) return stop();
-    const local=voice();
-    if(!local || !available(latest)) return refresh();
-    try {
-      const reading=new SpeechSynthesisUtterance(narration(latest));
-      reading.voice=local;
-      reading.lang=local.lang;
-      if(reading.voice!==local || local.localService!==true) return;
-      reading.onend=reading.onerror=()=>{
-        if(utterance!==reading) return;
-        utterance=null;
-        refresh();
-      };
-      utterance=reading;
-      refresh();
-      window.speechSynthesis.speak(reading);
-    } catch {stop()}
-  };
-  window.speechSynthesis?.addEventListener?.('voiceschanged',check,{signal});
-  signal.addEventListener('abort',stop,{once:true});
-  return {refresh:check,stop};
-}
-
 // Les deux dates traitées et le compteur de retraits restent locaux.
 // Ne conserver ni texte, ni nom de module, ni identité.
 const preference='portail.alertes';
@@ -259,22 +208,7 @@ function timeline(key,row) {
   return values;
 }
 
-function narration(report) {
-  const lines=[report.title+'.','Bilan du '+date(report.updatedAt)+'.',report.summary];
-  for(const [key,entries] of sections(report)) {
-    lines.push(groups[key]+'.');
-    for(const row of entries) {
-      lines.push(row.title+'.');
-      if(report.summary!==row.text) lines.push(row.text);
-      if(row.advice) lines.push(row.advice);
-      for(const [label,at] of timeline(key,row)) lines.push(label+' '+date(at)+'.');
-    }
-  }
-  return lines.join(' ');
-}
-
-// La nature d’une date reste significative, même lorsqu’elle n’est affichée
-// qu’une fois. Une heure ordinaire qui avance ne coupe pas la voix.
+// Seule une modification du contenu ou du sens des dates reconstruit les pages.
 function signature(report) {
   return JSON.stringify([report.level,report.title,report.summary,sections(report).map(([key,rows])=>
     [key,rows.map(r=>[r.module,r.level,r.title,r.text,r.advice,r.since,
@@ -302,7 +236,6 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
   const heading=node(intro,'h3');
   const lead=node(intro,'p');
   const actions=node(body,'div','alerts-actions');
-  const speech=reader(actions,signal);
   const notices=notifications(actions,signal);
   const root=node(body,'div','alerts-groups report-groups');
   // Le nouveau bouton peut réduire la place disponible pour le texte.
@@ -321,7 +254,6 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
     const key=signature(report);
     const links=sections(report).flatMap(([,rows])=>rows.map(row=>Number(canOpenDetail(row.module)))).join('');
     if(prior!==key) {
-      speech.stop();
       intro.dataset.level=report.level;
       heading.textContent=report.title;
       lead.textContent=report.summary;
@@ -333,7 +265,6 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
     updateTimes(root,report);
     prior=key;
     targets=links;
-    speech.refresh();
     notices.refresh();
   }
   signal.addEventListener('abort',()=>{messages.disconnect();view=null},{once:true});

@@ -7,6 +7,7 @@ const [{artworkColor},{swipe}]=await Promise.all([
 loadStyle('/portal/carousel.css','additions');
 
 const compact=matchMedia('(max-width:700px), (max-width:1024px) and (max-height:600px)');
+const hover=matchMedia('(hover:hover)');
 
 function enter(node,step) {
   if(!step || !motion.matches) return;
@@ -133,7 +134,7 @@ function createCard(parent,name,support,index,signal,describe,activate) {
   function suspended() {
     return signal.aborted || away || document.hidden || !motion.matches || paused || busy || pressed ||
       card.hidden || entries.length<2 ||
-      (matchMedia('(hover:hover)').matches && card.matches(':hover')) ||
+      (hover.matches && card.matches(':hover')) ||
       (document.activeElement!==play && !!card.querySelector(':focus-visible'));
   }
   function schedule() {
@@ -166,7 +167,12 @@ function createCard(parent,name,support,index,signal,describe,activate) {
   },{signal});
   card.addEventListener('focusin',()=>{activate();schedule()},{signal});
   card.addEventListener('focusout',()=>queueMicrotask(()=>{if(!signal.aborted) schedule()}),{signal});
-  for(const type of ['pointerenter','pointerleave']) card.addEventListener(type,schedule,{signal});
+  // Sur écran tactile, les changements de carte peuvent déplacer la cible
+  // du pointeur sans qu’un survol ait suspendu la rotation.
+  for(const type of ['pointerenter','pointerleave']) card.addEventListener(type,()=>{
+    if(hover.matches) schedule();
+  },{signal});
+  hover.addEventListener('change',schedule,{signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden) pressed=false;schedule()},{signal});
   window.addEventListener('pagehide',()=>{away=true;pressed=false;schedule()},{signal});
   window.addEventListener('pageshow',()=>{away=false;schedule()},{signal});

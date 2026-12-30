@@ -39,6 +39,7 @@ export function detailView({list,x,data}) {
   }
   pair(stale?'Débits au dernier relevé':'Débits actuels','down','up','B/s');
   pair('Capacités maximales Ethernet','bandwidth_down','bandwidth_up','bit/s');
-  fact(list,{label:'Appels manqués non consultés',value:missedCalls(x.missed),field:'missed',
-    tone:stale||x.missed==null?'unknown':'neutral'});
+  const missed=stale||data?.offline?null:x.missed;
+  fact(list,{label:'Appels manqués non consultés',value:missedCalls(missed),field:'missed',
+    tone:missed==null?'unknown':'neutral'});
 }
