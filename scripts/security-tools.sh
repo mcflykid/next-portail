@@ -43,7 +43,13 @@ test ! -L target && test ! -L target/verify-bin || exit 1
 mkdir -p target/verify-bin
 work=$(mktemp -d "$PWD/target/verify-bin/.next-security.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-trap 'exit 1' HUP INT TERM
+interrupted() {
+  trap '' HUP INT TERM
+  exit "$1"
+}
+trap 'interrupted 129' HUP
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
 fetch_tool() {
   curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
     --connect-timeout 10 --max-time 120 --retry 2 "$1" -o "$work/archive"

@@ -13,6 +13,19 @@ import {checkSBOM} from './sbom.mjs';
 const syft = fileURLToPath(new URL('../target/verify-bin/syft',import.meta.url));
 const interrupted = new AbortController();
 const stat = file=>lstatSync(file,{bigint:true});
+
+// Un signal reçu pendant du travail synchrone peut être livré après le
+// premier setImmediate. Traverser aussi le tour suivant avant de conclure.
+async function receiveSignals() {
+  await nextTurn();
+  await nextTurn();
+}
+
+async function checkpoint() {
+  await receiveSignals();
+  interrupted.signal.throwIfAborted();
+}
+
 function check(ok) {
   if (!ok) throw Error();
 }
@@ -25,6 +38,7 @@ function watch(file) {
   return () => {
     const after = stat(file);
     check(after.dev === before.dev && after.ino === before.ino && after.size === before.size &&
+      after.nlink === before.nlink && after.mode === before.mode && after.uid === before.uid && after.gid === before.gid &&
       after.ctimeNs === before.ctimeNs && after.mtimeNs === before.mtimeNs);
   };
 }
@@ -88,6 +102,20 @@ function runSyft(work,args) {
   });
 }
 
+function owns(current,own) {
+  return current?.dev === own.dev && current.ino === own.ino;
+}
+
+function verifyReport(file,{own,bytes},links) {
+  const unchanged = watch(file);
+  const current = stat(file);
+  check(owns(current,own) && current.nlink === links && (current.mode & 0o7777n) === 0o600n &&
+    current.uid === own.uid && current.gid === own.gid && current.mtimeNs === own.mtimeNs &&
+    current.size === own.size && smallFile(file).equals(bytes));
+  unchanged();
+  return unchanged;
+}
+
 async function inventory(args) {
   check(args.length === 7);
   const [tar,meta,inspect,arch,revision,version,output] = args;
@@ -102,59 +130,74 @@ async function inventory(args) {
   check(realpathSync(syft) === syft && !(stat(syft).mode & 0o022n));
   accessSync(syft,constants.X_OK);
   const work = mkdtempSync(join(dirname(destination),'.next-inventory-'));
-  let published, complete = false;
+  let published, fd;
   try {
-    const source = join(work,'image.tar');
-    const result = join(work,'image.spdx.json');
-    writeFileSync(source,archive.bytes,{flag:'wx',mode:0o600});
-    const unchanged = watch(source);
-    await nextTurn();
-    interrupted.signal.throwIfAborted();
-    await runSyft(work,['scan','docker-archive:'+source,'--platform','linux/'+arch,
-      '--source-name','next-portail-'+arch,'--source-version',[version,revision,proof.config.slice(7)].join('-'),
-      '-o','spdx-json='+result]);
-    toolUnchanged();
-    unchanged();
-    check(readArchive(source).equals(archive.bytes));
-    unchanged();
-    const report = snapshot(result);
-    check(stat(result).nlink === 1n);
-    const line = checkSBOM(report.bytes,{arch,revision,version,config:proof.config,layer:proof.binary_layer});
-    check(line === 'sbom=sha256:'+createHash('sha256').update(report.bytes).digest('hex'));
-    report.verify();
-    archive.verify();
-    build.verify();
-    inspection.verify();
-    await nextTurn();
-    interrupted.signal.throwIfAborted();
-    // Lien atomique sur le même système de fichiers, sans écrasement possible.
-    const approved = join(work,'verified.spdx.json');
-    writeFileSync(approved,report.bytes,{flag:'wx',mode:0o600});
-    const own = stat(approved);
-    linkSync(approved,destination);
-    published = own;
-    const current = stat(destination);
-    check(current.ino === own.ino && current.dev === own.dev && smallFile(destination).equals(report.bytes));
-    for (const input of [archive,build,inspection,report]) input.unchanged();
-    unchanged();
-    toolUnchanged();
-    complete = true;
-    return Object.entries(proof).map(([key,value])=>key+'='+value).concat(line).join('\n');
-  } finally {
-    try { rmSync(work,{recursive:true}); }
-    catch (error) { complete = false; throw error; }
-    finally {
-      if (published && !complete) {
-        const current = lstatSync(destination,{bigint:true,throwIfNoEntry:false});
-        if (current?.ino === published.ino && current.dev === published.dev) unlinkSync(destination);
-      }
+    let lines;
+    try {
+      const source = join(work,'image.tar');
+      const result = join(work,'image.spdx.json');
+      writeFileSync(source,archive.bytes,{flag:'wx',mode:0o600});
+      const unchanged = watch(source);
+      await checkpoint();
+      await runSyft(work,['scan','docker-archive:'+source,'--platform','linux/'+arch,
+        '--source-name','next-portail-'+arch,'--source-version',[version,revision,proof.config.slice(7)].join('-'),
+        '-o','spdx-json='+result]);
+      toolUnchanged();
+      unchanged();
+      check(readArchive(source).equals(archive.bytes));
+      unchanged();
+      const report = snapshot(result);
+      check(stat(result).nlink === 1n);
+      const line = checkSBOM(report.bytes,{arch,revision,version,config:proof.config,layer:proof.binary_layer});
+      check(line === 'sbom=sha256:'+createHash('sha256').update(report.bytes).digest('hex'));
+      report.verify();
+      archive.verify();
+      build.verify();
+      inspection.verify();
+      await checkpoint();
+      // Lien atomique sur le même système de fichiers, sans écrasement possible.
+      const approved = join(work,'verified.spdx.json');
+      writeFileSync(approved,report.bytes,{flag:'wx',mode:0o600});
+      // Garder le fichier ouvert jusqu’à la dernière relecture empêche le
+      // système de réattribuer son numéro d’inode à un éventuel remplaçant.
+      fd = openSync(approved,constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      const own = fstatSync(fd,{bigint:true});
+      check(own.isFile() && own.nlink === 1n);
+      linkSync(approved,destination);
+      published = {own,bytes:report.bytes};
+      verifyReport(destination,published,2n);
+      for (const input of [archive,build,inspection,report]) input.unchanged();
+      unchanged();
+      toolUnchanged();
+      lines = Object.entries(proof).map(([key,value])=>key+'='+value).concat(line).join('\n');
+    } finally {
+      rmSync(work,{recursive:true});
     }
+    await checkpoint();
+    const reportUnchanged = verifyReport(destination,published,1n);
+    await checkpoint();
+    for (const input of [archive,build,inspection]) input.unchanged();
+    toolUnchanged();
+    reportUnchanged();
+    return lines;
+  } catch (error) {
+    if (published) {
+      const current = lstatSync(destination,{bigint:true,throwIfNoEntry:false});
+      if (owns(current,published.own)) unlinkSync(destination);
+    }
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
 process.umask(0o077);
-for (const name of ['SIGHUP','SIGINT','SIGTERM']) process.on(name,()=>interrupted.abort());
-inventory(process.argv.slice(2)).then(lines=>console.log(lines)).catch(()=>{
+// AbortController garde la raison du premier arrêt, même pendant le nettoyage.
+for (const [name,code] of Object.entries({SIGHUP:129,SIGINT:130,SIGTERM:143})) {
+  process.on(name,()=>interrupted.abort(code));
+}
+inventory(process.argv.slice(2)).then(lines=>console.log(lines)).catch(async()=>{
+  await receiveSignals();
   console.error('Inventaire de l’image refusé.');
-  process.exitCode = 1;
+  process.exitCode = interrupted.signal.reason ?? 1;
 });

@@ -50,6 +50,7 @@ function install(t,[os,arch,platform],args=['--syft-only'],failure='') {
     test "$FAILURE" != uname || exit 81`);
   executable(join(bin,'curl'),`
     echo "fetch $*" >> "$TRACE"
+    case "$FAILURE" in HUP|INT|TERM) kill -s "$FAILURE" "$PPID" ;; esac
     for dest in "$@"; do :; done
     echo test > "$dest"
     test "$FAILURE" != curl || exit 82`);
@@ -115,6 +116,16 @@ test('aucune récupération pour une option inconnue ou en trop',t=>{
   }
 });
 
+for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
+  test('le téléchargement interrompu nettoie et conserve le statut de '+signal,t=>{
+    const f = install(t,targets[0],['--syft-only'],signal);
+    assert.equal(f.status,code);
+    assert(f.log.includes('fetch '));
+    assert(!f.log.includes('check '));
+    assert.deepEqual(f.tools,[]);
+  });
+}
+
 // Les doubles remplacent le format du tar et le profil SPDX dans une copie.
 // Le recoupement des couches et des étiquettes reste celui d’imageProof.
 function fakeSyft(spec) {
@@ -154,6 +165,7 @@ function fakeSyft(spec) {
   if (failure === 'status') process.exit(83);
   if (failure === 'signal') process.kill(process.pid,'SIGTERM');
   if (failure === 'interrupt') process.kill(process.ppid,'SIGTERM');
+  if (failure.startsWith('syft:')) process.kill(process.ppid,failure.split(':')[1]);
   if (failure === 'replace') {
     fs.renameSync(source,source+'.old');
     fs.copyFileSync(source+'.old',source);
@@ -165,6 +177,7 @@ function fakeSyft(spec) {
 }
 
 function fixture(t,arch='arm64',failure='') {
+  const [phase,signal] = failure.split(':');
   const root = directory(t);
   const scripts = join(root,'scripts');
   const bin = join(root,'target','verify-bin');
@@ -201,6 +214,7 @@ function fixture(t,arch='arm64',failure='') {
     export function checkSBOM(bytes,proof) {
       assert.deepEqual(proof,${JSON.stringify({arch,config,revision,version,layer})});
       assert(bytes.equals(Buffer.from(${JSON.stringify(document)})));
+      if (${phase === 'check' || phase === 'multiple'}) process.kill(process.pid,${JSON.stringify(signal)});
       return 'sbom=${sbom}';
     }
   `);
@@ -224,6 +238,40 @@ JS`);
       `;
       hooks.push('--import','data:text/javascript,'+encodeURIComponent(hook));
     }
+    if (['link','cleanup','reread','multiple','foreign','cleanup-error','rewrite','removed','replaced','mode','linked'].includes(phase)) {
+      const hook = `
+        import fs from 'node:fs';
+        import {syncBuiltinESMExports} from 'node:module';
+        const method = ${JSON.stringify(phase === 'link' ? 'linkSync' : 'rmSync')};
+        const original = fs[method];
+        fs[method] = (...args)=>{
+          const signal = ${JSON.stringify(phase === 'multiple' ? 'SIGTERM' : signal)};
+          if (signal && ${phase !== 'reread'}) process.kill(process.pid,signal);
+          const value = original(...args);
+          const dest = ${JSON.stringify(destination)};
+          if (${phase === 'reread'}) {
+            const read = fs.readSync;
+            fs.readSync = (...params)=>{
+              process.kill(process.pid,signal);
+              return read(...params);
+            };
+            syncBuiltinESMExports();
+          }
+          if (${phase === 'cleanup-error'}) throw Error('interruption');
+          if (${phase === 'rewrite'}) fs.writeFileSync(dest,'!'.repeat(fs.statSync(dest).size));
+          if (${phase === 'removed'}) fs.unlinkSync(dest);
+          if (${phase === 'mode'}) fs.chmodSync(dest,0o644);
+          if (${phase === 'linked'}) fs.linkSync(dest,dest+'.other');
+          if (${phase === 'foreign' || phase === 'replaced'}) {
+            fs.unlinkSync(dest);
+            fs.writeFileSync(dest,${JSON.stringify(phase === 'foreign' ? 'autre' : document)},{flag:'wx',mode:0o600});
+          }
+          return value;
+        };
+        syncBuiltinESMExports();
+      `;
+      hooks.push('--import','data:text/javascript,'+encodeURIComponent(hook));
+    }
     const child = spawnSync(process.execPath,[...hooks,join(scripts,'inventory.mjs'),...args],{cwd:root,timeout:10000,
       encoding:'utf8',env:{HOME:root,TMPDIR:temp,PATH:root,TOKEN:marker,SYFT_CONFIG:marker,
         DOCKER_HOST:marker,SYFT_CHECK_FOR_APP_UPDATE:'true',SYFT_PARALLELISM:'9'}});
@@ -237,8 +285,8 @@ JS`);
   return {source,meta,inspect,local,tool,bin,destination,args,run,trace,scripts};
 }
 
-function refused(result) {
-  assert.equal(result.status,1);
+function refused(result,code=1) {
+  assert.equal(result.status,code);
   assert.equal(result.stdout,'');
   assert.equal(result.stderr,refusal);
 }
@@ -261,10 +309,49 @@ for (const failure of ['absent','symlink','invalid','too-large','status','signal
   'replace','temporary','metadata','occupied','stamp','altered']) {
   test('un échec pendant ou après Syft ne dépose aucun inventaire · '+failure,t=>{
     const f = fixture(t,'arm64',failure);
-    refused(f.run());
+    refused(f.run(),failure === 'interrupt' ? 143 : 1);
     assert(fs.existsSync(f.trace));
     if (failure === 'occupied') assert.equal(fs.readFileSync(f.destination,'utf8'),'other');
     else assert(!fs.existsSync(f.destination));
+  });
+}
+
+for (const [signal,code] of [['SIGHUP',129],['SIGINT',130],['SIGTERM',143]]) {
+  for (const phase of ['syft','check','link','cleanup','reread']) {
+    test('interruption sans dépôt ni sortie de succès · '+phase+' '+signal,t=>{
+      const f = fixture(t,'arm64',phase+':'+signal);
+      refused(f.run(),code);
+      assert(fs.existsSync(f.trace));
+      assert(!fs.existsSync(f.destination));
+    });
+  }
+}
+
+test('le premier signal fixe le code même si un autre survient au nettoyage',t=>{
+  const f = fixture(t,'arm64','multiple:SIGINT');
+  refused(f.run(),130);
+  assert(!fs.existsSync(f.destination));
+});
+
+test('une erreur de nettoyage ne masque pas le premier signal',t=>{
+  const f = fixture(t,'arm64','cleanup-error:SIGHUP');
+  refused(f.run(),129);
+  assert(!fs.existsSync(f.destination));
+});
+
+test('une annulation tardive préserve le fichier déposé par un tiers',t=>{
+  const f = fixture(t,'arm64','foreign:SIGTERM');
+  refused(f.run(),143);
+  assert.equal(fs.readFileSync(f.destination,'utf8'),'autre');
+});
+
+for (const mutation of ['rewrite','removed','replaced','mode','linked']) {
+  test('relecture de la destination après nettoyage · '+mutation,t=>{
+    const f = fixture(t,'arm64',mutation);
+    refused(f.run());
+    if (mutation === 'replaced') assert.equal(fs.readFileSync(f.destination,'utf8'),document);
+    else assert(!fs.existsSync(f.destination));
+    if (mutation === 'linked') assert.equal(fs.readFileSync(f.destination+'.other','utf8'),document);
   });
 }
 
