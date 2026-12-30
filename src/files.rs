@@ -8,6 +8,59 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) fn temporary(root: &Path, purpose: &str) -> Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "clock")?
+        .as_nanos();
+    Ok(root.join(format!(
+        ".{purpose}.{}.{}.{}",
+        std::process::id(),
+        stamp,
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )))
+}
+
+// Ni une destination apparue en concurrence, ni un arrêt entre deux noms
+// d’un même inode ne doivent compromettre la reprise. La fonction standard
+// rename_noreplace n’est pas encore stable avec le compilateur de ce projet.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+    let source = path(source)?;
+    let destination = path(destination)?;
+    // SAFETY: les CString restent vivantes pendant l’appel synchrone et
+    // fournissent deux chaînes C terminées par zéro, lues sans mutation.
+    let status = unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                source.as_ptr(),
+                libc::AT_FDCWD,
+                destination.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        }
+        #[cfg(target_os = "macos")]
+        {
+            libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL)
+        }
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn publish_new(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 pub fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata().map_err(|_| "missing")?;
     if !meta.is_file() || meta.len() > limit {

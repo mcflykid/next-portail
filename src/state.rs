@@ -493,44 +493,6 @@ const DB_FLAGS: OpenFlags = OpenFlags::SQLITE_OPEN_READ_WRITE
     .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
     .union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
 
-// Ni une destination apparue en concurrence, ni un arrêt entre deux noms
-// d’un même inode ne doivent compromettre la reprise. La fonction standard
-// rename_noreplace n’est pas encore stable avec le compilateur de ce projet.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn publish_new(source: &Path, destination: &Path) -> Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| "path");
-    let source = path(source)?;
-    let destination = path(destination)?;
-    // SAFETY: les CString restent vivantes pendant l’appel synchrone et
-    // fournissent deux chaînes C terminées par zéro, lues sans mutation.
-    let status = unsafe {
-        #[cfg(target_os = "linux")]
-        {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                source.as_ptr(),
-                libc::AT_FDCWD,
-                destination.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        }
-        #[cfg(target_os = "macos")]
-        {
-            libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL)
-        }
-    };
-    if status != 0 {
-        return Err("initialization");
-    }
-    Ok(())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn publish_new(_: &Path, _: &Path) -> Result<()> {
-    Err("exclusive rename unavailable")
-}
-
 fn initialize(root: &Path, lock: &PrivateLock, mode: &str) -> Result<()> {
     // Un arrêt avant le renommage ne laisse qu'une base provisoire sans
     // données de collecte. Ne jamais adopter ni effacer un ancien temporaire.
@@ -543,11 +505,7 @@ fn initialize(root: &Path, lock: &PrivateLock, mode: &str) -> Result<()> {
             return Err("foreign database");
         }
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "clock")?
-        .as_nanos();
-    let temporary = root.join(format!(".{DB_NAME}.{}.{}", std::process::id(), stamp));
+    let temporary = crate::files::temporary(root, DB_NAME)?;
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -564,7 +522,7 @@ fn initialize(root: &Path, lock: &PrivateLock, mode: &str) -> Result<()> {
         return Err("initialization");
     }
     lock.check(root)?;
-    publish_new(&temporary, &root.join(DB_NAME))?;
+    crate::files::publish_new(&temporary, &root.join(DB_NAME)).map_err(|_| "initialization")?;
     File::open(root)
         .and_then(|d| d.sync_all())
         .map_err(|_| "initialization")
@@ -847,7 +805,7 @@ mod tests {
         assert!(state.configuration().unwrap().is_none());
         drop(state);
         let before = std::fs::read(&path).unwrap();
-        assert!(publish_new(&temporary, &path).is_err());
+        assert!(crate::files::publish_new(&temporary, &path).is_err());
         assert_eq!(std::fs::read(&temporary).unwrap(), b"partial");
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(State::open(root.path(), true).is_ok());

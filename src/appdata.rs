@@ -100,24 +100,39 @@ fn defaults(ctx: &Context) -> std::result::Result<Vec<u8>, Diagnostic> {
 }
 
 fn seed(path: &Path, bytes: &[u8]) -> Result<()> {
-    // Une création par lien ne remplace jamais un fichier utilisateur apparu
-    // entre la vérification initiale et l’installation du modèle.
-    let candidate = path.with_file_name(format!(".initial-{}.tmp", std::process::id()));
+    // Un nom privé distinct survit à la réutilisation d’un PID Docker. Le
+    // renommage exclusif protège aussi le fichier qu’un éditeur vient de créer.
+    let root = path.parent().ok_or("configuration")?;
+    let candidate = files::temporary(root, "initial")?;
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(&candidate)
         .map_err(|_| "configuration")?;
-    let result = file
-        .write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .and_then(|_| fs::hard_link(&candidate, path));
-    fs::remove_file(candidate).map_err(|_| "configuration")?;
-    match result {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        _ => Err("configuration"),
+    let write = file.write_all(bytes).and_then(|_| file.sync_all());
+    if write.is_err() {
+        let _ = fs::remove_file(candidate);
+        return Err("configuration");
+    }
+    let disk = candidate.symlink_metadata().map_err(|_| "configuration")?;
+    let held = file.metadata().map_err(|_| "configuration")?;
+    if !disk.is_file() || disk.nlink() != 1 || disk.dev() != held.dev() || disk.ino() != held.ino()
+    {
+        return Err("configuration");
+    }
+    match files::publish_new(&candidate, path) {
+        Ok(()) => fs::File::open(root)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| "configuration"),
+        Err(e) => {
+            fs::remove_file(candidate).map_err(|_| "configuration")?;
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err("configuration")
+            }
+        }
     }
 }
 
@@ -264,5 +279,34 @@ impl Configuration {
         self.settings = Arc::new(settings);
         self.normalized = bytes;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interrupted_seed_does_not_block_reuse_of_container_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir
+            .path()
+            .join(format!(".initial-{}.tmp", std::process::id()));
+        fs::write(&other, b"interrupted").unwrap();
+        let path = dir.path().join("config.yaml");
+        seed(&path, b"complete").unwrap();
+        assert_eq!(fs::read(other).unwrap(), b"interrupted");
+        assert_eq!(read_once(&path).unwrap(), b"complete");
+        assert_eq!(path.symlink_metadata().unwrap().nlink(), 1);
+        assert_eq!(path.symlink_metadata().unwrap().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn concurrent_configuration_always_wins_at_first_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, b"owner").unwrap();
+        seed(&path, b"defaults").unwrap();
+        assert_eq!(read_once(&path).unwrap(), b"owner");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
