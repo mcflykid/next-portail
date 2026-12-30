@@ -649,11 +649,44 @@ async function observations(browser) {
     // Certaines dates signalent une tentative sans dernier relevé réussi.
     const dated=page.locator(panel+' [data-group=unknown] article').first();
     assert.match(await dated.textContent(),/Dernier relevé le/);
+    await button.click();
+    const reading=()=>page.evaluate(()=>[mock.cancels,mock.spoken.length]);
+    assert(await page.evaluate(()=>mock.spoken.at(-1).includes('Dernier relevé le')));
+    // Au premier relevé, début et constat peuvent être simultanés. La
+    // seconde date qui apparaît au relevé suivant ne change pas le sens.
+    report.incidents[0].at=report.incidents[0].since=start;
+    await refresh(page);
+    assert.deepEqual(await reading(),[2,2],'Le début a changé');
+    await button.click();
+    for(let i=1;i<=3;i++) {
+      state.now=state.data.timestamp=report.updatedAt=start+i;
+      report.validUntil=start+i+60;
+      report.incidents[0].at=start+i;
+      await refresh(page);
+      assert.deepEqual(await reading(),[2,3],'Une nouvelle heure seule conserve la lecture');
+      assert.equal(await page.locator(panel+' article').count(),8);
+      assert.equal(await page.locator(panel+' .alerts-intro').count(),1);
+      assert.equal(await page.locator(panel+' .alerts-groups').count(),1);
+    }
     report.incidents[1].at=start-60;
     state.data.status.radarr.attempt=start-60;
     await refresh(page);
     assert.match(await dated.textContent(),/Vérifié le/);
     assert.doesNotMatch(await dated.textContent(),/Dernier relevé le/);
+    assert.deepEqual(await reading(),[3,3],'La date de tentative remplace le dernier relevé');
+    assert.equal(await button.innerText(),'Écouter');
+    await button.click();
+    const check=await dated.locator('time').last().textContent();
+    assert(await page.evaluate(text=>mock.spoken.at(-1).includes(text),check));
+    for(const at of [report.incidents[1].since,start-30]) {
+      report.incidents[1].at=state.data.status.radarr.attempt=at;
+      await refresh(page);
+      assert.deepEqual(await reading(),[3,4],'La nature de la date reste inchangée');
+      assert.equal(await dated.locator('time').count(),at===report.incidents[1].since?1:2);
+    }
+    report.recoveries[0].at=start-200;
+    await refresh(page);
+    assert.deepEqual(await reading(),[4,4],'La date de rétablissement reste significative');
     assert.equal(await page.locator(panel+' [data-group=recoveries] time').count(),1);
     assert(await button.isVisible());
     state.data=structuredClone(index);

@@ -15,12 +15,15 @@ export function detailView({x,data,list,content,element,line,compare}) {
   const prior=content.querySelector('.energy-card');
   const focused=prior?.querySelector('button:focus');
   const endTime=typeof end==='string'?Date.parse(end):NaN;
-  const observed=data?.observed?.myelectricaldata;
-  const collected=readingDay(observed);
+  // Une date de repli borne la dernière journée complète de la fiche.
+  // Les écarts exigent toujours leur observation propre dans data.observed.
+  const collectedAt=data?.observed?.myelectricaldata ?? data?.stale?.myelectricaldata ??
+    data?.status?.myelectricaldata?.lastSuccess;
+  const collected=readingDay(collectedAt);
   const sum=Array.isArray(days) && days.length===7 && days.every(v=>Number.isSafeInteger(v) && v>=0)
     ?days.reduce((a,b)=>a+b,0):NaN;
   if(!Number.isSafeInteger(sum) ||
-     (observed!=null && (!collected || observed>data.timestamp || end>=collected)) ||
+     (collectedAt!=null && (!collected || collectedAt>data.timestamp || end>=collected)) ||
      !Number.isFinite(endTime) || new Date(endTime).toISOString().slice(0,10)!==end) {
     if(focused) content.focus({preventScroll:true});
     return line('Semaine incomplète');

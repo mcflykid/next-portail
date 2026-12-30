@@ -134,6 +134,23 @@ async function exercise(browser,engine,viewport) {
           return list.childElementCount;
         },state),offset<0?0:1);
       }
+      const current=state.status.myelectricaldata;
+      delete state.observed.myelectricaldata;
+      const source=state.status.myelectricaldata={state:'stale',attempt:midnight+10};
+      for(const offset of [-1,0]) {
+        source.lastSuccess=state.stale.myelectricaldata=midnight+offset;
+        await refresh();
+        assert.equal(await tables.count(),0,'Les écarts requièrent une observation datée');
+        assert.equal(await q('.energy-card').count(),offset<0?0:1,date+' date de repli '+offset);
+        if(offset<0) assert.match(await q('dialog section').textContent(),/Semaine incomplète/);
+        else await layout();
+      }
+      delete state.stale.myelectricaldata;
+      source.lastSuccess=midnight-1;
+      await refresh();
+      assert.equal(await q('.energy-card').count(),0,'La dernière réussite connue précède encore minuit');
+      assert.equal(await tables.count(),0);
+      state.status.myelectricaldata=current;
     }
   }
   try {

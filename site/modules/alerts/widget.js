@@ -245,14 +245,18 @@ function sections(report) {
     ['verified',verified],['resources',resources]].filter(([,entries])=>entries.length);
 }
 
+function dateLabel(key,row) {
+  if(!row.at) return null;
+  if(key==='recoveries') return 'Rétabli le';
+  if(key!=='unknown') return 'Relevé le';
+  // La première tentative peut coïncider avec le début de l’interruption.
+  return row.since && row.at>=row.since?'Vérifié le':'Dernier relevé le';
+}
+
 function timeline(key,row) {
   const values=[];
   if(row.since) values.push(['Depuis le',row.since]);
-  if(row.at && row.at!==row.since) {
-    // Une tentative de collecte peut être plus récente que le dernier succès.
-    const missing=row.since && row.at>row.since?'Vérifié le':'Dernier relevé le';
-    values.push([key==='recoveries'?'Rétabli le':key==='unknown'?missing:'Relevé le',row.at]);
-  }
+  if(row.at && row.at!==row.since) values.push([dateLabel(key,row),row.at]);
   return values;
 }
 
@@ -270,11 +274,12 @@ function narration(report) {
   return lines.join(' ');
 }
 
-// Un nouveau relevé identique ne coupe pas la voix. La date d’un retour,
-// le début d’un incident et tout changement de contenu restent significatifs.
+// La nature d’une date reste significative, même lorsqu’elle n’est affichée
+// qu’une fois. Une heure ordinaire qui avance ne coupe pas la voix.
 function signature(report) {
   return JSON.stringify([report.level,report.title,report.summary,sections(report).map(([key,rows])=>
-    [key,rows.map(r=>[r.module,r.level,r.title,r.text,r.advice,r.since,key==='recoveries'?r.at:null])])]);
+    [key,rows.map(r=>[r.module,r.level,r.title,r.text,r.advice,r.since,
+      key==='recoveries'?r.at:dateLabel(key,r)])])]);
 }
 
 function updateTimes(root,report) {
