@@ -130,6 +130,42 @@ test('un retour à la cible avant le relâchement ne masque pas un déplacement 
   assert.equal(interrupted.peakDriftPx,null);
 });
 
+test('une réponse reçue pendant l’appui mais rendue à la réouverture est refusée', async t => {
+  const {update} = require('./measure-interactions.cjs');
+  const {tmp,demo} = sandbox(t);
+  const fixture = prepare(demo('site',100),path.join(tmp,'mesures'));
+  for (const deferred of [true,false]) {
+    const sample = {id:'weather',input:'mouse',errors:[]};
+    let opens=0, pressed=false, finished, reopened=false;
+    const page = {
+      route(){}, goto(){}, waitForFunction(){}, waitForTimeout(){},
+      on(_,callback) {finished=callback},
+      mouse:{move(){},down(){pressed=true},up(){pressed=false}},
+      evaluate(_,arg) {
+        if (pressed) return finished({url:()=> 'https://mock.test/meteo.json'});
+        if (arg!=='weather') return {x:1,y:1};
+        return {closed:true, focusReturned:true, frameSamples:4, distancePx:0, peakDistancePx:0,
+          events:['pointerdown','pointerup','click'].map(type=>({type,hit:true}))};
+      },
+      locator(selector) {
+        return {
+          first(){return this}, filter(){return this}, click(){opens++},
+          isVisible(){
+            return selector.includes('dialog[open][data-module="weather"]') &&
+              selector.includes('.weather-now') && (opens===2 || (pressed && !deferred));
+          },
+          waitFor(){if (selector.includes('.weather-now') && opens===2) reopened=true}
+        };
+      }
+    };
+    await update(page,fixture,sample);
+    assert(sample.received && sample.closed && reopened && sample.updated);
+    if (deferred) assert.match(sample.errors.join(' '),/rendu.*pendant l’appui/);
+    else assert.deepEqual(sample.errors,[]);
+    assert.equal(sample.renderedDuringPress,!deferred);
+  }
+});
+
 test('une animation immobile ou un clic dans la fenêtre ne valide pas le fond', () => {
   const {dismissErrors} = require('./measure-interactions.cjs');
   const sample = {mode:'backdrop', early:true, closed:true, focusReturned:true, focusInside:true,

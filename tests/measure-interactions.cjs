@@ -29,7 +29,7 @@ function dismissErrors(s) {
   if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {dismissErrors};
+module.exports = {dismissErrors, update};
 
 async function update(page, demo, sample) {
   const {id, from, to, input} = sample;
@@ -63,23 +63,29 @@ async function update(page, demo, sample) {
   const trigger = page.locator('nav.ready [aria-haspopup][data-key="'+id+'"]');
   const cdp = input === 'touch' ? await page.context().newCDPSession(page) : null;
   const open = () => cdp ? trigger.tap() : trigger.click();
-  const loaded = n => page.locator({plex:n===1 ? '.plex-single .player' : '.plex-carousel .player',
-    weather:'.weather-now',bookorbit:'.slide'}[id]).first().waitFor();
+  const view = n => page.locator('dialog[open][data-module="'+id+'"] section '+
+    {plex:n===1 ? '.plex-single .player' : '.plex-carousel .player',
+      weather:'.weather-now',bookorbit:'.slide'}[id]).first();
+  const expected = view(to);
   await open();
-  if (id === 'plex') await loaded(from);
+  if (id === 'plex') await view(from).waitFor();
   else await page.locator('dialog section').filter({hasText:/indisponible/i}).waitFor();
   await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
     a.pending || a.playState === 'running'));
+  assert(!await expected.isVisible(),'rendu cible déjà présent avant l’appui');
   const {result,pressedAt,releasedAt} = await holdClose(page,cdp,id,async () => {
     changed = true;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.waitForTimeout(200);
+    // Observer sans prolonger l’appui jusqu’à l’arrivée éventuelle du contenu.
+    sample.renderedDuringPress = await expected.isVisible();
   });
   Object.assign(sample,result,{received:delivered >= pressedAt && delivered <= releasedAt});
   sample.errors.push(...assessHold(sample));
-  // Une fenêtre restée vide ou sur l'ancien relevé ne prouve pas sa stabilité.
+  if (!sample.renderedDuringPress) sample.errors.push('rendu cible absent pendant l’appui');
+  // La réouverture doit également montrer la nouvelle fiche.
   if (sample.closed) await open();
-  await loaded(to);
+  await expected.waitFor();
   sample.updated = true;
 }
 
@@ -174,6 +180,10 @@ async function main() {
           }
         }
         report.summary = suite === 'updates' ? coldSummary(report.results) : {attempts:report.results.length};
+        if (suite === 'updates') {
+          const checked = report.results.filter(s => typeof s.renderedDuringPress === 'boolean');
+          report.summary.renderedDuringPress = checked.length ? checked.filter(s => s.renderedDuringPress).length : null;
+        }
         report.summary.passed = report.results.filter(s => !s.errors.length).length;
         fs.writeFileSync(path.join(demo.destination,'report.json'),JSON.stringify(report,null,2),{mode:0o600});
       }
