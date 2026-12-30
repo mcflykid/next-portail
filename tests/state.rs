@@ -28,6 +28,178 @@ fn save(state: &mut State, dir: &Path) {
 }
 
 #[test]
+fn existing_empty_files_and_unsigned_databases_remain_untouched() {
+    for sql in [
+        "",
+        "CREATE TABLE foreign_owner(value); DROP TABLE foreign_owner;",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DB_NAME);
+        fs::File::create_new(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        if !sql.is_empty() {
+            Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+            assert!(fs::metadata(&path).unwrap().len() >= 8192);
+        }
+        let before = fs::read(&path).unwrap();
+        assert!(State::open(dir.path(), true).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn native_checkpoint_requires_both_configuration_and_index() {
+    for name in ["settings", "snapshot"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::open(dir.path(), true).unwrap();
+        state
+            .checkpoint(FIRST, &json!({"timestamp": EPOCH}), dir.path(), &[], &[])
+            .unwrap();
+        let path = dir.path().join(DB_NAME);
+        Connection::open(&path)
+            .unwrap()
+            .execute("DELETE FROM documents WHERE name=?1", [name])
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(state.configuration().is_err());
+        assert!(
+            state
+                .checkpoint(SECOND, &json!({"timestamp": EPOCH+1}), dir.path(), &[], &[])
+                .is_err()
+        );
+        drop(state);
+        assert!(State::open(dir.path(), true).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn replaced_lock_file_invalidates_the_previous_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::open(dir.path(), true).unwrap();
+    save(&mut state, dir.path());
+    let lock = dir.path().join(".portal.lock");
+    fs::rename(&lock, dir.path().join("old-lock")).unwrap();
+    let owner = State::open(dir.path(), true).unwrap();
+    assert!(state.configuration().is_err());
+    assert!(
+        state
+            .checkpoint(SECOND, &json!({"timestamp":EPOCH+10}), dir.path(), &[], &[])
+            .is_err()
+    );
+    assert_eq!(owner.configuration().unwrap().unwrap(), FIRST);
+    drop(state);
+    assert!(State::open(dir.path(), true).is_err());
+}
+
+#[test]
+fn altered_metric_value_day_and_retention_are_checked_before_reuse() {
+    for sql in [
+        "UPDATE measures SET value=150",
+        "UPDATE measures SET day=day+1",
+        "UPDATE measures SET metric='unknown'",
+        "UPDATE measures SET value=1e999",
+        "UPDATE measures SET stamp=stamp+1",
+        "UPDATE measures SET stamp=stamp-366*86400, day=day-366",
+        "UPDATE measures SET stamp=0, day=0",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::open(dir.path(), true).unwrap();
+        state
+            .checkpoint(
+                FIRST,
+                &json!({"timestamp":EPOCH}),
+                dir.path(),
+                &[],
+                &[Measure {
+                    metric: Metric::Cpu,
+                    at: EPOCH,
+                    value: 75.,
+                }],
+            )
+            .unwrap();
+        let path = dir.path().join(DB_NAME);
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(state.history(Metric::Cpu, EPOCH).is_err(), "{sql}");
+        assert!(
+            state
+                .checkpoint(
+                    SECOND,
+                    &json!({"timestamp": EPOCH+10}),
+                    dir.path(),
+                    &[],
+                    &[]
+                )
+                .is_err()
+        );
+        drop(state);
+        assert!(State::open(dir.path(), true).is_err());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn clock_rollback_hides_future_samples_without_losing_them_or_blocking_neighbors() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::open(dir.path(), true).unwrap();
+    let past = EPOCH - 86400;
+    state
+        .checkpoint(
+            FIRST,
+            &json!({"timestamp":EPOCH}),
+            dir.path(),
+            &[Attempt {
+                source: "removed",
+                at: EPOCH,
+                success: Some(EPOCH - 5),
+            }],
+            &[Measure {
+                metric: Metric::Cpu,
+                at: EPOCH,
+                value: 75.,
+            }],
+        )
+        .unwrap();
+    state
+        .checkpoint(
+            SECOND,
+            &json!({"timestamp":past}),
+            dir.path(),
+            &[Attempt {
+                source: "neighbor",
+                at: past,
+                success: Some(past),
+            }],
+            &[Measure {
+                metric: Metric::Ram,
+                at: past,
+                value: 21.,
+            }],
+        )
+        .unwrap();
+    drop(state);
+    let mut state = State::open(dir.path(), true).unwrap();
+    assert_eq!(state.configuration().unwrap().unwrap(), SECOND);
+    assert_eq!(state.last_attempt("removed").unwrap(), None);
+    assert_eq!(state.last_success("removed").unwrap(), None);
+    assert_eq!(state.last_attempt("neighbor").unwrap(), Some(past));
+    assert!(state.history(Metric::Cpu, past).unwrap().is_empty());
+    assert_eq!(state.history(Metric::Ram, past).unwrap(), [(past, 21.)]);
+    state
+        .checkpoint(SECOND, &json!({"timestamp":EPOCH+10}), dir.path(), &[], &[])
+        .unwrap();
+    drop(state);
+    let state = State::open(dir.path(), true).unwrap();
+    assert_eq!(state.last_attempt("removed").unwrap(), Some(EPOCH));
+    assert_eq!(state.last_success("removed").unwrap(), Some(EPOCH - 5));
+    assert_eq!(
+        state.history(Metric::Cpu, EPOCH + 10).unwrap(),
+        [(EPOCH, 75.)]
+    );
+}
+
+#[test]
 fn fresh_private_database_refuses_another_owner_or_runtime_mode() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = State::open(dir.path(), true).unwrap();

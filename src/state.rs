@@ -49,6 +49,19 @@ pub enum Metric {
 }
 
 impl Metric {
+    const ALL: [Self; 10] = [
+        Self::Cpu,
+        Self::Ram,
+        Self::Temperature,
+        Self::LocalFree,
+        Self::PortalFree,
+        Self::HostFree,
+        Self::Down,
+        Self::Up,
+        Self::Energy,
+        Self::NasFree,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
@@ -82,16 +95,37 @@ pub struct Measure {
 
 pub struct State {
     db: Connection,
-    _lock: PrivateLock,
+    lock: PrivateLock,
     root: PathBuf,
     identity: (u64, u64),
     mode: &'static str,
-    verified: Cell<i64>,
+    verified: Cell<Verified>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Verified {
+    data_version: i64,
+    now: i64,
+    // Dernière date effectivement atteinte, y compris si l’horloge a reculé.
+    latest: i64,
 }
 
 // Une création de processus concurrente peut temporairement hériter du
 // descripteur avant exec. Libérer explicitement le verrou après la connexion.
 struct PrivateLock(File);
+impl PrivateLock {
+    fn check(&self, root: &Path) -> Result<()> {
+        let held = self.0.metadata().map_err(|_| "lock")?;
+        let disk = root
+            .join(".portal.lock")
+            .symlink_metadata()
+            .map_err(|_| "lock")?;
+        if !private(&disk) || (held.dev(), held.ino()) != (disk.dev(), disk.ino()) {
+            return Err("lock");
+        }
+        Ok(())
+    }
+}
 impl Drop for PrivateLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
@@ -115,11 +149,11 @@ fn check_files(root: &Path, identity: (u64, u64)) -> Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path) -> Result<File> {
+fn private_file(path: &Path, create: bool) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -185,7 +219,7 @@ fn objects(db: &Connection) -> Result<Vec<Object>> {
     Ok(result)
 }
 
-fn verify(db: &Connection, mode: &str, version: i64) -> Result<()> {
+fn verify(db: &Connection, mode: &str, version: i64) -> Result<Verified> {
     let reference = Connection::open_in_memory().map_err(db_error)?;
     reference.execute_batch(V1).map_err(db_error)?;
     if version == 2 {
@@ -210,14 +244,15 @@ fn verify(db: &Connection, mode: &str, version: i64) -> Result<()> {
     if ok != "ok" {
         return Err("integrity");
     }
-    let timestamp = verify_documents(db)?;
+    let verified = verify_documents(db, version)?;
     if version == SCHEMA {
-        verify_attempts(db, timestamp.unwrap_or(0))?;
+        verify_attempts(db, verified.latest)?;
+        verify_measures(db, verified.latest)?;
     }
-    Ok(())
+    Ok(verified)
 }
 
-fn schema(db: &mut Connection, mode: &str) -> Result<i64> {
+fn schema(db: &mut Connection, mode: &str, creating: bool) -> Result<Verified> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
@@ -227,7 +262,7 @@ fn schema(db: &mut Connection, mode: &str) -> Result<i64> {
     let id: i64 = tx
         .pragma_query_value(None, "application_id", |r| r.get(0))
         .map_err(db_error)?;
-    if v == 0 && id == 0 {
+    let mut verified = if creating && v == 0 && id == 0 {
         let objects: i64 = tx
             .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))
             .map_err(db_error)?;
@@ -241,19 +276,28 @@ fn schema(db: &mut Connection, mode: &str) -> Result<i64> {
             .map_err(db_error)?;
         tx.pragma_update(None, "user_version", 1)
             .map_err(db_error)?;
-    } else if id != PORTAL || !(1..=SCHEMA).contains(&v) {
+        Verified::default()
+    } else if creating || id != PORTAL || !(1..=SCHEMA).contains(&v) {
         return Err("incompatible database");
     } else {
-        verify(&tx, mode, v)?;
-    }
+        verify(&tx, mode, v)?
+    };
     if v < 2 {
+        // La v1 permettait un relevé sans réglages. Marquer explicitement
+        // cette seule provenance, jusqu’au premier point de reprise complet.
+        tx.execute(
+            "UPDATE documents SET name='snapshot-v1' WHERE name='snapshot'
+            AND NOT EXISTS(SELECT 1 FROM documents WHERE name='settings')",
+            [],
+        )
+        .map_err(db_error)?;
         tx.execute_batch(V2).map_err(db_error)?;
         tx.pragma_update(None, "user_version", SCHEMA)
             .map_err(db_error)?;
     }
-    let checked = data_version(&tx)?;
+    verified.data_version = data_version(&tx)?;
     tx.commit().map_err(db_error)?;
-    Ok(checked)
+    Ok(verified)
 }
 
 fn version(bytes: &[u8]) -> String {
@@ -324,8 +368,8 @@ fn validate_frame(frame: &Value) -> Result<i64> {
     Ok(now)
 }
 
-fn snapshot(db: &Connection) -> Result<Option<Value>> {
-    let Some(bytes) = document(db, "snapshot", MAX_INDEX, None)? else {
+fn snapshot(db: &Connection, name: &str) -> Result<Option<Value>> {
+    let Some(bytes) = document(db, name, MAX_INDEX, None)? else {
         return Ok(None);
     };
     let frame = serde_json::from_slice(&bytes).map_err(|_| "integrity")?;
@@ -348,7 +392,7 @@ fn validate_sheet(key: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn verify_documents(db: &Connection) -> Result<Option<i64>> {
+fn verify_documents(db: &Connection, schema_version: i64) -> Result<Verified> {
     let count: i64 = db
         .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
         .map_err(db_error)?;
@@ -360,7 +404,11 @@ fn verify_documents(db: &Connection) -> Result<Option<i64>> {
         return Err("integrity");
     }
     let mut linked = i64::from(settings.is_some());
-    let frame = snapshot(db)?;
+    let legacy = schema_version == SCHEMA && settings.is_none();
+    let frame = snapshot(db, if legacy { "snapshot-v1" } else { "snapshot" })?;
+    if settings.is_some() && frame.is_none() {
+        return Err("integrity");
+    }
     if let Some(frame) = frame.as_ref() {
         linked += 1;
         for (key, name) in SHEETS {
@@ -371,10 +419,59 @@ fn verify_documents(db: &Connection) -> Result<Option<i64>> {
             }
         }
     }
+    let now = frame
+        .and_then(|frame| frame["timestamp"].as_i64())
+        .unwrap_or_default();
+    let mut latest = now;
+    if let Some(bytes) = document(db, "clock", 8, None)? {
+        latest = i64::from_be_bytes(bytes.try_into().map_err(|_| "timestamp")?);
+        if latest <= now || schema_version != SCHEMA || settings.is_none() {
+            return Err("timestamp");
+        }
+        linked += 1;
+    }
     if count != linked {
         return Err("integrity");
     }
-    Ok(frame.and_then(|frame| frame["timestamp"].as_i64()))
+    Ok(Verified {
+        now,
+        latest,
+        data_version: data_version(db)?,
+    })
+}
+
+fn first_day(now: i64) -> i64 {
+    now.saturating_sub(RETENTION).div_euclid(DAY) + 1
+}
+
+fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
+    let mut query = db
+        .prepare("SELECT metric,day,stamp,value FROM measures")
+        .map_err(db_error)?;
+    let mut rows = query.query([]).map_err(db_error)?;
+    while let Some(row) = rows.next().map_err(db_error)? {
+        let name = row
+            .get_ref(0)
+            .map_err(db_error)?
+            .as_str()
+            .map_err(|_| "measure")?;
+        let metric = Metric::ALL
+            .into_iter()
+            .find(|m| m.name() == name)
+            .ok_or("measure")?;
+        let day: i64 = row.get(1).map_err(db_error)?;
+        let at: i64 = row.get(2).map_err(db_error)?;
+        let value: f64 = row.get(3).map_err(db_error)?;
+        if !metric.accepts(value)
+            || at <= 0
+            || at > latest
+            || at.div_euclid(DAY) != day
+            || day < first_day(latest)
+        {
+            return Err("measure");
+        }
+    }
+    Ok(())
 }
 
 fn verify_attempts(db: &Connection, now: i64) -> Result<()> {
@@ -392,28 +489,111 @@ fn verify_attempts(db: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
+const DB_FLAGS: OpenFlags = OpenFlags::SQLITE_OPEN_READ_WRITE
+    .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
+    .union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
+
+// Ni une destination apparue en concurrence, ni un arrêt entre deux noms
+// d’un même inode ne doivent compromettre la reprise. La fonction standard
+// rename_noreplace n’est pas encore stable avec le compilateur de ce projet.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish_new(source: &Path, destination: &Path) -> Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| "path");
+    let source = path(source)?;
+    let destination = path(destination)?;
+    // SAFETY: les CString restent vivantes pendant l’appel synchrone et
+    // fournissent deux chaînes C terminées par zéro, lues sans mutation.
+    let status = unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                source.as_ptr(),
+                libc::AT_FDCWD,
+                destination.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        }
+        #[cfg(target_os = "macos")]
+        {
+            libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL)
+        }
+    };
+    if status != 0 {
+        return Err("initialization");
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn publish_new(_: &Path, _: &Path) -> Result<()> {
+    Err("exclusive rename unavailable")
+}
+
+fn initialize(root: &Path, lock: &PrivateLock, mode: &str) -> Result<()> {
+    // Un arrêt avant le renommage ne laisse qu'une base provisoire sans
+    // données de collecte. Ne jamais adopter ni effacer un ancien temporaire.
+    for suffix in ["-journal", "-wal", "-shm"] {
+        if !root
+            .join(format!("{DB_NAME}{suffix}"))
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err("foreign database");
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "clock")?
+        .as_nanos();
+    let temporary = root.join(format!(".{DB_NAME}.{}.{}", std::process::id(), stamp));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .map_err(|_| "initialization")?;
+    let mut db = Connection::open_with_flags(&temporary, DB_FLAGS).map_err(db_error)?;
+    schema(&mut db, mode, true)?;
+    db.close().map_err(|_| "initialization")?;
+    file.sync_all().map_err(|_| "initialization")?;
+    let held = file.metadata().map_err(|_| "initialization")?;
+    let disk = temporary.symlink_metadata().map_err(|_| "initialization")?;
+    if !private(&disk) || (held.dev(), held.ino()) != (disk.dev(), disk.ino()) {
+        return Err("initialization");
+    }
+    lock.check(root)?;
+    publish_new(&temporary, &root.join(DB_NAME))?;
+    File::open(root)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| "initialization")
+}
+
 impl State {
     pub fn open(root: &Path, simulated: bool) -> Result<Self> {
         crate::files::directory(root)?;
         // Les dossiers temporaires de macOS passent par un alias de /private.
         // Résoudre exclusivement le parent validé, jamais le fichier de base.
         let root = root.canonicalize().map_err(|_| "directory")?;
-        let lock = private_file(&root.join(".portal.lock"))?;
+        let lock = private_file(&root.join(".portal.lock"), true)?;
         lock.try_lock().map_err(|_| "busy")?;
         let lock = PrivateLock(lock);
+        lock.check(&root)?;
+        let mode = if simulated { "isolated" } else { "network" };
         let path = root.join(DB_NAME);
-        let meta = private_file(&path)?
+        if path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            initialize(&root, &lock, mode)?;
+        }
+        let meta = private_file(&path, false)?
             .metadata()
             .map_err(|_| "private file")?;
         let identity = (meta.dev(), meta.ino());
         check_files(&root, identity)?;
-        let mut db = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(db_error)?;
+        let mut db = Connection::open_with_flags(&path, DB_FLAGS).map_err(db_error)?;
         db.busy_timeout(Duration::from_millis(500))
             .map_err(db_error)?;
         db.execute_batch(
@@ -421,8 +601,8 @@ impl State {
                            PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048;",
         )
         .map_err(db_error)?;
-        let mode = if simulated { "isolated" } else { "network" };
-        let verified = Cell::new(schema(&mut db, mode)?);
+        lock.check(&root)?;
+        let verified = Cell::new(schema(&mut db, mode, false)?);
         let journal: String = db
             .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))
             .map_err(db_error)?;
@@ -431,7 +611,7 @@ impl State {
         }
         Ok(Self {
             db,
-            _lock: lock,
+            lock,
             mode,
             root,
             identity,
@@ -442,11 +622,12 @@ impl State {
     // data_version ne change que pour une écriture d'une autre connexion.
     // Le verrou couvre la vérification et la réutilisation des fiches inchangées.
     fn checked(&self) -> Result<Transaction<'_>> {
+        self.lock.check(&self.root)?;
         check_files(&self.root, self.identity)?;
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let current = data_version(&tx)?;
-        if current != self.verified.get() {
+        if current != self.verified.get().data_version {
             let id: i64 = tx
                 .pragma_query_value(None, "application_id", |r| r.get(0))
                 .map_err(db_error)?;
@@ -456,8 +637,7 @@ impl State {
             if id != PORTAL || v != SCHEMA {
                 return Err("incompatible database");
             }
-            verify(&tx, self.mode, v)?;
-            self.verified.set(current);
+            self.verified.set(verify(&tx, self.mode, v)?);
         }
         Ok(tx)
     }
@@ -482,8 +662,12 @@ impl State {
         mut write: impl FnMut(&str, &[u8]) -> Result<()>,
     ) -> Result<Option<Value>> {
         let tx = self.checked()?;
-        let Some(frame) = snapshot(&tx)? else {
-            return Ok(None);
+        let frame = match snapshot(&tx, "snapshot")? {
+            Some(frame) => frame,
+            None => match snapshot(&tx, "snapshot-v1")? {
+                Some(legacy) => legacy,
+                None => return Ok(None),
+            },
         };
         for (key, name) in SHEETS {
             if let Some(rev) = expected(&frame, key) {
@@ -513,6 +697,16 @@ impl State {
             return Err("snapshot size");
         }
         let tx = self.checked()?;
+        let previous = self.verified.get();
+        let latest = previous.latest.max(now);
+        if now < latest {
+            save_document(&tx, "clock", &latest.to_be_bytes())?;
+        } else if previous.now < previous.latest {
+            tx.execute("DELETE FROM documents WHERE name='clock'", [])
+                .map_err(db_error)?;
+        }
+        tx.execute("DELETE FROM documents WHERE name='snapshot-v1'", [])
+            .map_err(db_error)?;
         save_document(&tx, "settings", config)?;
         save_document(&tx, "snapshot", &bytes)?;
         for (key, name) in SHEETS {
@@ -564,7 +758,7 @@ impl State {
             }
         }
         // Un point par jour et par grandeur, aucune copie des séries détaillées Beszel.
-        let first = (now - RETENTION).div_euclid(DAY) + 1;
+        let first = first_day(latest);
         {
             let mut insert = tx
                 .prepare(
@@ -585,8 +779,15 @@ impl State {
         }
         tx.execute("DELETE FROM measures WHERE day<?1", [first])
             .map_err(db_error)?;
-        verify_attempts(&tx, now)?;
-        tx.commit().map_err(db_error)
+        verify_attempts(&tx, latest)?;
+        self.lock.check(&self.root)?;
+        tx.commit().map_err(db_error)?;
+        self.verified.set(Verified {
+            now,
+            latest,
+            ..previous
+        });
+        Ok(())
     }
 
     fn observation(&self, source: &str) -> Result<Option<(i64, Option<i64>)>> {
@@ -600,24 +801,29 @@ impl State {
             .map_err(db_error)
     }
     pub fn last_success(&self, source: &str) -> Result<Option<i64>> {
-        Ok(self.observation(source)?.and_then(|v| v.1))
+        Ok(self
+            .observation(source)?
+            .and_then(|v| v.1)
+            .filter(|v| *v <= self.verified.get().now))
     }
     pub fn last_attempt(&self, source: &str) -> Result<Option<i64>> {
-        Ok(self.observation(source)?.map(|v| v.0))
+        Ok(self
+            .observation(source)?
+            .map(|v| v.0)
+            .filter(|v| *v <= self.verified.get().now))
     }
     pub fn history(&self, metric: Metric, now: i64) -> Result<Vec<(i64, f64)>> {
         let tx = self.checked()?;
         let mut query = tx
             .prepare(
-                "SELECT stamp,value FROM measures WHERE metric=?1 AND stamp BETWEEN ?2 AND ?3
+                "SELECT stamp,value FROM measures WHERE metric=?1 AND day>=?2 AND stamp<=?3
              ORDER BY day LIMIT 366",
             )
             .map_err(db_error)?;
         query
-            .query_map(
-                params![metric.name(), now.saturating_sub(RETENTION), now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_map(params![metric.name(), first_day(now), now], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .map_err(db_error)?
             .collect::<rusqlite::Result<_>>()
             .map_err(db_error)
@@ -628,6 +834,22 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn interrupted_first_install_does_not_adopt_temporary_or_replace_another_database() {
+        let root = tempfile::tempdir().unwrap();
+        let temporary = root.path().join(format!(".{DB_NAME}.1.1"));
+        let path = root.path().join(DB_NAME);
+        std::fs::write(&temporary, b"partial").unwrap();
+        let state = State::open(root.path(), true).unwrap();
+        assert!(state.configuration().unwrap().is_none());
+        drop(state);
+        let before = std::fs::read(&path).unwrap();
+        assert!(publish_new(&temporary, &path).is_err());
+        assert_eq!(std::fs::read(&temporary).unwrap(), b"partial");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(State::open(root.path(), true).is_ok());
+    }
 
     #[test]
     fn restore_callback_only_receives_verified_linked_sheets() {
@@ -684,6 +906,31 @@ mod tests {
                 .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
             SCHEMA
+        );
+        // La migration doit rester lisible après un second redémarrage, même
+        // si le premier point de reprise moderne n'est pas encore validé.
+        drop(state);
+        let mut state = State::open(root.path(), false).unwrap();
+        assert!(state.configuration().unwrap().is_none());
+        assert_eq!(
+            state.restore(root.path()).unwrap().unwrap()["timestamp"],
+            1750000000
+        );
+        state
+            .checkpoint(
+                b"config",
+                &json!({"timestamp":1750000001}),
+                root.path(),
+                &[],
+                &[],
+            )
+            .unwrap();
+        drop(state);
+        let state = State::open(root.path(), false).unwrap();
+        assert_eq!(state.configuration().unwrap().unwrap(), b"config");
+        assert_eq!(
+            state.restore(root.path()).unwrap().unwrap()["timestamp"],
+            1750000001
         );
     }
 
