@@ -115,6 +115,7 @@ fn project(
     out: &mut Output,
     prior: Option<&Entry>,
     ctx: &Context,
+    mut personal: Signature,
 ) -> Result<Entry> {
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("invalid");
@@ -138,7 +139,6 @@ fn project(
     }
     sig.sort();
     let target = out.root.join("modules").join(id);
-    let personal = art_signature(ctx, id);
     if let Some(old) = prior
         && old.signature == sig
         && old.personal == personal
@@ -237,6 +237,16 @@ fn project(
     if !personal.is_empty()
         && let (Some(root), Some(settings)) = (&ctx.appdata, &ctx.settings)
     {
+        let icon = crate::personal_art::icon(root, id);
+        let background = if id == "clock" {
+            settings
+                .apparence
+                .image_fond
+                .as_deref()
+                .and_then(|file| crate::personal_art::background(root, file))
+        } else {
+            None
+        };
         let mut append = |key: &str, stem: &str, art: crate::personal_art::Art| -> Result<()> {
             let hash = format!("{:x}", Sha256::digest(&art.bytes));
             let name = format!("{stem}-{}.{}", &hash[..16], art.ext);
@@ -248,18 +258,18 @@ fn project(
             staged.push((name, art.bytes));
             Ok(())
         };
-        if let Some(art) = crate::personal_art::icon(root, id) {
-            append("customIcon", "custom", art)?;
+        // Une édition en cours d'une image facultative ne doit jamais
+        // écarter le module natif, même à la toute première génération.
+        if personal != art_signature(ctx, id) {
+            personal.clear();
+        } else {
+            if let Some(art) = icon {
+                append("customIcon", "custom", art)?
+            }
+            if let Some(art) = background {
+                append("background", "background", art)?
+            }
         }
-        if id == "clock"
-            && let Some(file) = &settings.apparence.image_fond
-            && let Some(art) = crate::personal_art::background(root, file)
-        {
-            append("background", "background", art)?;
-        }
-    }
-    if !personal.is_empty() && personal != art_signature(ctx, id) {
-        return Err("read");
     }
     let mut owned: Vec<String> = staged.iter().map(|(name, _)| name.clone()).collect();
     owned.push("module.json".to_string());
@@ -322,7 +332,14 @@ impl Catalog {
         ids.sort();
         for id in ids.into_iter().filter(|s| valid(s)) {
             let start = Instant::now();
-            let item = match project(&root.join(&id), &id, out, self.entries.get(&id), ctx) {
+            let item = match project(
+                &root.join(&id),
+                &id,
+                out,
+                self.entries.get(&id),
+                ctx,
+                art_signature(ctx, &id),
+            ) {
                 Ok(item) => item,
                 Err("disabled") => continue,
                 Err(reason @ ("manifest" | "link" | "unconfigured" | "refresh")) => {
@@ -455,9 +472,54 @@ fn repairs_modified_projection_without_source_change() {
     let mut out = Output::open(dest.path(), true).unwrap();
     std::fs::write(source.path().join("module.json"), "{}").unwrap();
     std::fs::write(source.path().join("widget.js"), "valid").unwrap();
-    let previous = project(source.path(), "clock", &mut out, None, &ctx).unwrap();
+    let previous = project(source.path(), "clock", &mut out, None, &ctx, vec![]).unwrap();
     let path = dest.path().join("modules/clock/widget.js");
     std::fs::write(&path, "wrong").unwrap();
-    project(source.path(), "clock", &mut out, Some(&previous), &ctx).unwrap();
+    project(
+        source.path(),
+        "clock",
+        &mut out,
+        Some(&previous),
+        &ctx,
+        vec![],
+    )
+    .unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), "valid");
+}
+
+#[test]
+fn replacing_a_personal_file_during_the_initial_scan_keeps_the_native_dial() {
+    let source = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let mut ctx = Context::offline();
+    ctx.settings = Some(Arc::new(
+        crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap(),
+    ));
+    ctx.appdata = Some(source.path().to_owned());
+    let mut out = Output::open(dest.path(), true).unwrap();
+    let icons = source.path().join("icons");
+    fs::create_dir(&icons).unwrap();
+    let name = icons.join("weather.svg");
+    fs::write(&name, b"en cours").unwrap();
+    for color in ["red", "blue"] {
+        let stale = art_signature(&ctx, "weather");
+        fs::write(&name,format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="{color}"/></svg>"#)).unwrap();
+        let dir = Path::new("site/modules/weather");
+        let entry = project(dir, "weather", &mut out, None, &ctx, stale).unwrap();
+        let data = |entry: &Entry| {
+            serde_json::from_slice::<Value>(&STANDARD.decode(&entry.encoded).unwrap()).unwrap()
+        };
+        assert_eq!(data(&entry)["dial"][0], "weather");
+        assert!(data(&entry).get("customIcon").is_none());
+        let next = project(
+            dir,
+            "weather",
+            &mut out,
+            Some(&entry),
+            &ctx,
+            art_signature(&ctx, "weather"),
+        )
+        .unwrap();
+        assert!(data(&next)["customIcon"].is_string());
+    }
 }

@@ -109,3 +109,9 @@ Le verrou du stockage privé était déjà libéré explicitement. Dans `src/fil
 La 0.2.0 reste une référence de comparaison. La PR nº 5 est fermée sans fusion, les correctifs locaux postérieurs sont repris à partir de `9a808ae`. L’interface de développement comporte une seule grille en alvéoles. Aucun second moteur d’affichage ou de collecte. Les gestes, le retour du focus, la chronologie des relevés, les fenêtres et les liens gardent leurs garanties. La recette de l’interface évolue quand elle vérifiait une propriété propre à la forme ronde. Toute modification d’un contrôle est expliquée et relue.
 
 Le banc de développement est indépendant. Utiliser uniquement des données fictives, un réseau dédié et des ressources limitées. Contrôler l’accès individuel avant de créer une route. Conserver intactes la production et les références stables. La prochaine publication requiert la validation de la grille et les contrôles de la version intégrée.
+
+## 2026-12-30 · Images en cours de remplacement et données des tuiles
+
+Une image personnelle peut changer pendant la première lecture. Sur `ef46bb2`, cette situation renvoyait une erreur et pouvait exclure un cadran natif. Le lecteur prépare les images en mémoire, vérifie à nouveau leurs attributs puis publie les originales si la lecture a été instable. Une nouvelle lecture est possible dès le passage suivant. Les tests de ressources personnelles et des indications de la grille sont obligatoires dans la vérification locale.
+
+Une tuile ne peut déduire la santé d’un service d’un simple lien. On emploie les dates du relevé et du fait observé, les informations de disponibilité et les décomptes effectivement fournis. Les ajouts en bibliothèque ne prouvent pas la santé du logiciel qui les a envoyés. La consommation est datée en jours civils dans le fuseau configuré.
