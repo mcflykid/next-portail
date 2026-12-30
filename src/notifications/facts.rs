@@ -63,7 +63,11 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
         }
         let trace = &result["memory"][key];
         let origin = trace["continuity"]["origin"].as_i64().filter(|v| *v > 0);
-        if origin.is_some_and(|t| t > now || trace["active"] == "ok") {
+        if origin.is_some_and(|t| t > now || trace["active"] == "ok")
+            || (trace["attempt"].as_i64().is_some_and(|at| at > now)
+                && trace["active"] == "warning"
+                && trace["candidate"] == "unknown")
+        {
             // Conserver l’association avec l’ouverture déjà envoyée, sans
             // autoriser de départ à partir d'une mesure encore à revérifier.
             causes.push(Cause {

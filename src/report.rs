@@ -165,14 +165,20 @@ struct Trace {
 }
 impl Trace {
     fn rewind(mut self) -> Self {
-        let continuity = self.continuity.or_else(|| {
-            Some(Continuity {
-                origin: self.episode_since.or(self.since)?,
-                through: self.last,
-                occurrence: self.since?,
-                signal: self.confirmed_raid,
+        let continuity = self
+            .continuity
+            .map(|c| Continuity {
+                through: c.through.max(self.last),
+                ..c
             })
-        });
+            .or_else(|| {
+                Some(Continuity {
+                    origin: self.episode_since.or(self.since)?,
+                    through: self.last,
+                    occurrence: self.since?,
+                    signal: self.confirmed_raid,
+                })
+            });
         Self {
             policy: self.policy,
             interrupted: true,

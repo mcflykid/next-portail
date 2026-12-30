@@ -494,6 +494,67 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn a_second_rollback_must_reach_the_latest_confirmed_reading_before_recovery() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    for collection in [false, true] {
+        let mut last = Value::Null;
+        let mut previous = Value::Null;
+        let mut openings = vec![];
+        let mut returns = vec![];
+        for (index, t) in [
+            1000, 1030, 1040, 1005, 1035, 1045, 1095, 1140, 1060, 1090, 1141, 1171, 1201,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut worker, _) = simulation();
+            let current = if index >= 8 {
+                vpn(t, "healthy", &s, &last)
+            } else if collection {
+                report::build(
+                    &json!({"timestamp":t,"status":{"airvpn":{"state":"unavailable","attempt":t}}}),
+                    &s,
+                    &last,
+                )
+            } else {
+                vpn(t, "stopped", &s, &last)
+            };
+            let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+            for item in &worker.queued {
+                if item.text.contains("rétablissement") {
+                    returns.push(t);
+                } else {
+                    openings.push(t);
+                }
+            }
+            if index < 10 {
+                assert!(
+                    current["report"]["recoveries"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty(),
+                    "{t}"
+                );
+                assert!(
+                    current["report"]["incidents"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|row| row["since"].as_i64().is_none_or(|d| d <= t))
+                );
+            }
+            previous = state;
+            last = current;
+        }
+        assert_eq!(openings, [1030], "{collection}");
+        assert_eq!(returns.len(), 1, "{collection}");
+        assert!(returns[0] >= 1140);
+    }
+}
+
+#[test]
 fn one_collection_outage_has_one_private_notice_and_exactly_one_return() {
     for modules in [
         &["radarr", "sonarr", "deemix"][..],

@@ -169,7 +169,8 @@ impl Episode {
                     && v.members != 0
                     && (v.members & !enabled == 0
                         || (v.active == Warning && v.members & enabled != 0))
-                    && (1..=now).contains(&v.attempt)
+                    && v.attempt > 0
+                    && (v.attempt <= now || v.active == Warning)
                     && (1..=v.attempt).contains(&v.last)
                     && [v.started, v.since, v.recovered]
                         .into_iter()
@@ -439,7 +440,14 @@ pub(super) fn update(
             continue;
         }
         let mut state = Episode::restore(&previous["memory"][key], policy, observed.enabled, now);
-        let transition = observed.observe(id, &mut state, lifetime);
+        let transition = if state.attempt > now {
+            // Conserver seulement la dette de vérification. Ni le retour
+            // ni le périmètre d’un échec ne peuvent précéder sa tentative.
+            state.interrupt();
+            None
+        } else {
+            observed.observe(id, &mut state, lifetime)
+        };
         if state.active != Warning
             && state.candidate != Warning
             && !state.recovered.is_some_and(|at| now - at < 86_400)
