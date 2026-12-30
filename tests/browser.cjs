@@ -321,16 +321,18 @@ async function check(name) {
           row.querySelector('strong').textContent,row.querySelector('.fact-value').textContent]));
       };
       return {
-        stale:render({},{downloads:3600}),blocked:render({stalled:true}),unknown:render({eta:null}),
+        stale:render({},{downloads:3600,uploads:3600}),separate:render({},{downloads:3600,uploads:3500}),
+        blocked:render({stalled:true}),unknown:render({eta:null}),
         empty:render({count:0,speed:0,eta:0,sharing:0,freeBytes:0}),
         missing:render({sharing:undefined,freeBytes:null}),fresh:render({eta:0,freeBytes:1.5*2**40}),
         at:new Date(3600000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'})
       };
     });
     const finish='Fin estimée des transferts actifs',sharing='Torrents en partage',space='Espace libre du volume de téléchargement';
-    for(const result of [seedbox.stale,seedbox.blocked,seedbox.unknown,seedbox.empty])
+    for(const result of [seedbox.stale,seedbox.separate,seedbox.blocked,seedbox.unknown,seedbox.empty])
       assert.ok(!Object.hasOwn(result,finish),'Seedbox · aucune estimation non vérifiable');
     assert.equal(seedbox.stale['Débits au dernier relevé'],'↓ 12 ko/s · ↑ 2 ko/s');
+    assert.equal(seedbox.separate['Débits au dernier relevé'],'↓ 12 ko/s · ↑ —');
     assert.equal(seedbox.stale[sharing+' au dernier relevé'],'5');
     assert.equal(seedbox.stale[space+' au dernier relevé'],'1 Gio');
     assert.equal(seedbox.empty[sharing],'0');

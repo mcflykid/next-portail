@@ -588,6 +588,73 @@ async function stableMaterial(page) {
   } finally {await page.setViewportSize(old)}
 }
 
+// Des carrés unis rendent le contour mesurable sans reprendre d’icône personnelle.
+async function roundLogos(browser) {
+  const errors=[];
+  const {page,context}=await localPage(browser,demo,'desktop',errors,()=>{},2);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAIUlEQVR4AYXBAQEAMAyDMI5/z52Dk7yx8SFBggQJEiRIOBZlAw06NgicAAAAAElFTkSuQmCC','base64');
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f0f"/></svg>';
+  const round={dsm:'png',cloudflare:'svg'};
+  const other={dsm:'svg',cloudflare:'png',github:'svg'};
+  const filename=ext=>'custom-0011223344556677.'+ext;
+  const logo=id=>page.locator('nav [data-key='+id+'] img');
+  try {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    let body;
+    await page.route(origin+'/portal/modules.txt',route=>route.fulfill({body,contentType:'text/plain'}));
+    for(const [id,ext] of [...Object.entries(round),...Object.entries(other)]) {
+      await page.route(origin+'/modules/'+id+'/'+filename(ext),route=>route.fulfill({
+        contentType:ext==='svg'?'image/svg+xml':'image/png',body:ext==='svg'?svg:png
+      }));
+    }
+    for(const images of [{},other,round]) {
+      const rows=catalog.map(line=>{
+        const [id,encoded]=line.split(' ');
+        if(!Object.hasOwn(other,id)) return line;
+        const spec=JSON.parse(Buffer.from(encoded,'base64'));
+        if(images[id]) spec.customIcon=filename(images[id]);
+        else delete spec.customIcon;
+        return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
+      });
+      body=[header,...rows,''].join('\n');
+      await page.goto(origin+'/');
+      await page.locator('nav.ready').waitFor();
+      for(const id of Object.keys(other)) {
+        const image=logo(id);
+        await image.waitFor();
+        assert.equal(await image.evaluate(n=>n.currentSrc.includes('/custom-')),!!images[id]);
+        if(images!==round || !images[id]) {
+          assert.equal(await image.evaluate(n=>getComputedStyle(n).clipPath),'none',id+' · image intacte');
+          continue;
+        }
+        const {width,height}=await image.boundingBox();
+        const face=await image.evaluate(n=>n.parentElement.getBoundingClientRect().width);
+        assert(Math.abs(width-height)<1 && width/face>.38 && width/face<.43,id+' · diamètre du logo');
+        const shape=await page.evaluate(async bytes=>{
+          const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}));
+          const canvas=document.createElement('canvas');
+          const w=canvas.width=bitmap.width,h=canvas.height=bitmap.height;
+          const ctx=canvas.getContext('2d');
+          ctx.drawImage(bitmap,0,0);
+          bitmap.close();
+          const pixels=ctx.getImageData(0,0,w,h).data;
+          // Écarter la frange anticrénelée et les arrondis de la capture.
+          for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+            const r=Math.hypot((x+.5)/w-.5,(y+.5)/h-.5);
+            const i=4*(w*y+x);
+            const ink=pixels[i]>200 && pixels[i+1]<45 && pixels[i+2]>200;
+            if(r<.44 && !ink) return 'intérieur manquant';
+            if(r>.54 && ink) return 'angle visible';
+          }
+          return 'disque';
+        },[...await image.screenshot()]);
+        assert.equal(shape,'disque',id+' · logo personnel');
+      }
+    }
+    assert.deepEqual(errors,[]);
+  } finally {await context.close()}
+}
+
 // Seules les réponses de la démo en mémoire changent. Les noms simulés
 // respectent le format versionné des deux ressources publiées par Rust.
 async function appearance(browser) {
@@ -772,6 +839,7 @@ async function appearance(browser) {
   for(const engine of ['chromium','webkit']) {
     const browser=await playwright[engine].launch();
     try {
+      await roundLogos(browser);
       for(const viewport of ['desktop','portrait']) for(const absent of [false,true]) {
         console.log(engine,viewport,'· premier relevé',absent?'indisponible':'retardé');
         await startup(browser,viewport,absent);

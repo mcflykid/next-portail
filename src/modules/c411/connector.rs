@@ -9,16 +9,22 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     // Une mise à jour différentielle ne représente pas l’inventaire complet.
     // Ne jamais compléter un delta avec des transferts conservés localement.
     const FALLBACK: &str = "seedbox:info-only";
-    if ctx.cache_get(FALLBACK).is_none() {
-        if let Ok(data) = sync(ctx) {
-            return Ok(data);
-        }
-        // Certains relais n’autorisent que la lecture historique. Mémoriser
-        // uniquement le besoin de repli pour éviter deux inventaires par cycle.
-        ctx.cache_put(FALLBACK, json!(true), 300);
+    let fallback = || {
+        let payload = ctx.api("seedbox", "/api/v2/torrents/info")?;
+        totals(crate::rows(&payload)?.iter(), None)
+    };
+    if ctx.cache_get(FALLBACK).is_some() {
+        return fallback();
     }
-    let payload = ctx.api("seedbox", "/api/v2/torrents/info")?;
-    totals(crate::rows(&payload)?.iter(), None)
+    let failure = match sync(ctx) {
+        Ok(data) => return Ok(data),
+        Err(error) => error,
+    };
+    // Seul un inventaire de repli complet justifie de le préférer
+    // temporairement. Une panne ne doit pas masquer un refus d’accès.
+    let data = fallback().map_err(|error| if failure == "auth" { failure } else { error })?;
+    ctx.cache_put(FALLBACK, json!(true), 300);
+    Ok(data)
 }
 
 fn sync(ctx: &Context) -> Result<Value> {
@@ -184,6 +190,40 @@ mod tests {
         for (key, state) in [("dlspeed", "downloading"), ("upspeed", "uploading")] {
             assert!(info(json!([{"state":state,(key):u64::MAX},{"state":state,(key):1}])).is_err());
         }
+    }
+
+    #[test]
+    fn denied_inventory_cannot_be_masked_by_an_unavailable_or_invalid_fallback() {
+        for failure in ["timeout", "http", "invalid"] {
+            let ctx = Context::mock(1, move |_, path| match path {
+                "/api/v2/sync/maindata" => Err("auth"),
+                "/api/v2/torrents/info" if failure == "invalid" => Ok(br#"[{}]"#.to_vec()),
+                "/api/v2/torrents/info" => Err(failure),
+                _ => panic!("lecture inattendue"),
+            });
+            for _ in 0..2 {
+                assert_eq!(read(&ctx, "downloads"), Err("auth"));
+            }
+        }
+        let ctx = Context::mock(1, |_, path| match path {
+            "/api/v2/sync/maindata" => Err("timeout"),
+            "/api/v2/torrents/info" => Err("auth"),
+            _ => panic!("lecture inattendue"),
+        });
+        assert_eq!(read(&ctx, "downloads"), Err("auth"));
+    }
+
+    #[test]
+    fn unavailable_fallback_does_not_delay_the_next_full_inventory() {
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let ctx = Context::mock(1, move |_, path| match path {
+            "/api/v2/sync/maindata" if n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 => {
+                Ok(br#"{"full_update":true,"torrents":{}}"#.to_vec())
+            }
+            _ => Err("timeout"),
+        });
+        assert_eq!(read(&ctx, "downloads"), Err("timeout"));
+        assert_eq!(read(&ctx, "downloads").unwrap()["downloads"]["count"], 0);
     }
 
     #[test]

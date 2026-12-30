@@ -50,7 +50,7 @@ export function iconView({link,data}) {
 
 export function detailView({list,x,data,format,rate}) {
   const stale=data.stale?.downloads!=null;
-  const uploads=data.stale?.uploads==null?data.uploads:null;
+  const uploads=data.stale?.uploads==null || data.stale.uploads===data.stale.downloads ? data.uploads : null;
   const down=measured(x.count)?x.count:null;
   const up=measured(uploads?.count)?uploads.count:null;
   indicators(list,[
