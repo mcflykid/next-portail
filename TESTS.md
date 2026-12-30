@@ -127,3 +127,32 @@ Pour l’inventaire d’image, `node --test tests/image-scan.test.mjs` exerce le
 - `cargo test --locked --test ownership --test provenance --test visibility` couvre les champs secondaires isolés, le changement de clé ou d’hôte, les refus et pannes, la reprise des affiches par fournisseur et les modules facultatifs. Un serveur HTTP local traite une demande Plex découpée en deux envois. Il doit attendre les en-têtes avant de valider la clé.
 - `cargo test --locked --lib access_tests` contrôle les sélecteurs communs et particuliers à chaud et sur reprise, le maintien des dates et des caches des voisins. `cargo test --locked --lib modules::volumes::` distingue jeton refusé, panne temporaire et mesures locales.
 - Pour D11 et D45, démarrer avec une entrée `afficher: false` et une autre utilisatrice du même service. Vérifier la liste de modules, les requêtes propres, les routes, les données, puis les deux sens de bascule et la compatibilité sans champ. Modifier un réglage de l’entrée masquée, sauvegarder et abîmer la copie de test du YAML. Au redémarrage, la configuration récupérée doit conserver ce réglage sans réactiver le module ni écraser le fichier invalide. Horloge et Météo ne peuvent pas être désactivées.
+
+## Comparaison animée de la version 0.2.0
+
+Trois passes au commit `549d8b4`, protocole 2, mêmes sept fichiers JSON, tailles et séquences que la référence. Chaque valeur est la médiane des trois mesures en millisecondes. La grille mesure le chargement initial, l’ouverture est la médiane de stabilisation, la fermeture et l’intervalle entre images sont les 95ᵉ centiles.
+
+| Moteur | Dimensions | Grille | Ouverture | Fermeture | Images |
+|---|---|---:|---:|---:|---:|
+| WebKit | 1440 × 910 | 193 | 253 | 217 | 19 |
+| WebKit | 390 × 844 | 97 | 252 | 215 | 19 |
+| WebKit | 844 × 390 | 98 | 256 | 216 | 18 |
+| WebKit | 320 × 568 | 97 | 253 | 217 | 19 |
+| Chromium | 1440 × 910 | 130 | 265 | 222 | 18 |
+| Chromium | 390 × 844 | 82 | 256 | 218 | 18 |
+| Chromium | 844 × 390 | 82 | 255 | 217 | 18 |
+| Chromium | 320 × 568 | 82 | 256 | 218 | 18 |
+
+Les 960 interactions ont conservé la cible et le focus, sans relecture de fiche à la réouverture et sans déplacement après stabilisation. La fermeture sur Chromium de bureau passe de 247, 240 et 245 ms avant correction à 225, 221 et 222 ms. Les transitions conservent leurs durées de 240 et 200 ms. WebKit de bureau a affiché le premier contenu AirVPN en 99, 28 et 33 ms contre 34 ms sur la référence. Le retard de la première passe ne se répète pas.
+
+Les 87 requêtes de départ incluent quatre nouveaux modules pour les préférences, le menu, les teintes et les gestes. Sur Chromium, après quatorze réouvertures, le tas supplémentaire reste sous 153 Kio et le nombre d’écouteurs ne croît pas. Le temps CPU mesuré sur ce parcours baisse de 13,5 à 36,5 % selon la taille de l’écran et la passe. Les compteurs CPU et mémoire du protocole Chrome restent indisponibles pour WebKit.
+
+Les 44 essais à froid aboutissent à un clic direct sur la croix, avec 0 px de dérive maximale. Sur les fenêtres en mouvement, les deux séries de 48 essais réussissent. Les 32 fermetures par le fond ou Échap réussissent également. Avec Alertes, les 352 interactions natives sont vérifiées séparément. Le changement de jeu interdit une comparaison directe de ces délais avec ceux de la version 0.1.0.
+
+Empreintes SHA-256 des fichiers de comparaison conservés hors dépôt
+
+- Jeu de sept JSON `105f46b5969cecba73ddcc5492647dca5e23f53b3f3041716693353471159744`
+- Application sans Alertes `a58d64beb82b582ace40303c3df85f3c96b472946a94f450cfb5c43c0847ab54`
+- Rapport 1 `8a0318604a0a640e94ebb872389437a4891ffd89fbd59d1142ab124bf4b6fe8b`
+- Rapport 2 `ef9bc0c22b12b8263869af30136bff5c2b3963c4761de82466622841ce6a1f96`
+- Rapport 3 `8f239387622cd721753b8085e8da4cda0956b181970c178b2aeaa3802f907b81`
