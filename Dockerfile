@@ -6,13 +6,14 @@ COPY site/modules/ site/modules/
 COPY src/ src/
 ENV RUSTFLAGS="-Cstrip=symbols --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN cargo build --locked --release
+RUN mkdir /layout && mkdir -m 0700 /layout/appdata /layout/out
 
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 LABEL org.opencontainers.image.source="https://github.com/mcflykid/next-portail" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="Next Portail"
 COPY --from=builder --chmod=0555 /build/target/release/next-portal /usr/local/bin/next-portal
-RUN mkdir -m 0700 /appdata /out && chown 1000:1000 /appdata /out
+COPY --from=builder --chown=1000:1000 /layout/ /
 COPY --chmod=0555 portal-start /usr/local/bin/portal-start
 COPY --chmod=0444 Caddyfile /etc/caddy/Caddyfile
 COPY --chown=1000:1000 --chmod=u=rwX,go=rX site/ /site/

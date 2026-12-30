@@ -73,3 +73,13 @@ test('la démo exige 28 jaquettes numérotées et refuse tout ajout ou suffixe a
   fs.writeFileSync(rules,original.replace('!src/demo-art/101.jpg',''));
   assert.notEqual(checkInventory().status,0,'ne pas réduire la collection en modifiant la liste');
 });
+
+test('la construction ne lance pas un exécutable étranger dans l’étage livré', t=>{
+  const {root,checkInventory}=inventory(t);
+  const file=path.join(root,'Dockerfile');
+  const current=fs.readFileSync(file,'utf8');
+  for(const instruction of ['RUN mkdir /essai', '  run --mount=type=tmpfs,target=/tmp true']) {
+    fs.writeFileSync(file,current+'\n'+instruction+'\n');
+    assert.notEqual(checkInventory().status,0);
+  }
+});

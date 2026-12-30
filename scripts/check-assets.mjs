@@ -58,4 +58,9 @@ for (const rule of rules) {
   assert(lstatSync(rule.slice(1)).isFile(), 'Fichier Docker requis absent');
 }
 assert.equal(expected.size,0,'Fichiers absents du contexte Docker : ' + [...expected].join(', '));
+// Une exécution émulée peut déposer son cache dans la couche livrée.
+// La vérification des octets et des propriétaires reste dans image-scan.
+const stages=readFileSync('Dockerfile','utf8').split(/^[ \t]*FROM[ \t]+/im);
+assert(stages.length===3 && !/^[ \t]*RUN\b/im.test(stages.at(-1)),
+  'Préparer les répertoires privés dans le constructeur uniquement');
 console.log(components.size, 'manifestes et', rules.length, 'fichiers du contexte vérifiés');
