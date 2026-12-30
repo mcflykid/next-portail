@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {prepare, quantile, cls, differences, summarize} = require('./measure.cjs');
+const {prepare, quantile, cls, differences, summarize, provenance} = require('./measure.cjs');
+const {assessHold, clickTarget, coldSummary} = require('./early-close.cjs');
 
 function sandbox(t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'next-portal-measure-'));
@@ -42,6 +43,12 @@ test('rejoue les mêmes données avec le nouveau site et refuse les autres origi
   fs.symlinkSync(report, path.join(current, 'link.js'));
   const after = prepare(current, path.join(tmp, 'après'), report);
   assert.equal(after.fixtures.timestamp, 100);
+  assert.match(after.application.sha256,/^[a-f0-9]{64}$/);
+  assert.notEqual(after.application.sha256,before.application.sha256);
+  fs.writeFileSync(path.join(current,'index.html'),'original');
+  const unchanged = prepare(current, path.join(tmp,'nouvelle-date'));
+  assert.deepEqual(unchanged.application,before.application);
+  assert.notEqual(unchanged.fixtures.sha256,before.fixtures.sha256);
   assert.equal(fs.readFileSync(after.resolve('https://mock.test/'), 'utf8'), 'modifié');
   assert.equal(JSON.parse(fs.readFileSync(after.resolve('https://mock.test/cadrans.json?v=2'))).timestamp, 100);
   for (const url of ['https://exemple.invalid/', 'http://mock.test/', 'https://mock.test/link.js',
@@ -69,7 +76,8 @@ test('le CLS retient la pire session hors interactions et coupe après cinq seco
 });
 
 test('une fermeture par le fond et un clic tardif ne valident pas la croix en mouvement', () => {
-  const normal = {phase:'first', contentMs:42, frames:[15, 17], closeHit:true, closed:true, focusReturned:true};
+  const normal = {phase:'first', contentMs:42, frames:[15,17], hitTest:true, downHit:true,
+    closeHit:true, closed:true, focusReturned:true};
   const rapid = {...normal, phase:'early', contentMs:2, moving:true};
   const result = summarize({
     samples:[normal, {...rapid, closeHit:false}, {...rapid, moving:false}, {...rapid, closed:false}],
@@ -77,17 +85,57 @@ test('une fermeture par le fond et un clic tardif ne valident pas la croix en mo
   });
   assert.equal(result.firstContentP50Ms, 42);
   assert.equal(result.earlyMisses, 2);
+  assert.equal(result.earlySamples, 3);
+  assert.equal(result.stableSamples, 1);
   assert.equal(result.earlyLate, 1);
   assert.equal(result.reopenContentP50Ms, null);
   assert.equal(result.cpuThreadMs, null);
 });
 
 test('distingue la fermeture effective du clic perdu et du scénario non exercé', () => {
-  const {assessHold} = require('./early-close.cjs');
-  const result = {pressed:true, clicked:true, released:true, received:true, closed:true, focusReturned:true};
+  const result = {pressed:true, clicked:true, released:true, received:true, closed:true, focusReturned:true,
+    distancePx:1, events:[{type:'click', hit:true}]};
   assert.deepEqual(assessHold(result), []);
   assert(assessHold({...result, received:false}).length);
   assert(assessHold({...result, pressed:false}).length);
   assert(assessHold({...result, closed:false}).length);
-  assert(assessHold({...result, clicked:false, released:false}).length);
+  const outside = {...result, clicked:false, events:[{type:'click', hit:false}]};
+  const absent = {...result, clicked:false, events:[]};
+  assert(assessHold(outside).length);
+  assert(assessHold(absent).length);
+  assert(assessHold({...result, distancePx:1.01}).length);
+  assert(assessHold({...result, distancePx:null}).length);
+  assert.deepEqual([result,outside,absent].map(clickTarget), ['direct','outside','absent']);
+  const summary = coldSummary([result,outside,absent,{errors:['interrompu']}]);
+  assert.equal(summary.attempts, 4);
+  assert.equal(summary.observed, 3);
+  assert.equal(summary.directClicks, 1);
+  assert.equal(summary.outsideClicks, 1);
+  assert.equal(summary.missingClicks, 1);
+});
+
+test('des phases sans échantillons ne produisent pas de mesures rassurantes', () => {
+  const empty = summarize({samples:[], errors:['échec'], requests:[], metrics:{}});
+  assert.equal(empty.earlySamples, 0);
+  assert.equal(empty.stableSamples, 0);
+  for (const key of ['earlyMisses','stableMisses','focusFailures','framesOver33ms','bytes','reopenSheetRequests']) {
+    assert.equal(empty[key],null,key);
+  }
+  const cold = coldSummary([{errors:['échec']}]);
+  assert.equal(cold.observed,0);
+  assert.equal(cold.directClicks,null);
+  assert.equal(cold.maxDriftPx,null);
+});
+
+test('refuse une autre plateforme ou taille et signale les limites des rapports historiques', () => {
+  const application = {sha256:'a'.repeat(64), files:1};
+  const reference = provenance({application},'early-close/2','1.65.1');
+  const compare = previous => provenance({previous,application},'early-close/2','1.65.1');
+  assert.throws(() => compare({...reference,platform:'autre'}), /platform/);
+  assert.throws(() => compare({...reference,viewports:{portrait:[390,800]}}), /viewports/);
+  assert.throws(() => compare({...reference,application:null}), /empreinte/);
+  const historical = compare({playwright:'1.65.1',protocol:'early-close/1'});
+  assert.deepEqual(historical.reference.unverified,['application','platform','viewports']);
+  assert.equal(historical.reference.application,null);
+  assert.deepEqual(compare(reference).reference.unverified,[]);
 });

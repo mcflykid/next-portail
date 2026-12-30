@@ -13,12 +13,20 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 08 corrige la promotion et les workflows. 09 vérifie Safari et renforce les sondes. 10 assure les revues. La condition de poursuite P0 est démontrée. Les réservations P1-A de 02, P1-B de 05 et P1-C de 07 peuvent être engagées dans leurs fichiers de PLAN en conservant la référence avant modification.
+01 garde les documents, scripts de vérification et sécurité, l’intégration, Cargo et l’environnement Docker. 10 assure les revues. La condition de poursuite P0 est démontrée. Les réservations P1-A de 02, P1-B de 05 et P1-C de 07 sont engagées dans les fichiers de PLAN. Précisions des réservations en cours
 
-**Première action inachevée** — Revoir les correctifs de contrôle puis exécuter P1-A à C en parallèle. Commencer par reproduire F01, F05, F08 et le déplacement de la croix. Revalider les incréments. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+- 02 couvre également la visibilité du prédicat de disponibilité dans releases et la péremption des sorties dans Engine::publish.
+- 05 ajoute les scénarios d’intégration et des cadrans. 01 réserve le contrôle du relais Docker dans config.rs et context.rs.
+- 07 couvre le chargement dans weather, les styles de panneaux et la recette interaction-reliability. 09 a libéré les sondes de mesure et Safari.
+
+**Première action inachevée** — Revoir les correctifs de contrôle de f2edfa4 et le protocole 2, finir P1-A à C puis revalider. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 ### Complément de reprise
 
 Le banc arm64 a également construit la référence depuis les fichiers inchangés et vérifié les trois profils. La production de métadonnées Docker 29 a motivé une vérification complémentaire de l’annotation de configuration de l’image. Sur copie sans distant, le marqueur synthétique annoté pour exemption provoque bien un refus Gitleaks en mode historique et en mode dossier (code 23 pour chacun). Les nouveaux scénarios vérifient aussi un échec Git initial ou final sans sortie, la présence de chaque suite et le refus d’un fichier Docker concurrent. La relecture de ces correctifs reste à faire.
 
 Le pilote Safari 27.3.1 répond au contrôle de disponibilité. La création effective d’une session dédiée a expiré avant toute visite de la démo, sans fenêtre pilotée ni réglage modifié. Les tests de protection du banc passent, la recette Safari réelle reste ouverte. Ne pas confondre cette limite avec les deux moteurs de test.
+
+Le banc x86 isolé, doté de son propre noyau, confirme les trois modes minimal, partiel et démo sur le manifeste amd64 épinglé de 0.1.0, sans aucune modification de la sonde de santé. Aucun conteneur ni volume résiduel. Cette validation ne vaut que pour la référence.
+
+La sonde à froid renforcée confirme 11 clics sur la croix, 33 hors cible et 9 fenêtres restées ouvertes sur 44 essais de la référence, avec un déplacement maximal de 312,05 px. Le protocole 2 conserve les octets et les empreintes des données et de l’application séparément. 79 tests Node réussis sur le lot avec ces contrôles.

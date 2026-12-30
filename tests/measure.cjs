@@ -36,6 +36,14 @@ function prepare(input, output, compare) {
     }
   }
   collect(root);
+  // Séparer le code, les styles et les ressources des relevés JSON rejoués.
+  const assets = createHash('sha256');
+  for (const name of [...files.keys()].sort()) {
+    const bytes = fs.readFileSync(files.get(name));
+    files.set(name,bytes);
+    assets.update(name + '\0' + bytes.length + '\0').update(bytes);
+  }
+  const application = {files:files.size, sha256:assets.digest('hex')};
   const data = new Map();
   const hash = createHash('sha256');
   for (const name of fs.readdirSync(source).sort()) {
@@ -50,6 +58,14 @@ function prepare(input, output, compare) {
   const fixtures = {timestamp, sha256:hash.digest('hex')};
   if (previous) assert.deepEqual(fixtures, previous.fixtures, 'Données de référence modifiées');
   fs.mkdirSync(destination, {mode:0o700});
+  // Servir exactement les octets qui ont été mesurés, même si la sortie
+  // d'origine est régénérée pendant la passe.
+  for (const [name,bytes] of files) {
+    const file = path.join(destination, 'application', name.slice(1));
+    fs.mkdirSync(path.dirname(file), {recursive:true, mode:0o700});
+    fs.writeFileSync(file, bytes, {mode:0o600});
+    files.set(name,file);
+  }
   const snapshots = path.join(destination, 'fixtures');
   fs.mkdirSync(snapshots, {mode:0o700});
   fs.writeFileSync(path.join(snapshots, marker), 'isolated', {mode:0o600});
@@ -62,7 +78,30 @@ function prepare(input, output, compare) {
     const target = new URL(url);
     if (target.origin === origin) return files.get(target.pathname === '/' ? '/index.html' : target.pathname);
   }
-  return {resolve, fixtures, destination, previous};
+  return {resolve, fixtures, application, destination, previous};
+}
+
+function provenance({application, previous}, protocol, playwright) {
+  const metadata = {protocol, playwright, platform:process.platform + '-' + process.arch, viewports, application};
+  if (!previous) return metadata;
+  // Les premiers rapports ne consignaient pas le site mesuré. La sonde froide
+  // d'origine omettait aussi les dimensions et la plateforme. Ne rien inférer.
+  const historical = previous.protocol === (protocol === 2 ? 1 : 'early-close/1');
+  assert(historical || previous.protocol === protocol, 'Protocole incompatible');
+  const unverified = [];
+  if (historical && !previous.application) unverified.push('application');
+  else assert(/^[a-f0-9]{64}$/.test(previous.application?.sha256), 'Rapport sans empreinte applicative');
+  for (const key of ['playwright','platform','viewports']) {
+    if (previous.protocol === 'early-close/1' && key !== 'playwright' && previous[key] == null) {
+      unverified.push(key);
+    } else assert.deepEqual(metadata[key], previous[key], 'Comparaison incompatible, vérifier ' + key);
+  }
+  metadata.reference = {protocol:previous.protocol, application:previous.application ?? null, unverified};
+  if (unverified.length) {
+    metadata.reference.note = 'Rapport historique. Champs absents de la référence et non vérifiables — ' + unverified.join(', ');
+    console.warn(metadata.reference.note);
+  }
+  return metadata;
 }
 
 function quantile(values, q) {
@@ -97,12 +136,16 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
   const repeat = samples.filter(s => s.phase === 'reopen');
   const stable = [...first, ...repeat];
   const frames = stable.flatMap(s => s.frames ?? []);
-  const failed = s => !s.closeHit || !s.closed;
-  const change = (key, from = 'first') => {
-    const delta = metrics.reopen?.[key] - metrics[from]?.[key];
-    return Number.isFinite(delta) ? delta : null;
+  const failed = s => !s.hitTest || !s.downHit || !s.closeHit || !s.closed;
+  const focus = samples.filter(s => s.closed);
+  const change = key => {
+    const a = metrics.first?.[key], b = metrics.reopen?.[key];
+    return repeat.length && Number.isFinite(a) && Number.isFinite(b) ? b-a : null;
   };
+  const count = (values, predicate) => values.length ? values.filter(predicate).length : null;
   return {
+    firstSamples:first.length, reopenSamples:repeat.length, earlySamples:early.length,
+    stableSamples:stable.length, frameIntervals:frames.length, focusChecks:focus.length,
     readyMs:startup?.readyMs ?? null, stableMs:startup?.stableMs ?? null,
     firstContentP50Ms:quantile(first.map(s => s.contentMs), .5),
     firstContentP95Ms:quantile(first.map(s => s.contentMs), .95),
@@ -111,21 +154,22 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
     openStableP50Ms:quantile(stable.map(s => s.stableMs), .5),
     closeP95Ms:quantile(stable.map(s => s.closeMs), .95),
     frameP95Ms:quantile(frames, .95), frameMaxMs:quantile(frames, 1),
-    framesOver33ms:frames.filter(ms => ms > 33.33).length,
+    framesOver33ms:count(frames, ms => ms > 33.33),
+    maxLayoutDriftPx:quantile(stable.map(s => s.layoutDriftPx), 1),
     cls:cls(shifts), longTasks:longTasks?.length ?? null,
-    earlyMisses:early.filter(failed).length, earlyLate:early.filter(s => !s.moving).length,
-    stableMisses:stable.filter(failed).length,
-    focusFailures:samples.filter(s => s.closed && !s.focusReturned).length,
-    startupRequests:requests.filter(r => r.phase === 'startup').length,
-    requests:requests.length, bytes:requests.reduce((n,r) => n + r.bytes, 0),
-    reopenSheetRequests:requests.filter(r => r.phase === 'reopen' && /^\/(?:details-|nouveautes\.)/.test(r.path)).length,
+    earlyMisses:count(early,failed), earlyLate:count(early,s => !s.moving),
+    stableMisses:count(stable,failed), focusFailures:count(focus,s => !s.focusReturned),
+    startupRequests:count(requests,r => r.phase === 'startup'),
+    requests:requests.length || null, bytes:requests.length ? requests.reduce((n,r) => n+r.bytes, 0) : null,
+    reopenSheetRequests:repeat.length ? count(requests,r =>
+      r.phase === 'reopen' && /^\/(?:details-|nouveautes\.)/.test(r.path)) : null,
     cpuThreadMs:change('ThreadTime') == null ? null : change('ThreadTime')*1000,
     reopenHeapDeltaBytes:change('JSHeapUsedSize'), reopenNodeDelta:change('Nodes'),
     reopenListenerDelta:change('JSEventListeners'), errors:errors.length
   };
 }
 
-module.exports = {prepare, quantile, differences, cls, summarize, origin, viewports, localPage};
+module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage};
 
 // Exécuté dans le navigateur. Les dates de navigation, de clic et de rendu utilisent
 // la même horloge monotone, indépendante des allers-retours avec Playwright.
@@ -417,8 +461,8 @@ async function main() {
   const playwright = require('playwright');
   const demo = prepare(...positionals, values.compare);
   const report = {
-    protocol:1, fixtures:demo.fixtures, playwright:require('playwright/package.json').version,
-    platform:process.platform + '-' + process.arch, viewports, priority, results:[],
+    ...provenance(demo,2,require('playwright/package.json').version),
+    fixtures:demo.fixtures, priority, results:[],
     notes:[
       'Playwright WebKit ne mesure pas Safari. Les formats mobiles émulent le tactile à DPR 1.',
       'Démo locale interceptée, cache HTTP désactivé, octets des corps de fichiers sans compression.',
@@ -428,11 +472,7 @@ async function main() {
       'Chromium mesure le temps CPU du thread principal et le tas après GC pendant les deux tours de réouverture.'
     ]
   };
-  if (demo.previous) {
-    for (const key of ['protocol','playwright','platform','viewports','priority']) {
-      assert.deepEqual(report[key], demo.previous[key], 'Comparaison incompatible, vérifier ' + key);
-    }
-  }
+  if (demo.previous) assert.deepEqual(priority, demo.previous.priority, 'Séquence de fenêtres incompatible');
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
     try {
@@ -448,7 +488,7 @@ async function main() {
           result.errors.push(e.message);
         }
         result.summary = summarize(result);
-        if (previous) result.delta = differences(previous.summary, result.summary);
+        if (previous) result.delta = differences(summarize(previous), result.summary);
         report.results.push(result);
         fs.writeFileSync(path.join(demo.destination, 'report.json'), JSON.stringify(report, null, 2), {mode:0o600});
         console.log(engine, viewport, JSON.stringify(result.summary));

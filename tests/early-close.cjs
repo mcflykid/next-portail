@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {parseArgs} = require('node:util');
-const {prepare, localPage, origin, viewports} = require('./measure.cjs');
+const {prepare, provenance, quantile, localPage, origin, viewports} = require('./measure.cjs');
 
 // node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]
 // La réponse arrive pendant un appui immobile de 120 ms, après le zoom initial.
@@ -15,16 +15,40 @@ const resources = {
 const holdMs = 120;
 const close = 'dialog[open] header button[aria-label="Fermer"]';
 
+function clickTarget(s) {
+  const click = s.events?.find(e => e.type === 'click');
+  if (!click) return 'absent';
+  return click.hit && s.clicked ? 'direct' : 'outside';
+}
+
+function coldSummary(results) {
+  const observed = results.filter(s => Array.isArray(s.events));
+  const count = test => observed.length ? observed.filter(test).length : null;
+  return {
+    attempts:results.length, observed:observed.length,
+    directClicks:count(s => clickTarget(s) === 'direct'),
+    outsideClicks:count(s => clickTarget(s) === 'outside'),
+    missingClicks:count(s => clickTarget(s) === 'absent'),
+    stillOpen:count(s => !s.closed), repliesDuringPress:count(s => s.received),
+    measuredDrifts:observed.filter(s => Number.isFinite(s.distancePx)).length,
+    maxDriftPx:quantile(observed.map(s => s.distancePx), 1)
+  };
+}
+
 function assessHold(s) {
   const errors = [];
   if (!s.received) errors.push('réponse absente pendant l’appui');
   if (!s.pressed) errors.push('appui hors croix');
-  if (!s.released && !s.clicked) errors.push('relâchement et clic hors croix');
+  if (!s.released) errors.push('relâchement hors croix');
+  const target = clickTarget(s);
+  if (target !== 'direct') errors.push(target === 'absent' ? 'clic absent' : 'clic hors croix');
+  if (!Number.isFinite(s.distancePx)) errors.push('déplacement non mesuré');
+  else if (s.distancePx > 1) errors.push('déplacement de la croix supérieur à 1 px');
   if (!s.closed) errors.push('fenêtre encore ouverte');
   if (s.closed && !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {assessHold};
+module.exports = {assessHold, clickTarget, coldSummary};
 
 async function exercise(browser, demo, sample) {
   const {id, viewport, input, errors} = sample;
@@ -93,6 +117,7 @@ async function exercise(browser, demo, sample) {
       received:finishedAt >= pressedAt && finishedAt <= releasedAt,
       pressed:hit('pointerdown'), released:hit('pointerup'), clicked:hit('click')
     });
+    sample.clickTarget = clickTarget(sample);
     errors.push(...assessHold(sample));
   } finally {
     gate.resolve();
@@ -105,11 +130,12 @@ async function main() {
   assert.equal(positionals.length, 2, 'node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals, values.compare);
-  const report = {protocol:'early-close/1', fixtures:demo.fixtures, resources, holdMs,
-    playwright:require('playwright/package.json').version, results:[],
+  const report = {...provenance(demo,'early-close/2',require('playwright/package.json').version),
+    fixtures:demo.fixtures, resources, holdMs, results:[],
     note:'Souris sur les deux moteurs, appui tactile séparé via CDP sur Chromium mobile. WebKit ne mesure pas Safari.'};
   if (demo.previous) {
-    for (const key of ['protocol','playwright','holdMs','resources']) assert.deepEqual(report[key], demo.previous[key]);
+    for (const key of ['holdMs','resources']) assert.deepEqual(report[key], demo.previous[key]);
+    report.reference.summary = coldSummary(demo.previous.results);
   }
   for (const engine of ['webkit','chromium']) {
     const browser = await playwright[engine].launch();
@@ -127,11 +153,13 @@ async function main() {
           } catch (e) {
             sample.errors.push(e.message);
           }
-          if (previous) sample.before = {distancePx:previous.distancePx, closed:previous.closed, errors:previous.errors};
+          if (previous) sample.before = {distancePx:previous.distancePx, closed:previous.closed,
+            clickTarget:previous.events ? clickTarget(previous) : null, errors:previous.errors};
           report.results.push(sample);
           console.log(engine, viewport, input, id, sample.distancePx ?? '?', 'px', sample.errors);
           if (sample.errors.length) process.exitCode = 1;
         }
+        report.summary = coldSummary(report.results);
         fs.writeFileSync(path.join(demo.destination, 'report.json'), JSON.stringify(report, null, 2), {mode:0o600});
       }
     } finally {
