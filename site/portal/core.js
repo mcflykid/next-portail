@@ -197,11 +197,12 @@ function detachView() {
 }
 async function dismiss() {
   if (closing || !panel.open) return;
+  const startTime=document.timeline.currentTime;
   closing = true;
   const trigger=selected;
   detachView();
   try {
-    await transition(true);
+    await transition(true,startTime);
   } catch {
     // L'annulation de l'animation ne doit jamais bloquer la fermeture.
   } finally {
