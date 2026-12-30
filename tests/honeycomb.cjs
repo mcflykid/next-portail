@@ -372,22 +372,44 @@ async function proximity(page,settled) {
        edge.hasAttribute('transform') || +parseFloat(style.strokeWidth)!==2.55) return false;
     const stops=[...gradient.querySelectorAll('stop')].map(n=>getComputedStyle(n).stopColor);
     if(new Set(stops).size<4 || stops.at(-1)!==style.color) return false;
-    const transform=()=>gradient.gradientTransform.animVal.getItem(0).matrix;
-    const duration=gradient.querySelector('animateTransform').getSimpleDuration();
-    const at=svg.getCurrentTime();
-    svg.pauseAnimations();
-    try {
-      svg.setCurrentTime(0);
-      const a=transform().a;
-      svg.setCurrentTime(duration/4);
-      const b=transform().b;
-      svg.setCurrentTime(duration);
-      return Math.abs(a-1)<.01 && Math.abs(b-1)<.01 && Math.abs(transform().a-a)<.01;
-    }finally{
-      svg.setCurrentTime(at);
-      svg.unpauseAnimations();
-    }
+    return gradient.getAttribute('gradientUnits')==='userSpaceOnUse' && gradient.r.animVal.value===52;
   }),'Seule la couleur du contour unique doit évoluer, sans second trait');
+  // Pointeur immobile, observer un tour réel. Comparer les positions aux
+  // horodatages du moteur, sans supposer de cadence ni de phase au survol.
+  const period=2800;
+  const samples=await glint.evaluate(async(gradient,period)=>{
+    const path=gradient.ownerSVGElement.querySelector('path');
+    const frame=()=>JSON.stringify(path.getBoundingClientRect());
+    const initial=frame(),points=[];
+    do {
+      const time=await new Promise(requestAnimationFrame);
+      if(points.length && time-points[0][0]<period && time-points.at(-1)[0]<period/16) continue;
+      if(!gradient.isConnected || gradient.ownerSVGElement!==path.ownerSVGElement ||
+         !getComputedStyle(path).stroke.includes('#'+gradient.id) || frame()!==initial)
+        throw Error('Reflet détaché du contour ou trait déplacé');
+      points.push([time,gradient.cx.animVal.value,gradient.cy.animVal.value]);
+    } while(points.at(-1)[0]-points[0][0]<period);
+    return points;
+  },period);
+  assert.ok(samples.length>=9,'Plusieurs positions du reflet sur un tour complet');
+  const [[start,x,y]]=samples;
+  for(const [time,cx,cy] of samples) {
+    const angle=(time-start)*2*Math.PI/period;
+    assert.ok(Math.abs(Math.hypot(cx,cy)-52)<.01,'Rayon constant du reflet');
+    const dx=cx-(x*Math.cos(angle)-y*Math.sin(angle));
+    const dy=cy-(x*Math.sin(angle)+y*Math.cos(angle));
+    assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
+  }
+  assert.equal(await glint.evaluate(g=>g.gradientTransform.animVal.numberOfItems),0,'Aucune rotation superposée');
+  const tint=await glint.evaluate(g=>{
+    const reference=document.createElement('span');
+    reference.style.color='color-mix(in srgb,'+getComputedStyle(g).color+' 5%,black)';
+    document.body.append(reference);
+    const fill=getComputedStyle(reference).color;
+    reference.remove();
+    return fill;
+  });
+  assert.equal(center.bookorbit.fill,tint,'Teinte centrale à 5 % de la couleur du trait sur noir');
   const fixed=state=>{
     for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
   };
@@ -403,8 +425,12 @@ async function proximity(page,settled) {
   const edge=await snapshot();
   fixed(edge);
   assert(edge[side].size>center[side].size && edge.bookorbit.size<center.bookorbit.size);
-  for(const [id,p] of Object.entries(rest))
-    if(Math.hypot(p.x-book.x,p.y-book.y)>2.1*book.step) assert.equal(edge[id].size,p.size);
+  for(const [id,p] of Object.entries(rest)) {
+    if(Math.hypot(p.x-book.x,p.y-book.y)<=2.1*book.step) continue;
+    assert.equal(edge[id].size,p.size);
+    assert.equal(center[id].fill,p.fill,id+' · aucun fond de survol à distance');
+    assert.equal(edge[id].fill,p.fill,id+' · aucune teinte à distance après déplacement');
+  }
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{value:true,configurable:true});
     document.dispatchEvent(new Event('visibilitychange'));

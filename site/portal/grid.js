@@ -20,22 +20,32 @@ function trackPointer(blocked) {
     '<stop offset=".24" stop-color="color-mix(in srgb,currentColor 37%,white)"/>'+
     '<stop offset=".52" stop-color="color-mix(in srgb,currentColor 67%,white)"/>'+
     '<stop offset=".78" stop-color="color-mix(in srgb,currentColor 92%,white)"/>'+
-    '<stop offset="1" stop-color="currentColor"/>'+
-    '<animateTransform attributeName="gradientTransform" type="rotate" from="0" to="360" dur="2.8s" repeatCount="indefinite"/>';
-  let lit=new Set(),pending,target,x,y;
+    '<stop offset="1" stop-color="currentColor"/>';
+  let lit=new Set(),pending,rotation,target,x,y;
+  // Animer la source du reflet, sans dépendre de l'animation SVG d'un
+  // dégradé déplacé entre deux icônes. Aucune mesure de grille par image.
+  function rotate(time) {
+    if(!glint.isConnected || document.hidden || !motion.matches) return clear();
+    const angle=(time%2800)*(2*Math.PI/2800);
+    glint.setAttribute('cx',(52*Math.cos(angle)).toFixed(3));
+    glint.setAttribute('cy',(52*Math.sin(angle)).toFixed(3));
+    rotation=requestAnimationFrame(rotate);
+  }
   function clear() {
     if(pending) cancelAnimationFrame(pending);
-    pending=0;
+    if(rotation) cancelAnimationFrame(rotation);
+    pending=rotation=0;
     glint.remove();
     for(const node of lit) node.style.removeProperty('--proximity');
     lit.clear();
   }
-  function paint() {
+  function paint(time) {
     pending=0;
     if(document.hidden || blocked() || !motion.matches || !nav.contains(target)) return clear();
     const border=target.querySelector('.orbit svg');
     if(!border) return clear();
     if(glint.parentNode!==border) border.append(glint);
+    if(!rotation) rotate(time);
     const next=new Map();
     for(const node of nav.querySelectorAll('div:not([hidden]) > :is(a,button)[data-key]:not([hidden])')) {
       const r=node.getBoundingClientRect();
