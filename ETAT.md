@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier lot Rust vérifié sur copie locale `4a83acf` (361 tests Rust, format et Clippy strict). Les fournisseurs et canaux privés sont raccordés à la transaction de publication. Les destinataires et réponses restent simulés pour toute la recette. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P3 en consolidation, préparation de P4. Dernier lot Rust vérifié sur copie locale `abde812` (397 tests Rust, format et Clippy strict, 216 fichiers de construction). Les fournisseurs et canaux privés sont raccordés à la transaction de publication. Les destinataires et réponses restent simulés pour toute la recette. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,10 +13,10 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-**Première action inachevée** — vérifier les réserves de coût, silence, temporisation et arrêt ponctuel de P3-B. Raccorder le retour des collectes et l’invalidation d’une bibliothèque remplacée. Régénérer les deux démos et examiner les dernières corrections de 07. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — sur données de test, vérifier le refus des envois expirés et le mode ponctuel, puis la collecte des services aux dates décalées. Reprendre la recette et les preuves documentaires sur démo intégrée. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections du dépôt.
 
 - 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
-- 07 détient les derniers correctifs de prononciation et de relevé électrique. 09 assurera la relecture. 06 détient les licences et notices. 01 conserve `.gitattributes` et les preuves visuelles de documentation, dont le générateur et les images de démonstration. 08 corrige le contrôle des couches après la revue de 10.
+- 02, 04, 05, 06, 07, 08 et 09 ont remis leurs lots. 04 et 06 préparent les données publiques de provenance Alpine et Go hors dépôt. 01 reprend `scripts/previews.cjs`, les images des guides et les tests documentaires. 10 assure les revues indépendantes des corrections de dates, des alertes de collecte et de la distribution.
 - 02 et 03 ont libéré leurs fichiers. 01 prend les ajustements de la revue P3-B par 10. Les reprises et les preuves de chaque revue sont consignées en fin de journal.
 - Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
@@ -170,3 +170,28 @@ c0daeda a été revu par 09. 07 réserve `site/modules/alerts/widget.js`, `tests
 01 réserve `docs/alertes.md`, `scripts/previews.cjs`, `docs/dashboard.png`, `docs/weather.png`, `docs/previews` et les commandes de recette et workflows correspondants. Conserver le répertoire privé de reprise, sans transférer ses journaux ni ses images de contrôle dans Git.
 
 dde32bf. Le coût exact de 123 millionièmes était compté 124, et deux avis étaient émis à tort à la suite d’une brève rechute ou d’un recul d’horloge. Les trois échecs ont été reproduits puis corrigés. 365 tests Rust et 214 ressources du contexte validés. Relecture de 10 en cours. Les contrôles de délai avant émission et le mode ponctuel restent à faire.
+
+02 réserve `src/journal.rs`, `src/appdata.rs` et `src/catalog.rs` pour les diagnostics structurés. 01 conserve `src/lib.rs`, `src/main.rs`, `src/engine.rs` et les tests binaires pour le raccordement. 01 réserve également le changement de version de reprise électrique dans `src/state.rs`, `tests/state.rs` et `scripts/rehearse.sh`.
+
+07 reprend de 01 le seul générateur `scripts/previews.cjs`. 01 conserve les captures distribuées issues du jeu synthétique vérifié, les deux README et les contrôles de documentation. 09 a confirmé que 5ff2c4b levait les deux réserves d’affichage et de voix, sur WebKit et Chromium. 10 a confirmé les 83 essais de 07749cb et l’inventaire du témoin historique.
+
+09 reprend temporairement le seul `tests/verify.test.mjs` pour la preuve distincte des quatre exécutions du collecteur et des deux parcours de grille. 01 conserve `scripts/verify.sh` et reprendra les autres contrôles de livraison de ce test après gel. 02 a remis les trois fichiers des journaux, raccordement par 01.
+
+- 5ff2c4b. 365 essais Rust, 40 contrôles Node ciblés, 22 scénarios Alertes et 48 ouvertures des fiches sur la démo régénérée. Les deux réserves de 09 sont levées.
+- 07749cb. 83 essais de couches, métadonnées et santé, 11 couches recoupées sur le témoin arm64, revu par 10. Les images candidates restent à vérifier.
+- 7996f46. Les faux coûts et une tentative tardive de consultation de solde sont refusés. Les nouveaux épisodes observés pendant un recul d’horloge ne passent qu’après réexamen. 368 essais Rust.
+- fec5172. 152 paquets, 305 références, 123 notices distinctes comparées aux archives et six essais ciblés. 04 confirme la fidélité aux octets. Obligations de rapprochement à inclure dans les commandes de recette.
+- f96df7d. Le changement de fuseau entre écritures et reprise, refusé avant correction, passe dans les deux sens testés avec un ancrage privé de la journée. 370 essais Rust dont la mise à niveau du schéma v3. Avis favorable de 10 avec un cas limite identifié sur une base v2 intermédiaire non diffusée, à reprendre. Rejouer aussi les migrations en conteneur.
+
+01 reprend les fichiers de tests de 09 après gel pour les contrôles de licences, de notices et d’images. 01 conserve les ajustements aux rapports, aux avis et au déclenchement dans `src/{report,providers,notifications,runtime,engine,main}.rs` et sous-modules, le raccordement des fichiers de 02 et 04 et leurs tests. Deux contre-épreuves de recul d’horloge partiel ont échoué sur f96df7d. 04 vérifie les sources publiques des paquets Alpine hors dépôt.
+
+## Reprise des diagnostics et des dates
+
+- 6a644c9. 29 tests du lanceur sur copies indépendantes, sans moteur. 09 a vérifié 28 mutations individuelles, 10 a confirmé les sorties 41 à 44 et refusé ses huit mutations.
+- 45065e5. Réservations en double et perte du retour après un recul partiel reproduites. 373 essais Rust, avis favorable de 10 pour le recul simple avec réserve sur deux corrections d’heure successives.
+- 8eef858. Échec de reprise des deux v2 déjà converties au jour civil, reproduit puis corrigé. Les 366 journées mesurées restent disponibles au dernier relevé. À la date courante, 355 journées sur la fenêtre annuelle à J−11 et 365 à J−1. L’essai qui exigeait 366 à ces deux dates interrogeait la mauvaise fenêtre. Les deux bornes sont désormais vérifiées ainsi que la corruption d'une ancre malgré une empreinte conforme. 374 essais et relecture favorable de 10.
+- f2b236f. 392 essais. La perte commune aux trois galeries et le changement de sélection des bibliothèques conservaient un état inexact, reproduit sur copie. Un seul avis privé par ouverture, un seul avis de retour confirmé et pas de critique artificielle. La revue de 10 a signalé un cas de sources décalées.
+- 4ac8bc0. Sur deux reculs d’heure, la première simulation annonçait le retour à 1090 au lieu d’attendre au moins 1140 et la seconde notifiait la perte à 1030 et à 1045. Après correction, 393 essais.
+- abde812. Deux erreurs de lecture des journaux sur binaire reproduites avec un faux serveur HTTP local et une mauvaise configuration. 397 essais Rust réussis, avec diagnostics JSON et contrôle des marqueurs privés.
+
+01 réserve `src/dispatch.rs`, les deux familles de tests d’émission, `tests/journal.rs` et les contrôles de construction liés. Les dossiers de remise par les rôles sont privés. Ne jamais intégrer les journaux ou les relevés d’exploitation au projet.
