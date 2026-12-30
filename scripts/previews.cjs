@@ -21,8 +21,7 @@ function check(ok,message='Projection de démonstration non conforme') {
 // comprises. Toute nouvelle variante exige une revue des données publiables.
 // Les champs qui dépendent du cycle sont contrôlés séparément ci-dessous.
 const fingerprints={
-  cadrans:'7dae2878257ab01b7c6ed1ec818284eab1f5c350f411903c40e7386a71d7d2f5',
-  'details-downloads':'e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840',
+  cadrans:'a6f6ab81dd1f036dc5cc0a3d27a066b4b88cc04fa1029ceaedeb32dce1a1d5a0',
   'details-plex':'a0b09267e96891b46de1bdf131635dc1daede5478c845b2b9ffeeae7c1998d3c',
   'details-releases':'b8a283f5463cd7a8843efa3d87af9ac9c942b8213c51c6a79d749e09d939a26d',
   'details-requests':'b4769f94c4df2a251825771a72377c1ae72927d8636387fc9b23e2c3e0a0b272',
@@ -91,7 +90,7 @@ function application(read) {
     if(id==='clock') spec.interface={
       apparence:{accent:'#93dbff',animations:true,espacement_px:8,flou_px:12,
         fond:'#101522',theme:'sombre',titre:'Next Portail',animation_fond:'pulse',matiere_fond:'plastique'},
-      apercu_matieres:true,categories:[{id:'accueil',nom:'Accueil',ordre:1}],raccourcis:[]
+      apercu_matieres:true,apercu_lectures:true,categories:[{id:'accueil',nom:'Accueil',ordre:1}],raccourcis:[]
     };
     spec.assets=['widget.js','style.css'].filter(file=>exists(path.join(site,dir,file)));
     const assets=spec.icon?[spec.icon,...spec.assets]:spec.assets;
@@ -153,6 +152,8 @@ function validateData(read) {
   }
   for(const key in d.observed)d.observed[key]=near(d.observed[key]);
   for(const state of Object.values(d.galleryStatus))state.at=near(state.at);
+  check(same(d.downloads,{count:1,speed:12000,stalled:false,eta:3750,sharing:3,freeBytes:137438953472}));
+  check(same(d.uploads,{count:1,speed:2000})&&d.waiting===0);
   check(same(d.freebox,{down:80000,up:600,bandwidth_down:8000000000,bandwidth_up:700000000,uptime:200000,missed:2}));
   check(gallery.Films.some(item=>item.cover===values['details-requests'][0].cover));
   for(const points of [d.system.history,d.system.temperatures])

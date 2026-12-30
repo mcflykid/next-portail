@@ -52,7 +52,7 @@ const hidden = 'bookorbit disks operation services volumes waiting';
 const sample = keys => JSON.stringify({
   failures:{}, observed:Object.fromEntries(keys ? keys.split(' ').map(k => [k,true]) : []),
   status:{weather:{state:'unconfigured'},cpu:{state:'unconfigured'}}, weatherRevision:1,
-  versions:{additions:1,downloads:1,plex:1,releases:1,requests:1}
+  versions:{additions:1,plex:1,releases:1,requests:1}
 });
 const smoke = `#!/bin/sh
 set -eu

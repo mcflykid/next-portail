@@ -47,7 +47,17 @@ pub fn context() -> Context {
      ("dockhand",_)=>json!([{"containers":{"pendingUpdates":1}}]),
      ("gluetun",_)=>json!({"country":"France","city":"Port Lumière","location":"48.50,-5.75"}),
      ("airvpn",_)=>json!({"result":"ok","user":{"expiration_days":30},"sessions":[{"device_name":"test","connected_since_unix":now-800,"bytes_write":10000,"bytes_read":400,"speed_write":11400,"speed_read":194}]}),
-     ("seedbox",_)=>json!([{"state":"downloading","progress":0.55,"dlspeed":12000,"upspeed":2000,"size":100000000,"amount_left":45000000,"eta":3750,"name":"hidden-example"}]),
+     ("seedbox","/api/v2/app/defaultSavePath")=>return Ok(b"/hidden-example".to_vec()),
+     ("seedbox","/api/v2/sync/maindata")=>json!({
+         "full_update":true,"server_state":{"free_space_on_disk":137_438_953_472u64},
+         "torrents":{
+             "a":{"state":"downloading","dlspeed":12000,"upspeed":0,"eta":3750,
+                 "save_path":"/hidden-example","download_path":"/hidden-example"},
+             "b":{"state":"uploading","upspeed":2000,"save_path":"/hidden-example","download_path":"/hidden-example"},
+             "c":{"state":"stalledUP","upspeed":0,"save_path":"/hidden-example","download_path":"/hidden-example"},
+             "d":{"state":"stalledUP","upspeed":0,"save_path":"/hidden-example","download_path":"/hidden-example"}
+         }
+     }),
      ("freebox","/api/v8/login/")=>json!({"success":true,"result":{"challenge":"mock"}}),
      ("freebox","/api/v8/login/session/")=>json!({"success":true,"result":{"session_token":"hidden-example","permissions":{"calls":true}}}),
      ("freebox","/api/v8/connection/")=>json!({"success":true,"result":{"rate_down":80000,"rate_up":600,"bandwidth_down":8_000_000_000_u64,"bandwidth_up":700_000_000,"state":"up"}}),
@@ -220,7 +230,18 @@ mod tests {
         );
         assert_eq!(d["raid"], "healthy");
         assert_eq!(d["system"]["cpu"], 8);
-        assert_eq!(d["versions"].as_object().unwrap().len(), 5);
+        assert_eq!(d["versions"].as_object().unwrap().len(), 4);
+        assert!(d["versions"].get("downloads").is_none());
+        assert!(!tmp.path().join("details-downloads.json").exists());
+        assert_eq!(
+            d["downloads"],
+            json!({
+                "count":1,"speed":12000,"eta":3750,"stalled":false,
+                "sharing":3,"freeBytes":137_438_953_472u64
+            })
+        );
+        assert_eq!(d["uploads"], json!({"count":1,"speed":2000}));
+        assert_eq!(d["waiting"], 0);
         for (name, v) in d["versions"].as_object().unwrap() {
             use sha2::{Digest, Sha256};
             let file = if name == "additions" {
@@ -238,6 +259,7 @@ mod tests {
         assert!(!d.to_string().contains("hidden-example"));
         assert!(d["plex"][0].get("title").is_none());
         assert_eq!(d["speeds"][0][1], 12000);
+        assert_eq!(d["speeds"][0][2], 2000);
         assert_eq!(
             fs::read_to_string(tmp.path().join("portal/modules.txt"))
                 .unwrap()

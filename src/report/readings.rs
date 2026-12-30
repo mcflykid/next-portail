@@ -233,18 +233,18 @@ fn service(id: &'static str, title: &'static str, p: &Value, at: i64) -> Option<
             }
         }
         "c411" => {
-            let list = p["downloads"].as_array()?;
-            if list.iter().any(|v| v["stalled"] == true) {
+            let transfers = &p["downloads"];
+            if transfers["stalled"].as_bool()? {
                 item(Warning, "Au moins un transfert attend des sources. Son heure de fin reste inconnue.")
-            } else if list.is_empty() {
-                if p["uploads"].as_array().is_some_and(|items| !items.is_empty()) {
+            } else if transfers["count"].as_u64()? == 0 {
+                if p["uploads"]["count"].as_u64()? > 0 {
                     item(Ok, "La Seedbox signale des envois en cours.")
                 } else {
                     item(Ok, "La Seedbox ne signale aucun téléchargement actif.")
                 }
             } else {
                 let mut r = item(Ok, "La Seedbox signale des téléchargements actifs.");
-                if let Some(seconds) = list.iter().try_fold(0_u64, |max, v| Some(max.max(v["eta"].as_u64()?))) {
+                if let Some(seconds) = transfers["eta"].as_u64() {
                     let mins = seconds.div_ceil(60);
                     r.detail = match mins {
                         0 | 1 => "La fin des transferts est estimée dans moins d’une minute au moment du relevé.".to_owned(),

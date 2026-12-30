@@ -20,7 +20,7 @@
 	@denied not method GET HEAD
 	@portal {
 		method GET HEAD
-		path_regexp public ^/(index\.html|(cadrans|meteo|nouveautes|details-(plex|requests|releases|downloads))\.json|portal/(modules\.txt|boitier-(bluray|cd|dvd)\.webp|(metal-(brosse|texture)|carbone)\.png|(backdrop|carousel|components|grid|panels)\.css|(artwork|backdrop|cache|carousel|catalog|complications|components|core|details|grid|indicators|layout|media|menu|modules|navigation|preferences|swipe|ui)\.js)|icons/(next|vpn-map)\.svg|modules/clock/background-[0-9a-f]{16}\.jpg|modules/[a-z0-9][a-z0-9-]*/(module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(png|svg)))?$
+		path_regexp public ^/(index\.html|(cadrans|meteo|nouveautes|details-(plex|requests|releases))\.json|portal/(modules\.txt|boitier-(bluray|cd|dvd)\.webp|(metal-(brosse|texture)|carbone)\.png|(backdrop|carousel|components|grid|panels)\.css|(artwork|backdrop|cache|carousel|catalog|complications|components|core|details|grid|indicators|layout|media|menu|modules|navigation|preferences|swipe|ui)\.js)|icons/(next|vpn-map)\.svg|modules/clock/background-[0-9a-f]{16}\.jpg|modules/[a-z0-9][a-z0-9-]*/(module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(png|svg)))?$
 	}
 	route {
 		header @denied Allow "GET, HEAD"

@@ -113,6 +113,39 @@ async function exercise(browser,engine,viewport) {
       await page.waitForFunction(()=>!document.querySelector('dialog[open]')?.getAnimations().some(a=>a.playState==='running'));
       const size=await check(id);
       const text=async()=>panel.locator('section').textContent();
+      if(id==='c411') {
+        assert.equal(await key.getAttribute('aria-label'),'Seedbox · 1 en réception · 1 en envoi');
+        const face=key.locator('.face');
+        const direction=await face.getAttribute('data-direction');
+        assert.ok(['down','up'].includes(direction));
+        if(viewport==='portrait') {
+          await page.waitForFunction(expected=>document.querySelector('nav [data-key=c411] .face')?.dataset.direction===expected,
+            direction==='down'?'up':'down',{timeout:6000});
+          assert.equal(await face.locator('b').textContent(),'1');
+        }
+        assert.deepEqual(await panel.locator('.metric-title').allTextContents(),['Téléchargement','Envoi']);
+        assert.deepEqual(await panel.locator('.magnitude').allTextContents(),['1','1']);
+        assert.equal(await panel.locator('.task,progress,section article:not(.fact)').count(),0);
+        assert.doesNotMatch(await text(),/Transfert \d|Données restantes|min restantes|%/);
+        const at=data.observed.downloads;
+        const timeZone=await q('html').getAttribute('data-zone')||'Europe/Paris';
+        const end=new Date((at+3750)*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone});
+        const seen=[];
+        const next=panel.locator('[data-command=next]');
+        for(let i=1;i<=5;i++) {
+          assert.deepEqual(await check('Seedbox · page '+i),size);
+          seen.push(...await panel.locator('.fact:visible').evaluateAll(rows=>rows.map(row=>[
+            row.querySelector('strong').textContent,row.querySelector('.fact-value').textContent])));
+          if(!await next.count() || await next.isDisabled()) break;
+          await click(next);
+        }
+        assert.deepEqual(seen,[
+          ['Débits','↓ 12 ko/s · ↑ 2 ko/s'],['En attente','0 transfert'],
+          ['Fin estimée des transferts actifs',end],['Torrents en partage','3'],
+          ['Espace libre du volume de téléchargement','128 Gio']
+        ]);
+        assert.equal(await panel.locator('.readings time').getAttribute('datetime'),new Date(at*1000).toISOString());
+      }
       assert.doesNotMatch(await text(),/Détails indisponibles|undefined|NaN/);
       if(id==='seerr') {
         await panel.locator('.request canvas.cover').first().waitFor();

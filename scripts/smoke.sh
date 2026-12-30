@@ -228,7 +228,7 @@ try {
   if (mode !== 'demo' && page.status.weather.state !== 'unconfigured') throw Error();
   if (mode === 'partial' && page.status.cpu.state !== 'unconfigured') throw Error();
   if (mode === 'demo' && (!page.weatherRevision ||
-      Object.keys(page.versions).sort().join() !== 'additions,downloads,plex,releases,requests')) throw Error();
+      Object.keys(page.versions).sort().join() !== 'additions,plex,releases,requests')) throw Error();
   const logs = require('node:child_process').spawnSync('docker',['logs',id],{encoding:'utf8'});
   if (logs.error || logs.signal || logs.status !== 0 ||
       (logs.stdout+logs.stderr).includes('private-sentinel-test')) throw Error();

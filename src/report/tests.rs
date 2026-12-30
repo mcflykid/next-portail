@@ -373,7 +373,7 @@ fn measured_network_and_energy_are_distinct_from_estimated_transfer_duration() {
         "c411":{"state":"fresh"},"myelectricaldata":{"state":"fresh"}},
         "observed":{"freebox":1_800_000_000,"downloads":1_800_000_000,"myelectricaldata":1_800_000_000},
         "freebox":{"online":true,"down":1_250_000,"up":1_000},
-        "downloads":[{"stalled":false,"eta":481,"speed":300,"name":"PRIVATE"}],
+        "downloads":{"count":1,"stalled":false,"eta":481,"speed":300,"name":"PRIVATE"},
         "myelectricaldata":{"end":"2027-01-13","days":[1000,1000,1000,1000,1000,1000,1000],"previous":9000}});
     let generated = build(&f, &s, &Value::Null);
     let r = generated["report"].to_string();

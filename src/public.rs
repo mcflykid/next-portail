@@ -347,26 +347,48 @@ pub(crate) fn plex_state(item: &Value) -> Value {
     })
 }
 
+// Reprise des anciens index et liste fermée de champs pour les nouveaux.
+// Aucune fiche de transfert, même partiellement masquée, n’est publiée.
+pub(crate) fn seedbox(frame: &Value) -> Option<Value> {
+    let (down, up) = (&frame["downloads"], &frame["uploads"]);
+    let waiting = frame["waiting"].as_u64()?;
+    if let (Some(d), Some(u)) = (down.as_array(), up.as_array()) {
+        let sum = |rows: &[Value]| {
+            rows.iter()
+                .try_fold(0_u64, |n, row| n.checked_add(row["speed"].as_u64()?))
+        };
+        let mut stalled = false;
+        let mut eta = Some(0_u64);
+        for row in d {
+            stalled |= row["stalled"].as_bool()?;
+            eta = eta.zip(row["eta"].as_u64()).map(|(a, b)| a.max(b));
+        }
+        let eta = eta.filter(|&s| !stalled && !d.is_empty() && s < 8_640_000);
+        return Some(json!({
+            "downloads":{"count":d.len(),"speed":sum(d)?,"stalled":stalled,"eta":eta,
+                "sharing":null,"freeBytes":null},
+            "uploads":{"count":u.len(),"speed":sum(u)?},"waiting":waiting
+        }));
+    }
+    let count = down["count"].as_u64()?;
+    let stalled = down["stalled"].as_bool()?;
+    let eta = down["eta"]
+        .as_u64()
+        .filter(|&s| count > 0 && !stalled && s < 8_640_000);
+    Some(json!({
+        "downloads":{"count":count,"speed":down["speed"].as_u64()?,"stalled":stalled,"eta":eta,
+            "sharing":down["sharing"].as_u64(),"freeBytes":down["freeBytes"].as_u64()},
+        "uploads":{"count":up["count"].as_u64()?,"speed":up["speed"].as_u64()?},
+        "waiting":waiting
+    }))
+}
+
 fn media(ctx: &Context, frame: &Value, out: &mut Value) {
     if ctx.owns("downloads", "c411")
-        && let Some(items) = frame["downloads"].as_array()
+        && let Some(mut totals) = seedbox(frame)
     {
-        out["downloads"] = Value::Array(
-            items
-                .iter()
-                .map(|item| fields(item, &["speed", "left", "eta", "percent"], &["stalled"]))
-                .collect(),
-        );
-        if let Some(uploads) = frame["uploads"].as_array() {
-            out["uploads"] = Value::Array(
-                uploads
-                    .iter()
-                    .map(|item| fields(item, &["speed"], &[]))
-                    .collect(),
-            );
-        }
-        if frame["waiting"].is_u64() {
-            out["waiting"] = frame["waiting"].clone();
+        for key in ["downloads", "uploads", "waiting"] {
+            out[key] = totals[key].take();
         }
     }
     if ctx.owns("plex", "plex")
@@ -492,7 +514,7 @@ pub(crate) fn project(ctx: &Context, frame: &Value) -> Value {
     {
         out["weatherRevision"] = json!(rev);
     }
-    for key in ["additions", "downloads", "plex", "releases", "requests"] {
+    for key in ["additions", "plex", "releases", "requests"] {
         if out.get(key).is_some()
             && let Some(rev) = revision(&frame["versions"][key])
         {
@@ -653,7 +675,39 @@ mod tests {
     }
 
     #[test]
-    fn live_fields_keep_their_order_without_filenames_or_session_ids() {
+    fn seedbox_never_exposes_individual_transfers_or_private_fields() {
+        let ctx = active(&["c411"]);
+        let mut frame = json!({"timestamp":100, "observed":{"downloads":100},
+            "downloads":{"count":2,"speed":7,"stalled":false,"eta":45,"sharing":12,
+                "freeBytes":137_438_953_472u64,"path":"PRIVATE","list":[{"name":"PRIVATE"}]},
+            "uploads":{"count":1,"speed":3,"files":["PRIVATE"]},"waiting":1,
+            "versions":{"downloads":"abcdef0123456789abcd"}});
+        let view = project(&ctx, &frame);
+        assert_eq!(
+            view["downloads"],
+            json!({"count":2,"speed":7,"stalled":false,"eta":45,"sharing":12,"freeBytes":137_438_953_472u64})
+        );
+        assert_eq!(view["uploads"], json!({"count":1,"speed":3}));
+        assert_eq!(view["waiting"], 1);
+        assert!(view["versions"].get("downloads").is_none());
+        assert!(!view.to_string().contains("PRIVATE"));
+        for key in ["downloads", "uploads", "waiting"] {
+            assert!(project(&active(&[]), &frame).get(key).is_none());
+        }
+        frame["downloads"]["freeBytes"] = json!({"file":"PRIVATE"});
+        frame["downloads"]["sharing"] = json!(-1);
+        frame["downloads"]["stalled"] = json!(true);
+        let view = project(&ctx, &frame);
+        for key in ["freeBytes", "sharing", "eta"] {
+            assert!(view["downloads"][key].is_null());
+        }
+        assert!(!view.to_string().contains("PRIVATE"));
+        frame["downloads"]["count"] = json!("PRIVATE");
+        assert!(project(&ctx, &frame).get("downloads").is_none());
+    }
+
+    #[test]
+    fn old_transfers_are_aggregated_and_sessions_are_anonymous() {
         let frame = json!({"timestamp":100,"downloads":[{"speed":7,"percent":60,"eta":null,"left":8,
             "stalled":false,"size":20,"name":"private"}],"uploads":[{"speed":4,"id":"private"}],"waiting":2,
             "speeds":[[98,7,4]],"plex":[{"position":7,"playing":true,"paused":false,"buffering":false,"id":"private"},
@@ -662,19 +716,16 @@ mod tests {
         let data = project(&active(&["plex", "c411"]), &frame);
         assert_eq!(
             data["downloads"],
-            json!([{"speed":7,"percent":60,"eta":null,"left":8,"stalled":false}])
+            json!({"count":1,"speed":7,"eta":null,"stalled":false,"sharing":null,"freeBytes":null})
         );
-        assert_eq!(data["uploads"], json!([{"speed":4}]));
+        assert_eq!(data["uploads"], json!({"count":1,"speed":4}));
         assert_eq!(data["waiting"], 2);
         assert_eq!(
             data["plex"],
             json!([{"playing":true,"paused":false,"buffering":false},
                 {"playing":false,"paused":true,"buffering":false}])
         );
-        assert_eq!(
-            data["versions"],
-            json!({"plex":"0123456789abcdef0123","downloads":"abcdef0123456789abcd"})
-        );
+        assert_eq!(data["versions"], json!({"plex":"0123456789abcdef0123"}));
         assert!(data.get("speeds").is_none() && data.get("playback").is_none());
     }
 

@@ -9,8 +9,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
-      # Plafond à la demande. Travail et deux générations de six fiches
-      # (64 Mio chacune) et un index (8 Mio), plus 104 Mio de marge.
+      # Plafond à la demande. Travail et deux générations de cinq fiches
+      # (64 Mio chacune) et un index (8 Mio), plus la marge de reprise des anciennes versions.
       - /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700
     logging:
       driver: local

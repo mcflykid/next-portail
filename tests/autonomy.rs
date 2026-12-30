@@ -202,7 +202,7 @@ fn ignore_late_response_after_removal() {
     let ctx = Context::mock(1, move |_, _| {
         notify.send(()).unwrap();
         rx.lock().unwrap().recv().unwrap();
-        Ok(b"[]".to_vec())
+        Ok(br#"{"full_update":true,"torrents":{}}"#.to_vec())
     });
     let mut engine = Engine::open(ctx, out.path()).unwrap();
     engine.scan(dir).unwrap();
@@ -338,7 +338,7 @@ fn reinsertion_before_completion_ignores_the_previous_worker() {
             gate.lock().unwrap().recv().unwrap();
             return Err("http");
         }
-        Ok(b"[]".to_vec())
+        Ok(br#"{"full_update":true,"torrents":{}}"#.to_vec())
     });
     let mut engine = Engine::open(ctx, out.path()).unwrap();
     engine.scan(dir).unwrap();
@@ -353,7 +353,12 @@ fn reinsertion_before_completion_ignores_the_previous_worker() {
     release.send(()).unwrap();
     let data = engine.once(dir).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert_eq!(data["downloads"], json!([]));
+    assert_eq!(
+        data["downloads"],
+        json!({"count":0,"speed":0,"stalled":false,"eta":null,"sharing":0,"freeBytes":null})
+    );
+    assert_eq!(data["uploads"], json!({"count":0,"speed":0}));
+    assert!(!out.path().join("details-downloads.json").exists());
     assert_eq!(data["failures"], json!({}));
 }
 

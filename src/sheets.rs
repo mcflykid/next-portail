@@ -1,4 +1,4 @@
-//! Deuxième frontière de publication. Les six fichiers de détail suivent le
+//! Deuxième frontière de publication. Les cinq fichiers de détail suivent le
 //! même filtrage au démarrage depuis SQLite et après chaque collecte.
 use crate::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -189,9 +189,6 @@ pub(crate) fn project(ctx: &Context, key: &str, sheet: &Value) -> Result<Value> 
     match key {
         "weather" if sheet.is_object() => Ok(weather(sheet)),
         "additions" if sheet.is_object() => Ok(gallery(ctx, sheet)),
-        "downloads" => Ok(Value::Array(
-            crate::rows(sheet)?.iter().map(|_| json!({})).collect(),
-        )),
         "plex" => Ok(plex(crate::rows(sheet)?.len())),
         "requests" => Ok(Value::Array(
             crate::rows(sheet)?.iter().map(request).collect(),
@@ -250,14 +247,14 @@ mod tests {
     #[test]
     fn no_unknown_details_even_after_restoring_a_private_sheet() {
         let ctx = Context::offline();
-        for key in ["requests", "plex", "downloads"] {
+        assert!(project(&ctx, "downloads", &json!([{"file":HIDDEN}])).is_err());
+        for key in ["requests", "plex"] {
             let private = json!([{"title":"Bagatelle","mode":"direct","duration":12,
                 "position":HIDDEN,"streamRef":HIDDEN,"address":HIDDEN,"service":HIDDEN,
                 "cover":HIDDEN,"art":HIDDEN,"year":{"detail":HIDDEN},"size":HIDDEN}]);
             let view = project(&ctx, key, &private).unwrap();
             clean(&view);
             match key {
-                "downloads" => assert_eq!(view, json!([{}])),
                 "plex" => assert_eq!(view, json!([{"title":"Session Plex"}])),
                 _ => assert_eq!(view[0]["title"], "Bagatelle"),
             }

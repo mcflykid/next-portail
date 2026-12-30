@@ -880,7 +880,7 @@ fn regression_ordinary_and_missing_statuses_in_sole_raid_request() {
         report::build(
             &json!({"timestamp":t,"raid":"degraded",
         "disks":[{"slot":1,"state":"sync","ok":true}],"plex":[{"paused":false,"title":"NEVER_EXPOSE"}],
-        "downloads":[{"stalled":false,"title":"NEVER_EXPOSE"}],"requests":{"count":5},
+        "downloads":{"count":1,"stalled":false,"title":"NEVER_EXPOSE"},"requests":{"count":5},
         "observed":{"raid":t,"plex":t,"requests":t,"downloads":t},
         "status":{"raid":{"state":"fresh"},"plex":{"state":"fresh"},"c411":{"state":"fresh"},"seerr":{"state":"fresh"},"weather":{"state":"waiting"}}}),
             &s,

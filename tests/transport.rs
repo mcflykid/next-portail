@@ -8,6 +8,15 @@ use std::{
 
 #[test]
 fn local_http_contract() {
+    check_local_http(false);
+}
+
+#[test]
+fn local_http_confirms_default_seedbox_volume_without_a_second_inventory() {
+    check_local_http(true);
+}
+
+fn check_local_http(sync: bool) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     let modules = dir.join("modules");
@@ -27,7 +36,7 @@ fn local_http_contract() {
         .unwrap();
     }
     // La distribution gérée requiert les deux cadrans natifs. L’absence de
-    // METEO_URL garantit que les quatre requêtes de ce test restent locales.
+    // METEO_URL garantit que les cinq requêtes de ce test restent locales.
     for id in ["clock", "weather"] {
         let target = modules.join(id);
         fs::create_dir(&target).unwrap();
@@ -85,7 +94,7 @@ fn local_http_contract() {
     let server = std::thread::spawn(move || {
         let start = Instant::now();
         let mut calls = Vec::new();
-        while calls.len() < 4 && start.elapsed() < Duration::from_secs(8) {
+        while calls.len() < 5 && start.elapsed() < Duration::from_secs(8) {
             let Ok((mut stream, _)) = listener.accept() else {
                 std::thread::sleep(Duration::from_millis(2));
                 continue;
@@ -99,8 +108,7 @@ fn local_http_contract() {
             while !header.ends_with("\r\n\r\n") {
                 assert!(reader.read_line(&mut header).unwrap() > 0 && header.len() < 8192);
             }
-            let header = header.to_lowercase();
-            assert!(header.lines().any(|line| line == "connection: close"));
+            // Le chemin HTTP est sensible à la casse, contrairement aux noms d’en-têtes.
             let path = header
                 .lines()
                 .next()
@@ -108,8 +116,33 @@ fn local_http_contract() {
                 .split_whitespace()
                 .nth(1)
                 .unwrap();
+            let header = header.to_lowercase();
+            assert!(header.lines().any(|line| line == "connection: close"));
+            let mut status = "200 OK";
             let body = match path {
-                "/api/v2/torrents/info" => {
+                "/api/v2/sync/maindata" => {
+                    assert!(
+                        header.starts_with("get ")
+                            && header.contains("authorization: bearer test\r\n")
+                    );
+                    if sync {
+                        r#"{"full_update":true,"server_state":{"free_space_on_disk":8292},"torrents":{
+                            "private-id":{"name":"private-title","state":"queuedDL","save_path":"/private-folder","download_path":"/private-folder"},
+                            "private-share":{"state":"stalledUP","save_path":"/private-folder","download_path":"/private-folder"}
+                        }}"#
+                    } else {
+                        status = "403 Forbidden";
+                        "private-diagnostic"
+                    }
+                }
+                "/api/v2/app/defaultSavePath" if sync => {
+                    assert!(
+                        header.starts_with("get ")
+                            && header.contains("authorization: bearer test\r\n")
+                    );
+                    "/private-folder"
+                }
+                "/api/v2/torrents/info" if !sync => {
                     assert!(
                         header.starts_with("get ")
                             && header.contains("authorization: bearer test\r\n")
@@ -145,7 +178,7 @@ fn local_http_contract() {
             calls.push(path.to_string());
             write!(
                 reader.get_mut(),
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -154,7 +187,7 @@ fn local_http_contract() {
         }
         calls.sort();
         calls.dedup();
-        assert_eq!(calls.len(), 4);
+        assert_eq!(calls.len(), 5);
     });
     let out = dir.join("result");
     // La requête vers la bibliothèque de test doit être autorisée par le
@@ -191,5 +224,15 @@ raccourcis: []"#,
     let d: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("current/cadrans.json")).unwrap()).unwrap();
     assert_eq!(d["waiting"], 1);
+    assert_eq!(
+        d["downloads"],
+        serde_json::json!({
+            "count":0,"speed":0,"stalled":false,"eta":null,"sharing":u64::from(sync),
+            "freeBytes":sync.then_some(8292)
+        })
+    );
+    assert_eq!(d["uploads"], serde_json::json!({"count":0,"speed":0}));
+    assert!(!d.to_string().contains("private-"));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-"));
     assert_eq!(d["additions"]["counts"]["Comics"], 0);
 }

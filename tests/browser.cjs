@@ -309,15 +309,42 @@ async function check(name) {
       return !/Fibre connectée|Maintenant/.test(list.textContent) && list.textContent.includes('État relevé') &&
         !validWeather({updated:5000,time:1000},5000) && validWeather({updated:5000,time:4800},5000);
     }));
+    const seedbox=await page.evaluate(async()=>{
+      const {detailView}=await import('/modules/c411/widget.js');
+      const {format,rate}=await import('/portal/ui.js');
+      const render=(patch,stale={})=>{
+        const list=document.createElement('section');
+        const x={count:2,speed:12000,stalled:false,eta:120,sharing:5,freeBytes:2**30,...patch};
+        const data={timestamp:7200,observed:{downloads:3600},uploads:{count:1,speed:2000},waiting:2,stale};
+        detailView({list,x,data,format,rate});
+        return Object.fromEntries([...list.querySelectorAll('.fact')].map(row=>[
+          row.querySelector('strong').textContent,row.querySelector('.fact-value').textContent]));
+      };
+      return {
+        stale:render({},{downloads:3600}),blocked:render({stalled:true}),unknown:render({eta:null}),
+        empty:render({count:0,speed:0,eta:0,sharing:0,freeBytes:0}),
+        missing:render({sharing:undefined,freeBytes:null}),fresh:render({eta:0,freeBytes:1.5*2**40}),
+        at:new Date(3600000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'})
+      };
+    });
+    const finish='Fin estimée des transferts actifs',sharing='Torrents en partage',space='Espace libre du volume de téléchargement';
+    for(const result of [seedbox.stale,seedbox.blocked,seedbox.unknown,seedbox.empty])
+      assert.ok(!Object.hasOwn(result,finish),'Seedbox · aucune estimation non vérifiable');
+    assert.equal(seedbox.stale['Débits au dernier relevé'],'↓ 12 ko/s · ↑ 2 ko/s');
+    assert.equal(seedbox.stale[sharing+' au dernier relevé'],'5');
+    assert.equal(seedbox.stale[space+' au dernier relevé'],'1 Gio');
+    assert.equal(seedbox.empty[sharing],'0');
+    assert.equal(seedbox.empty[space],'0 octet');
+    assert.equal(seedbox.missing[sharing],'Indisponible');
+    assert.equal(seedbox.missing[space],'Indisponible');
+    assert.equal(seedbox.fresh[finish],seedbox.at);
+    assert.equal(seedbox.fresh[space],'1,5 Tio');
     assert(await page.evaluate(async()=>{
       const {reading}=await import('/modules/releases/widget.js');
-      const {detailView}=await import('/modules/c411/widget.js');
-      const {element,format}=await import('/portal/ui.js');
       const {makeChart}=await import('/portal/media.js');
       const d={timestamp:82800,observed:{releases:82799},releases:{count:1}};
       const list=document.createElement('section');
-      detailView({list,x:[{eta:120,speed:5}],rate:v=>v+' B/s',element,format,line:()=>{},data:{stale:{downloads:10}}});
-      if(reading({d})[0]!=null || list.textContent.includes('min restantes')) return false;
+      if(reading({d})[0]!=null) return false;
       d.timestamp--;
       if(reading({d})[0]!==1) return false;
       const proto=CanvasRenderingContext2D.prototype, draw=proto.quadraticCurveTo;

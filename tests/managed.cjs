@@ -43,14 +43,14 @@ for(const status of Object.values(data.status)) {
   assert(past(status.attempt)&&past(status.lastSuccess)&&status.lastSuccess<=status.attempt);
 }
 assert.deepEqual(fs.readdirSync(current).sort(),[
-  'cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
+  'cadrans.json','details-plex.json','details-releases.json',
   'details-requests.json','icons','index.html','meteo.json','modules','nouveautes.json','portal'
 ]);
 // Le jeu complet active les 30 cadrans historiques et leur module partagé.
 // Les réglages privés ne font jamais partie des manifestes servis.
 const files=fs.readdirSync('site',{recursive:true})
   .filter(file=>alerts || (file!=='modules/alerts' && !file.startsWith('modules/alerts/')));
-const generated=['cadrans.json','details-downloads.json','details-plex.json','details-releases.json',
+const generated=['cadrans.json','details-plex.json','details-releases.json',
   'details-requests.json','meteo.json','nouveautes.json','portal/modules.txt'];
 const tree=fs.readdirSync(current,{recursive:true});
 assert.deepEqual(tree.sort(),[...files,...generated].sort());
@@ -96,7 +96,10 @@ for(const key of ['history','_report','_providers','_notifications','incidents',
   assert(!Object.hasOwn(data,key),key);
 }
 assert.deepEqual(data.failures,{});
-assert.deepEqual(Object.keys(data.versions).sort(),['additions','downloads','plex','releases','requests']);
+assert.deepEqual(Object.keys(data.versions).sort(),['additions','plex','releases','requests']);
+assert.deepEqual(data.downloads,{count:1,speed:12000,stalled:false,eta:3750,sharing:3,freeBytes:137438953472});
+assert.deepEqual(data.uploads,{count:1,speed:2000});
+assert.equal(data.waiting,0);
 assert.deepEqual(data.freebox,{down:80000,up:600,bandwidth_down:8000000000,bandwidth_up:700000000,uptime:200000,missed:2});
 for (const [key,version] of Object.entries({...data.versions,weather:data.weatherRevision})){
   const file=key==='weather'?'meteo':key==='additions'?'nouveautes':'details-'+key;
@@ -170,4 +173,4 @@ for (const item of fs.readdirSync(current)) {
     {recursive:true,force:false,errorOnExist:true});
 }
 fs.writeFileSync(path.join(destination,marker),'isolated',{flag:'wx',mode:0o600});
-console.log('Démonstration gérée, projection publique et six révisions vérifiées.');
+console.log('Démonstration gérée, projection publique et cinq révisions vérifiées.');

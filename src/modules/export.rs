@@ -451,6 +451,8 @@ impl Assets {
         let mut v = json!({});
         let checked = |name: &str, version: &str| checked_sheet(ctx, name, version);
         match key {
+            "downloads" if ctx.owns("downloads", "c411") => v = crate::public::seedbox(old)?,
+            "downloads" => return None,
             "freebox" => {
                 let router = crate::public::freebox(&old[key], false);
                 if !ctx.owns("freebox", "freebox-delta") || router.as_object()?.is_empty() {
@@ -537,7 +539,6 @@ impl Assets {
                 let fields: &[&str] = match key {
                     "services" => &["vpn", "maintenance"],
                     "volumes" => &["raid", "storage", "operation", "disks"],
-                    "downloads" => &["downloads", "uploads", "waiting"],
                     _ => &[key],
                 };
                 for &field in fields {
@@ -567,6 +568,27 @@ fn checked_sheet(ctx: &Context, name: &str, version: &str) -> Option<Value> {
         return None;
     }
     serde_json::from_slice(&bytes).ok()
+}
+
+#[test]
+fn seedbox_restore_reduces_the_old_index_without_republishing_its_detail_sheet() {
+    let ctx = Context::mock(120, |_, _| Err("unavailable"));
+    let mut old = json!({"observed":{"downloads":100},"versions":{"downloads":"abcdef0123456789abcd"},
+        "downloads":[{"speed":7,"stalled":false,"eta":10,"name":"PRIVATE","left":79},
+            {"speed":18,"stalled":false,"eta":45,"percent":7}],
+        "uploads":[{"speed":6,"file":"PRIVATE"},{"speed":4}],"waiting":2});
+    let mut assets = Assets::default();
+    let (stamp, summary) = assets.restore(&ctx, "downloads", &old).unwrap();
+    assert_eq!(stamp, 100);
+    assert_eq!(
+        summary,
+        json!({"downloads":{"count":2,"speed":25,"stalled":false,"eta":45,"sharing":null,"freeBytes":null},
+        "uploads":{"count":2,"speed":10},"waiting":2})
+    );
+    old["downloads"][0]["eta"] = Value::Null;
+    assert!(assets.restore(&ctx, "downloads", &old).unwrap().1["downloads"]["eta"].is_null());
+    old["uploads"][0]["speed"] = json!(u64::MAX);
+    assert!(assets.restore(&ctx, "downloads", &old).is_none());
 }
 
 #[test]
@@ -669,19 +691,8 @@ pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) 
         }
         "plex" => return prepare_plex(out, v),
         "downloads" => {
-            let live: &[&str] = &["percent", "speed", "eta", "left", "stalled", "size"];
-            let mut details = vec![];
-            for item in v[key].as_array_mut().ok_or("invalid")? {
-                let mut d = item.take();
-                *item = json!({});
-                for &field in live {
-                    if let Some(value) = d.as_object_mut().ok_or("invalid")?.remove(field) {
-                        item[field] = value
-                    }
-                }
-                details.push(d);
-            }
-            Value::Array(details)
+            *v = crate::public::seedbox(v).ok_or("invalid")?;
+            return Ok(());
         }
         _ => return Ok(()),
     };
@@ -902,29 +913,26 @@ pub fn finish(
     }
     finish_system(ctx, data, old, now);
     if let Some(t) = data["observed"]["downloads"].as_i64() {
-        let sum = rows(&data["downloads"])?
-            .iter()
-            .filter_map(|v| v["speed"].as_u64())
-            .fold(0u64, u64::saturating_add);
         data["speeds"] = points(
             &old["speeds"],
             t,
             1800,
             60,
             30,
-            &json!(sum),
-            &data["outgoing"],
+            &data["downloads"]["speed"],
+            &data["uploads"]["speed"],
         );
     } else if !data["downloads"].is_null() {
         data["speeds"] = old["speeds"].clone()
     }
-    hide(data, &["outgoing"]);
+    // Retirer la fiche obsolète à la première publication, y compris après reprise.
+    out.remove("details-downloads.json")?;
     if data["stale"]["freebox"].is_number()
         && let Some(router) = data.get_mut("freebox")
     {
         *router = crate::public::freebox(router, false);
     }
-    for key in ["requests", "releases", "downloads", "plex"] {
+    for key in ["requests", "releases", "plex"] {
         if data[key].is_null() {
             out.remove(&format!("details-{key}.json"))?
         }

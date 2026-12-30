@@ -29,6 +29,7 @@ pub(crate) const SHEETS: [(&str, &str); 6] = [
     ("plex", "details-plex.json"),
     ("requests", "details-requests.json"),
     ("releases", "details-releases.json"),
+    // Lecture et contrôle des instantanés antérieurs à la 0.3.0 uniquement.
     ("downloads", "details-downloads.json"),
 ];
 
