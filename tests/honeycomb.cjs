@@ -309,6 +309,60 @@ function signatureMotion() {
      trail.at(-1)[1]>=trail[0][1]-60*unit) throw Error('Trajectoire ou durée du passage');
 }
 
+async function proximity(page,settled) {
+  const snapshot=async()=>{
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    await settled();
+    return page.evaluate(()=>Object.fromEntries(Array.from(document.querySelectorAll('nav [data-key]'),n=>{
+      const rect=el=>{
+        const {left,top,width,height}=el.getBoundingClientRect();
+        return [left,top,width,height];
+      };
+      const path=n.querySelector('.orbit path');
+      const logo=n.querySelector('.bubble :is(.dial,.face) > :is(img,svg)');
+      const [x,y,w,h]=rect(n);
+      return [n.dataset.key,{x:x+w/2,y:y+h/2,step:w,size:logo?.getBoundingClientRect().width,
+        frame:[rect(n),rect(path),rect(n.querySelector('.caption')),getComputedStyle(path).strokeWidth],
+        fill:getComputedStyle(path).fill}];
+    })));
+  };
+  await page.mouse.move(1,1);
+  const rest=await snapshot(),book=rest.bookorbit;
+  await page.mouse.move(book.x,book.y);
+  const center=await snapshot();
+  const fixed=state=>{
+    for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
+  };
+  fixed(center);
+  const ratio=center.bookorbit.size/book.size;
+  assert(ratio>1.05 && ratio<1.17,'Le logo survolé doit se détacher sans sortir de sa zone');
+  assert.notEqual(center.bookorbit.fill,book.fill);
+  const side=Object.keys(rest).find(id=>rest[id].size>0 && Math.abs(rest[id].y-book.y)<1 &&
+    Math.abs(Math.abs(rest[id].x-book.x)-book.step)<1);
+  assert(side && center[side].size>rest[side].size && center[side].size<rest[side].size*1.04,
+    'Le voisin doit réagir beaucoup moins que la cible');
+  await page.mouse.move(book.x+.38*(rest[side].x-book.x),book.y);
+  const edge=await snapshot();
+  fixed(edge);
+  assert(edge[side].size>center[side].size && edge.bookorbit.size<center.bookorbit.size);
+  for(const [id,p] of Object.entries(rest))
+    if(Math.hypot(p.x-book.x,p.y-book.y)>2.1*book.step) assert.equal(edge[id].size,p.size);
+  await page.mouse.move(rest.clock.x,rest.clock.y);
+  const passive=await snapshot();
+  assert.equal(passive.clock.size,rest.clock.size);
+  assert.equal(passive.clock.fill,rest.clock.fill);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.mouse.move(book.x,book.y);
+  const reduced=await snapshot();
+  fixed(reduced);
+  assert.equal(reduced.bookorbit.size,book.size);
+  assert.equal(reduced[side].size,rest[side].size);
+  assert.notEqual(reduced.bookorbit.fill,book.fill);
+  await page.mouse.move(1,1);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  assert.deepEqual(await snapshot(),rest);
+}
+
 async function exercise(browser,width,height) {
   const errors=[];
   const {page,context}=await localPage(browser,demo,width>=1344?'desktop':'portrait',errors,()=>{});
@@ -323,6 +377,7 @@ async function exercise(browser,width,height) {
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
+    if(width===1344) await proximity(page,settled);
     const before=await page.evaluate(positions);
     const book=page.locator('nav [data-key=bookorbit]');
     for(const target of [page.locator('nav [data-key=alerts]'),book]) {

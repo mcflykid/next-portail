@@ -4,6 +4,52 @@ import {cellOutline} from './backdrop.js';
 import {nav,motion,panel} from './ui.js';
 import {links, services} from './catalog.js';
 
+// Seuls le pictogramme et la lumière intérieure répondent au pointeur.
+// Les cibles des clics et le contour suivent toujours la grille du fond.
+function trackPointer(blocked) {
+  const fine=matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)');
+  let lit=new Set(),pending,target,x,y;
+  function clear() {
+    if(pending) cancelAnimationFrame(pending);
+    pending=0;
+    for(const node of lit) node.style.removeProperty('--proximity');
+    lit.clear();
+  }
+  function paint() {
+    pending=0;
+    if(blocked() || !motion.matches || !nav.contains(target)) return clear();
+    const next=new Map();
+    for(const node of nav.querySelectorAll('div:not([hidden]) > :is(a,button)[data-key]:not([hidden])')) {
+      const r=node.getBoundingClientRect();
+      if(!r.width) continue;
+      const d=Math.hypot(x-r.x-r.width/2,y-r.y-r.height/2)/r.width;
+      if(d<1.6) {
+        const influence=.32*(1-(d/1.6)**2)**2;
+        next.set(node,(influence+(node===target ? .68 : 0)).toFixed(2));
+      }
+    }
+    for(const node of lit) if(!next.has(node)) node.style.removeProperty('--proximity');
+    for(const [node,value] of next) node.style.setProperty('--proximity',value);
+    lit=new Set(next.keys());
+  }
+  nav.addEventListener('pointermove',event=>{
+    if(event.pointerType!=='mouse' || !fine.matches || !motion.matches) return;
+    target=event.target.closest('button[data-key],a[data-key]');
+    if(!target) return clear();
+    x=event.clientX;
+    y=event.clientY;
+    if(!pending) pending=requestAnimationFrame(paint);
+  },{passive:true});
+  nav.addEventListener('pointerleave',clear);
+  nav.addEventListener('pointercancel',clear);
+  nav.addEventListener('focusin',event=>{if(event.target.matches(':focus-visible')) clear()});
+  panel.addEventListener('focusin',clear);
+  fine.addEventListener('change',clear);
+  document.addEventListener('visibilitychange',clear);
+  window.addEventListener('blur',clear);
+  return clear;
+}
+
 export function initGrid(dials) {
   function frame(item) {
     const bubble=item.firstElementChild;
@@ -20,6 +66,9 @@ export function initGrid(dials) {
   const short = matchMedia('(max-height: 530px) and (orientation: landscape)');
   const pager=document.querySelector('#pages');
   const signature=document.querySelector('#signature');
+  const nativePan=()=>window.visualViewport?.scale>1;
+  const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
+  const clearLight=trackPointer(()=>nativePan() || inactive());
   const label=pager.querySelector('span');
   const [back,next]=pager.querySelectorAll('button');
   const storageKey='portail.page';
@@ -64,6 +113,7 @@ export function initGrid(dials) {
     if(!pending) pending=requestAnimationFrame(geometry);
   }
   function resize() {
+    clearLight();
     const group=pages[page];
     if(!group) return;
     const {columns,rows}=group;
@@ -173,11 +223,12 @@ export function initGrid(dials) {
   dials.forEach(align);
 
   // Après un pincement, laisser le navigateur parcourir la page agrandie.
-  const nativePan=()=>window.visualViewport?.scale>1;
-  const syncPan=()=>nav.toggleAttribute('data-native-pan',nativePan());
+  const syncPan=()=>{
+    if(nativePan()) clearLight();
+    nav.toggleAttribute('data-native-pan',nativePan());
+  };
   window.visualViewport?.addEventListener('resize',syncPan);
   syncPan();
-  const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
   let wheelTime=-Infinity,wheelX=0,turned=false;
   window.addEventListener('wheel',event=>{
     if(event.ctrlKey || event.metaKey || inactive() || pages.length<2 || nativePan()) return;

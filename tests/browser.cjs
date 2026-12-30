@@ -10,6 +10,39 @@ const groups = {
   radarr: ['Films'], sonarr: ['Séries'], bookorbit: ['BD', 'Comics', 'Livres', 'Manga'], deemix: ['Albums']
 };
 
+async function weatherCurve(page) {
+  const chart=page.locator('dialog .hours');
+  await chart.waitFor();
+  const {hours}=JSON.parse(fs.readFileSync(path.join(root,'meteo.json')));
+  const timeZone=await page.locator('html').getAttribute('data-zone');
+  const hour=new Intl.DateTimeFormat('fr-FR',{timeZone,hour:'2-digit',hourCycle:'h23'});
+  const labels=await chart.locator(':scope > div:not(.curve)').evaluateAll(cells=>cells.map(cell=>[
+    parseInt(cell.querySelector('span').textContent,10),cell.querySelector('b').textContent
+  ]));
+  assert.equal(labels.length,8);
+  assert.deepEqual(labels,hours.slice(0,8).map(h=>[parseInt(hour.format(h.time*1000),10),h.temp+'°']));
+  for(const reducedMotion of ['no-preference','reduce']) {
+    await page.emulateMedia({reducedMotion});
+    const result=await chart.evaluate(async chart=>{
+      const curve=chart.querySelector('.curve');
+      const animations=curve.getAnimations({subtree:true});
+      await Promise.all(animations.map(a=>a.finished));
+      const path=curve.querySelector('path'), length=path.getTotalLength();
+      const end=path.getPointAtLength(length);
+      const x=end.matrixTransform(path.getScreenCTM()).x;
+      const last=Array.from(chart.querySelectorAll('b')).at(-1).getBoundingClientRect();
+      // Les huit pastilles peuvent être visibles malgré une ligne interrompue.
+      const painted=Array.from({length:7},(_,i)=>path.isPointInStroke(path.getPointAtLength(length*(i+.5)/7)));
+      return {animated:animations.length>0,aligned:Math.abs(x-last.x-last.width/2)<1,
+        painted,lastPoint:path.isPointInStroke(end)};
+    });
+    assert.equal(result.animated,reducedMotion==='no-preference');
+    assert(result.aligned,'La courbe doit atteindre la dernière heure affichée');
+    assert.deepEqual(result.painted,Array(7).fill(true),'Trait de température incomplet');
+    assert(result.lastPoint,'Le dernier point doit appartenir au trait de température');
+  }
+}
+
 async function check(name) {
   const browser = await playwright[name].launch();
   try {
@@ -89,6 +122,7 @@ async function check(name) {
         await dial.click();
         await q('dialog[open]').waitFor();
         await page.mouse.move(1,1);
+        if(id==='weather') await weatherCurve(page);
         if (groups[id]) {
           await q('dialog .slide').first().waitFor();
           assert.deepEqual(await q('dialog article').evaluateAll(nodes =>
@@ -168,6 +202,36 @@ async function check(name) {
       content.remove();
       return moved && retained;
     }));
+    // Passer par le répartiteur de la fenêtre, y compris si la source est absente.
+    const historyDial=q('nav [data-key=tautulli]');
+    await historyDial.click();
+    await q('dialog[open]').waitFor();
+    assert(await page.evaluate(async()=>{
+      const {renderDetail}=await import('/portal/details.js');
+      const {content}=await import('/portal/ui.js');
+      const render=data=>renderDetail('tautulli',{timestamp:Date.UTC(2024,11,30)/1000,...data});
+      for(const data of [{},{tautulli:{}}]) {
+        render(data);
+        const grids=content.querySelectorAll('.watch-days');
+        const empty=content.querySelectorAll('.watch-days .watch-empty');
+        if(grids.length!==2 || empty.length!==366 || content.querySelector('button,[data-level]') ||
+          !content.innerText.includes('Historique indisponible') || /lecture|Record/.test(content.innerText) ||
+          ![...empty].every(cell=>cell.offsetWidth>0 && cell.offsetHeight>0 &&
+            cell.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && getComputedStyle(cell).boxShadow!=='none')) return false;
+      }
+      render({tautulli:{'2024-02-29':0}});
+      const zero=content.querySelector('button[data-date="2024-02-29"][data-level="0"][tabindex="0"]');
+      if(!zero || !zero.getAttribute('aria-label').includes('0 lecture') ||
+        content.querySelectorAll('.watch-days .watch-empty').length!==365 ||
+        getComputedStyle(zero).backgroundColor===getComputedStyle(content.querySelector('.watch-empty')).backgroundColor) return false;
+      zero.focus();
+      render({});
+      await Promise.resolve();
+      return document.activeElement===content && !content.querySelector('button');
+    }),'Tautulli distingue un historique indisponible du zéro mesuré');
+    await page.keyboard.press('Escape');
+    await q('dialog[open]').waitFor({state:'hidden'});
+    assert(await historyDial.evaluate(node=>node===document.activeElement));
     assert(await page.evaluate(async()=>{
       const {validWeather}=await import('/modules/weather/widget.js');
       const {detailView}=await import('/modules/freebox-delta/widget.js');
@@ -241,12 +305,13 @@ async function check(name) {
       const {element,format}=await import('/portal/ui.js');
       const {readingTime}=await import('/portal/media.js');
       const list=document.createElement('div'),now=Date.now;
+      const missing=[];
       try{
         Date.now=()=>night*1000;
         await weather.refresh(()=>{},900,{synced:true,now:()=>Date.now()});
-        weather.forecast(list,()=>{});
+        weather.forecast(list,text=>missing.push(text));
       }finally{Date.now=now}
-      const states=[list.querySelector('.weather-now p')?.textContent];
+      const states=[list.querySelector('.weather-now p')?.textContent,missing,!!list.querySelector('.curve')];
       for(const date of ['2026-03-29T00:55Z','2026-03-29T01:05Z','2026-10-25T01:05Z']){
         const stamp=Date.parse(date)/1000,foot=document.createElement('div');
         list.replaceChildren();
@@ -255,7 +320,7 @@ async function check(name) {
         states.push(list.textContent.includes(foot.querySelector('b').textContent));
       }
       return states;
-    },night),['Nuit claire',true,true,true]);
+    },night),['Nuit claire',['Prévisions indisponibles'],false,true,true,true]);
     await page.unroute('**/meteo.json');
     const probe=await page.evaluate(async night=>{
       const gallery=await import('/modules/additions/widget.js');

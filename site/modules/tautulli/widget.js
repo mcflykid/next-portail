@@ -1,4 +1,5 @@
 export const showReading = true;
+export const allowEmpty = true;
 
 export const openLabel = 'Ouvrir Tautulli';
 
@@ -8,18 +9,17 @@ const month=new Intl.DateTimeFormat('fr-FR',{month:'short',timeZone:'UTC'});
 const full=new Intl.DateTimeFormat('fr-FR',{dateStyle:'long',timeZone:'UTC'});
 const plays=n=>n.toLocaleString('fr-FR')+(n>1?' lectures':' lecture');
 
-export function detailView({x,list,element,content,line}) {
-  const end=Object.keys(x).sort().at(-1);
-  if(!end) return line('Historique indisponible');
-  const date=new Date(end);
+export function detailView({x,list,element,content,data}) {
+  const history=x??{};
+  const end=Object.keys(history).sort().at(-1);
+  const date=new Date(end ?? (Number.isFinite(data?.timestamp)?data.timestamp*1000:Date.now()));
   const start=i=>Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-11+i,1);
-  const values=Object.entries(x).filter(([key])=>key>=iso(start(0))).map(([,n])=>n);
-  const peak=Math.max(...values);
+  const values=Object.entries(history).filter(([key])=>key>=iso(start(0))).map(([,n])=>n);
+  const peak=Math.max(0,...values);
   const box=element(list,'div');
   box.className='watch-history';
   const top=element(box,'div');
   element(top,'span','12 derniers mois');
-  element(top,'strong',plays(values.reduce((a,b)=>a+b,0)));
   const days=[];
   const selected=content.querySelector('.watch-history button:focus')?.dataset.date;
   let current;
@@ -39,8 +39,9 @@ export function detailView({x,list,element,content,line}) {
     for(let i=half;i<half+6;i++) element(months,'span',month.format(start(i)));
     grid.style.gridTemplateColumns='repeat('+columns+',1fr)';
     for(let i=-offset;first+i*day<last;i++) {
-      const t=first+i*day,key=iso(t),n=x[key];
-      if(i<0 || n==null) {element(grid,'span');continue}
+      if(i<0) {element(grid,'span');continue}
+      const t=first+i*day,key=iso(t),n=history[key];
+      if(n==null) {element(grid,'span').className='watch-empty';continue}
       const cell=element(grid,'button');
       cell.dataset.date=key;
       cell.dataset.level=n?Math.ceil(4*Math.sqrt(n/peak)):0;
@@ -60,7 +61,14 @@ export function detailView({x,list,element,content,line}) {
       cell.onmouseleave=cell.onblur=()=>{detail.textContent=box.querySelector('button:focus')?.getAttribute('aria-label')||record};
     }
   }
+  if(!days.length) {
+    element(top,'span','Historique indisponible');
+    if(selected) queueMicrotask(()=>content.focus({preventScroll:true}));
+    return;
+  }
+  element(top,'strong',plays(values.reduce((a,b)=>a+b,0)));
   const bottom=element(box,'div');
+  bottom.className='watch-summary';
   const record='Record · '+plays(peak);
   const detail=element(bottom,'span',record);
   const scale=element(bottom,'span','Moins');

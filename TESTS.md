@@ -255,3 +255,9 @@ Après un pincement sur mobile, parcourir la vue agrandie d’un doigt et vérif
 Sur `tests/honeycomb.cjs`, relever le bord intérieur de l’alvéole en 24 points répartis sur la largeur de l’heure. Le milieu entre la moyenne de ces mesures et le haut de la ligne de date doit coïncider avec le centre du texte à un pixel près. Contrôler aussi les pixels des chiffres et de la date à plusieurs densités. Vérifier la position commune des autres titres.
 
 Échantillonner le mouvement de la goutte, son retour, le passage bref de la petite abeille et son absence au repos. Vérifier la zone occupée sur les grands et petits écrans, la pause pendant une fenêtre et en arrière-plan, le mode de mouvement réduit, le réglage sans animation, l’image personnelle et le retour du focus.
+
+## Survol, prévisions et historique
+
+- Dans `tests/honeycomb.cjs`, comparer les rectangles des 31 cartes, des contours et des titres et vérifier l’épaisseur du trait au repos, au centre de BookOrbit et à proximité de la voisine. Vérifier la décroissance de l’effet sur le logo, son absence à distance, la neutralité de l’horloge, l’indication sans mouvement et le retour au repos. Conserver les contrôles du clavier, du tactile et du zoom du navigateur.
+- Dans `tests/browser.cjs`, comparer les huit heures et températures affichées au relevé synthétique. Le premier point de ce jeu arrive une heure après le relevé. Sonder le trait entre les points et à son extrémité, à trois largeurs, avec et sans mouvement. Conserver le cas sans prévision disponible.
+- Pour Tautulli, ouvrir la vraie fenêtre puis faire passer par le répartiteur un historique absent, un historique vide, un zéro mesuré et un changement d’année. Vérifier le calendrier, le nombre de jours, les libellés, les cibles au clavier et le repli du focus si le relevé disparaît.

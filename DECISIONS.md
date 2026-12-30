@@ -175,3 +175,11 @@ Le premier changement rétablissait le pincement. Une fois la page agrandie, un 
 Le calcul fondé sur la pointe haute de l’hexagone donnait trop de place à l’heure. Les chiffres s’étendent aussi sous les deux côtés inclinés. Pour la vérification, relever le bord intérieur sur la largeur du texte et comparer la hauteur libre moyenne au-dessus des chiffres à celle qui précède la date. La ligne de base du SVG est fixe. La date reste sur la ligne de titre des autres cartes.
 
 La coulée conserve son point d’attache. Seule sa perle se déplace, avec ses reflets. Une copie réduite du symbole passe en arrière du nom, à l’intérieur du même SVG, pendant 1,6 seconde toutes les 64 secondes. Le premier passage commence après huit secondes de visibilité. Le dessin principal reste immobile. Les deux mouvements sont indépendants du fond et s’arrêtent quand la signature est masquée, quand l’onglet est caché ou quand les animations sont désactivées.
+
+## 2026-12-30 · Survol et fenêtres
+
+Les mouvements de la goutte et de la petite abeille ont été validés. L’effet de proximité se limite à l’intérieur des alvéoles afin de conserver la correspondance avec le fond. Le texte reste fixe. L’horloge ne suggère aucune action. Le clavier dispose d’un contour blanc et d’un titre souligné. Avec la réduction des animations, un changement de fond indique le survol sans mouvement.
+
+L’animation de la courbe Météo dépendait d’une longueur de trait normalisée sur un dessin redimensionné avec une épaisseur fixe. Sur un tracé large, elle interrompait la ligne malgré la présence des huit points. Découvrir progressivement le dessin complet sur sa largeur conserve le dernier segment. Le calendrier Tautulli montre les jours sans historique par un contour vide et réserve le niveau zéro aux jours effectivement mesurés.
+
+Conserver le dialogue commun et ses mécanismes de navigation. Présenter les indicateurs directement sur le fond, avec leur unité, leur libellé et leurs repères. Les modules choisissent des composants communs selon leurs données. Météo, Plex, Sorties et MyElectricalData conservent une composition particulière. Le choix du propriétaire sur les maquettes précède toute généralisation. Les affiches fictives d’une maquette de lecture ne changent pas le contrat public anonyme de Plex.

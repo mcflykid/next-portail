@@ -155,11 +155,22 @@ nav .bubble:has(.monogram) .caption {
 nav .caption.extended {
   left:50%;translate:-50% 0;width:clamp(31%,calc(116% - 7.5em),54%);text-wrap:wrap
 }
-@media (hover:hover) {
-  nav :is(a,button):hover .orbit path {fill:#11141a;stroke-width:3}
+@media (hover:hover) and (pointer:fine) and (forced-colors:none) {
+  nav :is(a,button):hover .orbit path {fill:color-mix(in srgb,currentColor 18%,#05070a)}
   nav :is(a,button):hover .caption {color:white}
 }
-nav [data-key]:focus-visible .orbit path {stroke:#fff;stroke-width:3.65;fill:#16202e}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html:not([data-motion=off]) nav :is(a,button) .orbit path {
+    fill:color-mix(in srgb,currentColor calc(var(--proximity,0)*22%),#000);
+    transition:fill .16s ease-out
+  }
+  html:not([data-motion=off]) nav :is(a,button) :is(.dial,.face) > :is(img,svg) {
+    transform:scale(calc(1 + .11*var(--proximity,0)));
+    transform-origin:50% 70%;transition:transform .16s cubic-bezier(.2,.8,.3,1)
+  }
+  html:not([data-motion=off]) nav :is(a,button):focus-visible {--proximity:.7}
+}
+nav [data-key]:focus-visible .orbit path {stroke:#fff;fill:#16202e}
 nav [data-key]:active .orbit path {fill:#182334}
 nav [data-key]:focus-visible .caption {color:white;text-decoration:underline;text-underline-offset:.14em}
 @media (forced-colors:active) {

@@ -98,14 +98,16 @@
 [data-view=weather] .hours small {color:#82d6ff}
 .hours .curve {position:absolute;inset:calc(56px + var(--pad)) 0 auto;height:80px;pointer-events:none}
 .curve svg {display:block;width:100%;height:100%}
-@keyframes trace {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+/* Révéler le tracé à sa largeur affichée. Un tireté non redimensionné
+   s'arrêtait avant le dernier point lorsque le SVG était élargi. */
+@keyframes trace {from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 @keyframes rise {from{transform:translateY(100%)}}
 @keyframes fall {0%{opacity:0;transform:translateY(-3px)}40%{opacity:1}100%{opacity:0;transform:translateY(5px)}}
 @keyframes drift {0%,100%{transform:translate(-1px,1px)}50%{transform:translate(1px,-1px)}}
 @keyframes floatMoon {50%{transform:translateY(-2px);opacity:.8}}
 @keyframes spin {to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:no-preference) {
- .curve path {stroke-dasharray:1;animation:trace 1s ease-out both}
+ .hours .curve {animation:trace 1s ease-out both}
  .hours i::after {animation:rise .65s ease-out var(--delay) both}
  [data-key=weather] .sun {transform-origin:32px 32px;animation:floatMoon 5s ease-in-out infinite}
  [data-key=weather] .drops {animation:fall 1.5s ease-in-out infinite}
