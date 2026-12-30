@@ -35,6 +35,24 @@ fn empty_install_is_a_clock() {
 }
 
 #[test]
+fn unknown_time_zone_must_not_silently_render_as_utc() {
+    for zone in ["Etc/Unknown", "Example/Invalid"] {
+        let out = tempfile::tempdir().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_next-portal"))
+            .env_clear()
+            .env("TZ", zone)
+            .args(["--network", "site"])
+            .arg(out.path())
+            .arg("--once")
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{zone}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("TZ invalide"));
+        assert!(!out.path().join("index.html").exists());
+    }
+}
+
+#[test]
 fn partial_install_does_not_activate_missing_sources() {
     let dir = install(&[
         ("PORTAL_MODULES", "clock,github,cpu,plex,bookorbit"),
