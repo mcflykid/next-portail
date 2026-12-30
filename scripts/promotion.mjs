@@ -117,7 +117,7 @@ async function readChildren(client, index, platforms) {
   return children;
 }
 
-async function checkPrevious(client, previous, next) {
+async function checkPrevious(client, previous, next, current=previous.digest) {
   requireValid(previous.image === image && digest(previous.digest) &&
     [next.revision, previous.revision].every(sha => /^[0-9a-f]{40}$/.test(sha)) &&
     next.revision !== previous.revision && stable(next.version) && stable(previous.version),
@@ -131,8 +131,8 @@ async function checkPrevious(client, previous, next) {
     (await client.read('sha-' + previous.revision)).digest === previous.digest,
     'La version ou la révision de reprise a changé');
   await readChildren(client, saved, previous.platforms);
-  requireValid((await client.read('latest')).digest === previous.digest,
-    'L’image courante ne correspond plus à la référence de reprise');
+  requireValid((await client.read('latest')).digest === current,
+    'L’image courante ne correspond plus à la référence attendue');
 }
 
 export function pushDigest(output) {
@@ -220,17 +220,21 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     requireValid(!current || current.digest === manifest.digest, 'Tag déjà attribué ' + ref);
     return !current;
   }
-  async function checkRelease(initial = false) {
-    requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
-    // Un téléchargement complet a pu laisser le temps à une autre publication
-    // de déplacer un tag. Relire le registre avant toute écriture.
+  async function aliases(initial) {
     if (initial) await missing(next.version, index);
     for (const [ref, manifest] of targets) {
       if (initial) await missing(ref, manifest);
       else requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
     }
+  }
+  async function checkRelease(initial = false) {
+    requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
+    // Un téléchargement complet a pu laisser le temps à une autre publication
+    // de déplacer un tag. Relire les alias après les contrôles plus coûteux.
     await readChildren(client, await readIndex(), next.platforms);
     await checkPrevious(client, previous, next);
+    await aliases(initial);
+    requireValid((await client.read('latest')).digest === previous.digest, 'Tag latest modifié');
   }
   await missing(next.version, index);
   for (const [ref, manifest] of targets) await missing(ref, manifest);
@@ -243,6 +247,16 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
   targets.set(next.version, index);
   await checkRelease();
   await client.write('latest', index);
+  // Le registre ne fournit pas de transaction entre étiquettes. En cas de
+  // lecture contradictoire après la bascule, arrêter et identifier l’état réel.
+  try {
+    await readChildren(client, await readIndex(), next.platforms);
+    await checkPrevious(client, previous, next, index.digest);
+    await aliases(false);
+    requireValid((await client.read('latest')).digest === index.digest, 'Tag latest modifié');
+  } catch {
+    throw Error('Publication non vérifiée après latest. Contrôler le registre avant toute reprise.');
+  }
   return index.digest;
 }
 

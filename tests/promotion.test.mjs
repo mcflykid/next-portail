@@ -166,6 +166,7 @@ function fixture() {
       return new Response(null, {status:201, headers:{'docker-content-digest':hash(options.body)}});
     }
     mock.reads.push(ref);
+    mock.onRead?.(ref);
     if (ref === mock.denied) return Response.json({errors:[{code:'DENIED'}]}, {status:403});
     const body = tags.get(ref);
     if (!body) return Response.json({errors:[{code:'MANIFEST_UNKNOWN'}]}, {status:404});
@@ -324,6 +325,29 @@ test('la promotion vérifie la source avant les révisions, la version et latest
   });
   assert.deepEqual(calls, [undefined, revision, next.version]);
 });
+
+for (const alias of [revision, revision+'-arm64', next.version]) {
+  test('relit '+alias+' après le dernier contrôle de l’index avant latest', async () => {
+    const f=fixture();
+    f.onRead=ref=>{
+      if(ref===candidate && f.writes.at(-1)===next.version) f.tags.set(alias,index(previous.platforms));
+    };
+    await assert.rejects(promote(f.client,previous,next,candidate,proof(),verified));
+    assert(!f.writes.includes('latest'));
+  });
+}
+
+for (const alias of [revision, revision+'-amd64', next.version, previous.version, candidate]) {
+  test('divergence de '+alias+' pendant le PUT latest, arrêter sans rejouer', async () => {
+    const f=fixture();
+    f.afterWrite=ref=>{
+      if(ref==='latest') f.tags.set(alias,index(alias===previous.version ? next.platforms : previous.platforms));
+    };
+    await assert.rejects(promote(f.client,previous,next,candidate,proof(),verified),/non vérifiée/);
+    assert.equal(f.writes.at(-1),'latest');
+    assert.equal(f.writes.filter(ref=>ref==='latest').length,1);
+  });
+}
 
 test('aucune écriture en l’absence du vérificateur de la source', async () => {
   const f = fixture();
