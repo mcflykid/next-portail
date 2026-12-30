@@ -48,24 +48,65 @@ function makeBackdrop() {
   return layer;
 }
 
-export function installBackdrop({mode='pulse',image}={}) {
-  const layer=document.getElementById('portal-backdrop')??makeBackdrop();
+const textures=new Map([
+  ['metal_brosse','/portal/metal-brosse.png'],
+  ['metal_texture','/portal/metal-texture.png']
+]);
+
+// L’image opaque remplit le tracé existant. Les rainures, l’éclairage et
+// les cartes sont sur d’autres couches. Aucun calcul de pixels à l’ouverture.
+function nativePlate(layer,mode,material) {
   layer.dataset.mode=['fixe','balayage'].includes(mode)?mode:'pulse';
+  const file=textures.get(material);
+  if(!file) return;
+  const defs=layer.querySelector('defs');
+  defs.insertAdjacentHTML('beforeend',`<pattern id="plate-material" patternUnits="userSpaceOnUse"
+    x="-60" y="-60" width="120" height="120" viewBox="0 0 192 192">
+    <image width="192" height="192" />
+  </pattern>`);
+  const sample=defs.querySelector('#plate-material image');
+  return new Promise(resolve=>{
+    sample.onload=()=>{
+      if(sample.isConnected) {
+        defs.querySelector('#plate-cell').setAttribute('fill','url(#plate-material)');
+        layer.dataset.material=material;
+      }
+      resolve();
+    };
+    sample.onerror=()=>{sample.parentElement?.remove();resolve()};
+    sample.setAttribute('href',file);
+  });
+}
+
+export let backdropReady;
+export function installBackdrop({mode,material,image}={}) {
+  const layer=document.getElementById('portal-backdrop')??makeBackdrop();
   layer.querySelector('img')?.remove();
-  if(typeof image!=='string' || !image.trim()) return;
+  layer.querySelector('#plate-cell').setAttribute('fill','url(#plate-face)');
+  layer.querySelector('#plate-material')?.remove();
+  layer.dataset.material='plastique';
+  const native=()=>nativePlate(layer,mode,material);
   let url;
-  try { url=new URL(image,document.baseURI) } catch { return }
-  if(url.origin!==location.origin || url.protocol!==location.protocol || url.username || url.password) return;
-  // Le motif reste en place jusqu'au chargement réussi du fond personnel.
+  if(typeof image==='string' && image.trim()) {
+    try {url=new URL(image,document.baseURI)} catch { /* Repli sur la plaque. */ }
+  }
+  if(!url || url.origin!==location.origin || url.protocol!==location.protocol || url.username || url.password) {
+    backdropReady=native();
+    return;
+  }
+  // Une photo personnelle désactive toute lumière et évite même de lire le métal.
+  layer.dataset.mode='image';
   const photo=new Image();
   photo.alt='';
   photo.hidden=true;
-  photo.onload=()=>{
-    if(!photo.isConnected) return;
-    layer.dataset.mode='image';
-    photo.hidden=false;
-  };
-  photo.onerror=()=>photo.remove();
+  backdropReady=new Promise(resolve=>{
+    photo.onload=()=>{photo.hidden=false;resolve()};
+    photo.onerror=()=>{
+      const current=photo.isConnected;
+      photo.remove();
+      resolve(current ? native() : undefined);
+    };
+  });
   layer.append(photo);
   photo.src=url.href;
 }

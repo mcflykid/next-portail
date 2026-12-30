@@ -43,6 +43,8 @@ pub struct Appearance {
     pub fond: String,
     #[serde(default, deserialize_with = "background_mode")]
     pub animation_fond: Background,
+    #[serde(default, deserialize_with = "background_material")]
+    pub matiere_fond: BackgroundMaterial,
     #[serde(
         default,
         deserialize_with = "present",
@@ -69,6 +71,25 @@ fn background_mode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Background
         Some("balayage") => Background::Balayage,
         Some("fixe") => Background::Fixe,
         _ => Background::Pulse,
+    })
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundMaterial {
+    #[default]
+    Plastique,
+    MetalBrosse,
+    MetalTexture,
+}
+
+fn background_material<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<BackgroundMaterial, D::Error> {
+    Ok(match serde_json::Value::deserialize(de)?.as_str() {
+        Some("metal_brosse") => BackgroundMaterial::MetalBrosse,
+        Some("metal_texture") => BackgroundMaterial::MetalTexture,
+        _ => BackgroundMaterial::Plastique,
     })
 }
 
@@ -318,6 +339,7 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "theme",
         "fond",
         "animation_fond",
+        "matiere_fond",
         "image_fond",
         "accent",
         "flou_px",

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, readdirSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 import {noticeDigests} from './distribution.mjs';
@@ -19,7 +20,7 @@ function visit(dir) {
       visit(file);
     } else {
       assert(entry.isFile(), 'Ressource spéciale interdite');
-      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/[a-z0-9_-]+\.(?:js|css|svg)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
+      assert(/^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|metal-(?:brosse|texture)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
         'Ressource hors contrat dans la construction');
       expected.add(file);
     }
@@ -29,6 +30,15 @@ function visit(dir) {
 for (const dir of ['src','site']) {
   assert(lstatSync(dir).isDirectory());
   visit(dir);
+}
+// Seuls les deux échantillons opaques préparés avec la distribution sont servis.
+for(const [name,digest] of [
+  ['metal-brosse','0613b21336814b18ea8bde11fa55a894de6540e2ae27f5852d96b99c951c324c'],
+  ['metal-texture','384c5120b97301da22bb0742a84a4266647847ed9f24e233b867bc9611029b29']
+]) {
+  const file='site/portal/'+name+'.png';
+  assert(expected.has(file),'Matière native absente');
+  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),digest,'Matière native différente');
 }
 for (let group=1;group<=7;group++) for (let edition=1;edition<=4;edition++) {
   const name='src/demo-art/'+group+'0'+edition+'.jpg';

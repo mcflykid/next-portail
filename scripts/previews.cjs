@@ -90,8 +90,8 @@ function application(read) {
     if(id==='alerts') Object.assign(spec,{order:31,portrait:31,short:31,size:'L',placement:{order:31}});
     if(id==='clock') spec.interface={
       apparence:{accent:'#93dbff',animations:true,espacement_px:8,flou_px:12,
-        fond:'#101522',theme:'sombre',titre:'Next Portail',animation_fond:'pulse'},
-      categories:[{id:'accueil',nom:'Accueil',ordre:1}],raccourcis:[]
+        fond:'#101522',theme:'sombre',titre:'Next Portail',animation_fond:'pulse',matiere_fond:'plastique'},
+      apercu_matieres:true,categories:[{id:'accueil',nom:'Accueil',ordre:1}],raccourcis:[]
     };
     spec.assets=['widget.js','style.css'].filter(file=>exists(path.join(site,dir,file)));
     const assets=spec.icon?[spec.icon,...spec.assets]:spec.assets;

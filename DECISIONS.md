@@ -137,3 +137,9 @@ La disposition, l’espacement, les contours et le mouvement Pulse sont validés
 La date réutilise la zone commune des titres. Seule l’heure reste dans le cadran vectoriel. La disponibilité mémoire et le total viennent du même échantillon, sans bascule entre deux mesures. La règle commune des compteurs donne le singulier à un et le pluriel au-delà. Une absence de données n’atteste aucun état sain.
 
 Les icônes de l’installation sont séparées des fichiers distribués. L’horloge ne consomme aucun logo, y compris si un tel fichier est présent dans les données privées. La démo neutralise toutes les destinations personnelles. Pour la future installation stable, vérifier d’abord que `latest` et la version publiée désignent la même image. Garder la version et l’empreinte immuable avec la sauvegarde. Aucun déploiement sans accord distinct.
+
+## 2026-12-30 · Matières des hexagones de fond
+
+Le choix de matière reste indépendant du mouvement. Le plastique conserve le dégradé vectoriel initial. Deux textures originales opaques de 192 × 192 pixels sont préparées hors ligne et intégrées à la distribution. Seule la matière retenue est chargée. La géométrie, le contour et la lumière derrière la plaque sont communs. Un fond personnel valide remplace toute la plaque et ses effets.
+
+Le paramètre `apercu_matieres` est produit uniquement en démonstration gérée. Un fragment local au navigateur permet alors de comparer les matières sur une même grille, sans modifier la configuration. Les installations connectées et les fonds personnels ignorent ces fragments. Un choix absent ou inconnu conserve le réglage du fichier. Les textures entrent dans le même délai de présentation que les autres images.

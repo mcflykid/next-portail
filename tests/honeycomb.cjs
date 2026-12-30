@@ -246,15 +246,18 @@ async function appearance(browser) {
   const builtin=origin+'/modules/github/'+JSON.parse(read('modules/github/module.json')).icon;
   const logo=page.locator('nav [data-key=github] img');
   const layer=page.locator('#portal-backdrop');
+  const plate=layer.locator('svg');
   const photo=layer.locator('img');
   let body,absent=false;
-  async function visit(mode,customIcon,wallpaper) {
+  async function visit(mode,material,customIcon,wallpaper,preview=false) {
     body=[header,...catalog.map(line=>{
       const [id,encoded]=line.split(' ');
       if(id!=='clock' && id!=='github') return line;
       const spec=JSON.parse(Buffer.from(encoded,'base64'));
       if(id==='clock') {
+        if(!preview) delete spec.interface.apercu_matieres;
         spec.interface.apparence.animation_fond=mode;
+        spec.interface.apparence.matiere_fond=material;
         spec.background=wallpaper;
       } else spec.customIcon=customIcon;
       return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
@@ -266,6 +269,14 @@ async function appearance(browser) {
     const active=await layer.evaluate(n=>n.getAnimations({subtree:true})
       .map(a=>a.animationName+' '+a.playState).sort());
     assert.deepEqual(active,names.map(name=>name+' '+state));
+  };
+  const modes={pulse:['portal-pulse'],balayage:['portal-east','portal-south'],fixe:[]};
+  const native=async (mode,material)=>{
+    assert.equal(await layer.getAttribute('data-mode'),mode);
+    assert.equal(await layer.getAttribute('data-material'),material);
+    assert(await plate.isVisible());
+    assert.equal(await photo.count(),0);
+    await motion(modes[mode]);
   };
   const picture=async (image,url)=>{
     await image.waitFor();
@@ -282,42 +293,72 @@ async function appearance(browser) {
       missing.push(url);
       return r.fulfill({status:404,body:''});
     });
-    for(const [mode,names] of [['pulse',['portal-pulse']],['balayage',['portal-east','portal-south']]]) {
-      await visit(mode);
-      await motion(names);
-      await page.evaluate(()=>{
-        Object.defineProperty(document,'hidden',{value:true,configurable:true});
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await motion(names,'paused');
-      await Promise.all([page.waitForResponse(origin+'/portal/modules.txt'),page.evaluate(()=>{
-        delete document.hidden;
-        document.dispatchEvent(new Event('visibilitychange'));
-      })]);
-      await motion(names);
-      await page.emulateMedia({reducedMotion:'reduce'});
-      await motion([]);
-      await page.emulateMedia({reducedMotion:'no-preference'});
-      await motion(names);
+    async function fragment(hash) {
+      await page.evaluate(hash=>new Promise(resolve=>{
+        window.addEventListener('hashchange',()=>resolve(),{once:true});
+        location.hash=hash;
+      }),hash);
+      await page.evaluate(async()=>{await (await import('/portal/backdrop.js')).backdropReady});
     }
     await visit('fixe');
-    await motion([]);
-    assert(await layer.locator('svg').isVisible());
-    await visit('inconnu','https://fixture.invalid/'+icon,'//fixture.invalid/'+background);
-    await motion(['portal-pulse']);
-    await picture(logo,builtin);
-    assert.equal(await photo.count(),0);
-    await visit('pulse',icon,background);
-    await picture(logo,logoURL);
+    await native('fixe','plastique');
+    await fragment('metal_brosse/balayage');
+    await native('fixe','plastique');
+    await fragment('');
+    await visit('pulse','plastique',undefined,undefined,true);
+    await fragment('metal_texture');
+    await native('pulse','metal_texture');
+    await fragment('metal_brosse/balayage');
+    await native('balayage','metal_brosse');
+    await fragment('inconnu');
+    await native('pulse','plastique');
+    await fragment('');
+    await visit('pulse','metal_brosse',icon,background,true);
+    await fragment('metal_texture/balayage');
     await picture(photo,photoURL);
     await motion([]);
+    await fragment('');
+    await visit('balayage','https://fixture.invalid/matiere');
+    await native('balayage','plastique');
+    await visit('inconnu','inconnue','https://fixture.invalid/'+icon,'//fixture.invalid/'+background);
+    await native('pulse','plastique');
+    await picture(logo,builtin);
+    assert.deepEqual(errors,[]);
+    for(const material of ['plastique','metal_brosse','metal_texture']) {
+      for(const [mode,names] of Object.entries(modes)) {
+        await visit(mode,material);
+        await native(mode,material);
+        if(names.length) {
+          await page.evaluate(()=>{
+            Object.defineProperty(document,'hidden',{value:true,configurable:true});
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+          await motion(names,'paused');
+          await Promise.all([page.waitForResponse(origin+'/portal/modules.txt'),page.evaluate(()=>{
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+          })]);
+          await motion(names);
+          await page.emulateMedia({reducedMotion:'reduce'});
+          await motion([]);
+          await page.emulateMedia({reducedMotion:'no-preference'});
+          await motion(names);
+        }
+        await visit(mode,material,icon,background);
+        await picture(logo,logoURL);
+        await picture(photo,photoURL);
+        assert.equal(await layer.getAttribute('data-mode'),'image');
+        assert.equal(await plate.count(),1);
+        assert(await plate.isHidden());
+        await motion([]);
+      }
+    }
     assert.deepEqual(errors,[]);
     absent=true;
-    await visit('balayage',icon,background);
+    await visit('balayage','metal_texture',icon,background);
     await picture(logo,builtin);
     await photo.waitFor({state:'detached'});
-    assert(await layer.locator('svg').isVisible());
-    await motion(['portal-east','portal-south']);
+    await native('balayage','metal_texture');
     assert.deepEqual(missing.sort(),[...assets.keys()].sort());
     // Les moteurs peuvent signaler les deux 404 simulées dans la console.
     assert(errors.length<=missing.length && errors.every(e=>/^error Failed to load resource:.*404/.test(e)),

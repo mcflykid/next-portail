@@ -21,7 +21,8 @@ La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche d
 | C | A et B | Intégration de la grille, des gestes et des fenêtres | Essais sur les deux moteurs, horloge, météo, liens et détails, clavier, focus, rotation, contours et variantes de données |
 | D | C | Banc Linux amd64 isolé et protégé | Construction bornée, limites stables à l’exécution, comparaison sur données fictives, refus anonyme et validation par le destinataire |
 | D2 | D | Retouches demandées après l’essai Safari | Départ synchronisé du motif, titres alignés, accords et mémoire, vérification des logos personnels hors distribution, second essai du destinataire |
-| E | D2 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
+| D3 | D2 | Matières intégrées et derniers ajustements visuels | Six rendus animés et trois fixes, fond personnel prioritaire, comparaison sur la même grille, vérification de la pile isolée et avis du destinataire |
+| E | D3 validé | Contrôles de livraison de la version intégrée | Recette complète, revue indépendante, vérification de restauration, publication et production uniquement dans le cadre validé |
 
 ## Historique des lots 0.2.0
 

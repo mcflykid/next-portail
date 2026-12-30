@@ -24,7 +24,21 @@ export function configure(catalog) {
     }
     if(settings.animations===false) root.dataset.motion='off';
   }
-  installBackdrop({mode:settings?.animation_fond,image:clock?.background && '/modules/clock/'+clock.background});
+  const photo=clock?.background && '/modules/clock/'+clock.background;
+  const preview=view?.apercu_matieres===true && !photo;
+  // En démo uniquement, comparer les fonds sans toucher au YAML ni aux cartes.
+  function background() {
+    const choice=preview
+      ? /^#(plastique|metal_brosse|metal_texture)(?:\/(pulse|balayage|fixe))?$/.exec(location.hash)
+      : null;
+    installBackdrop({
+      mode:choice?.[2]??settings?.animation_fond,
+      material:choice?.[1]??settings?.matiere_fond,
+      image:photo
+    });
+  }
+  background();
+  if(preview) window.addEventListener('hashchange',background);
   function theme() {
     root.dataset.theme=settings?.theme==='clair' || (settings?.theme==='auto' && light.matches)?'clair':'sombre';
   }

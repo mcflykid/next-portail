@@ -60,6 +60,8 @@ fn local_http_contract() {
         "portal/layout.js",
         "portal/media.js",
         "portal/menu.js",
+        "portal/metal-brosse.png",
+        "portal/metal-texture.png",
         "portal/modules.js",
         "portal/panels.css",
         "portal/preferences.js",

@@ -5,6 +5,7 @@ use std::{fs, path::Path};
 fn settings(extra: &str) -> String {
     EXAMPLE
         .replace("  animation_fond: pulse\n", "")
+        .replace("  matiere_fond: plastique\n", "")
         .replace("  animations: true\n", &format!("  animations: true\n{extra}"))
         .replace("raccourcis: []", "  - {id: github, categorie: accueil, lien: \"https://example.invalid/\"}\nraccourcis: []")
 }
@@ -53,6 +54,34 @@ fn config_keeps_the_old_color_and_defaults_unknown_backgrounds_to_pulse() {
 }
 
 #[test]
+fn background_material_normalizes_old_and_unknown_values_without_changing_other_choices() {
+    for (given, want) in [
+        ("", "plastique"),
+        ("plastique", "plastique"),
+        ("metal_brosse", "metal_brosse"),
+        ("metal_texture", "metal_texture"),
+        ("Metal_Brosse", "plastique"),
+        ("inconnu-prive", "plastique"),
+        ("true", "plastique"),
+        ("42", "plastique"),
+        ("null", "plastique"),
+        ("[metal_brosse]", "plastique"),
+        ("{nom: metal_texture}", "plastique"),
+    ] {
+        let mut extra = String::from("  animation_fond: fixe\n  image_fond: prive.png\n");
+        if !given.is_empty() {
+            extra.push_str(&format!("  matiere_fond: {given}\n"));
+        }
+        let cfg = appdata::validate(settings(&extra).as_bytes()).unwrap();
+        let data = serde_json::to_value(&cfg.apparence).unwrap();
+        assert_eq!(data["matiere_fond"], want, "{given}");
+        assert_eq!(data["animation_fond"], "fixe");
+        assert_eq!(data["image_fond"], "prive.png");
+        assert!(appdata::validate(cfg.to_yaml().unwrap().as_bytes()).unwrap() == cfg);
+    }
+}
+
+#[test]
 fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("appdata");
@@ -62,7 +91,9 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     let wallpapers = app.join("backgrounds");
     fs::create_dir_all(&icons).unwrap();
     fs::create_dir(&wallpapers).unwrap();
-    let yaml = settings("  image_fond: confidentiel.png\n  animation_fond: balayage\n");
+    let yaml = settings(
+        "  image_fond: confidentiel.png\n  animation_fond: balayage\n  matiere_fond: metal_brosse\n",
+    );
     let file = app.join("config.yaml");
     fs::write(&file, &yaml).unwrap();
     let mut engine = Engine::managed(Context::offline(), &out, &app).unwrap();
@@ -75,6 +106,10 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     assert_eq!(
         absent["interface"]["apparence"]["animation_fond"],
         "balayage"
+    );
+    assert_eq!(
+        absent["interface"]["apparence"]["matiere_fond"],
+        "metal_brosse"
     );
     assert!(!absent.to_string().contains("confidentiel"));
     assert!(absent.get("background").is_none());
@@ -90,6 +125,10 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     let custom = read(&live, "github");
     let clock = read(&live, "clock");
     assert_eq!(custom["icon"], builtin["icon"]);
+    assert_eq!(
+        clock["interface"]["apparence"],
+        absent["interface"]["apparence"]
+    );
     assert!(!clock.to_string().contains("confidentiel"));
     assert!(clock.get("customIcon").is_none());
     assert!(
@@ -144,4 +183,12 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     fs::write(&file, yaml).unwrap();
     scan(&mut engine);
     assert_eq!(read(&live, "github"), custom);
+    fs::write(&file, settings("  matiere_fond: {nom: confidentiel}\n")).unwrap();
+    scan(&mut engine);
+    let fallback = read(&live, "clock");
+    assert_eq!(
+        fallback["interface"]["apparence"]["matiere_fond"],
+        "plastique"
+    );
+    assert!(!fallback.to_string().contains("confidentiel"));
 }

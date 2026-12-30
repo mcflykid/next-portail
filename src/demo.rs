@@ -1,7 +1,6 @@
 use jiff::{Timestamp, ToSpan};
 use next_portal::{Context, date, settings::BookOrbit};
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn illustration(id: &str) -> next_portal::Result<Vec<u8>> {
     let image: &[u8] = match id {
@@ -39,8 +38,7 @@ fn illustration(id: &str) -> next_portal::Result<Vec<u8>> {
 }
 
 pub fn context() -> Context {
-    let seq = AtomicUsize::new(0);
-    Context::mock(jiff::Timestamp::now().as_second(),move|service,path|{
+    Context::mock(jiff::Timestamp::now().as_second(),|service,path|{
    let now=jiff::Timestamp::now().as_second();
    let today=date(now)?;
    let iso=Timestamp::from_second(now-2).map_err(|_|"invalid")?.to_string();
@@ -55,12 +53,16 @@ pub fn context() -> Context {
      ("freebox","/api/v8/connection/")=>json!({"success":true,"result":{"rate_down":80000,"rate_up":600,"media":"ftth","state":"up"}}),
      ("freebox","/api/v8/system/")=>json!({"success":true,"result":{"uptime_val":200000,"sensors":[{"id":"temp1","value":35}]}}),
      ("freebox",_)=>json!({"success":true,"result":[{"active":true}]}),
-     ("dsm",_)=>{
-        let v=match seq.fetch_add(1,Ordering::Relaxed){
-            0=>json!({}),1=>json!({"sid":"hidden-example"}),_=>json!({"up_time":"240:00:00","cpu":{"user_load":15,"system_load":2},"memory":{"real_usage":23},"vol_info":[{"total_size":3000000000000u64,"used_size":1000000000000u64}]})
-        };
-        json!({"success":true,"data":v})
-     }
+     ("dsm","/webapi/query.cgi")=>json!({"success":true,"data":{
+         "SYNO.API.Auth":{"path":"auth.cgi","maxVersion":1},
+         "SYNO.Core.System":{"path":"entry.cgi","maxVersion":1},
+         "SYNO.Core.System.Utilization":{"path":"entry.cgi","maxVersion":1}
+     }}),
+     ("dsm","/webapi/auth.cgi")=>json!({"success":true,"data":{"sid":"hidden-example"}}),
+     ("dsm","/webapi/entry.cgi")=>json!({"success":true,"data":{
+         "up_time":"240:00:00","cpu":{"user_load":15,"system_load":2},"memory":{"real_usage":23},
+         "vol_info":[{"total_size":3000000000000u64,"used_size":1000000000000u64}]
+     }}),
      ("beszel",p) if p.contains("auth-with")=>json!({"token":"hidden-example"}),
      ("beszel",p) if p.contains("/systems/")=>json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,"items":[{"id":"test","status":"up","info":{"cpu":8,"mp":38}}]}),
      ("beszel",p) if p.contains("smart_devices")=>json!({"page":1,"perPage":100,"totalPages":1,"totalItems":2,"items":[{"id":"array-example","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]},{"id":"device-example","name":"sda","model":"Disque test","temp":32,"state":"PASSED","type":"sat","capacity":2000000000000u64,"serial":"hidden-example"}]}),
@@ -128,6 +130,34 @@ mod tests {
     use super::*;
     use next_portal::engine::Engine;
     use std::{fs, path::Path};
+
+    #[test]
+    fn dsm_renews_its_session_with_or_without_cached_api_paths() {
+        let ctx = context();
+        let poll = |stage: &str| {
+            let result = next_portal::modules::dsm::read(&ctx, "dsm").expect(stage);
+            let data = &result["dsm"];
+            assert_eq!(data["cpu"], 17);
+            assert_eq!(data["ram"], 23);
+            assert_eq!(data["uptime"], 864000);
+            assert_eq!(data["volume"]["free"], 2_000_000_000_000_u64);
+            assert_eq!(data["volume"]["total"], 3_000_000_000_000_u64);
+            assert!(!result.to_string().contains("hidden-example"));
+            assert_eq!(ctx.cache_get("dsm_sid"), Some(json!("hidden-example")));
+        };
+        poll("première connexion");
+        poll("session en cache");
+        ctx.cache_put("dsm_sid", json!(null), 0);
+        poll("renouvellement de session");
+        ctx.cache_put("dsm_info", json!(null), 0);
+        ctx.cache_put("dsm_sid", json!(null), 0);
+        poll("nouvelle découverte et connexion");
+        let paths = ctx.cache_get("dsm_info").unwrap();
+        assert_eq!(paths["SYNO.API.Auth"]["path"], "auth.cgi");
+        assert_eq!(paths["SYNO.Core.System"]["path"], "entry.cgi");
+        assert_eq!(paths["SYNO.Core.System.Utilization"]["path"], "entry.cgi");
+    }
+
     #[test]
     fn portal_contract() -> next_portal::Result<()> {
         let tmp = tempfile::tempdir().unwrap();

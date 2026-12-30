@@ -4,6 +4,7 @@ import {readingTime} from './media.js';
 import {definitions, links, services, addLogo} from './catalog.js';
 import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
+import {backdropReady} from './backdrop.js';
 import {renderDials} from './indicators.js';
 import {renderDetail,stopTicker} from './details.js';
 import {personalize,status} from './preferences.js';
@@ -273,7 +274,7 @@ function viewSession() {
     detachView();
     content.replaceChildren();
     reveal(target);
-    present(target,id,target.querySelector('.caption').textContent);
+    present(target,id);
     return true;
   }
   return {signal,openDetail,canOpenDetail:id=>!!detailTarget(id),abort:()=>controller.abort()};
@@ -295,6 +296,8 @@ function present(button,id,name) {
   panel.dataset.module=id;
   const spec=modules.find(m=>m.id===id);
   panel.dataset.size=['S','M','L','XL'].includes(spec?.size)?spec.size:'';
+  // Une ouverture depuis Alertes conserve le nom complet du catalogue.
+  name??=spec?.name ?? spec?.dial?.[1] ?? id;
   const heading=panel.querySelector('h2');
   heading.textContent=name;
   const link=links[services.findIndex(m=>m.id===id)];
@@ -457,7 +460,7 @@ const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
   }));
 const grid=document.querySelector('nav');
 // Une source lente continue sa lecture après l’apparition des cartes.
-const initial=[refresh(),...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
+const initial=[refresh(),backdropReady,...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
 let deadline;
 Promise.race([Promise.allSettled(initial),new Promise(resolve=>{deadline=setTimeout(resolve,320)})])
   .then(()=>{

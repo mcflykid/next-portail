@@ -8,10 +8,13 @@
 # Choisissez auto, clair ou sombre. Écrivez les couleurs entre guillemets
 # au format "#RRGGBB". Le flou et l’espacement vont de 0 à 64 pixels.
 # Le réglage de réduction des animations de l’appareil garde la priorité.
+# matiere_fond accepte plastique (par défaut), metal_brosse ou metal_texture.
+# Une valeur inconnue conserve le plastique. Le choix de lumière est indépendant.
 # animation_fond accepte pulse (par défaut), balayage ou fixe.
 # En cas de valeur inconnue, le portail revient à pulse.
 # Pour une image fixe, ajoutez image_fond dans apparence et déposez
-# le fichier dans appdata/backgrounds/. Exemple ci-dessous.
+# le fichier dans appdata/backgrounds/. Une image valide remplace entièrement
+# la matière et son éclairage. Exemple ci-dessous.
 # Une icône personnelle dans appdata/icons/ porte l’id du module,
 # par exemple plex.svg, plex.png ou plex.webp, dans cet ordre de priorité.
 # Les images acceptées sont visibles par tous les visiteurs du portail.
@@ -74,6 +77,7 @@ apparence:
   espacement_px: 8
   animations: true
   animation_fond: pulse
+  matiere_fond: plastique
   # image_fond: graphite.jpg
 categories:
   - {id: accueil, nom: Accueil, ordre: 1}

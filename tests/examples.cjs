@@ -9,8 +9,8 @@ const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {inflateSync} = require('node:zlib');
 
-// 33 captures vérifiées sur la démo en alvéoles de b0ed0e8. Une régénération du manifeste seule ne vaut pas revue.
-const approved = 'f325d6c9a5ed21ca369488b353a9177744ae6ef7d2c927b590538c9bc8aa867c';
+// 33 captures relues sur la démo en alvéoles D3. Une régénération du manifeste seule ne vaut pas revue.
+const approved = '0be29e3b696dfc7b93e6dc3bd257c2cc42012d992eb82874d6c308619f770735';
 const dimensions = {
   'docs/dashboard.png': '1440x910', 'docs/weather.png': '390x844',
   agregarr: '300x334', airvpn: '638x766', alerts: '808x466', beszel: '300x333', bookorbit: '884x802',

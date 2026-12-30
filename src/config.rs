@@ -147,10 +147,14 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
                 let appearance = json!({
                     "titre":a.titre, "theme":a.theme, "fond":a.fond, "accent":a.accent,
                     "flou_px":a.flou_px, "espacement_px":a.espacement_px,
-                    "animations":a.animations, "animation_fond":a.animation_fond
+                    "animations":a.animations, "animation_fond":a.animation_fond,
+                    "matiere_fond":a.matiere_fond
                 });
                 spec["interface"] = json!({"apparence":appearance,
                     "categories":settings.categories,"raccourcis":settings.raccourcis});
+                if ctx.simulated() {
+                    spec["interface"]["apercu_matieres"] = json!(true);
+                }
             }
         }
         if let Some(period) = settings.collectes.get(id) {
@@ -239,5 +243,19 @@ fn rejects_private_values_in_links() {
         "https://example.org/#fragment",
     ] {
         assert!(!http(url, false));
+    }
+}
+
+#[test]
+fn material_previews_are_available_only_in_managed_demos() {
+    let settings = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+    for mut ctx in [Context::network(), Context::offline()] {
+        ctx.settings = Some(settings.clone().into());
+        let mut clock = json!({});
+        configure(&ctx, "clock", &mut clock).unwrap();
+        assert_eq!(
+            clock["interface"].get("apercu_matieres"),
+            ctx.simulated().then_some(&Value::Bool(true))
+        );
     }
 }

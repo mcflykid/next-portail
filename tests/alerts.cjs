@@ -197,6 +197,24 @@ async function level(page,expected) {
     assert(gap>=1,'Laisser 1 px entre « '+label+' » et le contour à 320 px, marge mesurée '+gap.toFixed(2)+' px');
   }
 }
+async function detailTitles(browser) {
+  await visit(browser,'desktop',async page=>{
+    await ready(page);
+    for(const [id,group,title] of [
+      ['freebox-delta','verified','Freebox Delta'],
+      ['myelectricaldata','resources','MyElectricalData']
+    ]) {
+      const row=index.alerts[group].find(item=>item.module===id);
+      await page.locator(dial).click();
+      await page.locator(panel+' [data-group='+group+'] summary').click();
+      await page.getByRole('button',{name:'Voir la fiche · '+row.title,exact:true}).click();
+      const heading=page.locator('dialog[open][data-module='+id+'] h2');
+      assert.equal(await heading.evaluate(h=>h.firstChild.textContent),title);
+      await close(page,id);
+    }
+  },{mock:true,reduced:true});
+}
+
 async function visitors(browser,name) {
   let first;
   for(const viewport of Object.keys(viewports)) await visit(browser,viewport,async page=>{
@@ -587,6 +605,8 @@ async function permissionRevoked(browser) {
     twin.setDefaultTimeout(4500);
     try {
       await ready(twin);
+      // L’arrivée du premier bilan décale le bouton dans la fenêtre.
+      await twin.locator(dial+'[data-level=ok]').waitFor();
       await twin.locator(dial).click();
       await twin.locator(notify).click();
       await twin.locator(notify+'[aria-pressed=true]').waitFor();
@@ -781,7 +801,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
+      for(const check of [detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

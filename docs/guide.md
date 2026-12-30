@@ -109,6 +109,7 @@ apparence:
   espacement_px: 8
   animations: true
   animation_fond: pulse
+  matiere_fond: plastique
   # image_fond: graphite.jpg
 categories:
   - {id: accueil, nom: Accueil, ordre: 1}
@@ -141,7 +142,14 @@ La bordure par défaut est violette pour un service du serveur, rouge pour le r�
 
 ## Fonds et icônes personnels
 
-Dans `apparence`, `animation_fond: pulse` fait varier la lumière des rainures. Choisissez `balayage` pour la déplacer en continu ou `fixe` pour la figer. Une valeur inconnue ou absente donne `pulse`. Le portail suspend l’animation dans un onglet masqué. Le réglage `animations: false` et la réduction des animations du système la désactivent.
+Dans `apparence`, choisissez séparément la matière des hexagones décoratifs et le mouvement de la lumière dans les rainures. Les six combinaisons animées sont incluses dans l’image Docker.
+
+| Réglage | Valeur par défaut | Autres valeurs |
+|---|---|---|
+| `matiere_fond` | `plastique` pour le graphite lisse | `metal_brosse` pour des stries fines ou `metal_texture` pour un grain plus marqué |
+| `animation_fond` | `pulse` pour le halo qui varie doucement | `balayage` pour déplacer la lumière en continu ou `fixe` pour la figer |
+
+Une valeur absente ou inconnue reprend le défaut du seul réglage concerné. Le portail suspend l’animation dans un onglet masqué. Le réglage `animations: false` et la réduction des animations du système la désactivent. La matière ne change ni les cartes ni leurs couleurs.
 
 Dans le dossier de données monté sur `/appdata`, créez si nécessaire les deux sous-dossiers ci-dessous. Conservez les droits de lecture du compte `1000:1000`. Fournissez des fichiers ordinaires sans lien symbolique ou lien physique. Utilisez des images dont vous pouvez autoriser l’affichage public.
 
@@ -152,7 +160,7 @@ Dans le dossier de données monté sur `/appdata`, créez si nécessaire les deu
 
 L’horloge dessine directement l’heure et la date. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel.
 
-Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace le motif. Pour le retrouver, retirez le réglage ou le fichier.
+Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace entièrement le fond intégré, sans texture ni lumière ajoutée. Retirez le réglage ou le fichier pour retrouver la matière et le mouvement choisis.
 
 Le portail reconstruit les images avant de les servir. Les formats animés, les scripts, les références externes des SVG et les images qui dépassent les limites après conversion sont refusés. Si le dessin est trop complexe, exportez une version PNG. Une icône absente ou invalide laisse la place à la suivante ou à l’originale. Le remplacement ne demande ni reconstruction du conteneur ni téléchargement. Gardez les originaux dans votre sauvegarde du dossier de données.
 
