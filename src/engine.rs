@@ -435,6 +435,10 @@ impl Engine {
         Ok(())
     }
     pub fn publish(&mut self) -> Result<&Value> {
+        self.publish_cycle(false)
+    }
+
+    fn publish_cycle(&mut self, continuous: bool) -> Result<&Value> {
         let now = self.ctx.now();
         let mut data =
             json!({"timestamp":now,"failures":{},"observed":{},"stale":{},"versions":{}});
@@ -523,6 +527,7 @@ impl Engine {
                 &mut data,
                 &self.previous,
                 &attempts,
+                continuous,
             )?;
         }
         self.out
@@ -579,7 +584,7 @@ impl Engine {
                 },
             );
             if ready {
-                self.publish()?;
+                self.publish_cycle(true)?;
                 // Seule une publication terminée prouve la progression du moteur.
                 let status = if self.progressing(Instant::now()) {
                     "ready"

@@ -496,6 +496,17 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
     }
 }
 
+pub(crate) fn controlled() -> (Notifications, mpsc::Receiver<()>) {
+    let (sender, receiver) = mpsc::channel();
+    let (mut worker, _) = simulation();
+    worker.send = Arc::new(move |_| sender.send(()).is_ok());
+    (worker, receiver)
+}
+
+pub(crate) fn dispatched(worker: &Notifications) -> bool {
+    !worker.running.is_empty()
+}
+
 #[test]
 fn revoking_permission_cancels_the_reserved_notice_before_network_start() {
     for case in [

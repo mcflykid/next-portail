@@ -21,7 +21,7 @@ use std::{
 mod delivery;
 mod facts;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 use delivery::Destination;
 use facts::{Cause, Origin};
 

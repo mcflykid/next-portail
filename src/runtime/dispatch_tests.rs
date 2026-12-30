@@ -1,0 +1,197 @@
+//! Les lectures et envois sont injectés. Aucun connecteur ne doit être
+//! exécuté, même pour l'essai du chemin réservé au service continu.
+use super::*;
+use std::{fs, sync::Arc, time::Duration};
+
+struct Rig {
+    root: tempfile::TempDir,
+    ctx: Context,
+    service: Runtime,
+    ai: std::sync::mpsc::Receiver<()>,
+    notices: std::sync::mpsc::Receiver<()>,
+}
+
+impl Rig {
+    fn new(simulated: bool) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let out = root.path().join("out");
+        fs::create_dir(&data).unwrap();
+        let modules = "  - {id: alerts, categorie: accueil}\n  - {id: airvpn, categorie: accueil, lien: 'https://vpn.example.invalid/'}\nraccourcis: []";
+        let yaml = crate::settings::EXAMPLE
+            .replace("raccourcis: []", modules)
+            .replace("  confirmation_s: 120", "  confirmation_s: 30")
+            .replace("  regroupement_s: 300", "  regroupement_s: 0")
+            .replace("  canaux: []", "  canaux: [ntfy]");
+        fs::write(data.join("config.yaml"), yaml).unwrap();
+        let mut output = Output::open(&out, simulated).unwrap();
+        for name in crate::engine::CORE_FILES
+            .iter()
+            .copied()
+            .chain(["portal/modules.txt"])
+        {
+            let path = out.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name.as_bytes()).unwrap();
+        }
+        let mut ctx = if simulated {
+            Context::offline()
+        } else {
+            Context::network()
+        };
+        ctx.output = out;
+        let (mut service, _) = Runtime::open(&mut ctx, &mut output, &data).unwrap();
+        ctx.owners = Some(Arc::new([("services", "airvpn")].into()));
+        ctx.active = Some(Arc::new(["airvpn".to_owned(), "alerts".to_owned()].into()));
+        let (providers, ai) = crate::providers::tests::controlled();
+        let (notification_worker, notices) = crate::notifications::tests::controlled();
+        service.providers = providers;
+        service.notifications = notification_worker;
+        Self {
+            root,
+            ctx,
+            service,
+            ai,
+            notices,
+        }
+    }
+    fn publish(&mut self, at: i64, previous: &Value, continuous: bool) -> (Result<()>, Value) {
+        let mut frame = json!({"timestamp":at,"vpn":"stopped","observed":{"vpn":at,"services":at},
+            "failures":{},"stale":{},"versions":{}});
+        let result = self.service.publish(
+            &self.ctx,
+            &Catalog::default(),
+            &mut frame,
+            previous,
+            &[Attempt {
+                source: "services",
+                at,
+                success: Some(at),
+            }],
+            continuous,
+        );
+        (result, frame)
+    }
+    fn public(&self) -> Value {
+        let body = fs::read(self.ctx.output.join("current/cadrans.json")).unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        for marker in [
+            "private-marker",
+            "valeur-fictive",
+            "_providers",
+            "_notifications",
+            "_report",
+            "_coverageProof",
+        ] {
+            assert!(!text.contains(marker));
+        }
+        serde_json::from_slice(&body).unwrap()
+    }
+    fn assert_idle(&self) {
+        assert!(!crate::providers::tests::dispatched(
+            &self.service.providers
+        ));
+        assert!(!crate::notifications::tests::dispatched(
+            &self.service.notifications
+        ));
+        assert!(self.ai.try_recv().is_err());
+        assert!(self.notices.try_recv().is_err());
+    }
+}
+
+#[test]
+fn continuous_service_dispatches_after_both_commits_only() {
+    for case in ["success", "database", "publication", "demo"] {
+        let mut rig = Rig::new(case == "demo");
+        let (result, first) = rig.publish(1000, &json!({}), true);
+        result.unwrap();
+        rig.assert_idle();
+        let prior = rig.public();
+        assert_ne!(prior["alerts"]["level"], "critical");
+        match case {
+            "database" => fs::rename(
+                rig.root.path().join("data/.portal.lock"),
+                rig.root.path().join("moved"),
+            )
+            .unwrap(),
+            "publication" => fs::rename(
+                rig.ctx.output.join("portal/modules.txt"),
+                rig.ctx.output.join("moved"),
+            )
+            .unwrap(),
+            _ => {}
+        }
+        let (result, confirmed) = rig.publish(1030, &first, true);
+        assert_eq!(
+            confirmed["_report"]["memory"]["airvpn"]["active"], "critical",
+            "{case}"
+        );
+        if case != "demo" {
+            assert_eq!(
+                confirmed["_providers"]["accounting"]["pending"], true,
+                "{case}"
+            );
+            assert_eq!(
+                confirmed["_notifications"]["channels"]["ntfy"]["airvpn"]["sent"]["critical"],
+                json!([1000, 1030])
+            );
+        }
+        if matches!(case, "database" | "publication") {
+            assert!(result.is_err());
+            assert_eq!(rig.public(), prior);
+            if case == "publication" {
+                assert_eq!(
+                    rig.service.state.restore_with(|_, _| Ok(())).unwrap(),
+                    Some(confirmed.clone())
+                );
+            }
+        } else {
+            result.unwrap();
+            assert_eq!(rig.public()["alerts"]["level"], "critical");
+        }
+        if case == "success" {
+            rig.ai.recv_timeout(Duration::from_secs(2)).unwrap();
+            rig.notices.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(rig.public()["alerts"]["notice"]["kind"], "critical");
+            assert_eq!(
+                rig.service.state.restore_with(|_, _| Ok(())).unwrap(),
+                Some(confirmed)
+            );
+        } else {
+            rig.assert_idle();
+        }
+    }
+}
+
+#[test]
+fn one_shot_confirms_public_facts_without_private_side_effects() {
+    let mut rig = Rig::new(false);
+    let (result, first) = rig.publish(1000, &json!({}), false);
+    result.unwrap();
+    let (result, confirmed) = rig.publish(1030, &first, false);
+    result.unwrap();
+    let public = rig.public();
+    assert_eq!(public["alerts"]["level"], "critical");
+    rig.assert_idle();
+    assert!(public["alerts"]["notice"].is_null());
+    assert!(confirmed["_providers"].is_null());
+    assert!(confirmed["_notifications"].is_null());
+}
+
+#[test]
+fn one_shot_preserves_both_existing_private_ledgers_on_a_restart() {
+    let mut rig = Rig::new(false);
+    let (result, first) = rig.publish(1000, &json!({}), true);
+    result.unwrap();
+    let (result, confirmed) = rig.publish(1030, &first, true);
+    result.unwrap();
+    rig.ai.recv_timeout(Duration::from_secs(2)).unwrap();
+    rig.notices.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut next = Rig::new(false);
+    let (result, point) = next.publish(1040, &confirmed, false);
+    result.unwrap();
+    next.assert_idle();
+    assert_eq!(point["_providers"], confirmed["_providers"]);
+    assert_eq!(point["_notifications"], confirmed["_notifications"]);
+    assert!(next.public()["alerts"]["notice"].is_null());
+}

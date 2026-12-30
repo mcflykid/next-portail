@@ -4,6 +4,8 @@
 
 **Le bilan fonctionne sans clé, sans fournisseur et sans frais d’IA.** Le collecteur le prépare une fois pour tous les visiteurs. Un clic, un toucher, Entrée ou Espace ouvre le rapport public dans la fenêtre commune. L’ouverture ne commande aucun calcul externe.
 
+Seul le service continu peut déclencher les notifications et la synthèse externe autorisées. Si vous lancez le collecteur avec `--once` et un dossier appdata, il actualise les relevés et le bilan local. Il ne contacte ni les canaux de notification ni les fournisseurs d’IA. Les sources configurées restent consultées en mode réseau.
+
 ![Bilan local sur le jeu de démonstration](previews/alerts.png)
 
 ## Lire le bilan

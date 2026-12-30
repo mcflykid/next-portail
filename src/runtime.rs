@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[cfg(test)]
+mod dispatch_tests;
+
 pub fn disjoint(out: &Path, root: &Path) -> Result<()> {
     let resolve = |path: &Path| {
         let parent = path
@@ -141,6 +144,7 @@ impl Runtime {
         frame: &mut Value,
         previous: &Value,
         attempts: &[Attempt],
+        continuous: bool,
     ) -> Result<()> {
         let now = crate::int(&frame["timestamp"])?;
         let mut public = crate::public::project(ctx, frame);
@@ -181,7 +185,7 @@ impl Runtime {
         let prior_points = self.history.project(&self.state, &mut public, &measures)?;
         let settings = &self.config.settings;
         let active = ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts");
-        let enabled = active && !ctx.simulated();
+        let enabled = continuous && active && !ctx.simulated();
         let mut result = if active {
             let legacy;
             let prior = if previous["_legacy"] == true {
@@ -199,17 +203,29 @@ impl Runtime {
         // Le bilan local suffit toujours. Une sélection éventuelle est
         // réinterprétée par Providers sur les faits connus de cette révision.
         // Même sans module, clôturer la comptabilité d'un essai déjà réservé.
-        let mut ledger = self
-            .providers
-            .prepare(now, &result, &previous["_providers"], enabled);
-        let notices = self.notifications.prepare(
-            now,
-            &result,
-            &ledger["notices"],
-            &previous["_notifications"],
-            settings,
-            enabled,
-        );
+        let (mut ledger, notices) = if !continuous && !ctx.simulated() {
+            // Le mode ponctuel ne peut pas suivre une livraison asynchrone.
+            // Ne pas consommer une occurrence ou solder un essai du service.
+            let notices = if active {
+                previous["_notifications"].clone()
+            } else {
+                Value::Null
+            };
+            (previous["_providers"].clone(), notices)
+        } else {
+            let ledger = self
+                .providers
+                .prepare(now, &result, &previous["_providers"], enabled);
+            let notices = self.notifications.prepare(
+                now,
+                &result,
+                &ledger["notices"],
+                &previous["_notifications"],
+                settings,
+                enabled,
+            );
+            (ledger, notices)
+        };
         if active {
             if enabled
                 && ledger["revision"] == result["revision"]
@@ -225,7 +241,7 @@ impl Runtime {
             public["alerts"] = result["report"].take();
             frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
         }
-        if active || !previous["_providers"].is_null() {
+        if !ledger.is_null() && (active || !previous["_providers"].is_null()) {
             if let Some(saved) = ledger.as_object_mut() {
                 saved.remove("summary");
                 saved.remove("notices");
@@ -245,8 +261,10 @@ impl Runtime {
         self.public
             .publish(ctx, catalog, &mut public, self.changed)?;
         // Rien ne sort avant la transaction durable et la publication.
-        self.providers.dispatch();
-        self.notifications.dispatch();
+        if continuous {
+            self.providers.dispatch();
+            self.notifications.dispatch();
+        }
         self.changed = false;
         Ok(())
     }

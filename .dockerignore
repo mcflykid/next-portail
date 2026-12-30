@@ -188,6 +188,7 @@
 !src/report/resources.rs
 !src/report/tests.rs
 !src/runtime.rs
+!src/runtime/dispatch_tests.rs
 !src/main.rs
 !src/settings.rs
 !src/sheets.rs

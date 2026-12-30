@@ -1270,3 +1270,17 @@ fn deepseek_balance_keeps_both_reservations_if_the_second_response_is_lost() {
         200
     );
 }
+
+pub(crate) fn controlled() -> (Providers, mpsc::Receiver<()>) {
+    let (sender, receiver) = mpsc::channel();
+    let mut ai = Bench::new(settings("openai"), vec![]).ai;
+    ai.client = Arc::new(move |_, _| {
+        let _ = sender.send(());
+        reply(r#"{"indices":[0],"relations":[]}"#)
+    });
+    (ai, receiver)
+}
+
+pub(crate) fn dispatched(ai: &Providers) -> bool {
+    ai.running.is_some()
+}
