@@ -43,7 +43,7 @@ const alerts = `
 export const allowEmpty=true;
 export function detailView({element,list,openDetail,signal}) {
   window.oldAction=openDetail;
-  signal.addEventListener('abort',()=>{window.voiceStopped=true},{once:true});
+  signal.addEventListener('abort',()=>{window.sessionStopped=true},{once:true});
   element(list,'button','Voir le processeur').onclick=()=>openDetail('cpu');
 }`;
 
@@ -260,7 +260,7 @@ async function exercise(browser,engine,viewport) {
     await page.keyboard.press('Space');
     await page.getByText('Voir le processeur').click();
     await q('dialog[open][data-module=cpu]').waitFor();
-    assert(await page.evaluate(()=>window.voiceStopped && !window.oldAction('weather') &&
+    assert(await page.evaluate(()=>window.sessionStopped && !window.oldAction('weather') &&
       document.querySelectorAll('dialog').length===1));
     assert.equal(await q('dialog[open]').evaluate(n=>n.getAnimations().length),0);
     await close();

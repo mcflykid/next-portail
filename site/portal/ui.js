@@ -1,8 +1,7 @@
 const nav = document.querySelector('nav');
 const systemMotion = matchMedia('(prefers-reduced-motion: no-preference)');
 const motion = {
-  get matches() {return systemMotion.matches && document.documentElement.dataset.motion!=='off'},
-  set onchange(listener) {systemMotion.onchange=listener}
+  get matches() {return systemMotion.matches && document.documentElement.dataset.motion!=='off'}
 };
 const panel = document.createElement('dialog');
 panel.setAttribute('aria-labelledby','detail-title');

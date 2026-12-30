@@ -70,7 +70,6 @@ function update(report,refreshView=true) {
   dial.dataset.level=level;
   dial.classList.remove('stale');
   dial.style.setProperty('--hi',colors[level]);
-  dial.style.setProperty('--part','100%');
   dial.querySelector('b').textContent=unavailable?(updatedAt?'Ancien':'—'):labels[level];
   dial.title=title+(updatedAt?' · '+date(updatedAt):'');
   dial.setAttribute('aria-label','Alertes');
@@ -231,7 +230,7 @@ function updateTimes(root,report) {
 }
 
 function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
-  const body=node(content,'div','alerts-report report');
+  const body=node(content,'div','report');
   const intro=node(body,'div','alerts-intro report-intro');
   const heading=node(intro,'h3');
   const lead=node(intro,'p');

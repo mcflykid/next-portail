@@ -260,6 +260,25 @@ async function settle(root,label) {
   check(!issue,label+' — '+issue);
 }
 
+// WebKit peut signaler la nouvelle fenêtre avant le recalcul des alvéoles.
+// Attendre le signal de la grille, puis exécuter les mêmes contrôles de cadre.
+async function resizeGrid(page,width,height) {
+  const size=await page.evaluateHandle(({width,height})=>{
+    const state={ready:false};
+    function measured() {
+      if(innerWidth!==width || innerHeight!==height) return;
+      window.removeEventListener('portal-geometry',measured);
+      state.ready=true;
+    }
+    window.addEventListener('portal-geometry',measured);
+    return state;
+  },{width,height});
+  try {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(state=>state.ready,size,{timeout:3500});
+  } finally {await size.dispose()}
+}
+
 async function capture(browser,demo,format,images) {
   const errors=[];
   const {page,context,touch}=await localPage(browser,demo,format,errors,()=>{},format==='desktop'?2:1);
@@ -307,7 +326,7 @@ async function capture(browser,demo,format,images) {
     if(!touch){
       await save('dashboard.png');
       // Isoler les onze tuiles sans fiche à la densité native de la capture.
-      await page.setViewportSize({width:1820,height:1480});
+      await resizeGrid(page,1820,1480);
       await settle(grid,'Grille de référence');
       for(const {id,panel} of buttons){
         if(panel)continue;
@@ -328,7 +347,7 @@ async function capture(browser,demo,format,images) {
         await save('previews/'+id+'.png',clip,2);
       }
       const [width,height]=viewports.desktop;
-      await page.setViewportSize({width,height});
+      await resizeGrid(page,width,height);
       await settle(grid,'Retour à la grille');
     }
     const covers={bookorbit:4,radarr:1,sonarr:1,deemix:1,releases:1,seerr:1};

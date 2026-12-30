@@ -37,7 +37,7 @@ function drives(list,disks,stale) {
     const name=disk.slot?'Emplacement '+disk.slot:'Disque '+(++external);
     const label=[name,disk.model,disk.device].filter(Boolean).join(' · ');
     const row=node(list,'article','drive');
-    const info=node(row,'div','drive-info');
+    const info=node(row,'div');
     const heading=node(info,'strong','',label);
     if(!stale && (disk.ok===false || ['missing','fault'].includes(disk.state))) heading.dataset.tone='critical';
     const size=disk.size?disk.size.toLocaleString('fr-FR')+' Gio':'';

@@ -17,7 +17,6 @@ export function configure(catalog) {
   if(settings) {
     if(typeof settings.titre==='string' && settings.titre.trim()) {
       document.title=settings.titre;
-      document.querySelector('#brand').textContent=settings.titre;
     }
     if(color(settings.fond)) root.style.setProperty('--bg',settings.fond);
     if(color(settings.accent)) root.style.setProperty('--accent',settings.accent);
@@ -69,7 +68,6 @@ export function configure(catalog) {
 export function personalize(node,module) {
   node.dataset.key=module.id;
   if(color(module.color)) {
-    node.classList.add('tinted');
     node.style.setProperty('--module-color',module.color);
   }
 }

@@ -187,11 +187,7 @@ function updateRing() {
   const button=document.querySelector('[data-key="weather"]');
   if (!button) return;
   const {progress,color,day,end}=solarRing(clock.now());
-  button.style.setProperty('--part',progress*100+'%');
   button.style.setProperty('--solar',color);
-  document.documentElement.style.setProperty('--sky',color);
-  const daylight=Math.min(1,Math.min(progress,1-progress)*5);
-  panel.style.setProperty('--daylight',(day?50+50*daylight:50-50*daylight)+'%');
   const midnight=panel.querySelector('.midnight em');
   if(midnight)midnight.textContent=midnight.dataset.day>parisDate.format(clock.now())?'Demain':'';
   const remaining=Math.ceil((end-clock.now())/60000);
