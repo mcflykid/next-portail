@@ -1,3 +1,5 @@
+import {bar,fact,indicators,node,title} from '../../portal/components.js';
+
 export const openLabel='Ouvrir Dockhand';
 export const showReading=true;
 export const allowEmpty=true;
@@ -34,20 +36,18 @@ export function iconView({link,data}) {
 export const readingSource='maintenance';
 export const secondarySources=['docker_updates'];
 
-export function detailView({x,data,highlight}) {
+export function detailView({x,data,list,highlight}) {
   const {total,running,unhealthy}=x ?? {};
   const known=[total,running,unhealthy].every(Number.isSafeInteger) &&
     total>0 && running<=total && unhealthy>=0 && unhealthy<=running;
   const healthy=known?running-unhealthy:null;
-  function metric(text,info,part,issues,critical,warning) {
-    const color=issues==null ? '#bac5d2'
-      : issues===0 ? '#74e3c2' : issues>=critical ? '#ff9292' : warning;
-    highlight(text,info,part).style.setProperty('--hi',color);
-  }
   const stale=data.stale?.maintenance!=null;
-  metric(known?healthy+' sur '+total+' opérationnels':'État indisponible',
-    stale?'Relais Docker · Relevé ancien':'Relais Docker',
-    known?100*healthy/total:null,known && !stale?total-healthy:null,3,'#ffda65');
+  const tone=(issues,critical)=>issues==null?'unknown':issues===0?'good':issues>=critical?'critical':'warning';
+  const relay={
+    label:'Relais Docker',detail:stale?'Relevé ancien':'',
+    value:known?healthy+' sur '+total+' opérationnels':'État indisponible',
+    percent:known?100*healthy/total:null,tone:tone(known && !stale?total-healthy:null,3)
+  };
   // Le cumul Dockhand couvre plusieurs environnements, sans total de même périmètre.
   const count=updates(data);
   const stamp=data.observed?.docker_updates;
@@ -55,5 +55,18 @@ export function detailView({x,data,highlight}) {
     Number.isFinite(stamp)?new Date(stamp*1000).toLocaleTimeString('fr-FR',{
       hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
     }):'';
-  metric(label(count),info?'Dockhand · '+info:'Dockhand',null,count,5,'#ffab60');
+  const dock={label:'Dockhand',detail:info,value:label(count),tone:tone(count,5)};
+  if(!list) {
+    for(const row of [relay,dock]) highlight(row.value,[row.label,row.detail].filter(Boolean).join(' · '),row.percent);
+    return;
+  }
+  indicators(list,[
+    {label:'Opérationnels',value:healthy,total:known?total:null,tone:relay.tone},
+    {label:count===1?'Mise à jour':'Mises à jour',value:count,tone:dock.tone}
+  ]);
+  const row=node(list,'article','task');
+  title(row,relay.label,relay.detail);
+  node(row,'span','note',relay.value);
+  bar(row,{label:relay.value,value:relay.percent,tone:relay.tone,stale});
+  fact(list,dock);
 }

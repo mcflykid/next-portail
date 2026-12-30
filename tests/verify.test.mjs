@@ -247,6 +247,11 @@ case "$name $1" in
     test "$#" = 2
     test "$2" = "$out/public-alerts"
     release_step honeycomb 89 ;;
+  'node tests/windows.cjs')
+    out=$(demo_root)
+    test "$#" = 2
+    test "$2" = "$out/public-alerts"
+    release_step windows 90 ;;
   'node tests/alerts.cjs')
     if test "$FAILURE" = alerts; then exit 35; fi ;;
   'node tests/activate-alerts.cjs')
@@ -379,6 +384,7 @@ for (const [failure, code] of [
   ['mutations-alerts', 39],
   ['alerts', 35],
   ['honeycomb', 89],
+  ['windows', 90],
 ]) {
   test('F11, le répertoire isolé est nettoyé après ' + (failure || 'succès'), t => {
     const result = fixture(t, failure)('--browser');
@@ -410,13 +416,13 @@ test('les deux tâches navigateur réunies exécutent exactement la recette loca
   assert.deepEqual(reference.map(line=>line.split(' ')[1].slice(6,-4)),[
     'browser','interaction-reliability','early-close','moving-close','measure-interactions','measure-interactions',
     'personalization','galleries','managed','managed-mutations','browser','galleries','comparisons',
-    'activate-alerts','managed','managed-mutations','alerts','honeycomb','moving-close','measure'
+    'activate-alerts','managed','managed-mutations','alerts','honeycomb','windows','moving-close','measure'
   ]);
 });
 
 test('chaque tâche navigateur refuse les échecs et nettoie sa démonstration',t=>{
   for (const [part,failure,code] of [
-    ['source','interactions',28],['animations','dismiss',30],['animations','honeycomb',89],['animations','t8',60],['inconnu','',2]
+    ['source','interactions',28],['animations','dismiss',30],['animations','honeycomb',89],['animations','windows',90],['animations','t8',60],['inconnu','',2]
   ]) {
     const result=fixture(t,failure,{browsers:true})(part);
     assert.equal(result.code,code,result.err);
@@ -480,7 +486,7 @@ test('les trois filières exigent la référence publique avant la restauration'
 const checks = [
   ['format',73],['contrôle',74],['clippy',26],['rust',75],['node',52],['ressources',76],
   ['metadata',50],['notices',53],['compilation',51],['binary',54],
-  ['exemples',57],['version',55],['security',62],['moving',58],['honeycomb',89],['moving-alerts',59],['t8',60],
+  ['exemples',57],['version',55],['security',62],['moving',58],['honeycomb',89],['windows',90],['moving-alerts',59],['t8',60],
   ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
   ['save-amd64',71],['inventaire-banc-fictif-amd64',81],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
   ['id-invité-amd64',56],['référence-invité-amd64',63],['smoke-invité-amd64',64],

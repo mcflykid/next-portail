@@ -17,6 +17,10 @@ const panel='dialog[open][data-module=alerts]';
 const current='dialog[open] .alerts-intro';
 const listen='dialog[open] .alerts-listen';
 const notify='dialog[open] .alerts-notify';
+const groupButton=(page,key)=>page.locator(panel+' button[data-target="'+key+'"]');
+const back=page=>page.getByRole('button',{name:'Retour au bilan',exact:true});
+const visibleRow=(page,key)=>page.locator(panel+' [data-group="'+key+'"] article:visible');
+const step=(page,label,forward=true)=>page.getByRole('button',{name:(forward?'Suivant':'Précédent')+' · '+label,exact:true});
 const groups=['incidents','recoveries','verified','resources'];
 const colors={ok:'rgb(96, 237, 180)',unknown:'rgb(169, 182, 200)',
   warning:'rgb(255, 174, 72)',critical:'rgb(255, 101, 109)'};
@@ -161,7 +165,8 @@ async function layout(page) {
       box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
       close.right<=box.right && close.top>=box.top && stamp.bottom<=box.bottom &&
       heading.bottom<=scroll.getBoundingClientRect().bottom && scroll.scrollWidth<=scroll.clientWidth+1 &&
-      d.scrollWidth<=d.clientWidth+1;
+      scroll.scrollHeight<=scroll.clientHeight+1 && scroll.scrollTop===0 &&
+      d.scrollWidth<=d.clientWidth+1 && d.scrollHeight<=d.clientHeight+1;
   }),'Fenêtre centrée, bilan et commandes visibles');
 }
 async function level(page,expected) {
@@ -201,12 +206,14 @@ async function detailTitles(browser) {
   await visit(browser,'desktop',async page=>{
     await ready(page);
     for(const [id,group,title] of [
-      ['freebox-delta','verified','Freebox Delta'],
+      ['freebox-delta','verified','Freebox'],
       ['myelectricaldata','resources','MyElectricalData']
     ]) {
       const row=index.alerts[group].find(item=>item.module===id);
       await page.locator(dial).click();
-      await page.locator(panel+' [data-group='+group+'] summary').click();
+      await groupButton(page,group).click();
+      const position=index.alerts[group].indexOf(row);
+      for(let i=0;i<position;i++) await step(page,'Ressources du serveur').click();
       await page.getByRole('button',{name:'Voir la fiche · '+row.title,exact:true}).click();
       const heading=page.locator('dialog[open][data-module='+id+'] h2');
       assert.equal(await heading.evaluate(h=>h.firstChild.textContent),title);
@@ -237,6 +244,7 @@ async function visitors(browser,name) {
     assert.equal(await dialog.locator('h3').textContent(),index.alerts.title);
     assert.equal(await dialog.locator('.alerts-intro p').textContent(),index.alerts.summary);
     assert.match(await dialog.locator('header small').innerText(),/\d\d:\d\d/);
+    assert.equal(await dialog.locator('footer.readings time').getAttribute('datetime'),new Date(index.alerts.updatedAt*1000).toISOString());
     const text=await dialog.textContent();
     for(const entry of groups.flatMap(k=>index.alerts[k])) assert(text.includes(entry.text));
     first??=text;
@@ -286,6 +294,75 @@ function install(state,snapshot) {
   state.now=snapshot.updatedAt;
 }
 
+async function reportPages(browser,name) {
+  for(const viewport of Object.keys(viewports)) await visit(browser,viewport,async(page,state)=>{
+    const report=sample();
+    const other={...report.incidents[0],module:'raid',level:'warning',title:'Synchronisation du RAID',
+      text:'La synchronisation du RAID est en cours.',advice:'Vérifiez la progression.'};
+    report.incidents.splice(1,0,other);
+    install(state,report);
+    await ready(page);
+    await page.evaluate(()=>mock.french());
+    await page.locator(dial).click();
+    await page.locator(current).waitFor();
+    const dialog=page.locator(panel);
+    assert.equal(await dialog.locator('details, summary, [aria-expanded]').count(),0,'Le rapport ne se déplie pas');
+    const height=await dialog.evaluate(d=>d.offsetHeight);
+    const fixed=async()=>{
+      await layout(page);
+      assert.equal(await dialog.evaluate(d=>d.offsetHeight),height,'Hauteur de la fenêtre constante');
+      assert.equal(await dialog.locator('h3:visible').first().textContent(),report.title);
+    };
+    await fixed();
+    assert.equal(await dialog.locator('button[data-target]:visible').count(),4);
+    assert.equal(await visibleRow(page,'incidents').count(),1);
+    assert(await visibleRow(page,'incidents').getByText(report.incidents[0].title,{exact:true}).isVisible());
+    await capture(page,name+'-'+viewport+'-incidents');
+    await step(page,'Incidents').click();
+    assert((await visibleRow(page,'incidents').innerText()).includes(other.text));
+    assert((await visibleRow(page,'incidents').innerText()).includes(other.advice));
+    await fixed();
+    await groupButton(page,'resources').focus();
+    await page.keyboard.press('Enter');
+    assert(await back(page).isVisible());
+    assert.equal(await dialog.locator('button[data-target]:visible').count(),0);
+    assert.equal(await visibleRow(page,'incidents').count(),0);
+    await step(page,'Ressources du serveur').click();
+    const item=visibleRow(page,'resources');
+    assert((await item.innerText()).includes(report.resources[1].text));
+    await fixed();
+    await capture(page,name+'-'+viewport+'-ressources');
+    const [held]=report.resources.splice(1,1);
+    report.resources.unshift(held);
+    held.text='La mesure mémoire a été renouvelée.';
+    const link=item.getByRole('button',{name:/Voir la fiche/});
+    await link.focus();
+    await refresh(page);
+    assert((await item.innerText()).includes(held.text));
+    assert(await link.evaluate(n=>n===document.activeElement));
+    assert(await step(page,'Ressources du serveur',false).isDisabled());
+    await back(page).click();
+    assert(await groupButton(page,'resources').evaluate(b=>b===document.activeElement));
+    assert((await visibleRow(page,'incidents').innerText()).includes(other.title));
+    await step(page,'Incidents',false).click();
+    await fixed();
+    for(const [key,rows] of [['unknown',report.incidents.slice(2)],['recoveries',report.recoveries],['verified',report.verified]]) {
+      await groupButton(page,key).click();
+      for(const [i,row] of rows.entries()) {
+        if(i) await step(page,'Points à vérifier').click();
+        const entry=visibleRow(page,key);
+        assert((await entry.innerText()).includes(row.title));
+        assert((await entry.innerText()).includes(row.text));
+        if(row.at) assert.equal(await entry.locator('time').getAttribute('datetime'),new Date(row.at*1000).toISOString());
+        await fixed();
+      }
+      await back(page).click();
+      assert(await groupButton(page,key).evaluate(b=>b===document.activeElement));
+    }
+    await close(page);
+  },{mock:true,reduced:true});
+}
+
 async function variants(browser,name) {
   for(const [i,size] of ['S','M','L','XL'].entries()) {
     await visit(browser,'desktop',async(page,state)=>{
@@ -316,10 +393,9 @@ async function variants(browser,name) {
         await layout(page);
         await capture(page,name+'-'+viewport+'-'+size);
       }
-      const expander=page.locator(panel+' [data-group=resources] summary');
-      await expander.focus();
+      await groupButton(page,'resources').focus();
       await page.keyboard.press('Space');
-      const detail=page.locator(panel+' [data-group=resources] button').first();
+      const detail=visibleRow(page,'resources').getByRole('button',{name:/Voir la fiche/});
       await detail.focus();
       assert(await detail.isVisible());
       const held=await detail.elementHandle();
@@ -359,6 +435,7 @@ async function revoke(browser) {
     assert(!await page.locator(listen).isVisible());
     assert(!(await body.textContent()).includes('Séries'));
     assert.equal(await body.locator('article').count(),0);
+    assert.equal(await body.locator('footer.readings time').count(),0,'Le retrait invalide aussi le relevé');
     await refresh(page);
     assert(!(await body.textContent()).includes('Séries'),'Ancien index refusé');
   },{mock:true,reduced:true});
@@ -407,7 +484,7 @@ async function speech(browser) {
     assert(!await button.isVisible());
     await page.evaluate(()=>mock.french());
     await button.tap();
-    await page.locator(panel+' [data-group=incidents] button').first().tap();
+    await visibleRow(page,'incidents').getByRole('button',{name:/Voir la fiche/}).tap();
     await page.locator('dialog[open][data-module=airvpn]').waitFor();
     assert.equal(await cancelled(),5);
     await close(page,'airvpn');
@@ -460,6 +537,8 @@ async function freshness(browser,name) {
     assert.match(await page.locator(current).innerText(),/ancien|plus à jour|expiré/i);
     assert(!await page.locator(listen).isVisible());
     assert(!(await page.locator(panel).textContent()).includes(report.summary));
+    assert.equal(await page.locator(panel+' footer.readings time').count(),0,'Un bilan expiré garde sa date en tête uniquement');
+    assert.match(await page.locator(panel+' header small').innerText(),/\d\d:\d\d/);
     await capture(page,name+'-compact-expire');
     install(state,sample(4));
     await refresh(page);
@@ -502,6 +581,20 @@ async function freshness(browser,name) {
     await refresh(page);
     assert.equal(await page.locator(panel+' img').count(),0);
     await layout(page);
+    const message=visibleRow(page,'incidents').locator('p');
+    assert.equal(await message.textContent(),incomplete.incidents[0].text);
+    const more=step(page,'Texte de la fiche');
+    assert(await more.isVisible(),'Le message long reste accessible en entier');
+    for(let i=0;i<20 && await more.isEnabled();i++) await more.click();
+    assert(await more.isDisabled());
+    await layout(page);
+    assert(await message.evaluate(p=>{
+      const range=document.createRange(),n=p.firstChild;
+      range.setStart(n,n.length-1);
+      range.setEnd(n,n.length);
+      const rect=range.getBoundingClientRect();
+      return p.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+    }),'Dernier caractère accessible dans le cadre');
   },{mock:true,reduced:true});
 }
 
@@ -635,7 +728,7 @@ async function observations(browser) {
     await page.evaluate(()=>mock.french());
     await page.locator(dial).click();
     const button=page.locator(listen);
-    const links=page.locator(panel+' [data-group=verified] button');
+    const links=page.locator(panel+' [data-group=verified] article button[aria-label^="Voir la fiche"]');
     const clean=async()=>{
       await level(page,'ok');
       assert.equal(await links.count(),15);
@@ -773,8 +866,11 @@ async function gestures(browser) {
     assert(await target.evaluate(n=>n===document.activeElement));
     await target.tap();
     const group=page.locator(panel+' [data-group=verified]');
-    await group.locator('summary').tap();
-    assert(await group.evaluate(d=>d.open));
+    await groupButton(page,'verified').tap();
+    assert(await group.isVisible());
+    const position=index.alerts.verified.findIndex(row=>row.module==='plex');
+    for(let i=0;i<position;i++) await step(page,'Services vérifiés').tap();
+    assert(await visibleRow(page,'verified').getByRole('button',{name:/Voir la fiche/}).isVisible());
     install(state,structuredClone(index.alerts));
     state.data.plex=[];
     await refresh(page);
@@ -783,13 +879,15 @@ async function gestures(browser) {
     assert.equal(await plex.locator('button').count(),0,'Pas de fiche Plex au repos');
     await page.setViewportSize({width:844,height:390});
     await layout(page);
-    assert(await group.evaluate(d=>d.open));
-    const last=group.locator('button').last();
-    await last.scrollIntoViewIfNeeded();
+    assert(await group.isVisible());
+    assert(await plex.isVisible());
+    for(let i=position+1;i<index.alerts.verified.length;i++) await step(page,'Services vérifiés').tap();
+    const last=visibleRow(page,'verified').getByRole('button',{name:/Voir la fiche/});
     assert(await last.evaluate(n=>{
       const r=n.getBoundingClientRect();
       return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n;
     }),'Dernière commande accessible après rotation');
+    await layout(page);
     await page.locator(panel+' header button').tap();
     await page.locator('dialog[open]').waitFor({state:'hidden'});
     assert(await target.evaluate(n=>n===document.activeElement));
@@ -801,7 +899,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
+      for(const check of [reportPages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,speech]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

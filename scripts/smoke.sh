@@ -167,6 +167,10 @@ probe GET "" 200
 grep -iq '^Cache-Control: no-store[[:space:]]*$' /tmp/response
 grep -iq '^Content-Security-Policy:' /tmp/response
 probe HEAD cadrans.json 200
+for file in /out/current/portal/*.js /out/current/portal/*.css; do
+  test -s "$file"
+  probe HEAD "portal/${file##*/}" 200
+done
 for method in POST PUT PATCH DELETE OPTIONS TRACE; do
   probe "$method" cadrans.json 405
   grep -iq '^Allow: GET, HEAD[[:space:]]*$' /tmp/response
@@ -174,7 +178,7 @@ done
 for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml portail.sqlite3 \
     .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 backup/manifest.json \
     .public-a/site/cadrans.json .public-b/site/cadrans.json current/cadrans.json \
-    icons/Next.svg portal/modules.TXT modules/clock/Module.json catalogue; do
+    icons/Next.svg portal/modules.TXT portal/debug.js portal/components.js.bak modules/clock/Module.json catalogue; do
   probe GET "$file" 404
   probe HEAD "$file" 404
 done

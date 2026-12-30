@@ -1,5 +1,6 @@
 import {portalClock} from '/portal/cache.js';
-import {element} from '/portal/ui.js';
+import {reportList,fitMessages} from '/portal/navigation.js';
+import {node,action} from '/portal/components.js';
 
 export const allowEmpty=true;
 export const slot=31;
@@ -105,8 +106,7 @@ function voice(selected) {
 }
 
 function reader(root,signal) {
-  const button=element(root,'button');
-  button.className='alerts-listen';
+  const button=action(root,'',null,'action alerts-listen');
   let utterance;
   function refresh() {
     button.hidden=latest.unavailable || !voice();
@@ -191,9 +191,8 @@ function observe(report) {
 }
 
 function notifications(root,signal) {
-  const button=element(root,'button');
-  button.className='alerts-notify';
-  const note=element(root,'small');
+  const button=action(root,'',null,'action alerts-notify');
+  const note=node(root,'small');
   note.setAttribute('role','status');
   let requesting=false;
   function refresh() {
@@ -283,70 +282,39 @@ function signature(report) {
 }
 
 function updateTimes(root,report) {
-  const nodes=root.querySelectorAll('article footer span');
+  const nodes=root.querySelectorAll('article .report-times');
   let index=0;
   for(const [key,rows] of sections(report)) {
     for(const row of rows) {
       const times=nodes[index++];
       times.replaceChildren();
       for(const [label,at] of timeline(key,row)) {
-        const time=element(times,'time',label+' '+date(at));
+        const time=node(times,'time','',label+' '+date(at));
         time.dateTime=new Date(at*1000).toISOString();
       }
     }
   }
 }
 
-function renderGroups(root,report,canOpenDetail,openDetail) {
-  const expanded=new Map(Array.from(root.children,d=>[d.dataset.group,d.open]));
-  const focus=root.contains(document.activeElement)?document.activeElement.dataset.focus:null;
-  const list=document.createDocumentFragment();
-  for(const [key,rows] of sections(report)) {
-    const details=element(list,'details');
-    details.dataset.group=key;
-    details.open=expanded.get(key)??key==='incidents';
-    const summary=element(details,'summary');
-    summary.dataset.focus=key;
-    element(summary,'span',groups[key]);
-    element(summary,'b',rows.length);
-    for(const row of rows) {
-      const article=element(details,'article');
-      article.dataset.level=row.level;
-      const title=element(article,'h4',row.title);
-      if(key==='incidents') element(title,'small',row.level==='critical'?'Critique':'Attention');
-      if(row.text!==report.summary) element(article,'p',row.text);
-      if(row.advice) element(article,'aside',row.advice);
-      const footer=element(article,'footer');
-      element(footer,'span');
-      if(canOpenDetail?.(row.module)) {
-        const button=element(footer,'button','Voir la fiche');
-        button.dataset.focus=key+'-'+row.module+'-'+row.title;
-        button.setAttribute('aria-label','Voir la fiche · '+row.title);
-        button.onclick=()=>openDetail(row.module);
-      }
-    }
-  }
-  root.replaceChildren(list);
-  if(focus) {
-    const node=[...root.querySelectorAll('[data-focus]')].find(n=>n.dataset.focus===focus);
-    (node || root.closest('section')).focus({preventScroll:true});
-  }
-}
-
 function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
-  const intro=element(content,'div');
-  intro.className='alerts-intro';
-  const heading=element(intro,'h3');
-  const lead=element(intro,'p');
-  const actions=element(content,'div');
-  actions.className='alerts-actions';
+  const body=node(content,'div','alerts-report report');
+  const intro=node(body,'div','alerts-intro report-intro');
+  const heading=node(intro,'h3');
+  const lead=node(intro,'p');
+  const actions=node(body,'div','alerts-actions');
   const speech=reader(actions,signal);
   const notices=notifications(actions,signal);
-  const root=element(content,'div');
-  root.className='alerts-groups';
+  const root=node(body,'div','alerts-groups report-groups');
+  // Le nouveau bouton peut réduire la place disponible pour le texte.
+  // L’insérer au prochain rendu, en dehors du cycle de mesure.
+  const messages=new ResizeObserver(entries=>requestAnimationFrame(()=>{
+    if(!signal.aborted) fitMessages(entries);
+  }));
   let prior,targets;
   function refresh(report) {
     summary.textContent=report.updatedAt?date(report.updatedAt):'';
+    // L’échéance ou le retrait d’une source peut précéder le prochain index.
+    if(report.unavailable) panel.querySelector(':scope > footer.readings')?.replaceChildren();
     const color=colors[report.level];
     panel.style.setProperty('--hi',color);
     panel.style.setProperty('--ambient',color);
@@ -358,14 +326,17 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
       heading.textContent=report.title;
       lead.textContent=report.summary;
     }
-    if(prior!==key || links!==targets) renderGroups(root,report,canOpenDetail,openDetail);
+    if(prior!==key || links!==targets) reportList(root,{
+      sections:sections(report),labels:groups,primary:'incidents',summary:report.summary,
+      showPreview:report.incidents?.length===0,canOpenDetail,openDetail,observer:messages
+    });
     updateTimes(root,report);
     prior=key;
     targets=links;
     speech.refresh();
     notices.refresh();
   }
-  signal.addEventListener('abort',()=>{view=null},{once:true});
+  signal.addEventListener('abort',()=>{messages.disconnect();view=null},{once:true});
   return {refresh,failure:notices.failure};
 }
 
@@ -373,6 +344,10 @@ export function detailView(context) {
   view??=createView(context);
   view.refresh(latest);
   return true;
+}
+
+export function footerView({footer,stamp,readingTime}) {
+  if(latest?.updatedAt && !latest.unavailable && latest.updatedAt===stamp) readingTime(footer,stamp);
 }
 
 // Le menu d’informations utilise la même échéance que le cadran.

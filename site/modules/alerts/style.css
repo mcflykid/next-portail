@@ -1,99 +1,27 @@
 /* La synthèse d’Alertes conserve sa couleur lors de l’expiration du rapport. */
 nav button[data-key=alerts] .bubble .orbit, nav button[data-key=alerts] .dial b {color:var(--hi)}
 
-dialog[open][data-module=alerts] {max-height:min(710px,91svh)}
-dialog[open][data-module=alerts] > section {container-type:inline-size}
-dialog[data-module=alerts] .freshness {display:none}
-dialog[data-module=alerts] header small {font-variant-numeric:tabular-nums}
-dialog[data-module=alerts] :is(p,h3,h4,aside) {margin:0;overflow-wrap:anywhere}
-.alerts-intro {
-  padding:20px;border-radius:20px;
-  background:linear-gradient(112deg,color-mix(in srgb,var(--hi) 10%,#ffffff04),#ffffff04);
-  border:1px solid color-mix(in srgb,var(--hi) 19%,transparent)
-}
-.alerts-intro h3 {
-  display:flex;align-items:center;gap:12px;
-  font:630 clamp(19px,4.7cqi,26px)/1.18 system-ui;letter-spacing:-.035em;color:var(--hi)
-}
-.alerts-intro h3::before {
-  content:"";flex:none;width:.49em;aspect-ratio:1;border-radius:50%;
-  background:currentColor;box-shadow:0 0 0 .19em color-mix(in srgb,currentColor 14%,transparent);
-  margin-left:.16em
-}
-dialog .alerts-intro p {line-height:1.55;margin-top:10px;text-wrap:pretty;color:#f2f6fc}
-.alerts-actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px}
+.alerts-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 16px}
+.alerts-actions:not(:has(button:not([hidden]),small:not(:empty))) {display:none}
 .alerts-actions small {flex-basis:100%;color:#e4ecf7}
 .alerts-actions small:empty {display:none}
-dialog[data-module=alerts] section button {
-  min-height:42px;width:auto;height:auto;border:1px solid var(--edge);
-  padding:9px 16px;border-radius:24px;
-  font:560 13px/1.35 system-ui;color:#f4f8ff;background:#ffffff0b
-}
-dialog .alerts-actions button:disabled {color:#b4c0d0;cursor:default}
-dialog .alerts-actions .alerts-listen {background:#f0f6ff;color:#152338}
-dialog .alerts-actions button[aria-pressed=true] {
+.alerts-actions button[aria-pressed=true] {
   background:color-mix(in srgb,var(--hi) 13%,transparent);border-color:color-mix(in srgb,var(--hi) 43%,transparent)
 }
-dialog .alerts-actions .alerts-listen[aria-pressed=true] {color:#fff}
-dialog .alerts-actions .alerts-listen::before {
-  content:"";display:inline-block;width:10px;height:12px;vertical-align:-1px;margin-right:8px;
-  background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)
+.alerts-actions button::before {content:"";width:13px;height:13px;margin-right:6px;background:currentColor}
+.alerts-actions .alerts-listen::before {
+  clip-path:polygon(0 35%,24% 35%,60% 7%,60% 93%,24% 65%,0 65%,0 35%,74% 35%,81% 24%,100% 42%,100% 58%,81% 76%,74% 65%,86% 54%,86% 46%,74% 35%)
 }
-dialog .alerts-actions .alerts-listen[aria-pressed=true]::before {clip-path:none;height:10px;border-radius:2px}
-.alerts-groups details {border-top:1px solid var(--edge)}
-.alerts-groups summary {
-  display:flex;align-items:center;gap:10px;list-style:none;padding:14px 4px;cursor:pointer;
-  font-size:16px;letter-spacing:-.02em;font-weight:580;min-height:54px
+.alerts-actions .alerts-listen[aria-pressed=true]::before {clip-path:none;width:10px;height:10px;border-radius:2px}
+.alerts-actions .alerts-notify::before {
+  clip-path:polygon(3% 82%,17% 61%,17% 41%,22% 26%,35% 13%,44% 11%,44% 0,56% 0,56% 11%,65% 13%,78% 26%,83% 41%,83% 61%,97% 82%,3% 82%,24% 72%,76% 72%,71% 62%,71% 41%,65% 28%,50% 22%,35% 28%,29% 41%,29% 62%,24% 72%,3% 82%,37% 88%,63% 88%,58% 98%,42% 98%,37% 88%)
 }
-.alerts-groups summary::-webkit-details-marker {display:none}
-.alerts-groups summary::after {
-  content:"";width:7px;height:7px;border:solid #b7c8db;border-width:0 1.75px 1.75px 0;
-  transform:rotate(45deg);margin:0 4px 3px 7px
+@container(max-width:350px) {
+  .alerts-actions {gap:5px;margin:6px 0 9px}
+  .alerts-actions .action {padding:4px 7px;font-size:11.5px}
+  .alerts-actions button::before {display:none}
 }
-.alerts-groups details[open] summary::after {transform:rotate(225deg);margin-block:4px 0}
-.alerts-groups summary b {
-  margin-left:auto;border-radius:15px;text-align:center;padding:4px 8px;min-width:24px;
-  font:600 12px/1.3 system-ui;background:#ffffff0f;color:#cbd6e5
-}
-.alerts-groups :is([data-group=incidents],[data-group=recoveries]) b {
-  color:var(--hi);background:color-mix(in srgb,var(--hi) 12%,transparent)
-}
-.alerts-groups [data-group=recoveries] b {--hi:#60edb4}
-dialog .alerts-groups article {padding:14px 4px}
-dialog .alerts-groups article:first-of-type {padding-top:2px}
-.alerts-groups h4 {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:650}
-.alerts-groups h4 small {
-  color:#ffc27b;font-weight:580;letter-spacing:.01em;
-  border-radius:12px;padding:3px 8px;background:#ffae4817
-}
-.alerts-groups [data-level=critical] h4 small {color:#ff979d;background:#ff656d1a}
-dialog .alerts-groups p,dialog .alerts-groups aside {
-  font-size:14px;line-height:1.5;color:#d4dfef;margin-top:6px;max-width:76ch;text-wrap:pretty
-}
-dialog .alerts-groups aside {padding-left:12px;border-left:2px solid var(--hi);color:#fff}
-.alerts-groups footer {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:7px}
-.alerts-groups time {display:block;color:#aabed5;font-size:12px;line-height:1.5}
-dialog[data-module=alerts] .alerts-groups button {
-  padding-inline:12px;margin-left:auto;border:0;color:#d8eaff;min-height:40px
-}
-.alerts-groups button::after {content:"›";margin-left:7px;font-size:17px;line-height:.7}
-@media (hover:hover) {
-  .alerts-groups summary:hover {color:#c3e6ff}
-  dialog[data-module=alerts] section button:enabled:hover {filter:brightness(1.13);box-shadow:0 0 0 1px #ffffff38}
-}
-@container(max-width:410px) {
-  .alerts-intro {padding:14px;border-radius:16px}
-  dialog .alerts-intro p {font-size:14px;line-height:1.45}
-  .alerts-actions {margin-block:10px 12px}
-  dialog .alerts-actions button {flex-grow:1;padding-inline:10px}
-  .alerts-groups summary {font-size:15px;gap:4px}
-  .alerts-groups footer {align-items:baseline}
-}
-@media(max-height:500px) {
-  dialog[open][data-module=alerts] {max-height:92svh}
-  dialog[open][data-module=alerts] header {padding-block:7px}
-  .alerts-intro {padding:12px 16px}
-  .alerts-intro h3 {font-size:19px}
-  dialog .alerts-intro p {margin-top:5px;font-size:14px;line-height:1.4}
-  .alerts-actions {margin-block:8px}
+@container(max-height:300px) {
+  .alerts-actions {margin:5px 0 8px;gap:5px}
+  .alerts-actions .action {font-size:11.5px;padding:4px 8px;min-height:30px}
 }

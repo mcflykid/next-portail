@@ -13,7 +13,7 @@ const periods=['week','month','year'];
 const distances=[7,30,365];
 const ids={
   cpu:['cpu','temperature'],ram:['ram'],storage:['local_free','portal_free','host_free'],
-  dsm:['nas_free'],'freebox-delta':['down','up'],myelectricaldata:['energy']
+  dsm:['nas_free'],'freebox-delta':[],myelectricaldata:['energy']
 };
 const examples={
   cpu:[[2,-11,0],['+2 pts','−11 pts','0 pt']],
@@ -172,10 +172,45 @@ async function exercise(browser,engine,viewport) {
         assert.deepEqual(await table.locator('tr td:last-child').allTextContents(),examples[metric][1],metric);
         assert.deepEqual(await table.locator('th').allTextContents(),distances.filter((_,i)=>record[periods[i]]).map(d=>d+' jours'));
       }
+      const compare=q('dialog [data-command=compare]');
+      if(id==='freebox-delta') {
+        // Le contrat D8 exclut l'historique de cette fenêtre, même si
+        // l'index contient encore des comparaisons de la version antérieure.
+        assert.equal(await compare.count(),0);
+        const converted=await page.evaluate(async data=>{
+          const {comparisons}=await import('/portal/media.js');
+          const parent=document.createElement('div');
+          for(const metric of ['down','up'])
+            comparisons(parent,data,'freebox',{metric,label:metric,unit:'Mbit/s',value:data.freebox[metric],factor:8/1e6});
+          return [...parent.children].map(t=>[...t.querySelectorAll('tr td:last-child')].map(e=>e.textContent));
+        },state);
+        assert.deepEqual(converted,[examples.down[1],examples.up[1]]);
+      } else {
+        await compare.click();
+        const actions=q('.periods button');
+        const available=periods.filter(p=>metrics.some(m=>state.comparisons[m][p]));
+        assert.deepEqual(await actions.allTextContents(),available.map(p=>distances[periods.indexOf(p)]+' jours'));
+        for(const [i,p] of available.entries()) {
+          await actions.nth(i).click();
+          const visible=await q('.comparisons:visible tr:visible').evaluateAll(rows=>rows.map(r=>r.closest('table').dataset.comparison));
+          assert.deepEqual(visible,metrics.filter(m=>state.comparisons[m][p]),id+' période '+p);
+          const fits=await q('dialog section').evaluate(s=>{
+            const b=s.getBoundingClientRect();
+            return s.scrollWidth<=s.clientWidth+1 && s.scrollHeight<=s.clientHeight+1 &&
+              [...s.querySelectorAll('th,td,caption')].filter(n=>n.getClientRects().length).every(n=>{
+                const r=n.getBoundingClientRect();
+                return r.left>=b.left-1 && r.right<=b.right+1 && n.scrollWidth<=n.clientWidth+1;
+              });
+          });
+          assert.ok(fits,id+' déborde · '+p);
+        }
+        await capture(id+'-ecarts');
+        await q('[data-command=back]').click();
+      }
       const scroll=await q('dialog section').evaluate(s=>{
         const b=s.getBoundingClientRect();
         return {height:s.scrollHeight-s.clientHeight,width:s.scrollWidth-s.clientWidth,
-          fits:[...s.querySelectorAll('th,td,caption')].every(n=>{
+          fits:[...s.querySelectorAll('th,td,caption')].filter(n=>n.getClientRects().length).every(n=>{
             const r=n.getBoundingClientRect();
             return r.left>=b.left-1 && r.right<=b.right+1 && n.scrollWidth<=n.clientWidth+1;
           })};
@@ -192,14 +227,11 @@ async function exercise(browser,engine,viewport) {
         else panel.removeAttribute('data-size');
         return clipped;
       }),[],id+' largeur personnalisée');
-      if(id==='freebox-delta') assert.match(await q('.rates').textContent(),/↑ 0,0048 Mbit\/s/);
+      if(id==='freebox-delta') assert.equal(await q('[data-field=up]').textContent(),'0,0048 Mbit/s');
       // L’écho visuel du toucher est encore présent dans la première image de Chromium.
       if(touch && engine==='chromium') await page.waitForTimeout(300);
       await capture(id);
-      if(scroll.height>1) {
-        await tables.last().scrollIntoViewIfNeeded();
-        await capture(id+'-suite');
-      }
+      assert.ok(scroll.height<=1,id+' réclame un défilement');
       const before=await close.boundingBox();
       if(id==='cpu' || id==='ram') {
         await q('.chart canvas').first().focus();
@@ -240,7 +272,7 @@ async function exercise(browser,engine,viewport) {
       }
       await refresh();
       assert.equal(await tables.count(),0,id+' accepte un écart incohérent');
-      if(id==='freebox-delta') assert.doesNotMatch(await q('.rates').innerText(),/↓ 0 Mbit/);
+      if(id==='freebox-delta') assert.equal(await q('[data-field=down]').textContent(),'—');
       if(id==='myelectricaldata') {
         assert.equal(await q('.energy-sub').count(),0);
         state.myelectricaldata.end=null;

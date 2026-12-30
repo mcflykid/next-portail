@@ -71,8 +71,7 @@ export function retryAssets(active,scheduled) {
       logo.src=logo.src;
     }
   }
-  for(const [link,retry] of failedStyles) {
-    const owner=new URL(link.href).pathname.split('/')[2];
+  for(const [link,{retry,owner}] of failedStyles) {
     if(!link.isConnected || !active.has(owner)) {
       link.remove();
       failedStyles.delete(link);
@@ -83,19 +82,20 @@ export function retryAssets(active,scheduled) {
   }
 }
 
-export function loadStyle(path) {
+export function loadStyle(path,owner) {
   const link=document.createElement('link');
   const url=new URL(path,location.href);
+  owner??=url.pathname.split('/')[2];
   let attempt=0;
   link.rel='stylesheet';
   function retry() {
     if(!link.isConnected) return;
-    if(document.hidden) return failedStyles.set(link,retry);
+    if(document.hidden) return failedStyles.set(link,{retry,owner});
     url.searchParams.set('retry',++attempt);
     link.href=url.href;
   }
   link.onerror=()=>{
-    if(attempt>=2) failedStyles.set(link,retry);
+    if(attempt>=2) failedStyles.set(link,{retry,owner});
     else setTimeout(retry,[250,1200][attempt]);
   };
   link.href=url.href;

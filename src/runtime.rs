@@ -310,13 +310,24 @@ impl Runtime {
         if notices.is_object() {
             frame["_notifications"] = notices;
         }
-        self.state.checkpoint(
+        // Le rapport a déjà consommé l’état de connexion. Le nombre d’appels
+        // exige une lecture autorisée de la session courante. Aucun des deux
+        // n’est restaurable. Ne copier que la petite branche concernée.
+        let live = frame.get_mut("freebox").map(|router| {
+            let saved = crate::public::freebox(router, false);
+            std::mem::replace(router, saved)
+        });
+        let saved = self.state.checkpoint(
             &self.config.normalized,
             frame,
             &ctx.output,
             &scoped,
             &measures,
-        )?;
+        );
+        if let Some(router) = live {
+            frame["freebox"] = router;
+        }
+        saved?;
         self.public
             .publish(ctx, catalog, &mut public, self.changed)?;
         // Rien ne sort avant la transaction durable et la publication.

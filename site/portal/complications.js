@@ -110,8 +110,7 @@ function dockhand(data, now) {
   return running===total && unhealthy===0 ? healthy : problem;
 }
 
-function router({online, uptime} = {}) {
-  if (online === false) return error;
+function router({uptime} = {}) {
   if (!count(uptime)) return unknown;
   const hours = Math.floor(uptime/3600);
   if (hours>=24) return normal(Math.floor(hours/24)+' j '+hours%24+' h');

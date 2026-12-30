@@ -112,7 +112,7 @@ pub fn context() -> Context {
         json!({"total":4,"page":0,"size":50,"items":items})
      },
      ("tautulli",_)=>json!({"response":{"result":"success","data":{"categories":[today.to_string()],"series":[{"data":[3]}]}}}),
-     ("seerr",p) if p.contains("request?")=>json!({"results":[{"id":1,"status":1,"media":{"mediaType":"movie","tmdbId":1,"status":3}}],"pageInfo":{"pages":1}}),
+     ("seerr",p) if p.contains("request?")=>json!({"results":[{"id":1,"status":1,"media":{"mediaType":"movie","tmdbId":1,"externalServiceId":3,"status":3}}],"pageInfo":{"pages":1}}),
      ("seerr",_)=>json!({"title":"Horizon"}),
      ("sonarr",_)=>json!([]),
      ("radarr",p) if p.contains("calendar")=>json!([{"id":3,"title":"Horizon","digitalRelease":today.to_string()}]),
@@ -170,6 +170,14 @@ mod tests {
         assert_eq!(d["vpn"], "healthy");
         assert_eq!(d["maintenance"]["total"], 2);
         assert_eq!(d["requests"]["count"], 1);
+        let requests: serde_json::Value =
+            serde_json::from_slice(&fs::read(tmp.path().join("details-requests.json")).unwrap())
+                .unwrap();
+        let request = &requests[0];
+        assert_eq!(request["title"], "Horizon");
+        let cover = request["cover"].as_str().expect("affiche Seerr fictive");
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        assert!(STANDARD.decode(cover).unwrap() == illustration("501")?);
         let groups = [
             "Albums", "BD", "Comics", "Films", "Livres", "Manga", "Séries",
         ];
@@ -193,7 +201,6 @@ mod tests {
                 assert_eq!(card["title"], format!("Horizon {i}"));
                 let key = card["ref"].as_str().unwrap();
                 assert!(refs.insert(key));
-                use base64::{Engine as _, engine::general_purpose::STANDARD};
                 let data = card["cover"]
                     .as_str()
                     .expect("illustration de démonstration");

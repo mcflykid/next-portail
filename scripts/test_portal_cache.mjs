@@ -118,3 +118,29 @@ test('réessaie après une erreur réseau, HTTP ou une révision incohérente',a
   assert.deepEqual((await read(first)).items,[1]);
   assert.equal(fetch.mock.callCount(),4);
 });
+
+test('une feuille partagée reprend pour son propriétaire actif, jamais après retrait',async t=>{
+  const before=Object.fromEntries(['location','document'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+  t.after(()=>{
+    for(const [key,descriptor] of Object.entries(before)) {
+      if(descriptor) Object.defineProperty(globalThis,key,descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const {loadStyle,retryAssets}=await import('../site/portal/cache.js');
+  globalThis.location=new URL('https://mock.invalid/');
+  globalThis.document={hidden:true,createElement:()=>({remove(){this.isConnected=false}}),
+    head:{append(link){link.isConnected=true}}};
+  t.mock.method(globalThis,'setTimeout',fn=>fn());
+  const link=loadStyle('/portal/carousel.css','additions');
+  link.onerror();
+  document.hidden=false;
+  retryAssets(new Set(['additions']),true);
+  assert.ok(link.isConnected);
+  assert.match(link.href,/retry=1/);
+  document.hidden=true;
+  link.onerror();
+  document.hidden=false;
+  retryAssets(new Set(['weather']),true);
+  assert.ok(!link.isConnected);
+});

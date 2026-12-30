@@ -1,49 +1,44 @@
-export const openLabel='Ouvrir Freebox Delta';
+import {fact,indicators,title} from '../../portal/components.js';
+
+export const openLabel='Ouvrir Freebox';
 export const readingSource='freebox';
 export const showReading=true;
 
-export function detailView({list,x,data,element,line,format,compare}) {
-  const stale=Number.isFinite(data?.stale?.freebox);
-  const card=element(list,'article');
-  card.className='overview';
-  const head=element(card,'div');
-  const history=Array.isArray(x.history)?x.history:[];
-  const sampleAt=history.at(-1)?.[0] ?? data?.stale?.freebox;
-  const sampled=Number.isFinite(sampleAt)?new Date(sampleAt*1000).toLocaleTimeString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris'),hour:'2-digit',minute:'2-digit'}):'heure inconnue';
-  const status=element(head,'b',stale?'État relevé à '+sampled:x.online?(x.fiber?'Fibre connectée':'Internet connecté'):'Connexion interrompue');
-  if(!stale&&!x.online) status.style.color='#ff9292';
-  element(head,'span',stale?'Débits au dernier relevé':'Débits réseau');
-  const {down,up}=x;
-  function speed(bytes) {
-    const n=bytes*8/1e6;
-    return n>0 && n<.01?n.toLocaleString('fr-FR',{maximumFractionDigits:6}):format(n);
+// /connection/ fournit rate en octets/s et bandwidth en bits/s (SI).
+export function megabits(value,unit) {
+  if(!Number.isSafeInteger(value) || value<0) return null;
+  const n=value*(unit==='B/s'?8:1)/1e6;
+  return n.toLocaleString('fr-FR',{maximumFractionDigits:6});
+}
+
+export function missedCalls(value) {
+  return Number.isSafeInteger(value) && value>=0?value.toLocaleString('fr-FR'):'Indisponible';
+}
+
+function duration(seconds) {
+  if(!Number.isSafeInteger(seconds) || seconds<0) return null;
+  const days=Math.floor(seconds/86400),hours=Math.floor(seconds/3600)%24;
+  if(days) return days+' j '+hours+' h';
+  const minutes=Math.floor(seconds/60)%60;
+  if(hours) return hours+' h '+minutes+' min';
+  return minutes?minutes+' min':seconds+' s';
+}
+
+export function detailView({list,x,data}) {
+  const stamp=data?.stale?.freebox;
+  const stale=Number.isFinite(stamp);
+  const detail=stale?'État relevé à '+new Date(stamp*1000).toLocaleTimeString('fr-FR',{
+    timeZone:document.documentElement.dataset.zone||'Europe/Paris',hour:'2-digit',minute:'2-digit'
+  }):null;
+  fact(list,{label:'Freebox allumée depuis',value:duration(x.uptime),detail,field:'uptime'});
+  function pair(label,down,up,unit) {
+    title(list,label);
+    indicators(list,[['Descendant',down],['Montant',up]].map(([label,key])=>({
+      label,value:megabits(x[key],unit),unit:'Mbit/s',field:key,tone:'neutral'
+    })),{variant:'rate',stale});
   }
-  const rates=element(card,'div');
-  rates.className='rates';
-  for(const [arrow,value] of [['↓',down],['↑',up]]) {
-    const known=Number.isFinite(value) && value>=0;
-    const b=element(rates,'b',arrow+' '+(known?speed(value):'—'));
-    if(known) element(b,'small',' Mbit/s');
-  }
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('viewBox','0 0 450 60');
-  svg.setAttribute('preserveAspectRatio','none');
-  svg.setAttribute('aria-hidden','true');
-  const peak=Math.max(1,...history.flatMap(p=>p.slice(1)));
-  const last=history.at(-1)?.[0] ?? sampleAt;
-  for(const i of [1,2]) {
-    const path=document.createElementNS(svg.namespaceURI,'polyline');
-    path.setAttribute('points',history.map(p=>[450-(last-p[0])/2,55-p[i]*50/peak].join(',')).join(' '));
-    path.setAttribute('stroke',i===1?'#73e8bf':'#8ebeff');
-    svg.append(path);
-  }
-  card.append(svg);
-  const scale=element(card,'div');
-  element(scale,'small','−15 min');
-  element(scale,'small',history.length<2?'Premier relevé':stale?'Dernier relevé à '+sampled:'Maintenant');
-  compare?.(card,{metric:'down',label:'Écarts en réception',value:down,unit:'Mbit/s',factor:8/1e6});
-  compare?.(card,{metric:'up',label:'Écarts en émission',value:up,unit:'Mbit/s',factor:8/1e6});
-  line(stale?'Appareils au dernier relevé':'Appareils connectés',x.devices==null?'Indisponible':String(x.devices));
-  line(stale?'Température au dernier relevé':'Température maximale',x.temperature==null?'Indisponible':x.temperature+' °C');
-  if(x.uptime!=null) line(stale?'Durée de fonctionnement au dernier relevé':'Freebox allumée depuis',Math.floor(x.uptime/86400)+' j '+Math.floor(x.uptime/3600)%24+' h');
+  pair(stale?'Débits au dernier relevé':'Débits actuels','down','up','B/s');
+  pair('Capacités maximales Ethernet','bandwidth_down','bandwidth_up','bit/s');
+  fact(list,{label:'Appels manqués non consultés',value:missedCalls(x.missed),field:'missed',
+    tone:stale||x.missed==null?'unknown':'neutral'});
 }

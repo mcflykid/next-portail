@@ -104,3 +104,18 @@ test('la construction ne lance pas un exécutable étranger dans l’étage livr
     assert.notEqual(checkInventory().status,0);
   }
 });
+
+test('Caddy accepte chaque élément du cœur et refuse les autres chemins du portail',()=>{
+  const text=fs.readFileSync('Caddyfile','utf8');
+  const line=text.match(/^\s*path_regexp public (\S+)$/m);
+  assert.ok(line,'Règle explicite de la projection publique');
+  const allowed=new RegExp(line[1]);
+  const files=fs.readdirSync('site/portal').sort();
+  const served=new Set([...fs.readFileSync('src/engine.rs','utf8')
+    .matchAll(/^\s+"portal\/([a-z0-9._-]+)",$/gm)].map(m=>m[1]));
+  assert.deepEqual([...served].sort(),files);
+  assert.deepEqual(files.filter(name=>!allowed.test('/portal/'+name)),[],'Fichier absent de la projection HTTP');
+  for(const name of ['private.js','cache.css','panels.js','components.js.bak','dev.css','../config.yaml','.env',
+    'appdata/icons/next.svg','portail.sqlite3','carousel.js.map'])
+    assert.ok(!allowed.test('/portal/'+name),name);
+});

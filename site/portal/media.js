@@ -1,9 +1,6 @@
 import {element, format} from './ui.js';
 
-function statusCard(label,value,warn,critical,stale) {
-  const color=value==null||stale?'#91a1b5':value>=critical?'#ff424e':value>=warn?'#ffa135':'#38d89e';
-  label.style.backgroundColor='color-mix(in srgb,'+color+' 21%,transparent)';
-}
+import {curveStops,domain,toneAt} from './components.js';
 export function readingTime(label,stamp) {
   if(stamp) {
     const date=new Date(stamp*1000);
@@ -68,16 +65,15 @@ export function comparisons(parent,data,source,{metric,label,value,unit,factor=1
 }
 
 export function makeChart(id, {list, data}, period=30) {
-  function chart({points:history=[],thermal=false,field=1,value,title,critical,hint,note}) {
+  function chart({points:history=[],thermal=false,field=1,value,title,critical,thresholds=[75,critical]}) {
     const unit=thermal?' °C':' %';
     const row = element(list,'article');
     row.className='chart';
     row.dataset.metric=thermal?'temperature':id;
-    const label = element(row,'div');
-    element(label,'strong',value==null?'—':format(value)+unit);
-    element(label,'span',title);
-    statusCard(label,value,75,critical,data.stale?.system);
-    if(hint) element(row,'small',hint);
+    const stale=!!data.stale?.system;
+    const label=element(row,'strong',title);
+    label.className='series-label scale-label';
+    label.dataset.tone=toneAt(value,thresholds,stale);
     function changes() {
       if(!data.comparisons) return;
       if(thermal) {
@@ -103,25 +99,29 @@ export function makeChart(id, {list, data}, period=30) {
     canvas.setAttribute('aria-label',thermal?'Température du processeur en degrés Celsius':'Utilisation en pourcentage');
     const ctx = canvas.getContext('2d');
     const first = points[0][0], last = points.at(-1)[0];
-    const scale=thermal?326/Math.max(100,...points.map(p=>p[1])):3.26;
+    const values=points.map(p=>p[field]);
+    const [floor,ceiling]=domain(values,thermal);
+    const y=n=>333-326*(n-floor)/(ceiling-floor);
+    // Garder les graduations en texte à leur taille réelle, même en paysage.
+    const axis=element(row,'div');
+    axis.className='y-axis';
+    axis.setAttribute('aria-hidden','true');
     ctx.save();
     ctx.strokeStyle='#ffffff38';ctx.lineWidth=2;ctx.setLineDash([9,9]);
-    ctx.fillStyle='#b8c5d6';ctx.font='27px system-ui';
-    for(const pct of [25,50,75]) {
-      const y=333-scale*pct;
-      ctx.fillText(pct+unit.trim(),4,y-8);
-      ctx.beginPath();ctx.moveTo(6,y);ctx.lineTo(954,y);ctx.stroke();
+    for(const n of [ceiling,(ceiling+floor)/2,floor]) {
+      element(axis,'span',format(n)+unit);
+      ctx.beginPath();ctx.moveTo(6,y(n));ctx.lineTo(954,y(n));ctx.stroke();
     }
     ctx.restore();
-    const gradient = ctx.createLinearGradient(0,0,0,340);
-    gradient.addColorStop(0,'#46e49d55');
-    gradient.addColorStop(1,'#46e49d00');
-    ctx.fillStyle=gradient;
+    const fill=ctx.createLinearGradient(0,333,0,7);
     const load=ctx.createLinearGradient(0,333,0,7);
-    for(const [level,color] of [[0,'#4ee7a4'],[.55,'#4ee7a4'],[.78,'#ffd084'],[.95,'#ff7777'],[1,'#ff7777']])
+    for(const [level,color] of curveStops(ceiling,thresholds,stale,floor)) {
       load.addColorStop(level,color);
+      fill.addColorStop(level,color+Math.round(9+level*70).toString(16).padStart(2,'0'));
+    }
+    ctx.fillStyle=fill;
     ctx.strokeStyle=load;
-    ctx.lineWidth=5;
+    ctx.lineWidth=6;
     ctx.lineJoin='round';
     ctx.lineCap='round';
     // Les températures Beszel ont leur propre cadence, à la minute.
@@ -131,7 +131,7 @@ export function makeChart(id, {list, data}, period=30) {
     for(const [i,p] of history.entries()) {
       if(!measured(p)) continue;
       const px = 6+948*(p[0]-first)/(last-first);
-      const py = 333-scale*p[field];
+      const py = y(p[field]);
       if(!previous) {
         ctx.beginPath();
         start=px;
@@ -154,12 +154,12 @@ export function makeChart(id, {list, data}, period=30) {
     element(footer,'span',time(first));
     if(last-first>=180) element(footer,'span',time((first+last)/2));
     element(footer,'span',time(last));
-    const values=points.map(p=>p[field]);
     const average=values.reduce((sum,n)=>sum+n,0)/values.length;
     const stats=element(row,'div');
     stats.className='stats';
     for(const [name,n] of [['Moyenne',average],['Maximum',Math.max(...values)]]) {
-      const cell=element(stats,'span',name);
+      const cell=element(stats,'span',name==='Moyenne'?'Moy.':'Max.');
+      cell.setAttribute('title',name);
       element(cell,'b',format(Math.round(n*10)/10)+unit);
     }
     const cursor=element(row,'output');
@@ -185,7 +185,7 @@ export function makeChart(id, {list, data}, period=30) {
       const x=6+948*(stamp-first)/(last-first);
       ctx.save();ctx.strokeStyle='#e3f7ff99';ctx.lineWidth=3;
       ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,340);ctx.stroke();
-      ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x,333-scale*values[index],8,0,2*Math.PI);ctx.fill();ctx.restore();
+      ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x,y(values[index]),8,0,2*Math.PI);ctx.fill();ctx.restore();
     }
     canvas.restorePoint=t=>inspect(points.reduce((best,p,i)=>Math.abs(p[0]-t)<Math.abs(points[best][0]-t)?i:best,0));
     canvas.onpointermove=canvas.onpointerdown=event=>{
@@ -200,7 +200,6 @@ export function makeChart(id, {list, data}, period=30) {
     canvas.onpointerleave=event=>{if(event.pointerType==='mouse')inspect(points.length-1,false)};
     inspect(index,false);
     changes();
-    if(note) element(row,'small',note);
   }
   return chart;
 }

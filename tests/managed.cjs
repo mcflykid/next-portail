@@ -97,6 +97,7 @@ for(const key of ['history','_report','_providers','_notifications','incidents',
 }
 assert.deepEqual(data.failures,{});
 assert.deepEqual(Object.keys(data.versions).sort(),['additions','downloads','plex','releases','requests']);
+assert.deepEqual(data.freebox,{down:80000,up:600,bandwidth_down:8000000000,bandwidth_up:700000000,uptime:200000,missed:2});
 for (const [key,version] of Object.entries({...data.versions,weather:data.weatherRevision})){
   const file=key==='weather'?'meteo':key==='additions'?'nouveautes':'details-'+key;
   assert.equal(createHash('sha256').update(read(file+'.json')).digest('hex').slice(0,20),version,key);

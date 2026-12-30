@@ -1,19 +1,7 @@
-/* La taille de la fenêtre est déjà définitive avant le premier visuel. */
-dialog[open][data-view=additions] {height:454px}
+/* Les hauteurs de fenêtre suivent le cadre commun, y compris au chargement. */
 dialog[open][data-module=bookorbit][data-size=""] {--panel-width:836px}
-dialog[open][data-module=bookorbit],
-dialog[open][data-module=bookorbit][data-sheet] {height:min(754px,92svh)}
-@media(max-width:700px) {
-  dialog[open][data-view=additions] {height:min(578px,92svh)}
-  dialog[open][data-module=bookorbit][data-sheet],
-  dialog[open][data-module=bookorbit] {height:min(632px,92svh)}
-}
 @media(max-height:500px) {
   dialog[open][data-module=bookorbit][data-size=""] {--panel-width:620px}
-  dialog[open][data-view=additions],
-  dialog[open][data-module=bookorbit][data-sheet] {height:min(370px,92svh)}
-  dialog[open][data-view=additions] header {padding-block:6px}
-  dialog[open][data-view=additions] .readings {padding-block:6px 10px}
 }
 
 @property --gallery-tint {syntax:"<color>";inherits:true;initial-value:#c2cede}
@@ -117,6 +105,49 @@ html[data-motion=off] .galleries .slide :is(strong,p,time) {overflow-x:auto;scro
   .galleries footer button {width:34px;height:34px}
 }
 
+/* La galerie simple occupe directement le cadre, sans carte imbriquée. */
+.galleries:has(> article:only-child) {border-radius:0}
+dialog[open] .galleries article:only-child {
+  --accent:#ffd699;
+  padding:6px 0 8px;gap:14px;border:0;border-radius:0;background:none
+}
+.galleries article:only-child h3 {font-size:17px;color:var(--accent)}
+.galleries article:only-child h3 small {margin-left:7px;font-size:13px}
+.galleries article:only-child h3 small:not(:empty)::before {content:"· ";white-space:pre}
+.galleries article:only-child > div:first-child > span {color:#eef2fa;font-size:14px}
+.galleries article:only-child .slide {gap:4%}
+.galleries article:only-child .slide strong {font-size:clamp(23px,6cqw,34px);letter-spacing:-.04em}
+.galleries article:only-child .slide p {font-size:clamp(16px,4cqw,23px);line-height:1.2;color:#f6f7fb;letter-spacing:-.025em}
+.galleries article:only-child .slide .kind {font-size:14px;font-weight:600;letter-spacing:0;color:var(--accent);margin-top:16px}
+.galleries article:only-child .slide time {font-size:13px;margin-top:8px;color:#cbd5e1}
+.galleries article:only-child footer {gap:16px}
+.galleries article:only-child footer button {
+  width:42px;height:42px;border:1px solid var(--edge);background:#ffffff09
+}
+.galleries article:only-child footer button:nth-child(2) {color:var(--accent);background:#ffbb5a16;border-color:#ffd6994a}
+@media(hover:hover) {
+  .galleries article:only-child footer button:enabled:hover {background:#ffffff20}
+  .galleries article:only-child footer button:nth-child(2):enabled:hover {background:#ffbb5a30}
+}
+@container gallery (max-width:390px) and (min-height:305px) {
+  .galleries article:only-child .slide {gap:0;padding-bottom:5cqh}
+  .galleries article:only-child .slide strong {font-size:21px}
+  .galleries article:only-child .slide .kind {margin-top:8px;font-size:13px}
+  .galleries article:only-child .slide time {font-size:12px;margin-top:6px}
+}
+@container gallery (max-width:350px) {
+  .galleries article:only-child h3 {font-size:16px}
+  .galleries article:only-child h3 small {font-size:12px}
+}
+@media(max-height:500px) {
+  dialog[open] .galleries article:only-child {padding:2px 0 4px;gap:5px}
+  .galleries article:only-child footer button {width:36px;height:36px}
+  .galleries article:only-child .slide strong {font-size:23px}
+  .galleries article:only-child .slide p {font-size:16px}
+  .galleries article:only-child .slide .kind {margin-top:7px;font-size:13px}
+  .galleries article:only-child .slide time {margin-top:4px;font-size:12px}
+}
+
 /* Toutes les faces sont éclairées en haut à gauche. Le volume se construit
    autour du canevas original, qui reste entier et conserve ses proportions. */
 .poster {position:relative;container-type:size;height:100%;width:100%;touch-action:pan-y pinch-zoom}
@@ -147,20 +178,39 @@ html[data-motion=off] .galleries .slide :is(strong,p,time) {overflow-x:auto;scro
   box-shadow:inset 1px 0 #ffffff3b,inset 0 1px #ffffff3b,inset -1px 0 #10172766;
 }
 
-/* Boîtier bleu transparent et bandeau moulé au-dessus de la jaquette. */
+/* Boîtier translucide, double charnière et bandeau moulé sans marque. */
 [data-support=bluray] .support {
-  --depth:.085;--side:linear-gradient(90deg,#094484e0,#398beabf 26%,#134692c4 57%,#082e7bbf);
-  height:min(81cqh,calc(var(--front) / var(--ratio)));top:54%;
+  --depth:.058;--left:51.5%;--front:70cqw;
+  height:min(75cqh,calc(var(--front) / var(--ratio)));top:52%;transform:translate(-50%,-50%) skewY(-.85deg);
+  filter:drop-shadow(0 3px 2px #03070e80) drop-shadow(0 9px 10px #02071185);
 }
-[data-support=bluray] .support::before {inset-block:-7% -1%;right:101%;border-radius:5px 0 0 4px;box-shadow:inset 1px 1px #a5eaff99}
+[data-support=bluray] .support::before {
+  inset-block:-7.9% -2%;right:101%;transform:none;border-radius:4px 1px 1px 4px;
+  background:linear-gradient(90deg,#09274c,#a4d6ff 12%,#21599a 23%,#0b3468 48%,#4682c6 73%,#102b50);
+  box-shadow:inset 0 1px #b1dbff,inset 0 -2px #165396
+}
 [data-support=bluray] .shell {
-  inset:-9% -2% -2%;text-align:center;padding-top:.45%;font:italic 650 clamp(6px,5cqw,13px)/1.15 system-ui;
-  letter-spacing:-.05em;color:#e1f3ff;border-radius:5% / 3.3%;
-  background:linear-gradient(110deg,#3b9cffe0,#0652beba 70%,#1e70dbe6);
-  box-shadow:inset 0 1px #bde8ffcc,inset -2px 0 #8eebff57,inset 0 -3px #8cd8ff47,0 0 0 1px #083b8d85;
+  inset:-8% -2.5% -2%;border-radius:3.7% / 2.4%;
+  background:linear-gradient(90deg,#0e3865,#397ab6 8%,#154d88 35%,#2364a4 73%,#144679 95%,#4597e5);
+  box-shadow:inset 0 1px #c4e6ff,inset 0 3px 2px #99deff63,inset 1px 0 #6cbfff,inset -2px 0 #a9d8ff7a,
+    inset 0 -2px #74bfff7a,0 0 0 1px #092347a6;
 }
-[data-support=bluray] .shell::before {display:none}
-:is([data-support=bluray],[data-support=album]) .support::after {
+[data-support=bluray] .shell::before {
+  inset:1% 3% auto;height:5.5%;transform:none;border-radius:3px;
+  background:linear-gradient(110deg,#fff1,transparent 30%,#0427453d 78%,transparent);
+  box-shadow:inset 0 1px #082a4d7a,0 1px #a9daff66;
+}
+[data-support=bluray] .shell::after {
+  content:"";position:absolute;inset:1% auto 1% .6%;width:1.4%;
+  background:linear-gradient(90deg,#bfe2ffb3,#071938b5 60%,#17355999);
+  border-radius:2px
+}
+[data-support=bluray] .support::after {
+  background:linear-gradient(90deg,#14213673,#ceedff42 1%,transparent 4%,transparent 98%,#10305955),
+    linear-gradient(118deg,transparent 4%,#e0f6ff21 17%,#e0f6ff06 23%,transparent 35%);
+  box-shadow:inset 0 1px #d4efff99,inset 0 -1px #041128ad,inset -1px 0 #86c1ff7a
+}
+[data-support=album] .support::after {
   background:linear-gradient(118deg,#ffffff0c 10%,#ffffff38 21%,#fff1 28%,transparent 32%,#fff1 34%,transparent 42%),
     linear-gradient(90deg,#0004,#fff3 2%,transparent 5%,transparent 98%,#0002);
 }

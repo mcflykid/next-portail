@@ -18,7 +18,6 @@
 !site/icons/vpn-map.svg
 !site/index.html
 !site/modules/additions/module.json
-!site/modules/additions/style.css
 !site/modules/additions/widget.js
 !site/modules/agregarr/agregarr.svg
 !site/modules/agregarr/module.json
@@ -46,7 +45,6 @@
 !site/modules/cloudflare/cloudflare.svg
 !site/modules/cloudflare/module.json
 !site/modules/cpu/module.json
-!site/modules/cpu/style.css
 !site/modules/cpu/widget.js
 !site/modules/deemix/deemix.png
 !site/modules/deemix/module.json
@@ -56,11 +54,9 @@
 !site/modules/dockhand/widget.js
 !site/modules/dsm/dsm.svg
 !site/modules/dsm/module.json
-!site/modules/dsm/style.css
 !site/modules/dsm/widget.js
 !site/modules/freebox-delta/freebox-delta.svg
 !site/modules/freebox-delta/module.json
-!site/modules/freebox-delta/style.css
 !site/modules/freebox-delta/widget.js
 !site/modules/freetv/freetv.svg
 !site/modules/freetv/module.json
@@ -86,7 +82,6 @@
 !site/modules/radarr/radarr.svg
 !site/modules/radarr/widget.js
 !site/modules/raid/module.json
-!site/modules/raid/style.css
 !site/modules/raid/widget.js
 !site/modules/ram/module.json
 !site/modules/ram/widget.js
@@ -95,16 +90,13 @@
 !site/modules/releases/widget.js
 !site/modules/seerr/module.json
 !site/modules/seerr/seerr.svg
-!site/modules/seerr/style.css
 !site/modules/seerr/widget.js
 !site/modules/sonarr/module.json
 !site/modules/sonarr/sonarr.svg
 !site/modules/sonarr/widget.js
 !site/modules/storage/module.json
-!site/modules/storage/style.css
 !site/modules/storage/widget.js
 !site/modules/tautulli/module.json
-!site/modules/tautulli/style.css
 !site/modules/tautulli/tautulli.svg
 !site/modules/tautulli/widget.js
 !site/modules/weather/module.json
@@ -115,8 +107,12 @@
 !site/portal/backdrop.js
 !site/portal/cache.js
 !site/portal/carbone.png
+!site/portal/carousel.css
+!site/portal/carousel.js
 !site/portal/catalog.js
 !site/portal/complications.js
+!site/portal/components.css
+!site/portal/components.js
 !site/portal/core.js
 !site/portal/details.js
 !site/portal/grid.css
@@ -128,6 +124,7 @@
 !site/portal/metal-brosse.png
 !site/portal/metal-texture.png
 !site/portal/modules.js
+!site/portal/navigation.js
 !site/portal/panels.css
 !site/portal/preferences.js
 !site/portal/swipe.js

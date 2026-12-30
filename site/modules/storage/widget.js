@@ -1,19 +1,17 @@
+import {capacity,legend} from '../../portal/components.js';
 export const slot=4;
 export const showReading = true;
 
-export function detailView({ x, data, line, highlight, compare }) {
+export function detailView({ x, data, list, line, compare }) {
   const size=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:1})+' Gio';
-  for(const [,v,source,metric] of storageVolumes(x)) {
-    if(!v){line(source,'Mesure indisponible');continue}
-    const row=highlight(source+' · '+v.percent.toLocaleString('fr-FR')+' %',
-      size(v.used)+' utilisés sur '+size(v.total),v.percent);
-    // Du turquoise au vert, puis orange à 85 % et rouge dès 95 %.
-    const hue=v.percent<=50?165-.9*v.percent:Math.max(0,(95-v.percent)*120/45);
-    row.style.setProperty('--usage',data.stale?.storage?'#bac5d2':'hsl('+hue+' 92% 68%)');
-    row.style.setProperty('--hi',data.stale?.storage?'#bac5d2':v.percent>=80?'#ff8989':v.percent>=50?'#ffd084':'#74e3c2');
-    row.append(Object.assign(document.createElement('div'),{textContent:size(v.free)+' disponibles'}));
-    compare(row,{metric,label:'Écarts d’espace libre',value:v.free,unit:'Gio'});
+  const thresholds=[85,95];
+  for(const [,v,label,metric] of storageVolumes(x)) {
+    if(!v){line(label,'Mesure indisponible');continue}
+    const row=capacity(list,{label,value:v.percent,thresholds,stale:!!data.stale?.storage,
+      used:size(v.used)+' utilisés sur '+size(v.total),free:size(v.free)+' disponibles'});
+    compare(row,{metric,label:'Écarts d’espace libre · '+label,value:v.free,unit:'Gio'});
   }
+  legend(list,thresholds);
 }
 
 export function storageVolumes(s) {

@@ -1,11 +1,14 @@
 import { modules, widgets } from './modules.js';
 import { panel, content, element, format, rate, picture, clock } from './ui.js';
 import {makeChart,comparisons} from './media.js';
+import {bar} from './components.js';
+import {mountPages} from './navigation.js';
 
 let ticker;
 export function stopTicker() { clearInterval(ticker) }
 export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session) {
   const widget=widgets.get(moduleId);
+  const priorFocus=panel.contains(document.activeElement)?document.activeElement?.dataset.command:undefined;
   const id=widget?.detailKey ?? moduleId;
   const list=document.createDocumentFragment();
   const source=widget?.readingSource ?? id;
@@ -13,7 +16,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
   const items=currentSheet?.items;
   if(widget?.itemList) x=items ?? (x && !Array.isArray(x)?[]:x);
   if(items && widget?.mergeItems) x=x.map((live,i)=>({...items[i],...live}));
-  const focusDay=content.querySelector('.week button:focus')?.dataset.day;
+  const focusDay=content.querySelector('.week button:focus,.energy-bar:focus')?.dataset.day;
   const charts=[...content.querySelectorAll('.chart canvas')].map(c=>({
     metric:c.parentElement.dataset.metric,selected:c.dataset.selected,focused:c.matches(':focus')
   }));
@@ -33,13 +36,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
   function highlight(title,info,part) {
     const row=line(title,info);
     row.className='highlight';
-    if(Number.isFinite(part)) {
-      const meter=document.createElement('progress');
-      meter.max=100;
-      meter.value=part;
-      meter.setAttribute('aria-label',title);
-      row.append(meter);
-    }
+    bar(row,{value:part,label:title});
     return row;
   }
   clearInterval(ticker);
@@ -71,14 +68,15 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
   if(retained) return;
   const y = content.scrollTop;
   content.replaceChildren(list);
-  content.scrollTop = y;
+  if(!['weather','plex','releases','additions','alerts'].includes(id)) mountPages(panel,content,session,priorFocus);
+  else content.scrollTop = y;
   for(const {metric,selected,focused} of charts) {
     const canvas=content.querySelector('[data-metric="'+metric+'"] canvas');
     if(selected)canvas?.restorePoint?.(Number(selected));
     if(focused)canvas?.focus({preventScroll:true});
   }
   if(focusDay) {
-    const days=[...content.querySelectorAll('.week button:enabled')];
+    const days=[...content.querySelectorAll('.week button:enabled,.energy-bar:enabled')];
     (days.find(button=>button.dataset.day===focusDay)||days[0]||content).focus({preventScroll:true});
   }
 }

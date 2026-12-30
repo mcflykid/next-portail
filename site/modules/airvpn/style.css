@@ -1,20 +1,5 @@
-[data-view=airvpn] .overview {border:1px solid #ffffff0f;border-radius:17px;padding:16px;background:linear-gradient(130deg,color-mix(in srgb,var(--accent) 10%,#142333),#17202f)}
-[data-view=airvpn] .overview>div, [data-view=airvpn] article:not(.overview) {display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0;font-size:13px}
-[data-view=airvpn] .overview>div+div {margin-top:13px}
-[data-view=airvpn] article:not(.overview) div {margin:0;text-align:right;color:#fff}
-[data-view=airvpn] article:not(.overview) strong {font-weight:500;color:#bdcbdc}
-[data-view=airvpn] .overview b {color:#73e8bf}
-[data-view=airvpn] {--accent:#8ebeff}
-[data-view=airvpn] .overview b {color:var(--accent)}
-[data-view=airvpn] .overview .tunnel {justify-content:center;gap:16px}
-.tunnel svg {display:block;width:clamp(62px,18vw,97px);color:var(--accent)}
-.tunnel strong {font-size:clamp(17px,4vw,23px);letter-spacing:-.04em;color:white}
-.tunnel small {display:block;margin-top:6px;color:#bed1e4;font-size:13px}
-.exit-map {height:clamp(138px,23svh,204px);position:relative;isolation:isolate;overflow:hidden;border-radius:16px;background:#102338;margin:8px 0 6px}
+.exit-map {height:clamp(110px,14svh,116px);position:relative;isolation:isolate;overflow:hidden;border-radius:16px;background:#102338}
 .exit-map svg {position:absolute;width:100%;height:100%;inset:0}
 .exit-map::before {content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(#9ecbda13 1px,transparent 1px),linear-gradient(90deg,#9ecbda13 1px,transparent 1px);background-size:44px 44px}
 .exit-map::after {content:"";position:absolute;top:50%;left:50%;translate:-50% -50%;width:13px;height:13px;border-radius:50%;background:#56efbd;border:2px solid #fff;box-shadow:0 0 0 9px #57f4bd44,0 0 0 22px #57f4bd20}
-.exit-map span {position:absolute;top:calc(50% + 24px);left:50%;translate:-50% 0;background:#071929ed;padding:6px 11px;border-radius:12px;font-weight:600;z-index:2}
-
-dialog[open] .exit-map{margin-block:14px}
-dialog[open] .tunnel svg{aspect-ratio:1}
+.exit-map span {position:absolute;top:calc(50% + 24px);left:50%;translate:-50% 0;background:#071929ed;padding:4px 10px;max-width:95%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:12px;font-weight:600;z-index:2}

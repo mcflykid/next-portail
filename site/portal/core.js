@@ -1,6 +1,7 @@
 import { modules, widgets, watchWidgets } from './modules.js';
 import {readPortal,readSheet,reconcileSheets,suspendSheets,portalClock} from './cache.js';
 import {readingTime} from './media.js';
+import {fitPages,forgetPages} from './navigation.js';
 import {definitions, links, services, addLogo} from './catalog.js';
 import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
@@ -22,7 +23,7 @@ readings.className='readings';
 panel.append(readings);
 // Le module choisit le relevé standard, un contenu libre ou un pied vide.
 function updateFooter(id) {
-  readings.replaceChildren();
+  for(const child of [...readings.childNodes]) if(child.className!=='frame-actions') child.remove();
   const widget=widgets.get(id);
   const key=widget?.readingSource ?? widget?.detailKey ?? id;
   const sample=widget?.detailView?.sample?.(data);
@@ -35,6 +36,15 @@ function updateFooter(id) {
   try {
     if(widget?.showReading) readingTime(readings,stamp);
     widget?.footerView?.({footer:readings, data, stamp, stale, freshness, readingTime});
+    const time=readings.querySelector(':scope > time');
+    if(time) {
+      const day=document.createElement('span');
+      day.className='foot-date';
+      day.textContent=new Date(time.dateTime).toLocaleDateString('fr-FR',{
+        weekday:'long',day:'numeric',month:'long',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
+      });
+      time.before(day);
+    }
   } catch {
     readings.replaceChildren();
     console.warn('Pied de fenêtre indisponible',id);
@@ -64,6 +74,7 @@ async function display(moduleId) {
     widget?.onError?.();
     stopTicker();
     readings.replaceChildren();
+    forgetPages(session);
     content.textContent='Chargement…';
   }
   const loaded=currentSheet?.id===id && currentSheet.version===version;
@@ -114,13 +125,14 @@ async function display(moduleId) {
           },retryDelays[attempt]);
           return;
         }
-        readings.replaceChildren();
         if(currentSheet?.id===id && Math.abs(serverNow()-currentSheet.sampledAt)<3600000) {
           stopTicker();
           freshness.textContent='Ancienne fiche · nouvel essai automatique';
           return;
         }
         currentSheet=null;
+        forgetPages(session);
+        readings.replaceChildren();
         widget?.onError?.();
         stopTicker();
         panel.querySelector('small').textContent='';
@@ -141,6 +153,7 @@ function sizePanel() {
   if(!panel.open || closing) return;
   panel.style.removeProperty('height');
   panel.style.height=getComputedStyle(panel).height;
+  fitPages(session);
 }
 window.addEventListener('resize',sizePanel);
 
@@ -297,6 +310,7 @@ function present(button,id,name) {
   const spec=modules.find(m=>m.id===id);
   panel.dataset.size=['S','M','L','XL'].includes(spec?.size)?spec.size:'';
   // Une ouverture depuis Alertes conserve le nom complet du catalogue.
+  if(id==='freebox-delta') name='Freebox';
   name??=spec?.name ?? spec?.dial?.[1] ?? id;
   const heading=panel.querySelector('h2');
   heading.textContent=name;

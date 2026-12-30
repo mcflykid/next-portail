@@ -65,8 +65,12 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/backdrop.js",
     "portal/cache.js",
     "portal/carbone.png",
+    "portal/carousel.css",
+    "portal/carousel.js",
     "portal/catalog.js",
     "portal/complications.js",
+    "portal/components.css",
+    "portal/components.js",
     "portal/core.js",
     "portal/details.js",
     "portal/grid.css",
@@ -78,6 +82,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/metal-brosse.png",
     "portal/metal-texture.png",
     "portal/modules.js",
+    "portal/navigation.js",
     "portal/panels.css",
     "portal/preferences.js",
     "portal/swipe.js",
@@ -1732,6 +1737,29 @@ mod access_tests {
             })
             .unwrap();
     }
+    #[test]
+    fn freebox_checkpoint_keeps_rates_but_no_call_or_connection_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        configure(
+            dir,
+            "  - {id: freebox-delta, categorie: accueil, lien: 'https://example.invalid/box/'}\n",
+        );
+        let mut engine = open(dir);
+        engine.scan(Path::new(MODULES)).unwrap();
+        engine.jobs.get_mut("freebox").unwrap().good = Some((
+            189,
+            json!({"freebox":{"online":true,"down":12,"up":34,"uptime":88,"missed":3}}),
+        ));
+        let live = engine.publish().unwrap();
+        assert_eq!(live["freebox"]["missed"], 3);
+        assert!(live["freebox"]["online"].is_null());
+        drop(engine);
+        let state = crate::state::State::open(&dir.join("data"), true).unwrap();
+        let saved = state.restore_with(|_, _| Ok(())).unwrap().unwrap();
+        assert_eq!(saved["freebox"], json!({"down":12,"up":34,"uptime":88}));
+    }
+
     #[test]
     fn selector_changes_retain_the_other_owner_across_hot_and_cold_reads() {
         for cold in [false, true] {

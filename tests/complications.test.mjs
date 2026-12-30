@@ -132,7 +132,9 @@ test('Freebox affiche sa durée effective et ne déduit aucune durée du débit'
   assert.deepEqual(box({online:true, uptime:200000}), normal('2 j 7 h'));
   assert.deepEqual(box({online:true, uptime:180}), normal('3 min'));
   assert.deepEqual(box({online:true, uptime:0}), normal('< 1 min'));
-  assert.deepEqual(box({online:false, uptime:180}), error);
+  assert.deepEqual(box({uptime:180}), normal('3 min'));
+  assert.deepEqual(box({online:false, uptime:180}), normal('3 min'),'une ancienne clé ne remplace pas la durée');
+  assert.deepEqual(box({missed:2}), unknown);
   assert.deepEqual(box({down:3000}), unknown);
 });
 

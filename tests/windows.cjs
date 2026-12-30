@@ -1,0 +1,181 @@
+'use strict';
+// node tests/windows.cjs DEMO_PUBLIQUE_AVEC_ALERTES
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const playwright=require('playwright');
+const {localPage,origin,viewports}=require('./measure.cjs');
+const root=fs.realpathSync(process.argv[2]);
+const read=name=>fs.readFileSync(path.join(root,name),'utf8');
+assert.equal(read('.next-portal-rust'),'isolated');
+const files=new Map();
+for(const item of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
+  if(!item.isFile() || item.name.startsWith('.')) continue;
+  const file=path.join(item.parentPath,item.name);
+  files.set('/'+path.relative(root,file),file);
+}
+const base=JSON.parse(read('cadrans.json'));
+const {timestamp}=base;
+const {createHash}=require('node:crypto');
+const requestCover=JSON.parse(read('details-requests.json'))[0].cover;
+const requests=Array.from({length:8},(_,i)=>{
+  const label='Demande '+(i+1)+' · Le carnet des phares oubliés et le voyage de la jeune étoile parmi les îles du grand archipel de la mer de verre, saison du vent';
+  return {title:i?label.toLocaleUpperCase('fr-FR'):label,series:!!(i%2),status:i<2?'pending':'partial',
+    percent:i<2?null:54,stalled:i===2,cover:requestCover};
+});
+const demo={fixtures:{timestamp},resolve(url){
+  const target=new URL(url);
+  if(target.origin===origin) return files.get(target.pathname==='/'?'/index.html':target.pathname);
+}};
+
+function fixture() {
+  const d=structuredClone(base);
+  d.system.history=Array.from({length:481},(_,i)=>[timestamp-(480-i)*30,
+    i===480?8:Math.round(11+4*Math.sin(i/23)+30*Math.exp(-((i-181)**2)/150)+3*Math.sin(i/5)),
+    i===480?38:Math.round(39+2*Math.sin(i/67)+10*Math.exp(-((i-235)**2)/2300))]);
+  d.system.temperatures=Array.from({length:241},(_,i)=>[timestamp-(240-i)*60,
+    i===240?41:Math.round(43+1.6*Math.sin(i/16)+11*Math.exp(-((i-90)**2)/110))]);
+  d.disks=[32,35,34,36].map((temp,i)=>({model:'SATA',ok:true,size:1862.6,state:'sync',temp,slot:i+1}));
+  d.storage={shared:false,root:{total:80,used:36,free:44,percent:45},home:{total:100,used:86,free:14,percent:86},
+    data:{total:32,used:31,free:1,percent:96.9}};
+  d.freebox={down:80000,up:600,bandwidth_down:8000000000,bandwidth_up:700000000,uptime:200000,missed:2};
+  d.comparisons={};
+  for(const key of ['cpu','ram','temperature','local_free','portal_free','host_free']) {
+    d.comparisons[key]={at:timestamp,week:{at:timestamp-7*86400,delta:.5},
+      month:{at:timestamp-30*86400,delta:-.3},year:{at:timestamp-365*86400,delta:0}};
+  }
+  return d;
+}
+
+function box() {
+  const frame=document.querySelector('dialog[open]');
+  const section=frame.querySelector(':scope > section');
+  const bounds=frame.getBoundingClientRect();
+  const clipped=[];
+  for(const node of [frame,section,...frame.querySelectorAll('article,header,footer,.metric,.page-body')]) {
+    if(node.clientWidth && (node.scrollHeight>node.clientHeight+2 || node.scrollWidth>node.clientWidth+2))
+      clipped.push([node.tagName,node.className,node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight]);
+  }
+  return {width:Math.round(bounds.width),height:Math.round(bounds.height),clipped};
+}
+
+async function exercise(browser,engine,viewport) {
+  const errors=[];
+  const {page,context,touch}=await localPage(browser,demo,viewport,errors,()=>{});
+  const data=fixture();
+  const versions=new Map();
+  function setRequests(rows) {
+    const raw=JSON.stringify(rows);
+    data.versions.requests=createHash('sha256').update(raw).digest('hex').slice(0,20);
+    versions.set(data.versions.requests,raw);
+    data.requests.count=rows.length;
+  }
+  const q=s=>page.locator(s);
+  const click=where=>touch?where.tap():where.click();
+  const check=async id=>{
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+    const {width,height,clipped}=await page.evaluate(box);
+    assert.deepEqual(clipped,[],engine+' '+viewport+' '+id+' déborde');
+    assert.equal(await q('dialog details, dialog summary').count(),0);
+    if(viewport==='portrait')assert.deepEqual([width,height],[354,596]);
+    if(viewport==='desktop') {
+      const expected=({S:430,M:590,L:760,XL:960})[await q('dialog').getAttribute('data-size')]??590;
+      assert.ok(height>=630 && width===expected,id+' · dimensions bureau '+width+'×'+height);
+    }
+    return [width,height];
+  };
+  try {
+    if(viewport==='portrait') {
+      setRequests(requests);
+      await page.route(origin+'/details-requests.json*',r=>r.fulfill({
+        body:versions.get(new URL(r.request().url()).searchParams.get('v')),contentType:'application/json'
+      }));
+    }
+    await page.route(origin+'/cadrans.json',r=>r.fulfill({json:data,headers:{Date:new Date(data.timestamp*1000).toUTCString()}}));
+    await page.goto(origin+'/');
+    for(const id of ['cpu','ram','storage','raid','freebox-delta','dsm','dockhand','c411','airvpn','alerts','tautulli','myelectricaldata','seerr','radarr','sonarr','deemix']) {
+      const key=q('nav [data-key="'+id+'"]');
+      await click(key.locator('.bubble'));
+      const panel=q('dialog[open][data-module="'+id+'"]');
+      await panel.waitFor();
+      await page.waitForFunction(()=>document.querySelector('dialog[open] > section')?.firstElementChild);
+      await page.waitForFunction(()=>!document.querySelector('dialog[open]')?.getAnimations().some(a=>a.playState==='running'));
+      const size=await check(id);
+      const text=async()=>panel.locator('section').textContent();
+      assert.doesNotMatch(await text(),/Détails indisponibles|undefined|NaN/);
+      if(id==='seerr' && viewport==='portrait') {
+        // Une demande raccourcie par la fin d'un incident peut changer de page.
+        const row=panel.locator('[data-entry="2"]');
+        const button=row.locator('button[data-entry-open]');
+        if(!await button.isVisible()) await click(panel.locator('[data-command=next]'));
+        await click(button);
+        assert.equal(await row.locator('.blocked').count(),1);
+        setRequests(requests.map((item,i)=>i===2?{...item,percent:63,stalled:false}:item));
+        data.observed.requests=++data.timestamp;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('.item-detail .request:not([hidden]) .request-status')?.textContent.includes('63'));
+        assert.equal(await row.locator('.blocked').count(),0);
+        await click(panel.locator('[data-command=back]'));
+        assert.deepEqual(await check('Seerr · retour après actualisation'),size);
+        assert.ok(await button.isVisible(),'demande actualisée visible');
+        assert.ok(await button.evaluate(b=>document.activeElement===b),'focus sur la demande actualisée');
+      }
+      if(id==='cpu' || id==='ram') {
+        assert.equal(await panel.locator('.metric').count(),2);
+        for(const m of await panel.locator('.metric').all())
+          assert.equal(await m.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+        assert.equal(await panel.locator('.chart canvas').count(),id==='cpu'?2:1);
+        assert.equal(await panel.locator('[data-bar="1"]').count(),id==='ram'?1:0);
+      }
+      if(id==='storage') {
+        assert.deepEqual(await panel.locator('[data-bar]').evaluateAll(a=>a.map(n=>n.dataset.tone)),['good','warning','critical']);
+        assert.match(await text(),/85\s*%/);
+        assert.match(await text(),/95\s*%/);
+      }
+      if(['cpu','ram','storage'].includes(id)) {
+        const compare=panel.getByRole('button',{name:/Écarts/});
+        await click(compare);
+        for(const days of [7,30,365]) {
+          await click(panel.getByRole('button',{name:days+' jours',exact:true}));
+          assert.deepEqual(await check(id+' '+days),size);
+          const periods=await panel.locator('.comparisons tr:visible th').allTextContents();
+          assert.ok(periods.length>0&&periods.every(v=>v===days+' jours'));
+        }
+        await click(panel.getByRole('button',{name:'Retour',exact:true}));
+        assert.deepEqual(await check(id+' retour'),size);
+        assert.ok(await compare.isVisible());
+      }
+      if(id==='raid') {
+        assert.equal(await panel.locator('[data-bar="1"]').count(),4);
+        assert.match(await text(),/Fonctionnel/);
+        assert.equal(await panel.locator('.metric svg,.metric img').count(),0);
+      }
+      if(id==='freebox-delta') {
+        assert.equal(await panel.locator('h2').evaluate(h=>h.firstChild.textContent),'Freebox');
+        assert.doesNotMatch(await text(),/Delta|Fibre|[aA]ppareils|[Tt]empérature|firmware|adresse IP/);
+        for(const value of ['0,64','0,0048','8 000','700'])
+          assert.ok((await text()).replace(/\s/g,' ').includes(value+' Mbit/s'),value);
+        assert.equal(await panel.locator('[data-field=missed]').textContent(),'2');
+        delete data.freebox.missed;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForFunction(()=>document.querySelector('[data-field=missed]')?.textContent==='Indisponible');
+        assert.deepEqual(await check(id+' sans droit appels'),size);
+      }
+      await page.keyboard.press('Escape');
+      await q('dialog[open]').waitFor({state:'hidden'});
+      assert.ok(await key.evaluate(e=>document.activeElement===e),id+' · retour clavier');
+    }
+    assert.deepEqual(errors,[]);
+    console.log(engine,viewport,'16 fenêtres, navigation et mesures vérifiées');
+  } finally {await context.close()}
+}
+
+async function main() {
+  for(const engine of ['webkit','chromium']) {
+    const browser=await playwright[engine].launch();
+    try {for(const viewport of Object.keys(viewports)) await exercise(browser,engine,viewport)}
+    finally {await browser.close()}
+  }
+}
+if(require.main===module) main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={fixture,box,demo};

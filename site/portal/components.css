@@ -1,0 +1,384 @@
+/* Variantes de la bibliothèque de mesures. Les seuils restent dans les
+   déclarations des modules. Une rampe thermique n'est pas un verdict SMART. */
+dialog [data-tone=good] {--tone:#69e6c1}
+dialog [data-tone=warning] {--tone:#ffcf84}
+dialog [data-tone=critical] {--tone:#ff948f}
+dialog [data-tone=unknown] {--tone:#b1bfd0}
+dialog [data-tone=neutral] {--tone:#91cfff}
+dialog [data-tone] {color:var(--tone)}
+dialog .section-title,dialog .capacity-head,dialog .fact,dialog .keys,dialog .legend {
+  display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin:0
+}
+dialog .section-title {padding:15px 0 8px}
+dialog .section-title h3 {margin:0;font-size:16px;font-weight:595;letter-spacing:-.02em}
+dialog .note {display:block;font-size:13px;font-weight:420;color:var(--muted)}
+dialog .fact {align-items:center;padding:17px 0}
+dialog .fact-label {color:inherit;margin:0;flex:1 1 36%;font-size:16px}
+dialog .fact-label strong {font-weight:550}
+dialog .fact-value {font-size:19px;font-weight:560}
+dialog .fact-label .note {margin-top:5px}
+dialog .indicators {
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  margin:0;padding:16px 0 23px;border-bottom:1px solid var(--edge);
+  container-type:inline-size
+}
+dialog .metric {
+  display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;
+  padding-inline:3px 14px;min-width:0;margin:0;color:inherit
+}
+dialog .metric+.metric {border-inline-start:1px solid var(--edge);padding-inline:clamp(10px,5cqi,30px) 0}
+dialog .figure {
+  display:flex;align-items:baseline;flex-wrap:wrap;font-size:clamp(34px,14cqi,65px);
+  letter-spacing:-.052em;line-height:1.04;font-weight:345;max-width:100%;
+  font-variant-numeric:proportional-nums;overflow-wrap:anywhere;margin:auto 0
+}
+.figure .unit,.figure .separator {letter-spacing:-.03em;font-size:.48em;font-weight:435;margin-left:.15em}
+.figure .separator {font-weight:315;margin:0 .24em;opacity:.63;font-size:.7em}
+.metric-title {display:block;font-weight:535;font-size:clamp(12px,4cqi,16px);line-height:1.25;margin-top:10px}
+dialog .figure:has(.separator) {font-size:clamp(23px,9cqi,50px)}
+dialog .figure:has(.separator) .unit {font-size:.51em}
+dialog [data-variant=compact] .figure {font-size:clamp(18px,5.9cqi,32px);line-height:1.18}
+dialog [data-variant=compact] .figure:has(.separator) {font-size:clamp(27px,9.3cqi,38px)}
+dialog [data-variant=rate] .figure {font-size:clamp(20px,7.8cqi,38px)}
+dialog [data-variant=rate] .unit {font-size:clamp(12px,3.8cqi,17px)}
+dialog [data-variant=rate] .metric-title {font-size:14px;color:var(--muted)}
+dialog [data-variant=rate] {padding-block:10px 20px}
+dialog .level[data-bar="1"] {
+  display:block;appearance:none;-webkit-appearance:none;accent-color:var(--tone);height:8px;
+  width:100%;margin:12px 0;border:0;border-radius:20px;overflow:hidden;background:#a9c8ee32
+}
+dialog .level::-webkit-progress-bar {background:transparent}
+dialog .level::-webkit-progress-value {background:var(--tone);border-radius:20px}
+dialog .level::-moz-progress-bar {background:var(--tone);border-radius:20px}
+dialog .capacity {padding:16px 0}
+dialog .capacity-head {flex-wrap:nowrap;align-items:center;font-size:17px;color:inherit;letter-spacing:-.019em}
+.capacity-head strong {font-weight:585}
+.capacity-head b {white-space:nowrap;font-size:26px;font-weight:510;letter-spacing:-.03em}
+dialog .keys {color:var(--muted);font-size:13px}
+.keys b {font-weight:550;color:#edf6ff}
+dialog .scale-label {margin-top:8px;font-size:12px;font-weight:560}
+.scale-label::before {
+  content:"";display:inline-block;width:7px;aspect-ratio:1;border-radius:50%;
+  margin-inline-end:6px;vertical-align:.09em;background:var(--tone,currentColor)
+}
+dialog .legend {border-top:1px solid var(--edge);font-size:13px;color:var(--muted);padding-block:18px 4px;gap:6px 20px}
+dialog .legend span {margin-inline-end:auto}
+dialog .legend b {margin:0;color:#e0eaf7}
+dialog .drive {display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;padding-block:15px}
+dialog .drive>div {margin:0}
+.drive strong {display:block;color:#f6f7fb;font-size:16px;font-weight:575;margin-bottom:5px}
+dialog .drive .note {line-height:1.45}
+dialog .thermometer {text-align:right;width:76px;font-weight:610;font-size:19px}
+dialog .thermometer .level[data-bar="1"] {height:5px;margin:6px 0 0}
+dialog .task {padding:12px 0}
+dialog .task .level[data-bar] {margin-block:8px 0}
+dialog .chart {
+  display:grid;grid-template-columns:48px minmax(0,1fr) auto;grid-template-rows:auto minmax(48px,1fr) auto;
+  align-items:center;gap:5px 8px;flex:1 1 auto;padding:10px 0;border:0;
+  min-height:114px;position:relative
+}
+dialog .chart .series-label {grid-area:1/1/2/3;color:#eef6ff;font-size:13px;font-weight:560;margin:0}
+dialog .chart .y-axis {
+  grid-area:2/1/3/2;display:flex;flex-direction:column;justify-content:space-between;
+  align-self:stretch;text-align:right;font-size:11px;color:var(--muted);margin:0;white-space:nowrap
+}
+.chart .stats {grid-area:1/3/2/4;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);margin:0}
+.stats b {font-weight:550;color:#eef6ff;margin-left:4px}
+.chart canvas[role=slider] {
+  grid-area:2/2/3/4;width:100%;height:100%;min-height:0;align-self:stretch;
+  cursor:crosshair;touch-action:pan-y
+}
+.chart footer {
+  grid-area:3/2/4/4;display:flex;justify-content:space-between;font-size:12px;color:var(--muted);
+  font-variant-numeric:tabular-nums
+}
+.chart .reading {
+  position:absolute;right:0;top:8px;padding:2px 6px;border-radius:6px;
+  background:#243949;color:#f4faff;font-size:13px;pointer-events:none;opacity:0
+}
+.chart:has(canvas:is(:focus-visible,[data-selected])) .reading {opacity:1}
+.chart:has(canvas:is(:focus-visible,[data-selected])) .stats {visibility:hidden}
+.chart p {grid-column:1/-1;margin:auto;max-width:100%;text-align:center;color:var(--muted);font-size:14px}
+.chart:has(p) {min-height:82px}
+dialog .allocation {padding:10px 0}
+dialog .allocation .level {background:#8098b1;margin:0 0 10px}
+dialog .allocation .scale-label {margin:0}
+dialog .allocation .keys {font-weight:540}
+dialog .allocation .keys span {color:inherit}
+dialog .allocation .keys span:last-child {--tone:#98b2ca}
+dialog .overview-note {font-size:12px;color:var(--muted);margin:0}
+dialog > section.flow {
+  display:flex;flex-direction:column;justify-content:space-evenly
+}
+dialog > section.flow>* {flex-shrink:0}
+dialog > section.flow:has(.chart) {justify-content:start}
+dialog > section.flow:has(.chart)>.chart {flex:1 1 0}
+dialog > section.flow .indicators {flex:none}
+dialog > section.flow.paged,dialog > section.flow:has(.request) {justify-content:flex-start}
+dialog > section.flow .capacity {display:flex;flex:1 0 auto;flex-direction:column;justify-content:center}
+dialog > section.flow .drive {flex:1 0 auto}
+dialog > section.flow.paged .drive {flex:0 0 auto}
+@media(max-width:560px),(max-height:680px) {
+  dialog .indicators {padding-block:16px 19px}
+  dialog .section-title {padding:12px 0 6px}
+  dialog .section-title h3 {font-size:15px}
+  dialog .fact {padding:12px 0}
+  dialog .fact-label {font-size:14px}
+  dialog .fact-value {font-size:16px}
+  dialog .note {font-size:12px}
+  dialog .chart {row-gap:6px;padding-block:8px}
+  dialog .chart .series-label {font-size:12px}
+  dialog .chart .y-axis {font-size:10.5px}
+  dialog .chart {grid-template-columns:46px minmax(0,1fr) auto;column-gap:5px}
+  .chart .stats,.chart footer {font-size:11px}
+  .chart .stats {gap:6px}
+  .chart .reading {font-size:12px;top:6px}
+  dialog .capacity {padding:12px 0}
+  dialog .capacity-head {font-size:15px}
+  .capacity-head b {font-size:22px}
+  dialog .drive {padding-block:12px;gap:6px}
+  dialog .drive strong {font-size:14px}
+  dialog .thermometer {width:64px;font-size:16px}
+  dialog .task {padding-block:8px}
+  dialog .legend {padding-block:16px 5px;gap:6px 13px}
+  dialog .legend,dialog .scale-label,dialog .keys {font-size:11.5px}
+  dialog .scale-label {margin-top:7px}
+}
+@media(max-width:356px),(max-height:565px) {
+  dialog .indicators {padding-block:7px 10px}
+  .metric-title {margin-top:6px}
+  dialog .capacity,dialog .fact,dialog .drive {padding-block:8px}
+  dialog .level[data-bar="1"] {margin:7px 0}
+  dialog .legend {padding:8px 0;gap:6px 8px}
+  dialog .legend,dialog .scale-label,dialog .keys {font-size:11px}
+  .chart .stats {font-size:10.5px;gap:4px}
+  dialog .section-title {padding-block:7px}
+  dialog .capacity-head {font-size:14px}
+  .capacity-head b {font-size:19px}
+  dialog .chart {padding-block:5px;min-height:100px;row-gap:4px}
+  dialog .allocation {padding-block:4px}
+  dialog .drive .note {font-size:11px}
+  dialog .thermometer {width:54px;font-size:14px}
+}
+@media(max-height:500px) {
+  dialog .figure {font-size:32px}
+  dialog .figure:has(.separator) {font-size:26px}
+  dialog [data-variant=compact] .figure {font-size:21px}
+  dialog [data-variant=rate] {padding-block:3px 6px}
+  dialog [data-variant=rate] .figure {font-size:24px}
+  dialog .section-title {padding-block:4px}
+  dialog .metric-title {margin-top:3px;font-size:12px}
+  dialog .capacity {padding-block:5px}
+  dialog .capacity .keys {margin-bottom:0}
+  dialog .capacity .scale-label {margin-top:1px}
+  dialog .capacity-head b {font-size:18px}
+  dialog .legend {padding-block:4px}
+  dialog .level[data-bar="1"] {height:6px;margin-block:4px}
+  dialog .scale-label {margin-top:4px}
+}
+
+/* Navigation, listes et comparaisons. Les vues changent dans le même cadre. */
+dialog .frame-actions {display:flex;align-items:center;gap:12px;margin-inline-end:auto}
+dialog .frame-actions .action {color:#daeaff;background:none;border-color:transparent;padding-inline:0 6px}
+dialog .frame-actions .action:hover {color:#fff;text-decoration:underline}
+dialog .periods {display:flex;gap:10px;justify-content:center;margin:0;padding:12px 0}
+dialog .periods [aria-pressed=true] {border-color:#8cccf7;color:#b9e3ff;background:#3485cc28}
+dialog .comparisons {width:100%;margin:0;border-spacing:0;font-size:15px;line-height:1.45;text-align:left;overflow-wrap:anywhere}
+dialog .comparisons caption {padding:16px 0 8px;border-top:1px solid var(--edge);text-align:left;color:#e6f4ff;font-weight:600}
+.comparisons:not([data-comparison=energy]) caption time {float:right;margin-left:5px;font-weight:400}
+.comparisons time {color:var(--muted)}
+.comparisons[data-comparison=energy] caption time {color:inherit}
+.comparisons :is(th,td) {padding:3px 0 12px}
+.comparisons th {font-weight:500;color:#d4dfeb;white-space:nowrap}
+.comparisons td:first-of-type {padding-inline:6px;overflow-wrap:normal}
+.comparisons td:last-child {color:#fff;text-align:right;font-size:1.15em;font-weight:580;overflow-wrap:break-word}
+dialog .energy-card {min-height:100%}
+dialog .comparing .energy-card {display:contents}
+dialog .comparing .energy-card>:not(.energy-sky) {display:none}
+dialog .comparing {display:flex;flex-direction:column;justify-content:flex-start}
+dialog .comparing .comparisons {flex:none}
+dialog[open][data-view=requests] {
+  background:radial-gradient(ellipse 75% 60% at 91% -4%,#392d5c,transparent),
+    linear-gradient(151deg,#1d2c40,#111b29 80%)!important
+}
+@media(min-width:640px) {
+  dialog[open]:not([data-size=S]) > section.flow:has(.request+.request):not(.item-detail) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;column-gap:20px
+  }
+  dialog .request:nth-child(2) {border-top:0}
+}
+dialog .request {
+  display:flex;align-items:center;gap:18px;padding:12px 0;
+  position:relative;border-color:var(--edge);min-width:0
+}
+dialog .request :is(canvas,i) {width:61px;aspect-ratio:2/3;border-radius:7px;object-fit:cover;flex:none}
+.request i {display:grid;place-items:center;background:#ffffff0b}
+.request p {margin:5px 0 0}
+.request strong {color:#fff;font-size:16px;font-weight:575}
+.request .poster-info {flex:1;min-width:0;margin:0}
+.request-status {display:inline-block;margin-top:6px;color:#a6d9ff;font-size:12px;font-weight:530;
+  border-radius:9px;padding:4px 8px;background:color-mix(in srgb,currentColor 10%,transparent)}
+.request-status.available {color:#8ef0c2}
+.request-status .quantity {white-space:nowrap}
+.request-status:is(.pending,.partial),.request .blocked {color:#ffce85}
+.request button::after {content:"";position:absolute;inset:0}
+.request button {color:#c6def6;flex:none}
+dialog .flow:has(.request+.request):not(.item-detail) .request {gap:11px}
+dialog .flow:has(.request+.request):not(.item-detail) .request button {
+  position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;
+  background:none;color:transparent;font-size:0;border:0;border-radius:10px
+}
+dialog .request:has(button:enabled:is(:hover,:focus-visible)) {background:#ffffff07}
+dialog .item-detail .request:has(.extended) .poster-info strong {font-size:16px}
+dialog .item-detail .request:has(.extended) {gap:14px}
+dialog .item-detail .request:has(.extended) :is(canvas,i) {width:min(27%,120px)}
+dialog .item-detail .request {border:none;gap:26px}
+dialog .item-detail .request :is(canvas,i) {width:min(36%,185px)}
+.item-detail .request strong {font-size:23px}
+@media(max-width:560px),(max-height:500px) {
+  dialog .periods {gap:5px;padding:7px 0}
+  dialog .comparisons {font-size:12px}
+  dialog .comparisons caption {padding:9px 0 6px}
+  .comparisons :is(th,td) {padding:3px 0 7px}
+  dialog .frame-actions {gap:6px}
+  dialog .request {gap:10px;padding-block:9px}
+  dialog .request :is(canvas,i) {width:50px}
+  .request strong {font-size:14px}
+  .request-status {font-size:12px}
+  .request .action {padding:4px 6px;font-size:11.5px}
+  dialog .item-detail .request {gap:14px}
+  dialog .item-detail .request :is(canvas,i) {width:min(35%,120px)}
+  .item-detail .request strong {font-size:18px}
+}
+@media(max-width:355px),(max-height:500px) {
+  dialog .periods button {padding:3px 8px;min-height:31px}
+  dialog .comparisons {font-size:11px}
+  dialog .comparisons caption,.comparisons :is(th,td) {padding-block:3px}
+  dialog .frame-actions {gap:3px}
+}
+@media(max-width:420px) and (min-height:590px) {
+  dialog .item-detail .request {flex-direction:column;text-align:center;gap:20px}
+  dialog .item-detail .request :is(canvas,i) {width:min(56%,175px)}
+}
+
+/* Rapport paginé, résumé et groupes de fiches. */
+.report {height:100%;container-type:size;display:flex;flex-direction:column}
+.report :is(p,h3,h4,aside) {margin:0;overflow-wrap:anywhere}
+.report-intro h3 {font:640 clamp(19px,5.3cqi,29px)/1.14 system-ui;letter-spacing:-.04em;color:var(--hi)}
+.report-intro p {line-height:1.42;margin-top:6px;color:#e3edf8;font-size:14px}
+.report-groups {display:flex;flex-direction:column;flex:1;min-height:0}
+.report-index {order:2;display:grid;flex:1 0 auto;align-content:stretch;min-height:min-content}
+.report-group {display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--edge)}
+.report-navigation {display:flex;align-items:center;gap:10px;padding-block:10px}
+.report-navigation strong {font-weight:600;letter-spacing:-.02em;color:#eff5ff}
+.report-controls {margin-left:auto}
+dialog .report-back::before {content:"←";margin-right:5px}
+dialog .report-choice,dialog .report-link {
+  display:flex;align-items:center;width:auto;height:auto;min-height:34px;
+  padding:0;border-radius:0;text-align:left;background:none;color:inherit;
+  font:570 14px/1.3 system-ui
+}
+dialog .report-choice {
+  display:grid;grid-template-columns:1fr auto auto;gap:4px 15px;
+  border-top:1px solid var(--edge);padding-block:7px;align-content:center
+}
+.report-choice b {color:#ceddf0;font-weight:580;font-variant-numeric:tabular-nums}
+.report-list-icon {
+  width:13px;height:2px;border-radius:1px;margin-inline:4px;color:#b9c9dd;
+  background:currentColor;box-shadow:0 4px,0 -4px
+}
+.report-choice small {grid-column:1/-1;color:var(--muted);font:420 13px/1.45 system-ui}
+dialog .report-entry {
+  --marker:#8cbeed;display:flex;flex-direction:column;min-height:0;gap:5px;padding:0 0 0 13px;
+  margin:0 0 12px;border:0;border-left:2px solid var(--marker)
+}
+.report-entry[data-level=critical] {--marker:#ff948f}
+.report-entry[data-level=warning] {--marker:#ffcf84}
+.report-entry[data-level=ok] {--marker:#69e6c1}
+.report-entry[data-level=unknown] {--marker:#b1bfd0}
+.report-meta,.report-times {display:flex;flex-wrap:wrap;gap:3px 12px;align-items:center}
+.report-entry .report-meta {font-size:12px;color:var(--muted);margin:0}
+.report-meta b {color:var(--marker)}
+.report-entry h4 {font-size:16px;line-height:1.23;font-weight:620;letter-spacing:-.02em}
+.report-entry :is(p,aside) {font-size:14px;line-height:1.4;color:#d4dfef}
+.report-entry aside {color:#eff5ff}
+.report-entry p+aside {margin-top:4px}
+.report-entry div {margin:0}
+.report-message {min-height:0;overflow:clip;flex-shrink:1}
+.report-copy {height:100%;column-count:1;column-gap:0;column-fill:auto}
+.report-entry .report-actions {display:flex;align-items:center;justify-content:space-between}
+.report-copy:empty,.report-message:has(.report-copy:empty),.report-actions:has(>.report-more:only-child:empty) {display:none}
+dialog .report-link {min-height:28px;color:#a8daff}
+.report-link::after {content:"›";margin-left:6px;font-size:19px;line-height:1}
+@media (hover:hover) {
+  dialog .report-choice:hover, dialog .report-link:hover {color:#a8daff}
+  .report-choice:hover .report-list-icon {color:inherit}
+}
+@container(max-width:420px) {
+  .report-intro p {font-size:13px;line-height:1.32}
+  .report-navigation {gap:6px;padding-block:7px}
+  .report-navigation strong {font-size:14px}
+  .report-entry h4 {font-size:15px}
+  .report-entry :is(p,aside) {font-size:13px;line-height:1.3}
+  .report-entry .report-meta {font-size:11px}
+  .report-meta,.report-times {gap:2px 8px}
+  dialog .report-entry {padding-left:9px;gap:4px;margin-bottom:8px}
+  dialog .report-choice,dialog .report-link {font-size:13px}
+}
+@container(max-width:350px) {
+  .report-navigation:has(.report-back) {flex-wrap:wrap}
+  .report-navigation:has(.report-back) strong {order:1;flex:100%}
+  dialog .report-choice {padding-block:4px}
+  .report-choice small {font-size:12px;line-height:1.3}
+}
+@container(max-height:440px) and (max-width:350px) {
+  .report-intro p {font-size:12px;line-height:1.25;margin-top:3px}
+  .report-navigation {padding-block:3px}
+  .report-times {display:contents}
+  dialog .report-entry {gap:3px;margin-bottom:5px}
+  .report-entry :is(p,aside) {font-size:12px;line-height:1.25}
+  dialog .report-choice {min-height:31px}
+}
+@container(max-height:300px) {
+  .report-intro h3 {font-size:18px}
+  .report-intro p {margin-top:3px;font-size:12px;line-height:1.25}
+  .report-groups[data-page=""]:has([data-primary]) {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px}
+  .report-navigation {padding-block:3px;gap:5px}
+  .report-navigation strong {font-size:14px}
+  .report-choice small {display:none}
+  dialog .report-choice {font-size:12px;gap:4px 8px;min-height:30px;padding:4px 0}
+  dialog .report-entry {margin:0;padding-left:9px;gap:3px}
+  .report-entry h4 {font-size:14px}
+  .report-entry :is(p,aside) {font-size:12px;line-height:1.25}
+  .report-entry .report-meta {font-size:10.5px}
+  .report-times {display:contents}
+  dialog .report-link {font-size:12px;min-height:24px}
+}
+
+/* Calendrier de présence à deux semestres. */
+.watch-history {font-size:12px;color:#d4d5dc;font-variant-numeric:tabular-nums}
+.watch-history>div {display:flex;justify-content:space-between;align-items:center}
+.watch-history strong {color:#fff;font-size:15px}
+.watch-history .watch-months {display:grid;grid-template-columns:repeat(6,1fr);margin:18px 0 6px;font-size:11px}
+.watch-history .watch-days {display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:3px}
+.watch-history :is([data-level],.watch-empty) {border-radius:3px;width:100%;height:auto;aspect-ratio:1;padding:0;border:0}
+.watch-history .watch-empty {box-shadow:inset 0 0 0 1px #ffffff24}
+.watch-history [data-level] {background:#ffffff13}
+.watch-history [data-level="1"] {background:#695032}
+.watch-history [data-level="2"] {background:#a17740}
+.watch-history [data-level="3"] {background:#d7a455}
+.watch-history [data-level="4"] {background:#ffda83}
+.watch-history button:is(:hover,:focus-visible) {outline:2px solid white;outline-offset:1px}
+.watch-history .watch-summary {margin:20px 0 2px;gap:6px;flex-wrap:wrap}
+.watch-history span:has(i) {display:flex;gap:4px;align-items:center}
+.watch-history i[data-level] {width:11px}
+@media(max-width:440px) {
+  .watch-history .watch-days {gap:2px}
+  .watch-history :is([data-level],.watch-empty) {border-radius:2px}
+  .watch-history .watch-summary {font-size:11px}
+}
+@media(max-height:520px) {
+  .watch-history .watch-days {gap:2px}
+  .watch-history .watch-days :is(button,.watch-empty) {height:2.4svh;aspect-ratio:auto}
+  .watch-history .watch-months,.watch-history .watch-summary {margin-top:5px}
+}

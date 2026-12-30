@@ -34,6 +34,11 @@ for(const name of names) {
 async function scene(browser,engine,viewport,run) {
   const errors=[];
   const {page,context}=await localPage(browser,demo,viewport,errors,()=>{});
+  const resources=[];
+  page.on('request',request=>{
+    const file=new URL(request.url()).pathname;
+    if(file.startsWith('/portal/carousel.') || file.startsWith('/modules/additions/')) resources.push(file);
+  });
   const q=s=>page.locator(s);
   const card=name=>q('dialog article[aria-label="'+name+'"]');
   const index=read('cadrans.json');
@@ -71,14 +76,50 @@ async function scene(browser,engine,viewport,run) {
     await page.screenshot({path:path.join(demo.destination,[engine,viewport,label].join('-')+'.png')});
   };
   try {
+    if(run===withoutAdditions) {
+      const file=origin+'/portal/modules.txt';
+      const catalog=fs.readFileSync(demo.resolve(file),'utf8').split('\n')
+        .filter(line=>!['additions',...Object.keys(groups)].includes(line.split(' ')[0])).join('\n');
+      await page.route(file,r=>r.fulfill({body:catalog,contentType:'text/plain'}));
+    }
     await page.route(origin+'/cadrans.json',r=>r.fulfill({json:index,headers:{Date:new Date(index.timestamp*1000).toUTCString()}}));
     await page.route(origin+'/nouveautes.json?*',r=>r.fulfill({json:items}));
     await page.route(origin+'/details-plex.json?*',r=>r.fulfill({json:streams}));
     await page.goto(origin+'/');
     await q('nav.ready').waitFor();
-    await run({page,context,engine,viewport,q,card,index,items,streams,refresh,open,close,snap});
+    await run({page,context,engine,viewport,q,card,index,items,streams,refresh,open,close,snap,resources});
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
+}
+
+async function withoutAdditions({q,resources}) {
+  assert.equal(await q('nav [data-key=clock]').count(),1);
+  for(const id of Object.keys(groups)) assert.equal(await q('nav [data-key='+id+']').count(),0);
+  assert.deepEqual(resources,[],'Aucun carrousel sans module utilisateur');
+}
+
+async function singleView(c,name,entry=native[name][0]) {
+  const layout=await c.evaluate(node=>{
+    const panel=node.closest('dialog').getBoundingClientRect();
+    const rect=selector=>node.querySelector(selector).getBoundingClientRect();
+    const art=rect('.shell'),title=rect('.slide strong'),stamp=rect('.slide time'),controls=rect('footer');
+    const center=r=>r.left+r.width/2;
+    const stacked=innerWidth<=560;
+    return {
+      width:panel.width,height:panel.height,
+      expectedWidth:Math.min(590,innerWidth-36),expectedHeight:Math.min(stacked?596:640,innerHeight*.92),
+      flat:getComputedStyle(node).borderTopWidth==='0px' && !node.querySelector('details'),
+      placement:stacked ? art.bottom<title.top && Math.abs(center(title)-center(panel))<1 :
+        art.right<title.left && art.top<title.top && art.bottom>stamp.bottom,
+      controls:Math.abs(center(controls)-center(panel))<1 && controls.top>Math.max(art.bottom,stamp.bottom)
+    };
+  });
+  assert(Math.abs(layout.width-layout.expectedWidth)<1 && Math.abs(layout.height-layout.expectedHeight)<1 &&
+    layout.flat && layout.placement && layout.controls,name+' · composition '+JSON.stringify(layout));
+  assert.equal(await c.locator('h3 small').textContent(),'4 ajouts aujourd’hui');
+  const kind={Films:'Film',Séries:'Série',Albums:'Album'}[name];
+  assert.equal(await c.locator('.slide .kind').textContent(),[kind,entry.year].filter(Boolean).join(' · '));
+  if(entry.subtitle===kind) assert.equal(await c.locator('.slide p').count(),1,'Type en double');
 }
 
 async function geometry(q,desktop,expected) {
@@ -146,7 +187,7 @@ function insert(items,name,title) {
   items[name].unshift({...row,ref:revision([title,name]),stamp:row.stamp+1,title});
 }
 
-async function selection({q,card,items,open,close,refresh,snap}) {
+async function selection({q,card,items,open,close,refresh,snap,resources}) {
   for(const [id,names] of Object.entries(groups)) {
     await open(id);
     assert.deepEqual(await q('dialog article').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),names);
@@ -154,6 +195,7 @@ async function selection({q,card,items,open,close,refresh,snap}) {
       const c=card(name);
       await c.locator('canvas.cover:not([hidden])').waitFor();
       await material(c,name);
+      if(names.length===1) await singleView(c,name);
       assert.equal(await title(c),'Horizon 0');
     }
     await geometry(q,true,names);
@@ -201,6 +243,8 @@ async function selection({q,card,items,open,close,refresh,snap}) {
     }
     await close();
   }
+  assert.deepEqual(resources.sort(),['/modules/additions/widget.js','/portal/carousel.css','/portal/carousel.js'],
+    'Un seul composant partagé et une seule feuille, sans ancien chemin');
 }
 
 async function inventory({q,open,close,snap,viewport,page,card}) {
@@ -213,6 +257,7 @@ async function inventory({q,open,close,snap,viewport,page,card}) {
       const c=card(name);
       await c.locator('canvas.cover:not([hidden])').waitFor();
       await material(c,name);
+      if(names.length===1) await singleView(c,name);
       await geometry(q,false,names);
       assert.equal(await c.evaluate(n=>n.getAnimations({subtree:true}).length),0);
       assert(await play(c).isDisabled(),'Mouvement réduit · '+name);
@@ -365,6 +410,21 @@ async function touches({context,page,engine}) {
 async function gestures(scene) {
   const {q,card,open,close,page,items,refresh}=scene;
   const swipe=await touches(scene);
+  Object.assign(items.Films[0],{title:'Horizon',subtitle:'Le Lac',year:2026});
+  await refresh();
+  await open('radarr');
+  const film=card('Films');
+  await film.locator('canvas.cover:not([hidden])').waitFor();
+  await singleView(film,'Films',items.Films[0]);
+  assert.equal(await film.locator('.slide p').first().textContent(),'Le Lac');
+  await play(film).click();
+  await swipe(film.locator('.poster'));
+  assert.equal(await title(film),'Horizon 1');
+  await film.locator('footer button').first().click();
+  assert.equal(await title(film),'Horizon');
+  assert.match(await play(film).getAttribute('aria-label'),/^Reprendre/);
+  await close();
+
   const c=card('BD');
   const cover=c.locator('.poster');
   const tabs=q('.gallery-picker');
@@ -751,7 +811,7 @@ async function replacement({page,items,streams,q,card,open,close,refresh,snap}) 
   for(const engine of ['webkit','chromium']) {
     const browser=await playwright[engine].launch();
     try {
-      for(const [viewport,run] of [['desktop',status],['desktop',palette],['desktop',replacement],['desktop',selection],
+      for(const [viewport,run] of [['desktop',withoutAdditions],['desktop',status],['desktop',palette],['desktop',replacement],['desktop',selection],
         ['desktop',rotation],['desktop',filtering],['desktop',sizes],['portrait',gestures],
         ['portrait',permissions],['desktop',interrupted],['desktop',missingTitle],['desktop',invalidStamp],['portrait',cancelTabs],
         ['desktop',configuredSubset],
