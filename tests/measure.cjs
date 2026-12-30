@@ -9,7 +9,10 @@ const {parseArgs} = require('node:util');
 // La comparaison reprend les JSON de la première passe, même si la démo a été régénérée.
 const origin = 'https://mock.test';
 const viewports = {desktop:[1440,910], portrait:[390,844], landscape:[844,390], compact:[320,568]};
-const historicalPriority = ['cpu','plex','airvpn','bookorbit','radarr','deemix','sonarr'];
+const historicalPriority = Object.freeze(['cpu','plex','airvpn','bookorbit','radarr','deemix','sonarr']);
+// Identifiants triés du protocole 2. La liste mesurée ne peut pas servir de référence à elle-même.
+const historicalIds = [...historicalPriority,'c411','dockhand','dsm','freebox-delta','myelectricaldata',
+  'raid','ram','releases','seerr','storage','tautulli','weather'].sort();
 const marker = '.next-portal-rust';
 
 function prepare(input, output, compare) {
@@ -133,6 +136,7 @@ function alertProjection(demo) {
   const ids = keys.filter(id => id !== 'clock' && catalog.get(id).assets.includes('widget.js'));
   assert.equal(keys.length,31);
   assert.equal(ids.length,20);
+  assert.deepEqual(ids,[...historicalIds,'alerts'].sort(),'Fenêtres natives inattendues');
   const {alerts} = JSON.parse(read('cadrans.json'));
   const start = demo.fixtures.timestamp;
   assert(alerts?.summary && alerts.title && alerts.updatedAt === start,'Rapport de démo absent');
@@ -144,19 +148,30 @@ function alertProjection(demo) {
   return {keys, ids, title:alerts.title, summary:alerts.summary};
 }
 
+function checkSamples(samples, sequences) {
+  const order = Object.entries(sequences).flatMap(([phase,ids]) => ids.map(id => [phase,id]));
+  assert(Array.isArray(samples),'Tableau des échantillons absent');
+  assert.deepEqual(samples.map(s => [s.phase,s.id]),order,'Ordre des échantillons incompatible');
+}
+
 function measurement(demo, version, alerts = false) {
   const metadata = provenance(demo, alerts ? 'alerts/2' : 2, version);
   const priority = alerts ? [...historicalPriority,'alerts'] : historicalPriority;
   if (demo.previous) assert.deepEqual(priority, demo.previous.priority, 'Séquence de fenêtres incompatible');
   const mode = {metadata, priority, expected:alerts ? alertProjection(demo) : null};
-  if (alerts && demo.previous) {
+  if (demo.previous) {
     // Un profil identique ne garantit pas que la passe a parcouru toutes les fenêtres.
-    for (const {startup,samples} of demo.previous.results) {
+    const {results} = demo.previous;
+    assert(Array.isArray(results) && results.length,'Résultats de référence absents');
+    const seen = new Set();
+    for (const {engine,viewport,startup,samples} of results) {
+      const key = engine + '/' + viewport;
+      assert(!seen.has(key),'Résultat de référence en double');
+      seen.add(key);
       const errors = [];
       const sequences = phases(startup,mode,errors);
       assert.equal(errors.length,0,'Grille de référence incompatible');
-      const order = Object.entries(sequences).flatMap(([phase,ids]) => ids.map(id => phase + '/' + id));
-      assert.deepEqual(samples.map(s => s.phase + '/' + s.id),order,'Ordre des échantillons incompatible');
+      checkSamples(samples,sequences);
       assert(samples.every(s => s.id !== 'alerts' || s.alertsRendered),'Bilan de référence absent');
     }
   }
@@ -183,6 +198,7 @@ function alertGrid() {
 function phases({motion, dials, ids, grid}, {expected, priority}, errors) {
   assert(motion, 'Animations désactivées');
   if (dials !== (expected ? 31 : 30) || ids.length !== (expected ? 20 : 19)) errors.push('Grille de démo incomplète');
+  else if (!expected) assert.deepEqual(ids,historicalIds,'Fenêtres historiques incompatibles');
   assert(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'Identifiant de fenêtre invalide');
   if (expected) {
     assert.deepEqual(ids,expected.ids,'Fenêtres de la projection Alertes incorrectes');
@@ -195,6 +211,8 @@ function phases({motion, dials, ids, grid}, {expected, priority}, errors) {
     const x = center.length % 2 ? clock.x : (clock.x+plex.x)/2;
     assert(Math.abs(x-width/2) <= 1 && Math.abs(clock.y-plex.y) < 1 &&
       plex.x > clock.x && plex.x-clock.x < clock.size*2.7,'Couple central désaligné');
+    assert(clock.size > 0 && plex.size > 0 &&
+      Math.hypot(plex.x-clock.x,plex.y-clock.y) >= (clock.size+plex.size)/2-1,'Chevauchement du couple central');
   }
   return {first:[...new Set([...priority,...ids])], reopen:[...priority,...priority], early:priority};
 }
@@ -542,7 +560,7 @@ async function run(browser, demo, result, mode) {
         try {
           const sample = await exercise(page, active, phase, touch, screenshot);
           samples.push(sample);
-          errors.push(...defects(sample,mode.expected && active).map(error => label + error));
+          errors.push(...defects(sample,active).map(error => label + error));
         } catch (e) {
           errors.push(label + e.message);
           await page.evaluate(() => { window.measure.current = null; });
@@ -559,6 +577,7 @@ async function run(browser, demo, result, mode) {
       shifts:window.measure.shifts, longTasks:window.measure.longTasks
     })));
     if (cdp) await cdp.detach();
+    checkSamples(samples,sequences);
   } finally {
     await context.close();
   }

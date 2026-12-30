@@ -294,6 +294,39 @@ test('T1 garde par défaut le protocole 2, ses 19 fenêtres et ses deux tours da
   assert.deepEqual(errors,['Grille de démo incomplète']);
 });
 
+test('T1 vérifie les entrées et les 19, 14 et 7 ouvertures de chaque résultat de référence', t => {
+  const {tmp,demo} = sandbox(t);
+  const source = prepare(demo('site',100),path.join(tmp,'mesures'));
+  const {metadata} = measurement(source,'1.65.1');
+  const startup = {motion:true,dials:30,ids:historicalIds};
+  const first = [...priority,...historicalIds.filter(id=>!priority.includes(id))];
+  const samples = [...first.map(id=>({phase:'first',id})),
+    ...[...priority,...priority].map(id=>({phase:'reopen',id})),...priority.map(id=>({phase:'early',id}))];
+  const entry = {engine:'webkit',viewport:'desktop',startup,samples};
+  const compare = results => measurement({...source,previous:{...metadata,priority,results}},'1.65.1');
+  assert.equal(compare([entry]).metadata.reference.protocol,2);
+  assert.throws(()=>compare([]),/référence/);
+  assert.throws(()=>compare([entry,entry]),/double/);
+  for (const change of [
+    r=>{r.samples=[];},
+    r=>{r.samples=r.samples.filter(s=>s.phase!=='early');},
+    r=>{r.samples.splice(2,1);},
+    r=>{r.samples.splice(23,1);},
+    r=>{r.samples[39]=r.samples[38];},
+    r=>{r.samples.reverse();},
+    r=>{r.samples[19].phase='first';},
+    r=>{r.startup.dials=31;},
+    r=>{r.startup.ids.reverse();},
+    r=>{r.startup.ids[5]=r.startup.ids[6];},
+    r=>{r.startup.ids[18]='wrong';r.samples[18].id='wrong';}
+  ]) {
+    const changed = structuredClone(entry);
+    changed.viewport='compact';
+    change(changed);
+    assert.throws(()=>compare([entry,changed]),assert.AssertionError);
+  }
+});
+
 function alertStartup(keys) {
   return {motion:true,dials:31,ids:[...historicalIds,'alerts'].sort(),grid:{
     keys, center:['cpu','clock','plex'], clock:{x:195,y:402,size:50}, plex:{x:270,y:402,size:50},
@@ -356,11 +389,14 @@ test('T8 contrôle le dernier cadran et Horloge puis Plex au centre avant les 20
   const grid=startup.grid;
   check({...startup,grid:{...grid,width:1440,center:['cpu','ram','clock','plex','dsm','seerr'],
     clock:{x:660,y:441,size:80},plex:{x:780,y:441,size:80}}});
+  check({...startup,grid:{...grid,plex:{x:254,y:402,size:70}}});
   for (const bad of [
     {keys:[...keys].reverse()}, {keys:[...keys.slice(1),'alerts']}, {active:false},
     {center:['clock','plex','cpu']}, {center:['cpu','plex','clock']},
     {clock:{...grid.clock,x:155}}, {plex:{...grid.plex,y:410}},
-    {plex:{...grid.plex,x:160}}, {plex:{...grid.plex,x:365}}
+    {plex:{...grid.plex,x:160}}, {plex:{...grid.plex,x:365}},
+    {plex:{...grid.plex,x:196}}, {plex:{x:253.99,y:402,size:70}},
+    {plex:{...grid.plex,size:0}}
   ]) assert.throws(()=>check({...startup,grid:{...grid,...bad}}));
   for (const ids of [historicalIds,[...historicalIds,'cpu'],[...startup.ids.slice(1),'other']]) {
     assert.throws(()=>check({...startup,ids}));
@@ -379,4 +415,24 @@ test('la croix rapide doit rester en mouvement et la fenêtre doit afficher le b
     assert.match(defects({...sample,focusReturned:false}).join(' '),/focus/);
   }
   assert.match(defects({...early,moving:false}).join(' '),/tardif/);
+});
+
+test('une animation déclarée en cours exige une croissance réelle du panneau entre visée et appui', () => {
+  const {movingHit} = require('./moving-close.cjs');
+  const sample = {id:'bookorbit',visible:true,siblings:true,focus:true,clicked:true,closed:true,returned:'bookorbit',
+    aimMs:102,aim:{width:600,arrival:.975},down:{moving:true,hit:true,distance:0,ms:119,width:600,arrival:.975}};
+  const check = (down,fields={}) => movingHit({...sample,...fields,down:{...sample.down,...down}},sample.id);
+  assert.equal(check({}),false);
+  assert.equal(check({width:599,arrival:.970}),false);
+  assert.equal(check({width:600.01}),true);
+  assert.equal(check({arrival:.9751}),true);
+  assert.equal(check({width:610,ms:239.9}),true);
+  for (const ms of [undefined,null,NaN,99,102,240,780]) assert.equal(check({width:610,ms}),false);
+  for (const aimMs of [undefined,null,NaN,99,119,120]) assert.equal(check({width:610},{aimMs}),false);
+  for (const value of [undefined,null,NaN,Infinity]) assert.equal(check({width:value,arrival:value}),false);
+  for (const flag of ['visible','siblings','focus','clicked','closed','returned','id']) {
+    assert.equal(check({width:610},{[flag]:false}),false);
+  }
+  assert.equal(check({width:610,moving:false}),false);
+  assert.equal(check({width:610,hit:false}),false);
 });

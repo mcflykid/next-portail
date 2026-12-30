@@ -18,12 +18,16 @@ function instrument() {
   }
   const opening = () => dialog.getAnimations().some(a=>
     a.effect.getTiming().duration===240 && a.playState==='running');
+  function progress() {
+    const arrival = getComputedStyle(dialog).getPropertyValue('--arrival').trim();
+    return {width:dialog.getBoundingClientRect().width, arrival:arrival ? Number(arrival) : null};
+  }
   document.addEventListener('pointerdown', e=>{
     const s = window.attempt;
     if (!s?.point || s.down) return;
     const p = center(close);
     s.down = {hit:e.isTrusted && close.contains(e.target),moving:opening(),
-      ms:performance.now()-s.start, distance:Math.hypot(p.x-s.point.x,p.y-s.point.y)};
+      ms:performance.now()-s.start, distance:Math.hypot(p.x-s.point.x,p.y-s.point.y), ...progress()};
   },true);
   document.addEventListener('click', e=>{
     const trigger = e.target.closest('nav [aria-haspopup]');
@@ -42,6 +46,7 @@ function instrument() {
       if (performance.now()-s.start<100) return requestAnimationFrame(tick);
       s.aimMs = performance.now()-s.start;
       s.point = center(close);
+      s.aim = progress();
       s.visible = opening() && contains(s.point,close);
       s.siblings = [...dialog.querySelectorAll('header a,header button:not([aria-label="Fermer"])')]
         .every(node=>contains(center(node),node));
@@ -52,6 +57,19 @@ function instrument() {
       });
     });
   });
+}
+
+function movingHit(result,id) {
+  const {aimMs,aim,down} = result;
+  // La croix peut rester au même endroit pendant que la fenêtre grandit.
+  const wider = Number.isFinite(aim?.width) && aim.width > 0 &&
+    Number.isFinite(down?.width) && down.width > aim.width;
+  const advanced = Number.isFinite(aim?.arrival) && aim.arrival >= 0 &&
+    Number.isFinite(down?.arrival) && down.arrival > aim.arrival && down.arrival <= 1;
+  return Boolean(result.id===id && result.visible && result.siblings && result.focus &&
+    down?.moving && down.hit && result.clicked && result.closed && result.returned===id &&
+    Number.isFinite(aimMs) && aimMs >= 100 && Number.isFinite(down.ms) && down.ms > aimMs && down.ms < 240 &&
+    (wider || advanced));
 }
 
 async function exercise(page,touch,id,frames) {
@@ -66,13 +84,12 @@ async function exercise(page,touch,id,frames) {
   catch (error) { if (error.name!=='TimeoutError') throw error; }
   const result = await page.evaluate(()=>({...window.attempt,
     closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key}));
-  const passed = result.id===id && result.visible && result.siblings && result.focus &&
-    result.down?.moving && result.down.hit && result.clicked && result.closed && result.returned===id;
+  const passed = movingHit(result,id);
   if (!result.closed) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
   }
-  return {...result,frames,passed:Boolean(passed)};
+  return {...result,frames,passed};
 }
 
 async function main() {
@@ -106,4 +123,5 @@ async function main() {
   assert.deepEqual(report.errors,[]);
   assert.equal(passed,report.results.length);
 }
-main().catch(error=>{console.error(error);process.exitCode=1});
+if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
+module.exports = {movingHit};
