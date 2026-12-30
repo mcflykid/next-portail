@@ -109,7 +109,7 @@ PORTAL_AI_MIN_INTERVAL_SECONDS=900
 PORTAL_AI_TIMEOUT_SECONDS=12
 ```
 
-Le mode gratuit impose `ORDER=local`, sans autre fournisseur. Le service compatible Chat Completions doit répondre sur `/v1/chat/completions` ou `/chat/completions`. Utilisez une adresse privée, un nom simple ou un nom en `.internal`, `.lan` ou `.local`. Toutes les adresses résolues doivent rester privées ou locales. Avec une clé, utilisez HTTPS hors adresse numérique de boucle locale. La boucle locale désigne le conteneur lui-même.
+Le mode gratuit impose `PORTAL_AI_ORDER=local`, sans autre fournisseur. Le service compatible Chat Completions doit répondre sur `/v1/chat/completions` ou `/chat/completions`. Utilisez une adresse privée, un nom simple ou un nom en `.internal`, `.lan` ou `.local`. Toutes les adresses résolues doivent rester privées ou locales. Avec une clé, utilisez HTTPS hors adresse numérique de boucle locale. La boucle locale désigne le conteneur lui-même.
 
 ### Choisir un fournisseur payant
 

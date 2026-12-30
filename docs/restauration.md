@@ -15,20 +15,24 @@ Les chemins d’un volume ou d’un montage appartiennent à l’hôte du moteur
 
 ## Sauvegarde à l’arrêt
 
-Depuis le dossier de pile, ouvrez un shell dédié avec les droits de lecture nécessaires. Les blocs de cette section partagent la variable `copie`. L’exemple utilise un emplacement privé hors de la pile, des données et de tout dépôt. Prévoyez assez d’espace pour au moins deux copies.
+Depuis le dossier de pile, ouvrez un shell dédié avec les droits de lecture nécessaires. Les blocs de cette section partagent la variable `copie`. L’exemple utilise un emplacement privé hors de la pile, des données et de tout dépôt. Prévoyez assez d’espace pour au moins deux copies. La [sélection Compose](https://docs.docker.com/reference/cli/docker/compose/ps/) inclut les conteneurs arrêtés. Si le service en compte plusieurs ou n’en compte aucun, identifiez la pile et l’instance à sauvegarder avant de poursuivre.
 
 ```sh
 set -eu
 umask 077
+conteneur=$(docker compose ps --all -q next-portail)
+case "$conteneur" in ''|*[!0-9a-f]*) exit 1 ;; esac
+test "${#conteneur}" -eq 64
 copie=$(mktemp -d "$PWD/../sauvegarde-portail.XXXXXXXX")
 mkdir "$copie/pile" "$copie/donnees"
-conteneur=$(docker compose ps -q next-portail)
-test -n "$conteneur"
 image=$(docker inspect --type container --format '{{.Image}}' "$conteneur")
 date -u '+%Y-%m-%dT%H:%M:%SZ' > "$copie/version.txt"
 docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{json .RepoDigests}}' "$image" >> "$copie/version.txt"
 docker compose stop next-portail
-test "$(docker inspect --type container --format '{{.State.Running}}' "$conteneur")" = false
+selection=$(docker compose ps --all -q next-portail)
+test "$selection" = "$conteneur"
+actif=$(docker inspect --type container --format '{{.State.Running}}' "$conteneur")
+test "$actif" = false
 cp -p compose.yaml .env "$copie/pile/"
 ```
 
@@ -49,10 +53,10 @@ Vérifiez que le dossier appartient à `1000:1000` en mode `0700` et les trois f
 
 ### Volume de la version 0.1.0
 
-Pour cette version uniquement, `PORTAL_VOLUME` nomme un volume monté sur `/out`. Conservez le volume original et le conteneur arrêté. Employez la [copie Compose](https://docs.docker.com/reference/cli/docker/compose/cp/) vers un dossier vide sur le client. Le suffixe `/.` inclut les entrées cachées.
+Pour cette version uniquement, `PORTAL_VOLUME` nomme un volume monté sur `/out`. Conservez le volume original et le conteneur arrêté. Employez [la commande de copie de Docker](https://docs.docker.com/reference/cli/docker/container/cp/) avec l’identifiant contrôlé, vers le dossier vide du client. Le suffixe `/.` inclut les entrées cachées.
 
 ```sh
-docker compose cp -a next-portail:/out/. "$copie/donnees/"
+docker cp -a "$conteneur":/out/. "$copie/donnees/"
 test -s "$copie/donnees/.next-portal-rust"
 test -s "$copie/donnees/cadrans.json"
 ```
@@ -103,9 +107,11 @@ verifier_portail() (
   cd "$1"
   test -s manifeste.sha256
   test ! -L manifeste.sha256
-  test "$(sha256sum manifeste.sha256)" = "$empreinte  manifeste.sha256"
+  controle=$(sha256sum manifeste.sha256)
+  test "$controle" = "$empreinte  manifeste.sha256"
   inventaire=$(inventaire_portail .)
-  test "$inventaire" = "$(cat manifeste.sha256)"
+  attendu=$(cat manifeste.sha256)
+  test "$inventaire" = "$attendu"
 )
 verifier_portail "$copie"
 travail=$(mktemp -d "$PWD/reprise-portail.XXXXXXXX")
