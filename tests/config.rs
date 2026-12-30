@@ -1,4 +1,4 @@
-use next_portal::settings::{Diagnostic, EXAMPLE, Module, Settings, Size, Theme};
+use next_portal::settings::{Background, Diagnostic, EXAMPLE, Module, Settings, Size, Theme};
 use std::collections::BTreeSet;
 
 const VALID: &str = r##"version: 1
@@ -71,7 +71,25 @@ fn first_install_needs_no_api_or_channel() {
     assert!(settings.raccourcis.is_empty());
     assert!(settings.bookorbit.is_none());
     assert!(settings.alertes.canaux.is_empty());
+    assert_eq!(settings.apparence.theme, Theme::Sombre);
+    assert!(matches!(
+        settings.apparence.animation_fond,
+        Background::Pulse
+    ));
+    assert!(settings.apparence.image_fond.is_none());
+}
+
+#[test]
+fn existing_automatic_theme_keeps_its_choice_without_new_background_fields() {
+    let existing = VALID.replace("theme: clair", "theme: auto");
+    let settings = parse(&existing).unwrap();
     assert_eq!(settings.apparence.theme, Theme::Auto);
+    assert!(matches!(
+        settings.apparence.animation_fond,
+        Background::Pulse
+    ));
+    assert!(settings.apparence.image_fond.is_none());
+    assert!(!settings.apparence.animations);
 }
 
 #[test]
