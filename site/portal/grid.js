@@ -54,6 +54,12 @@ export function initGrid(dials) {
     nav.style.setProperty('--columns',columns);
     nav.style.setProperty('--step',step+'px');
     nav.style.setProperty('--pitch',(step*Math.sqrt(3)/2)+'px');
+    // Seuls les raccourcis trop longs pour deux lignes doivent réserver
+    // de la place aux points de suspension dans le bas de l’alvéole.
+    const titles=nav.querySelectorAll('div:not([hidden]) .monogram ~ .caption');
+    for(const title of titles) title.classList.remove('extended');
+    const long=Array.from(titles).filter(t=>t.scrollHeight>t.clientHeight+1);
+    for(const title of long) title.classList.add('extended');
     alignPlate();
   }
   try {saved=localStorage.getItem(storageKey)} catch {}

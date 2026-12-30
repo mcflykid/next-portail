@@ -78,12 +78,21 @@ nav [data-tone=warning] b {color:#ffab50}
 nav [data-tone=error] b {color:#ff616e}
 nav [data-tone=unknown] b,nav .unknown b {color:#acb3bc}
 nav .caption {
+  /* Les pages ajoutent une barre qui réduit la place des deux dernières lignes. */
+  --compact-label:clamp(7px,calc(var(--size)*.127),8px);
   display:block;position:absolute;top:66%;left:9%;width:82%;
-  font-size:clamp(8px,calc(var(--size)*.105),15px);font-weight:430;line-height:1.04;
+  font-size:clamp(var(--compact-label),calc(var(--size)*.105),15px);font-weight:430;line-height:1.04;
   color:#c2c6cd;letter-spacing:-.03em;text-wrap:balance;overflow-wrap:anywhere
 }
-nav [data-key=myelectricaldata] .caption {font-size:clamp(8px,calc(var(--size)*.095),14px)}
-nav .bubble:has(.monogram) .caption {font-size:min(13px,calc(var(--size)*.086))}
+nav [data-key=myelectricaldata] .caption {font-size:clamp(var(--compact-label),calc(var(--size)*.095),14px)}
+nav .bubble:has(.monogram) .caption {
+  font-size:clamp(7px,calc(var(--size)*.086),13px);
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+/* Le nom complet reste accessible dans le menu, le titre et le libellé vocal. */
+nav .caption.extended {
+  left:50%;translate:-50% 0;width:clamp(34%,calc(126% - 7.5em),60%);text-wrap:wrap
+}
 @media (hover:hover) {
   nav :is(a,button):hover .orbit path {fill:#11141a;stroke-width:3}
   nav :is(a,button):hover .caption {color:white}

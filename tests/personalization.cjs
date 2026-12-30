@@ -27,7 +27,7 @@ function configured(theme,animations,size,overflow=false) {
     // Les liens publics longs peuvent porter la fiche d'interface au-delà de
     // 32 Kio en base64, tout en restant bien en deçà des 128 Kio de réglages.
     if (id==='clock' && overflow) m.interface.raccourcis=Array.from({length:20},(_,i)=>({
-      id:'outil-'+i,nom:'Ressource '+(i+1),categorie:i<6?'accueil':'liens',ordre:i<6?32+i:i-5,
+      id:'outil-'+i,nom:i===6?'W'.repeat(120):'Ressource '+(i+1),categorie:i<6?'accueil':'liens',ordre:i<6?32+i:i-5,
       url:'https://example.invalid/'+'repertoire/'.repeat(120)+i
     }));
     if (id==='cpu') Object.assign(m,{size,color:'#a59aff',placement:{order:2,portrait:1,short:3}});
@@ -198,6 +198,10 @@ async function exercise(browser,engine,viewport) {
     assert.equal(await q('#pages small').innerText(),'2/2');
     const portrait=viewport==='portrait'||viewport==='compact';
     assert.equal(links['fiche-0'].x>links['fiche-1'].x,portrait);
+    assert(await q('nav > div:not([hidden]) .caption').evaluateAll(nodes=>
+      nodes.every(node=>node.scrollHeight<=node.clientHeight+1 &&
+        node.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(node).lineHeight)+1)),
+      'Le titre du manuel doit rester lisible en entier');
     await capture('liens');
     await page.reload();
     await q('nav.ready').waitFor();
@@ -311,6 +315,18 @@ async function exercise(browser,engine,viewport) {
     await capture('suite');
     await page.keyboard.press('PageDown');
     await geometry(page,14);
+    const longest=q('nav [data-key=outil-6]');
+    assert((await longest.getAttribute('aria-label')).includes('W'.repeat(120)));
+    assert(await longest.locator('.caption').evaluate(n=>{
+      const height=parseFloat(getComputedStyle(n).lineHeight);
+      const box=n.getBoundingClientRect();
+      return box.height>height && box.height<=height*2+1 && n.scrollWidth<=n.clientWidth+1;
+    }),'Titre long sur deux lignes au maximum');
+    await longest.focus();
+    await page.keyboard.press('Shift+F10');
+    assert.equal(await menu.locator('strong').innerText(),'W'.repeat(120));
+    await page.keyboard.press('Escape');
+    assert(await longest.evaluate(n=>n===document.activeElement));
     if(viewport==='desktop') {
       await page.keyboard.press('PageUp');
       await page.keyboard.press('PageUp');
