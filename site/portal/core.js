@@ -144,17 +144,24 @@ function sizePanel() {
 window.addEventListener('resize',sizePanel);
 
 let flight;
-function transition(reverse) {
+function transition(reverse,startTime) {
   if(!motion.matches) return Promise.resolve();
-  // Position et opacité suivent une seule progression, même lorsqu'on
-  // interrompt l'ouverture avant le retour vers l'icône.
+  // Le retour reprend la progression de la dernière image calculée.
   const current=reverse?getComputedStyle(panel).getPropertyValue('--arrival'):'0';
   flight?.cancel();
   const box=selected.firstElementChild.getBoundingClientRect();
-  panel.style.setProperty('--from-x',box.left+box.width/2-innerWidth/2+'px');
-  panel.style.setProperty('--from-y',box.top+box.height/2-innerHeight/2+'px');
+  const x=box.left+box.width/2-innerWidth/2;
+  const y=box.top+box.height/2-innerHeight/2;
+  panel.style.setProperty('--from-x',x+'px');
+  panel.style.setProperty('--from-y',y+'px');
   panel.classList.toggle('closing',reverse);
   panel.classList.add('moving');
+  // À l'ouverture, les couvertures peuvent retarder le recalcul des
+  // variables CSS. Confier directement la géométrie au compositeur.
+  function pose(t) {
+    const transform='translate('+x*(1-t)+'px,'+y*(1-t)+'px) scale('+(.16+.84*t)+')';
+    return {transform,opacity:t,'--arrival':String(t)};
+  }
   // Amortir le trajet initial avant que les commandes soient visées.
   // Le dernier ajustement reste lent et sans dépassement, même quand
   // l’icône et la croix sont dans deux coins opposés de l’écran.
@@ -162,12 +169,15 @@ function transition(reverse) {
     {'--arrival':current,easing:'cubic-bezier(.2,.5,.5,1)'},
     {'--arrival':'0'}
   ] : [
-    {'--arrival':'0',easing:'cubic-bezier(.28,.55,.3,1)'},
-    {'--arrival':'.975',offset:1/3,easing:'ease-out'},
-    {'--arrival':'1'}
+    {...pose(0),easing:'cubic-bezier(.28,.55,.3,1)'},
+    {...pose(.975),offset:1/3,easing:'ease-out'},
+    pose(1)
   ];
   const animation=flight=panel.animate(frames,{duration:reverse?200:240,fill:'both'});
-  return animation.finished.then(()=>{
+  // Sans origine explicite, le navigateur peut attendre le prochain rendu
+  // pour lancer le trajet, après le chargement des premières couvertures.
+  if(Number.isFinite(startTime)) animation.startTime=startTime;
+  return animation.finished.finally(()=>{
     if(!reverse && flight===animation) {
       panel.classList.remove('moving');
       animation.cancel();
@@ -268,6 +278,7 @@ function bindPanel(button,id,name) {
   };
 }
 function present(button,id,name) {
+  const startTime=document.timeline.currentTime;
   session=viewSession();
   selected = button;
   rest();
@@ -307,7 +318,7 @@ function present(button,id,name) {
   }
   sizePanel();
   content.scrollTop = 0;
-  if(!replacing) transition(false).catch(()=>{});
+  if(!replacing) transition(false,startTime).catch(()=>{});
 }
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
