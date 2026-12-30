@@ -158,7 +158,7 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
         }
     }
     if key == "bookorbit" {
-        for (name, id) in ctx.books().ok_or("origin")?.groups() {
+        for (name, id) in ctx.books().ok_or("origin")?.libraries() {
             part(name.as_bytes());
             part(&id.to_be_bytes());
         }
@@ -412,6 +412,22 @@ mod tests {
         let mut ctx = Context::network();
         ctx.settings = Some(Arc::new(crate::appdata::validate(yaml.as_bytes()).unwrap()));
         ctx
+    }
+
+    #[test]
+    fn bookorbit_spelling_is_part_of_the_private_source() {
+        let origin = |books| {
+            let ctx = Context::offline().with_books(serde_json::from_value(books).unwrap());
+            token(&ctx, &[8; 32], "bookorbit").unwrap()
+        };
+        assert_ne!(
+            origin(serde_json::json!({"bd":4})),
+            origin(serde_json::json!({"bandes_dessinees":4}))
+        );
+        assert_ne!(
+            origin(serde_json::json!({"manga":4})),
+            origin(serde_json::json!({"mangas":4}))
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ fn calendar_scope(ctx: &Context) -> Value {
 }
 fn book_scope(ctx: &Context) -> Option<String> {
     use sha2::{Digest, Sha256};
-    let groups = ctx.books()?.groups().collect::<Vec<_>>();
+    let groups = ctx.books()?.libraries().collect::<Vec<_>>();
     if groups.is_empty() {
         return None;
     }

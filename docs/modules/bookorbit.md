@@ -16,7 +16,20 @@ La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L�
 
 Dans `.env`, `NEXT_BOOKORBIT_URL` et `BOOKORBIT_API` doivent donner accès à la liste des bibliothèques et à la lecture des livres et vignettes autorisés. Dans `config.yaml`, remplacez les numéros fictifs par des identifiants positifs distincts. Supprimez les clés des rubriques à exclure.
 
-Le réglage partagé `collectes.additions` vaut 300 s par défaut, au minimum 60 s. Une rubrique omise ne déclenche aucune lecture de livre ou de vignette. Le numéro et le nom doivent correspondre exactement à `BD`, `Comics`, `Livres` ou `Manga`. Une bibliothèque renommée, inconnue ou audio n’est jamais réaffectée. Vérifiez ces paires si la source est indisponible. La variable initiale est `NEXT_REFRESH_ADDITIONS`.
+Le réglage partagé `collectes.additions` vaut 300 s par défaut, au minimum 60 s. Sa variable initiale est `NEXT_REFRESH_ADDITIONS`. Une rubrique omise ne déclenche aucune lecture de livre ou de vignette.
+
+Pour chaque rubrique, choisissez la clé qui correspond **au nom exact** dans BookOrbit. Le portail vérifie aussi le numéro. Il refuse les paires ambiguës et ne réaffecte jamais une bibliothèque renommée, inconnue ou audio.
+
+| Rubrique publique | Nom exact dans BookOrbit | Clé privée |
+| --- | --- | --- |
+| BD | BD | `bd` |
+| BD | Bandes dessinées | `bandes_dessinees` |
+| Comics | Comics | `comics` |
+| Livres | Livres | `livres` |
+| Manga | Manga | `manga` |
+| Manga | Mangas | `mangas` |
+
+Utilisez une seule clé par rubrique. Par exemple, `bookorbit: {bandes_dessinees: 31, mangas: 46}` active deux rubriques. Les numéros sont fictifs. Si vous changez une clé, le portail attend un relevé de la nouvelle source avant de publier ses données, même si le numéro reste identique.
 
 Les présentations distinguent l’album cartonné, le fascicule, le livre relié et le tome. Chaque rubrique peut être vide, partielle, ancienne ou expirée indépendamment des autres. Les [galeries](../guide.md#galeries) ouvrent sur le dernier ajout. Les boutons, les flèches et le balayage changent de titre. Une actualisation conserve la sélection et la pause tant que le titre reste accessible. Une image manquante laisse le texte visible.
 

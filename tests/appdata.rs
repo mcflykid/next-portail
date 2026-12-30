@@ -402,6 +402,103 @@ fn managed_projection_is_limited_and_restores_real_dates_without_a_live_source()
 }
 
 #[test]
+fn bookorbit_spelling_change_at_same_id_revokes_only_books_during_outage() {
+    use next_portal::{Context, engine::Engine};
+
+    // Horloge fixe pour ne jamais traverser minuit entre deux tentatives.
+    let now = 1_800_000_000;
+    for (group, old, new, name, id, hot) in [
+        ("BD", "bd", "bandes_dessinees", "BD", 4, false),
+        ("BD", "bandes_dessinees", "bd", "Bandes dessinées", 4, true),
+        ("Manga", "manga", "mangas", "Manga", 1, true),
+        ("Manga", "mangas", "manga", "Mangas", 1, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let data = root.join("appdata");
+        let out = root.join("out");
+        fs::create_dir(&data).unwrap();
+        let path = data.join("config.yaml");
+        let yaml = |key: &str| {
+            config(
+                "Galeries",
+                &format!(
+                    "  - {{id: radarr, categorie: accueil, lien: 'https://example.invalid/films/'}}\n  - {{id: bookorbit, categorie: accueil, lien: 'https://example.invalid/livres/'}}\nbookorbit: {{{key}: {id}}}\n"
+                ),
+            )
+        };
+        let sheet = || -> Value {
+            serde_json::from_slice(&fs::read(out.join("current/nouveautes.json")).unwrap()).unwrap()
+        };
+        fs::write(&path, yaml(old)).unwrap();
+        let initial = Context::mock(now, move |service, endpoint| {
+            match (service,endpoint) {
+            ("plex","/library/sections")=>Ok(br#"<MediaContainer><Directory key="1" type="movie"/></MediaContainer>"#.to_vec()),
+            ("plex",p) if p.starts_with("/library/sections/1/")=>Ok(format!(r#"<MediaContainer><Video type="movie" ratingKey="7" title="Horizon" addedAt="{}"/></MediaContainer>"#,now-1).into_bytes()),
+            ("bookorbit","/api/v1/libraries")=>Ok(serde_json::json!([{"id":id,"name":name}]).to_string().into_bytes()),
+            ("bookorbit",p) if p==format!("/api/v1/libraries/{id}/books")=>Ok(serde_json::json!({"page":0,"size":50,"total":1,"items":[{"id":101,"title":"Ouvrage témoin","addedAt":now-1}]}).to_string().into_bytes()),
+            ("bookorbit","/api/v1/books/101/thumbnail")=>Ok(include_bytes!("../src/demo-art/101.jpg").to_vec()),
+            _=>Err("timeout"),
+        }
+        });
+        let mut engine = Engine::managed(initial, &out, &data).unwrap();
+        engine.install(Path::new("site")).unwrap();
+        engine.once(Path::new("site/modules")).unwrap();
+        drop(engine);
+        let before = index(root);
+        let first = sheet();
+        assert!(first[group][0]["cover"].is_string());
+        for name in [group, "Films"] {
+            assert!(first[name][0].is_object());
+            assert!(before["additions"]["counts"][name].is_number());
+        }
+        let modules = Path::new("site/modules");
+        let open = |at| {
+            let ctx = Context::mock(at, |_, _| Err("timeout"));
+            let mut engine = Engine::managed(ctx, &out, &data).unwrap();
+            engine.install(Path::new("site")).unwrap();
+            engine
+        };
+
+        // Témoin à droits inchangés. Seule SQLite peut restaurer la fiche.
+        fs::rename(&out, root.join("initial")).unwrap();
+        let mut engine = open(now + 30);
+        engine.once(modules).unwrap();
+        assert_eq!(index(root)["status"]["bookorbit"]["state"], "stale");
+        assert_eq!(sheet(), first);
+
+        fs::write(&path, yaml(new)).unwrap();
+        if !hot {
+            drop(engine);
+            fs::rename(&out, root.join("before-change")).unwrap();
+            engine = open(now + 60);
+        }
+        // La panne persiste à la première lecture et à la reprise suivante.
+        for retry in [false, true] {
+            if retry {
+                drop(engine);
+                fs::rename(&out, root.join("after-change")).unwrap();
+                engine = open(now + 90);
+            }
+            engine.once(modules).unwrap();
+            let index = index(root);
+            let current = sheet();
+            assert_eq!(index["status"]["bookorbit"]["state"], "unavailable");
+            assert!(index["status"]["bookorbit"]["lastSuccess"].is_null());
+            assert!(index["galleryStatus"].get(group).is_none());
+            assert!(index["additions"]["counts"].get(group).is_none());
+            assert!(current.get(group).is_none());
+            assert_eq!(current["Films"], first["Films"]);
+            assert_eq!(index["status"]["radarr"]["state"], "stale");
+            assert_eq!(
+                index["galleryStatus"]["Films"]["at"],
+                before["galleryStatus"]["Films"]["at"]
+            );
+        }
+    }
+}
+
+#[test]
 fn old_volume_keeps_its_contents_but_is_not_a_source_of_public_documents() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -228,6 +228,7 @@ mod tests {
             comics: None,
             livres: None,
             manga: Some(30),
+            ..Default::default()
         });
         ctx.settings = Some(Arc::new(config));
         let input = json!({"BD":[{"title":"L'île","pages":123,"_bookId":HIDDEN,"cover":HIDDEN,"ref":HIDDEN}],

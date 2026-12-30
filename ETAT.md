@@ -17,6 +17,10 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 ## Réservations et prochaine action
 
+- E1 · 01 réserve également `src/modules/export.rs` et `tests/appdata.rs` pour la reprise des fiches. 02 a préparé sur copie le test de reprise SQLite pour relecture et intégration par 01.
+
+- E1 · 01 réserve le couplage strict des noms BookOrbit avec les identifiants privés, `src/settings.rs`, `src/origins.rs`, `src/modules/additions/connector.rs`, `src/public.rs`, `tests/config.rs`, les seules initialisations Rust touchées, `config.example.yaml`, les notices correspondantes et le suivi. L’essai de migration a été refusé avant toute écriture. Conserver les quatre rubriques publiques sans inférence de nom. Revue indépendante par 10 avant envoi.
+
 - E · 01 a consigné l’accord et les preuves de la recette locale. `ETAT.md` libéré. À chaque reprise, rapprocher la branche, la demande de fusion, les contrôles, les images publiées et le service qui s’exécute avant de poursuivre.
 
 **Première action à la reprise** — recouper branche, réservations, écarts et dernières preuves de la 0.3.0. Procéder par différences sur un banc de développement isolé. Ne jamais modifier les références stables, lancer une publication ni utiliser la pile de production pendant ces essais.

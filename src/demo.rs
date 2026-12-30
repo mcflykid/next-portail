@@ -134,6 +134,7 @@ pub fn context() -> Context {
      comics: Some(2),
      livres: Some(3),
      manga: Some(1),
+     ..Default::default()
  }).realtime()
 }
 #[cfg(test)]

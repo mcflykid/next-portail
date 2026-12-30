@@ -480,7 +480,7 @@ fn gallery(ctx: &Context, frame: &Value, out: &mut Value) {
     let books = ctx
         .books()
         .filter(|_| ctx.owns("bookorbit", "additions") && ctx.enabled("bookorbit"))
-        .map(|books| books.groups().collect::<Vec<_>>());
+        .map(|books| books.libraries().collect::<Vec<_>>());
     // Les quatre cadrans lisent la même fiche, y compris si seul BookOrbit reste.
     let scopes = &frame["catalogScopes"];
     out["catalogScopes"]["additions"] = scope((
@@ -806,6 +806,7 @@ mod tests {
             comics: None,
             livres: Some(73),
             manga: Some(74),
+            ..Default::default()
         });
         ctx.settings = Some(settings.clone().into());
         let data = project(&ctx, &frame);
@@ -856,6 +857,26 @@ mod tests {
     }
 
     #[test]
+    fn bookorbit_spelling_changes_the_public_scope_but_never_the_labels() {
+        let frame = json!({"timestamp":100,"versions":{"additions":"0123456789abcdef0123"},
+            "additions":{"counts":{"BD":2,"Manga":3,"Mangas":18,"Bandes dessinées":16}}});
+        let view = |books| {
+            let ctx = active(&["bookorbit", "additions"])
+                .with_books(serde_json::from_value(books).unwrap());
+            project(&ctx, &frame)
+        };
+        let a = view(json!({"bd":7,"manga":8}));
+        let b = view(json!({"bandes_dessinees":7,"mangas":8}));
+        assert_eq!(b["additions"]["counts"], json!({"BD":2,"Manga":3}));
+        assert_eq!(a["additions"], b["additions"]);
+        assert_ne!(
+            a["catalogScopes"]["additions"],
+            b["catalogScopes"]["additions"]
+        );
+        assert!(!b.to_string().contains("Mangas") && !b.to_string().contains("Bandes dessinées"));
+    }
+
+    #[test]
     fn configured_manga_does_not_restore_the_unscoped_legacy_group() {
         let mut ctx = active(&["bookorbit", "additions"]);
         let mut settings = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
@@ -864,6 +885,7 @@ mod tests {
             comics: None,
             livres: None,
             manga: Some(8),
+            ..Default::default()
         });
         ctx.settings = Some(settings.into());
         let data = project(

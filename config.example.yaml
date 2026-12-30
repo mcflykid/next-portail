@@ -54,6 +54,9 @@
 # Les identifiants doivent être positifs et distincts. Aucune bibliothèque
 # audio ne doit être autorisée. Ces identifiants restent privés.
 # bookorbit: {bd: 11, comics: 12, livres: 13, manga: 14}
+# Chaque clé vérifie le nom exact. Pour « Bandes dessinées », remplacez
+# bd par bandes_dessinees. Pour « Mangas », remplacez manga par mangas.
+# Une seule clé par rubrique. Les titres publics restent BD et Manga.
 #
 # Alertes
 # Les seuils de cpu, ram et stockage s’expriment en pourcentage.

@@ -226,6 +226,12 @@ pub struct BookOrbit {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    pub bandes_dessinees: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub comics: Option<i64>,
     #[serde(
         default,
@@ -239,18 +245,41 @@ pub struct BookOrbit {
         skip_serializing_if = "Option::is_none"
     )]
     pub manga: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mangas: Option<i64>,
 }
 
 impl BookOrbit {
-    pub fn groups(&self) -> impl Iterator<Item = (&'static str, i64)> {
+    // Noms exacts côté source. Les utiliser aussi pour identifier les données
+    // réutilisables après une modification de la configuration.
+    pub(crate) fn libraries(&self) -> impl Iterator<Item = (&'static str, i64)> {
         [
             ("BD", self.bd),
+            ("Bandes dessinées", self.bandes_dessinees),
             ("Comics", self.comics),
             ("Livres", self.livres),
             ("Manga", self.manga),
+            ("Mangas", self.mangas),
         ]
         .into_iter()
         .filter_map(|(name, id)| id.map(|id| (name, id)))
+    }
+
+    // Une rubrique d'affichage n'autorise jamais à elle seule une lecture.
+    pub(crate) fn group(name: &str) -> &str {
+        match name {
+            "Bandes dessinées" => "BD",
+            "Mangas" => "Manga",
+            other => other,
+        }
+    }
+
+    pub fn groups(&self) -> impl Iterator<Item = (&'static str, i64)> {
+        self.libraries().map(|(name, id)| (Self::group(name), id))
     }
 }
 
@@ -375,9 +404,11 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "lien",
         "url",
         "bd",
+        "bandes_dessinees",
         "comics",
         "livres",
         "manga",
+        "mangas",
         "debut",
         "fin",
         "mesure",
@@ -578,19 +609,28 @@ impl Settings {
             }
         }
         if let Some(book) = &self.bookorbit {
+            let path = PathKey::from("bookorbit");
+            check(
+                book.bd.is_none() || book.bandes_dessinees.is_none(),
+                &path,
+                "bandes_dessinees",
+            )?;
+            check(
+                book.manga.is_none() || book.mangas.is_none(),
+                &path,
+                "mangas",
+            )?;
             let mut ids = BTreeSet::new();
             for (field, value) in [
                 ("bd", book.bd),
+                ("bandes_dessinees", book.bandes_dessinees),
                 ("comics", book.comics),
                 ("livres", book.livres),
                 ("manga", book.manga),
+                ("mangas", book.mangas),
             ] {
                 if let Some(value) = value {
-                    check(
-                        value > 0 && ids.insert(value),
-                        &PathKey::from("bookorbit"),
-                        field,
-                    )?;
+                    check(value > 0 && ids.insert(value), &path, field)?;
                 }
             }
         }

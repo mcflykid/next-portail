@@ -19,8 +19,11 @@ pub fn active(ctx: &Context, source: &str) -> bool {
 fn book_permissions(ctx: &Context) -> Option<&BookOrbit> {
     let books = ctx.books()?;
     let mut ids = BTreeSet::new();
+    let mut groups = BTreeSet::new();
     (ctx.enabled("bookorbit")
-        && books.groups().all(|(_, id)| id > 0 && ids.insert(id))
+        && books
+            .groups()
+            .all(|(name, id)| id > 0 && ids.insert(id) && groups.insert(name))
         && !ids.is_empty())
     .then_some(books)
 }
@@ -584,15 +587,17 @@ fn since_count(
     Ok(total.min(low * 50))
 }
 
-fn book_group<'a>(libraries: &'a [Value], group: &str, id: i64) -> Result<&'a Value> {
-    // Une correspondance sur un seul champ est un conflit, jamais un repli.
+fn book_group<'a>(libraries: &'a [Value], name: &str, id: i64) -> Result<&'a Value> {
+    // Les deux libellés d'une même rubrique peuvent signaler une ambiguïté.
+    // Seule la paire exacte déclarée permet de charger les ouvrages.
     let mut candidates = libraries.iter().filter(|library| {
-        library["id"].as_i64() == Some(id) || library["name"].as_str() == Some(group)
+        library["id"].as_i64() == Some(id)
+            || library["name"].as_str().map(BookOrbit::group) == Some(BookOrbit::group(name))
     });
     let library = candidates.next().ok_or(MISSING_LIBRARY)?;
     if candidates.next().is_some()
         || library["id"].as_i64() != Some(id)
-        || library["name"].as_str() != Some(group)
+        || library["name"].as_str() != Some(name)
         || audio(library)
     {
         return Err(LIBRARY_MISMATCH);
@@ -656,11 +661,11 @@ fn book_source(ctx: &Context, now: i64) -> Result<Value> {
     let mut selected = Vec::new();
     let mut ids = Map::new();
     let mut conflict = None;
-    for (group, id) in books.groups() {
-        match book_group(libraries, group, id) {
+    for (name, id) in books.libraries() {
+        match book_group(libraries, name, id) {
             Ok(library) => {
-                ids.insert(group.into(), json!(id));
-                selected.push((group, id, library));
+                ids.insert(name.into(), json!(id));
+                selected.push((BookOrbit::group(name), id, library));
             }
             Err(reason) if conflict.is_none() || reason == LIBRARY_MISMATCH => {
                 conflict = Some(reason)
@@ -997,6 +1002,7 @@ mod tests {
             comics: Some(2),
             livres: Some(3),
             manga: Some(1),
+            ..Default::default()
         }
     }
 
@@ -1095,6 +1101,86 @@ mod tests {
             assert!(d["bookorbit"]["groups"]["BD"][0]["cover"].is_string());
             assert!(!d.to_string().contains("sentinelle"));
             assert!(ctx.cache_get("bookorbit_page:4:0:3000").is_some());
+        }
+    }
+
+    #[test]
+    fn bookorbit_explicit_library_names_keep_public_groups_and_exclude_other_rows() {
+        let books: BookOrbit = serde_json::from_value(json!({
+            "bandes_dessinees": 4, "comics": 2, "livres": 3, "mangas": 1
+        }))
+        .unwrap();
+        let ctx = Context::mock(180000, |_, path| {
+            let data = match path {
+                "/api/v1/libraries" => json!([
+                    {"id": 1, "name": "Mangas"}, {"id": 2, "name": "Comics"},
+                    {"id": 3, "name": "Livres"}, {"id": 4, "name": "Bandes dessinées"},
+                    {"id": 5, "name": "Livres audio"}, {"id": 6, "name": "Autre"}
+                ]),
+                "/api/v1/libraries/1/books"
+                | "/api/v1/libraries/2/books"
+                | "/api/v1/libraries/3/books"
+                | "/api/v1/libraries/4/books" => json!({"page":0,"size":50,"total":0,"items":[]}),
+                _ => panic!("bibliothèque hors sélection"),
+            };
+            Ok(data.to_string().into_bytes())
+        })
+        .with_books(books);
+        let sample = book_source(&ctx, 180000).unwrap();
+        assert_eq!(
+            sample["bookorbit"]["counts"],
+            json!({"BD":0,"Comics":0,"Livres":0,"Manga":0})
+        );
+        assert_eq!(
+            sample["bookorbit"]["groups"],
+            json!({"BD":[],"Comics":[],"Livres":[],"Manga":[]})
+        );
+        assert_eq!(
+            ctx.cache_get("bookorbit_library_ids"),
+            Some(json!({
+                "Bandes dessinées":4, "Comics":2, "Livres":3, "Mangas":1
+            }))
+        );
+    }
+
+    #[test]
+    fn bookorbit_explicit_library_names_refuse_fallback_and_ambiguity_before_loading() {
+        for (settings, inventory) in [
+            (json!({"mangas":1}), json!([{"id":1,"name":"Manga"}])),
+            (
+                json!({"mangas":1}),
+                json!([{"id":1,"name":"Mangas","type":"AUDIOBOOK"}]),
+            ),
+            (
+                json!({"mangas":1}),
+                json!([{"id":1,"name":"Mangas"},{"id":2,"name":"Manga"}]),
+            ),
+            (
+                json!({"manga":1}),
+                json!([{"id":1,"name":"Manga"},{"id":2,"name":"Mangas"}]),
+            ),
+            (json!({"bandes_dessinees":1}), json!([{"id":1,"name":"BD"}])),
+            (
+                json!({"bandes_dessinees":1}),
+                json!([{"id":1,"name":"Bandes dessinées"},{"id":2,"name":"Bandes dessinées"}]),
+            ),
+            (
+                json!({"bandes_dessinees":1}),
+                json!([{"id":1,"name":"Bandes dessinées"},{"id":1,"name":"Livres audio"}]),
+            ),
+            (
+                json!({"bandes_dessinees":1}),
+                json!([{"id":1,"name":"Livres audio"}]),
+            ),
+        ] {
+            let ctx = Context::mock(180000, move |_, path| {
+                assert_eq!(path, "/api/v1/libraries");
+                Ok(inventory.to_string().into_bytes())
+            })
+            .with_books(serde_json::from_value(settings).unwrap());
+            ctx.cache_put("bookorbit_cover:77", json!("interdit"), 3600);
+            assert_eq!(book_source(&ctx, 180000), Err(LIBRARY_MISMATCH));
+            assert!(ctx.cache_get("bookorbit_cover:77").is_none());
         }
     }
 

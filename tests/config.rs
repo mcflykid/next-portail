@@ -216,6 +216,33 @@ fn private_authorizations_are_explicit_positive_and_distinct() {
 }
 
 #[test]
+fn bookorbit_distinct_spelling_requires_an_explicit_key() {
+    let source = VALID.replace("bd: 9, manga: 51", "bandes_dessinees: 9, mangas: 51");
+    let settings = parse(&source).unwrap();
+    let yaml = settings.to_yaml().unwrap();
+    assert!(yaml.contains("bandes_dessinees: 9") && yaml.contains("mangas: 51"));
+    assert!(parse(&yaml).unwrap() == settings);
+    assert_eq!(
+        settings.bookorbit.unwrap().groups().collect::<Vec<_>>(),
+        [("BD", 9), ("Livres", 73), ("Manga", 51)]
+    );
+    for value in [
+        "bandes_dessinees: 9, bd: 10",
+        "mangas: 31",
+        "mangas: 51",
+        "bandes_dessinees: 0",
+        "bandes_dessinees: 73",
+        "bandes_dessinees: null",
+        "bandes_dessinees: Livres audio",
+    ] {
+        rejected("bd: 9", value);
+    }
+    rejected("manga: 51", "mangas: 9");
+    rejected("manga: 51", "mangas: -1");
+    rejected("manga: 51", "mangas: null");
+}
+
+#[test]
 fn service_and_standalone_links_reject_private_or_executable_values() {
     for url in [
         "https://user:prive@example.invalid/",

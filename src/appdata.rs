@@ -91,6 +91,7 @@ fn defaults(ctx: &Context) -> std::result::Result<Vec<u8>, Diagnostic> {
             comics: Some(2),
             livres: Some(3),
             manga: Some(1),
+            ..Default::default()
         });
     }
     let bytes = defaults.to_yaml()?.into_bytes();
