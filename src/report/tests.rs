@@ -416,3 +416,200 @@ fn a_single_peak_followed_by_a_normal_sample_does_not_imply_stable_load() {
     assert_eq!(second["events"], json!([]));
     assert_eq!(second["report"]["recoveries"], json!([]));
 }
+
+#[test]
+fn missing_secondary_critical_reading_cannot_turn_green() {
+    for (id, key, code) in [
+        ("storage", "storage", "host_free"),
+        ("cpu", "system", "temperature"),
+        ("dsm", "dsm", "nas_free"),
+    ] {
+        let s = config(&[id]);
+        let frame = |at, measured| {
+            let mut p = fresh(id, key, at);
+            p[key] = match id {
+                "storage" => {
+                    json!({"root":{"total":100,"used":40,"free":60,"percent":40},"shared":true})
+                }
+                "cpu" => json!({"cpu":12}),
+                _ => json!({"cpu":10,"ram":10}),
+            };
+            if measured {
+                match id {
+                    "storage" => {
+                        p[key]["data"] = json!({"total":100,"used":98,"free":2,"percent":98})
+                    }
+                    "cpu" => {
+                        p[key]["temp"] = json!(95);
+                        p[key]["temperatures"] = json!([[at, 95]]);
+                    }
+                    _ => p[key]["volume"] = json!({"total":1_000_000_000,"free":10_000_000}),
+                }
+            }
+            p
+        };
+        let warning = build(&frame(1000, true), &s, &Value::Null);
+        let mut result = build(&frame(1060, true), &s, &warning);
+        assert_eq!(result["report"]["level"], "critical", "{id}");
+        for at in [1070, 1130] {
+            result = build(&frame(at, false), &s, &result);
+            assert_eq!(result["report"]["level"], "unknown", "{id}");
+            assert_eq!(result["report"]["incidents"][0]["module"], id);
+            assert_eq!(result["memory"][code]["active"], "critical");
+            assert_eq!(result["events"], json!([]));
+            assert_eq!(result["report"]["recoveries"], json!([]));
+            assert!(!result["report"].to_string().contains("95 °C"));
+        }
+        let again = build(&frame(1150, true), &s, &result);
+        assert_eq!(again["events"], json!([]));
+        assert_eq!(again["report"]["incidents"][0]["since"], 1000);
+    }
+}
+
+#[test]
+fn running_is_not_healthy_and_partial_counts_can_confirm_an_error() {
+    let s = config(&["airvpn", "dockhand"]);
+    let mut p = fresh("airvpn", "vpn", 1900);
+    p["vpn"] = json!("starting");
+    p["observed"]["maintenance"] = json!(1900);
+    p["status"]["dockhand"] = json!({"state":"fresh","lastSuccess":1900});
+    p["maintenance"] = json!({"total":2,"running":2,"unhealthy":0});
+    let ok = build(&p, &s, &Value::Null);
+    assert!(!ok["report"].to_string().contains("opérationnels"));
+    assert!(
+        ok["report"]["verified"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("exécution")
+    );
+    p["status"]["dockhand"]["state"] = json!("partial");
+    p["maintenance"] = json!({"total":2,"running":null,"unhealthy":1});
+    let partial = build(&p, &s, &ok);
+    assert_eq!(partial["report"]["level"], "warning");
+    assert_eq!(partial["report"]["incidents"][0]["module"], "dockhand");
+    assert!(
+        partial["report"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("erreur")
+    );
+    p["maintenance"]["unhealthy"] = json!(0);
+    assert_eq!(build(&p, &s, &partial)["report"]["level"], "unknown");
+}
+
+#[test]
+fn an_observed_gap_interrupts_confirmation_even_when_the_chart_spans_it() {
+    let s = config(&["cpu"]);
+    let reading = |t| {
+        let mut p = fresh("cpu", "system", t);
+        p["system"] = json!({"cpu":99,"history":[[1000,99,null],[1060,99,null],[t,99,null]]});
+        p
+    };
+    let mut first = reading(1000);
+    first["system"]["history"] = json!([[1000, 99, null]]);
+    let first = build(&first, &s, &Value::Null);
+    let stale = json!({"timestamp":1030,"status":{"cpu":{"state":"stale","lastSuccess":1000}}});
+    let gap = build(&stale, &s, &first);
+    let resumed = build(&reading(1060), &s, &gap);
+    assert_eq!(resumed["events"], json!([]));
+    assert_eq!(resumed["report"]["level"], "warning");
+    assert_eq!(resumed["report"]["incidents"][0]["since"], 1060);
+    assert!(
+        !resumed["report"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("reste au niveau critique")
+    );
+    let confirmed = build(&reading(1120), &s, &resumed);
+    assert_eq!(confirmed["events"][0]["since"], 1060);
+    assert_eq!(confirmed["report"]["level"], "critical");
+}
+
+#[test]
+fn report_uses_only_public_known_raid_operations_with_a_valid_progress() {
+    let s = config(&["raid"]);
+    let mut p = fresh("raid", "raid", 800);
+    p["raid"] = json!("busy");
+    p["disks"] = json!([{"slot":1,"state":"sync","ok":true}]);
+    p["operation"] = json!({"action":"recover","percent":24.2,"device":"private-sentinel-test"});
+    let text = build(&p, &s, &Value::Null)["report"].to_string();
+    assert!(text.contains("24,2 %") && text.contains("reconstruction"));
+    assert!(!text.contains("private-sentinel-test"));
+    for op in [
+        json!({"action":"recover","percent":148}),
+        json!({"action":"private-sentinel-test","percent":16}),
+    ] {
+        p["operation"] = op;
+        let text = build(&p, &s, &Value::Null)["report"].to_string();
+        assert!(!text.contains("private-sentinel-test") && !text.contains('%'));
+    }
+}
+
+#[test]
+fn fewer_smart_or_container_checks_do_not_prove_a_recovery() {
+    for (id, key) in [("raid", "raid"), ("dockhand", "maintenance")] {
+        let s = config(&[id]);
+        let frame = |at, count, ok| {
+            let mut p = fresh(id, key, at);
+            if id == "raid" {
+                p[key] = json!("healthy");
+                p["disks"] = if count == 1 {
+                    json!([{"ok":true}])
+                } else {
+                    json!([{"ok":ok},{"ok":true}])
+                };
+            } else {
+                p[key] = json!({"total":count,"running":count,"unhealthy":if ok {0} else {1}});
+            }
+            p
+        };
+        let pending = build(&frame(1000, 2, false), &s, &Value::Null);
+        let mut result = build(&frame(1060, 2, false), &s, &pending);
+        assert_eq!(result["events"][0]["kind"], "open");
+        for at in [1090, 1150] {
+            result = build(&frame(at, 1, true), &s, &result);
+            assert_eq!(result["report"]["level"], "unknown", "{id}");
+            assert_eq!(result["events"], json!([]));
+            assert_eq!(result["report"]["recoveries"], json!([]));
+        }
+        let wait = build(&frame(1180, 2, true), &s, &result);
+        assert_eq!(wait["events"], json!([]));
+        let recovered = build(&frame(1240, 2, true), &s, &wait);
+        assert_eq!(recovered["events"][0]["kind"], "recovery", "{id}");
+        assert!(!recovered["report"].to_string().contains("opérationnels"));
+    }
+}
+
+#[test]
+fn an_undated_temperature_cannot_borrow_the_cpu_timestamp() {
+    let s = config(&["cpu"]);
+    for chart in [json!([]), json!([[999, 45]]), json!([[1090, 95]])] {
+        let mut result = Value::Null;
+        for at in [1000, 1060] {
+            let mut p = fresh("cpu", "system", at);
+            p["system"] = json!({"cpu":12,"temp":95,"temperatures":chart});
+            result = build(&p, &s, &result);
+            assert_eq!(result["report"]["level"], "unknown");
+            assert_eq!(result["events"], json!([]));
+        }
+    }
+}
+
+#[test]
+fn a_short_normal_reading_survives_chart_downsampling() {
+    for id in ["cpu", "ram"] {
+        let s = config(&[id]);
+        let mut history = Vec::<Value>::new();
+        let mut result = Value::Null;
+        for (t, v) in [(1000, 98), (1030, 22), (1040, 98), (1060, 98)] {
+            let mut p = fresh(id, "system", t);
+            history.retain(|v| v[0].as_i64().unwrap() / 30 < t / 30);
+            history.push(json!([t, v, v]));
+            p["system"] = json!({(id):v,"history":history});
+            result = build(&p, &s, &result);
+            assert_eq!(result["events"], json!([]), "{id} {t}");
+        }
+        assert_eq!(result["report"]["level"], "warning");
+        assert_eq!(result["report"]["incidents"][0]["since"], 1040);
+    }
+}

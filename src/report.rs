@@ -49,7 +49,7 @@ impl Reading {
             "freebox-delta" => "La Freebox confirme le retour de la connexion Internet.",
             "smart" => "Les nouveaux tests SMART ne signalent plus d’erreur.",
             "raid" => "Le RAID est de nouveau fonctionnel.",
-            "dockhand" => "Les conteneurs observés sont de nouveau opérationnels.",
+            "dockhand" => "Les conteneurs observés sont de nouveau en cours d’exécution, sans erreur signalée.",
             "c411" => "La Seedbox ne signale plus de transfert en attente de sources.",
             "cpu" => "La charge du processeur est repassée sous le seuil d’alerte.",
             "temperature" => "La température du processeur est repassée sous le seuil d’alerte.",
@@ -119,6 +119,10 @@ struct Trace {
     candidate: Level,
     started: Option<i64>,
     recovered: Option<i64>,
+    #[serde(default)]
+    coverage: u64,
+    #[serde(default)]
+    slots: Vec<u64>,
 }
 impl Trace {
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
@@ -157,6 +161,42 @@ impl Trace {
             })
     }
 
+    // La disparition du disque ou du conteneur en erreur ne valide pas
+    // son rétablissement. Ne conserver ni inventaire, ni identifiant privé.
+    fn compare_coverage(&mut self, row: &mut Reading, public: &Value) {
+        let count = match row.code {
+            "dockhand" => public["maintenance"]["total"].as_u64().unwrap_or_default(),
+            "smart" => public["disks"].as_array().map_or(0, |v| v.len() as u64),
+            _ => return,
+        };
+        let disks = public["disks"].as_array().map_or(&[][..], Vec::as_slice);
+        if row.level >= Warning {
+            self.coverage = self.coverage.max(count);
+            if row.code == "smart" {
+                for slot in disks
+                    .iter()
+                    .filter(|d| d["ok"] == false)
+                    .filter_map(|d| d["slot"].as_u64())
+                {
+                    if !self.slots.contains(&slot) && self.slots.len() < 256 {
+                        self.slots.push(slot);
+                    }
+                }
+            }
+        } else if row.level == Level::Ok
+            && self.active >= Warning
+            && (count < self.coverage
+                || self
+                    .slots
+                    .iter()
+                    .any(|slot| !disks.iter().any(|d| d["slot"] == *slot && d["ok"] == true)))
+        {
+            *row = Reading::new(row.module, row.title, row.at, Unknown,
+                format!("{} · Le périmètre des vérifications a changé. Le rétablissement reste à confirmer.",row.title))
+                .code(row.code);
+        }
+    }
+
     fn observe(
         &mut self,
         row: &mut Reading,
@@ -179,7 +219,14 @@ impl Trace {
         let fresh = at > self.last;
         let gap = at - self.last > row.lifetime(s);
         if self.candidate != row.level || gap || self.started.is_none() {
-            self.started = Some(row.since.unwrap_or(at));
+            // À la toute première mesure seule, la courbe peut fournir le
+            // début. Ensuite une mesure normale ou une lacune observée prime
+            // toujours sur le sous-échantillonnage du graphique.
+            self.started = Some(if self.last == 0 {
+                row.since.unwrap_or(at)
+            } else {
+                at
+            });
         }
         self.candidate = row.level;
         self.last = at;
@@ -201,6 +248,9 @@ impl Trace {
                 row.level = Warning;
                 row.since = Some(start);
                 row.advice = None;
+                if row.code == "cpu" {
+                    row.fact = "La charge du processeur est élevée.".to_owned();
+                }
                 row.fact
                     .push_str(" Un nouveau relevé doit confirmer la durée de cette situation.");
             }
@@ -210,6 +260,8 @@ impl Trace {
                 events.push(json!({"code":row.code,"kind":"recovery","level":Level::Ok,
                     "at":at,"since":self.since,"text":text}));
                 self.recovered = Some(at);
+                self.coverage = 0;
+                self.slots.clear();
                 self.since = None;
                 self.active = Level::Ok;
             } else {
@@ -249,10 +301,15 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
             continue;
         }
         let mut trace = Trace::restore(&previous["memory"][row.code], now, row.code, settings);
+        trace.compare_coverage(row, public);
         if let Some(recovery) = trace.observe(row, settings, now, &mut events) {
             recoveries.push(recovery);
         }
-        if trace.active >= Warning || trace.candidate >= Warning || trace.recovered.is_some() {
+        if trace.active >= Warning
+            || trace.candidate >= Warning
+            || trace.recovered.is_some()
+            || (trace.last > 0 && matches!(row.code, "cpu" | "ram"))
+        {
             memory[row.code] = json!(trace);
         }
     }
@@ -277,6 +334,28 @@ pub fn build(public: &Value, settings: &Settings, previous: &Value) -> Value {
         if held.active >= Warning {
             held.started = None;
             memory[code] = json!(held);
+            // Si la source principale attend encore sa première réponse,
+            // elle indique déjà le manque. Ne pas répéter l'ancien détail.
+            if !rows.iter().any(|r| r.module == id && r.level == Unknown) {
+                let title = match code {
+                    "temperature" => "Température",
+                    "smart" => "Santé des disques",
+                    "nas_free" => "Volume du NAS",
+                    "host_free" => "Volume de l’hôte",
+                    "local_free" => "Volume du conteneur",
+                    _ => "Volume du portail",
+                };
+                rows.push(
+                    Reading::new(
+                        id,
+                        title,
+                        None,
+                        Unknown,
+                        format!("{title} · Le dernier incident n’a pas pu être revérifié."),
+                    )
+                    .code(code),
+                );
+            }
         }
     }
     rows.sort_by_key(|r| Reverse(r.level));

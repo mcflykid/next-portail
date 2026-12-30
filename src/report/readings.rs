@@ -201,20 +201,23 @@ fn service(id: &'static str, title: &'static str, p: &Value, at: i64) -> Option<
         "dockhand" => {
             let m = &p["maintenance"];
             let total = m["total"].as_u64()?;
-            let running = m["running"].as_u64()?;
+            let running = m["running"].as_u64();
             let unhealthy = m["unhealthy"].as_u64()?;
-            if total == 0 || running > total || unhealthy > running {
+            if total == 0 || running.is_some_and(|n| n > total) || unhealthy > running.unwrap_or(total) {
                 return None;
             }
-            let n = running - unhealthy;
-            if n == total {
-                item(Ok, "Tous les conteneurs observés sont opérationnels.")
-            } else {
+            if running == Some(total) && unhealthy == 0 {
+                item(Ok, "Les conteneurs observés sont en cours d’exécution, sans erreur signalée.")
+            } else if let Some(n) = running {
                 item(
                     Warning,
                     "Certains conteneurs sont arrêtés ou signalent une erreur. Les services touchés restent à identifier.",
                 )
-                .detail(format!("Le moteur signale {n} conteneurs opérationnels sur {total}."))
+                .detail(format!("Conteneurs en cours d’exécution, {n} sur {total}. Erreurs signalées, {unhealthy}."))
+            } else if unhealthy > 0 {
+                item(Warning, "Au moins un conteneur signale une erreur. Le reste de l’inventaire est incomplet.")
+            } else {
+                return None;
             }
         }
         "plex" => {
@@ -302,6 +305,19 @@ fn raid(rows: &mut Vec<Reading>, p: &Value, at: i64) {
         _ => return,
     };
     let mut r = Reading::new("raid", title, Some(at), level, text);
+    if let Some(name) = match p["operation"]["action"].as_str() {
+        Some("check") => Some("la vérification"),
+        Some("recover") => Some("la reconstruction"),
+        Some("repair") => Some("la réparation"),
+        Some("resync") => Some("la resynchronisation"),
+        Some("reshape") => Some("la réorganisation"),
+        _ => None,
+    } && let Some(progress) = p["operation"]["percent"]
+        .as_f64()
+        .filter(|v| (0.0..=100.0).contains(v))
+    {
+        r.detail = format!("Avancement de {name} à {} %.", resources::decimal(progress));
+    }
     if level == Critical {
         r.advice = Some("Vérifiez les sauvegardes et l’état des disques avant toute intervention.");
     }

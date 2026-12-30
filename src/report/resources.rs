@@ -348,8 +348,12 @@ fn system(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Settings, at
         let measured = system["temperatures"]
             .as_array()
             .and_then(|v| v.last())
+            .filter(|v| {
+                v[1].as_f64()
+                    .is_some_and(|value| (value - temp).abs() <= 0.55)
+            })
             .and_then(|v| v[0].as_i64())
-            .unwrap_or(at);
+            .unwrap_or_default();
         let now = p["timestamp"].as_i64().unwrap_or(at);
         if measured <= 0 || measured > now || now - measured > 180 {
             let last = (measured > 0 && measured <= now).then_some(measured);
