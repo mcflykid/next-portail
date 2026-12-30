@@ -46,6 +46,8 @@ for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.te
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
+  tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs \
+  tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/moving-close.cjs tests/journal.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
   tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
   test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
@@ -53,6 +55,22 @@ done
 node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
 for file in portal-start scripts/*.sh .githooks/pre-push; do sh -n "$file"; done
 node scripts/check-assets.mjs
+
+# Les métadonnées peuvent contenir des chemins locaux. Ne jamais les imprimer.
+proofs=$(mktemp -d "${TMPDIR:-/tmp}/next-build.XXXXXXXX")
+trap 'rm -rf -- "$proofs"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cargo metadata --format-version 1 --locked > "$proofs/metadata.json"
+node scripts/licenses.mjs --check "$proofs/metadata.json"
+cargo build --locked --bin next-portal --message-format=json > "$proofs/compiler.jsonl"
+exe=$(node scripts/evidence.mjs binary "$proofs/metadata.json" "$proofs/compiler.jsonl")
+node tests/examples.cjs "$exe"
+version=$(node scripts/evidence.mjs version "$proofs/metadata.json")
+rm -rf -- "$proofs"
+trap - EXIT HUP INT TERM
+
 if [ "$security" = 1 ]; then
   sh scripts/security.sh
 fi
@@ -70,6 +88,7 @@ if [ "$browser" = 1 ]; then
     node tests/browser.cjs "$out/site"
     node tests/interaction-reliability.cjs "$out/site"
     node tests/early-close.cjs "$out/site" "$out/fermeture"
+    node tests/moving-close.cjs "$out/site" "$out/croix-rapide"
     node tests/measure-interactions.cjs "$out/site" "$out/variations" --suite updates
     node tests/measure-interactions.cjs "$out/site" "$out/animation" --suite dismiss
     node tests/personalization.cjs "$out/site" "$out/personnalisation"
@@ -86,6 +105,8 @@ if [ "$browser" = 1 ]; then
     node tests/managed.cjs "$out/managed-alerts" "$out/public-alerts" --alerts
     node tests/managed-mutations.cjs "$out/managed-alerts" --alerts
     node tests/alerts.cjs "$out/public-alerts" "$out/alertes"
+    node tests/moving-close.cjs "$out/public-alerts" "$out/croix-alertes"
+    node tests/measure.cjs "$out/public-alerts" "$out/mesures-alertes" --alerts
   )
 fi
 if [ "$release" = 1 ]; then
@@ -93,33 +114,33 @@ if [ "$release" = 1 ]; then
   evidence=$(mktemp -d "${TMPDIR:-/tmp}/next-images.XXXXXXXX")
   trap 'rm -rf -- "$evidence"' EXIT
   trap 'exit 1' HUP INT TERM
-  version=$(cargo metadata --no-deps --format-version 1 --locked)
-  version=$(printf '%s' "$version" | node -pe 'JSON.parse(require("fs").readFileSync(0)).packages[0].version')
   for arch in amd64 arm64; do
     image="next-portail:verify-$revision-$arch"
     export DOCKER_DEFAULT_PLATFORM="linux/$arch"
+    build="$evidence/build-$arch.json"
+    inspect="$evidence/inspect-$arch.json"
+    archive="$evidence/$arch.tar"
     docker buildx build --builder "$DOCKER_CONTEXT" --platform "linux/$arch" --pull --load \
-      --provenance=false --metadata-file "$evidence/build.json" \
+      --provenance=false --metadata-file "$build" \
       --label "org.opencontainers.image.revision=$revision" \
       --label "org.opencontainers.image.version=$version" -t "$image" .
-    docker image inspect "$image" > "$evidence/inspect.json"
-    node scripts/promotion.mjs local "$evidence/build.json" "$evidence/inspect.json" \
-      "$arch" "$revision" "$version"
+    docker image inspect "$image" > "$inspect"
     platform=$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')
     test "$platform" = "linux/$arch"
+    docker image save -o "$archive" "$image"
+    tested=$(node scripts/evidence.mjs id "$archive" "$build" "$inspect" "$arch" "$revision" "$version")
     # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
     (
       if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
-        docker image save -o "$evidence/image.tar" "$image"
         export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
-        docker image load -i "$evidence/image.tar"
+        docker image load -i "$archive"
         docker image inspect "$image" > "$evidence/guest.json"
-        node scripts/promotion.mjs local "$evidence/build.json" "$evidence/guest.json" \
-          "$arch" "$revision" "$version"
+        tested=$(node scripts/evidence.mjs id "$archive" "$build" "$evidence/guest.json" \
+          "$arch" "$revision" "$version")
       fi
       sh scripts/reference.sh
-      sh scripts/smoke.sh "$image"
-      sh scripts/rehearse.sh "$image"
+      sh scripts/smoke.sh "$image" "$tested"
+      sh scripts/rehearse.sh "$image" "$tested"
     )
   done
   current=$(git rev-parse --verify HEAD)

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 // Les binaires factices n'ont ni réseau ni identifiants. Le script exercé est le vrai.
-function fixture(t, failure = '') {
+function fixture(t, failure = '', {dual=false, hook=false}={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'next-guard-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const temp = path.join(root, 'sorties de test');
@@ -28,7 +28,91 @@ demo_step() {
   printf 'étape %s\n' "$1" >> "$TRACE"
   if test "$FAILURE" = "$1"; then exit "$2"; fi
 }
+revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+release_step() {
+  printf 'contrôle %s\\n' "$1" >> "$TRACE"
+  if test "$FAILURE" = "$1"; then exit "$2"; fi
+}
+proof_id() {
+  case "$DOCKER_CONTEXT/$DOCKER_DEFAULT_PLATFORM" in
+    banc-fictif/linux/amd64) echo sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
+    banc-fictif/linux/arm64) echo sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
+    invité/linux/amd64) echo sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd ;;
+    *) exit 98 ;;
+  esac
+}
 case "$name $1" in
+  'cargo metadata')
+    echo metadata
+    release_step metadata 50 ;;
+  'cargo build')
+    test "$*" = 'build --locked --bin next-portal --message-format=json'
+    echo compiler
+    release_step compilation 51 ;;
+  'node --test') release_step node 52 ;;
+  'node scripts/licenses.mjs')
+    test "$#" = 3 && test "$2" = --check || exit 99
+    test "$(cat "$3")" = metadata
+    release_step notices 53 ;;
+  'node scripts/evidence.mjs')
+    case "$2" in
+      binary)
+        test "$#" = 4
+        test "$(cat "$3")" = metadata
+        test "$(cat "$4")" = compiler
+        echo "$HOME/binaire compilé"
+        release_step binary 54 ;;
+      version)
+        test "$#" = 3
+        test "$(cat "$3")" = metadata
+        echo '0.2.0'
+        release_step version 55 ;;
+      id)
+        test "$#" = 8
+        test "$DOCKER_DEFAULT_PLATFORM" = "linux/$6"
+        test "$7" = "$revision"
+        test "$8" = 0.2.0
+        test "$(cat "$3")" = "save-$6"
+        test "$(cat "$4")" = "build-$6"
+        test "$(cat "$5")" = "inspect-$DOCKER_CONTEXT-$6"
+        proof_id
+        release_step "id-$DOCKER_CONTEXT-$6" 56 ;;
+      *) exit 97 ;;
+    esac ;;
+  'node tests/examples.cjs')
+    test "$#" = 2
+    test "$2" = "$HOME/binaire compilé"
+    release_step exemples 57 ;;
+  'node tests/moving-close.cjs')
+    out=$(demo_root)
+    test "$#" = 3
+    case "$2:$3" in
+      "$out/site:$out/croix-rapide") release_step moving 58 ;;
+      "$out/public-alerts:$out/croix-alertes") release_step moving-alerts 59 ;;
+      *) exit 95 ;;
+    esac ;;
+  'node tests/measure.cjs')
+    out=$(demo_root)
+    test "$#" = 4
+    test "$2" = "$out/public-alerts"
+    test "$3" = "$out/mesures-alertes"
+    test "$4" = --alerts
+    release_step t8 60 ;;
+  'sh scripts/verify.sh')
+    test "$#" = 2
+    test "$2" = --release
+    release_step crochet 61 ;;
+  'sh scripts/security.sh') release_step security 62 ;;
+  'sh scripts/reference.sh')
+    arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+    release_step "référence-$DOCKER_CONTEXT-$arch" 63 ;;
+  'sh scripts/smoke.sh'|'sh scripts/rehearse.sh')
+    arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+    test "$#" = 3
+    test "$2" = "next-portail:verify-$revision-$arch"
+    test "$3" = "$(proof_id)"
+    step=$(basename "$1" .sh)
+    release_step "$step-$DOCKER_CONTEXT-$arch" 64 ;;
   'cargo run')
     out=$(demo_root)
     test "$2" = --locked
@@ -105,7 +189,14 @@ case "$name $1" in
     if test "$FAILURE" = status; then exit 77; fi
     if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
     touch "$HOME/status" ;;
-  'git rev-parse') echo abcd ;;
+  'git rev-parse')
+    echo "$revision"
+    if test "$3" = HEAD; then
+      if test -f "$HOME/head"; then release_step head-final 67; fi
+      touch "$HOME/head"
+    else
+      release_step resolution 66
+    fi ;;
   'docker buildx')
     if test "$2" = inspect; then
       echo 'Driver: docker'
@@ -114,14 +205,44 @@ case "$name $1" in
       else
         echo 'Endpoint: banc-fictif'
       fi
+    else
+      test "$2" = build
+      test "$DOCKER_CONTEXT" = banc-fictif
+      arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+      shift 2
+      while test "$1" != --metadata-file; do shift; done
+      echo "build-$arch" > "$2"
+      release_step "construction-$arch" 68
     fi ;;
   'docker image')
-    case "$3" in
-      *-arm64) echo linux/arm64 ;;
-      *-amd64) echo linux/amd64 ;;
+    arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+    case "$2" in
+      inspect)
+        test "$3" = "next-portail:verify-$revision-$arch"
+        if test "$#" -gt 3; then
+          echo "$DOCKER_DEFAULT_PLATFORM"
+          release_step "plateforme-$arch" 69
+        else
+          echo "inspect-$DOCKER_CONTEXT-$arch"
+          release_step "inspect-$DOCKER_CONTEXT-$arch" 70
+        fi ;;
+      save)
+        test "$3" = -o
+        test "$5" = "next-portail:verify-$revision-$arch"
+        test "$DOCKER_CONTEXT" = banc-fictif
+        echo "save-$arch" > "$4"
+        release_step "save-$arch" 71 ;;
+      load)
+        test "$DOCKER_CONTEXT" = invité
+        test "$3" = -i
+        test "$(cat "$4")" = save-amd64
+        release_step chargement 72 ;;
+      *) exit 96 ;;
     esac ;;
   'docker '*)
-    if test "$FAILURE" = final || test "$FAILURE" = builder; then exit 0; fi
+    if test "$FAILURE" = final || test "$FAILURE" = builder || test "$DUAL" = 1; then
+      case "$1" in version|compose) exit 0 ;; esac
+    fi
     exit 27 ;;
   'sh -n') exec /bin/sh "$@" ;;
 esac
@@ -129,8 +250,10 @@ exit 0
 `, {mode: 0o700});
   }
   return (...args) => {
-    const run = spawnSync('/bin/sh', ['scripts/verify.sh', ...args], {
+    const run = spawnSync('/bin/sh', [hook?'.githooks/pre-push':'scripts/verify.sh', ...args], {
+      input:hook ? 'refs/tags/v0.2.0 ' + 'c'.repeat(40) + ' refs/tags/v0.2.0 ' + '0'.repeat(40) + '\n' : '',
       env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
+        DUAL:dual?'1':'0', NEXT_TEST_DOCKER_AMD64_CONTEXT:dual?'invité':'',
         PORTAL_APPDATA: path.join(root, 'réglages hérités'), NEXT_TEST_DOCKER_CONTEXT: 'banc-fictif'},
       encoding: 'utf8', timeout: 10000
     });
@@ -146,6 +269,9 @@ for (const [failure, code] of [
   ['browser', 25],
   ['interactions', 28],
   ['early', 29],
+  ['moving', 58],
+  ['moving-alerts', 59],
+  ['t8', 60],
   ['updates', 30],
   ['dismiss', 30],
   ['personalization', 31],
@@ -229,3 +355,43 @@ test('les trois filières exigent la référence publique avant la restauration'
   assert(!blocks[0].includes('rehearse.sh next-portail:'));
   assert(blocks.slice(1).every(block=>block.includes('sh scripts/rehearse.sh next-portail:')));
 });
+
+const checks = [
+  ['node',52],['metadata',50],['notices',53],['compilation',51],['binary',54],
+  ['exemples',57],['version',55],['security',62],['moving',58],['moving-alerts',59],['t8',60],
+  ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
+  ['save-amd64',71],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
+  ['id-invité-amd64',56],['référence-invité-amd64',63],['smoke-invité-amd64',64],
+  ['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
+  ['plateforme-arm64',69],['save-arm64',71],['id-banc-fictif-arm64',56],
+  ['référence-banc-fictif-arm64',63],['smoke-banc-fictif-arm64',64],
+  ['rehearse-banc-fictif-arm64',64],['head-final',67]
+];
+const controls = result => [...result.trace.matchAll(/^contrôle (\S+)$/gm)].map(match=>match[1]);
+
+test('deux bancs, l’image transférée est contrôlée avant chaque répétition',t=>{
+  const result=fixture(t,'',{dual:true})('--release');
+  assert.equal(result.code,0,result.err);
+  assert.deepEqual(result.files,['sentinelle']);
+  assert.deepEqual(controls(result),checks.map(([name])=>name));
+  assert.doesNotMatch(result.trace,/docker push|imagetools create/);
+});
+for (const [index,[failure,code]] of checks.entries()) {
+  test('refus de la livraison à l’étape ' + failure,t=>{
+    const result=fixture(t,failure,{dual:true})('--release');
+    assert.equal(result.code,code,result.err);
+    assert.deepEqual(controls(result),checks.slice(0,index+1).map(([name])=>name));
+    assert.deepEqual(result.files,['sentinelle']);
+    assert.doesNotMatch(result.trace,/docker push|imagetools create/);
+  });
+}
+
+for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-final',67]]) {
+  test('le crochet contrôle le commit émis et les erreurs Git, ' + (failure || 'succès'),t=>{
+    const result=fixture(t,failure,{hook:true})();
+    assert.equal(result.code,code,result.err);
+    const order=['resolution','crochet','head-final'];
+    assert.deepEqual(controls(result),failure ? order.slice(0,order.indexOf(failure)+1) : order);
+    if(failure==='resolution') assert.doesNotMatch(result.trace,/sh scripts\/verify.sh/);
+  });
+}
