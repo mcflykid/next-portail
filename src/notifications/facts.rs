@@ -53,11 +53,29 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
             continue;
         }
         let trace = &result["memory"][key];
+        let origin = trace["continuity"]["origin"].as_i64().filter(|v| *v > 0);
+        if origin.is_some_and(|t| t > now || trace["active"] == "ok") {
+            // Conserver l’association avec l’ouverture déjà envoyée, sans
+            // autoriser de départ à partir d'une mesure encore à revérifier.
+            causes.push(Cause {
+                key: key.to_owned(),
+                mark: Mark {
+                    kind: Kind::Info,
+                    since: now,
+                },
+                origin: Origin::Awaiting,
+                current: false,
+                line: String::new(),
+            });
+            continue;
+        }
         let Some(last) = trace["last"].as_i64().filter(|at| (1..=now).contains(at)) else {
             continue;
         };
         let date = |key: &str| trace[key].as_i64().filter(|t| (1..=last).contains(t));
-        let first = date("episode_since").or_else(|| date("since"));
+        let first = origin
+            .or_else(|| date("episode_since"))
+            .or_else(|| date("since"));
         let (kind, since, text) = match (trace["active"].as_str(), first, date("recovered")) {
             (Some("critical"), Some(since), None) => {
                 (Kind::Critical, since, "incident critique confirmé")

@@ -122,6 +122,16 @@ enum RaidSignal {
     Warning,
 }
 
+// Repères privés du seul épisode ouvert avant un recul d’horloge. Ils
+// n’établissent ni le niveau ni la date d’un constat après le recul.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Continuity {
+    origin: i64,
+    through: i64,
+    occurrence: i64,
+    signal: Option<RaidSignal>,
+}
+
 // L'état mémorisé ne contient aucune phrase. Une ancienne formulation, même
 // correcte au moment de sa production, ne constitue jamais une observation.
 #[derive(Default, Serialize, Deserialize)]
@@ -149,8 +159,30 @@ struct Trace {
     // La déduplication et l’avis de retour restent liés à l’épisode initial.
     #[serde(default)]
     episode_since: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuity: Option<Continuity>,
 }
 impl Trace {
+    fn rewind(mut self) -> Self {
+        let continuity = self.continuity.or_else(|| {
+            Some(Continuity {
+                origin: self.episode_since.or(self.since)?,
+                through: self.last,
+                occurrence: self.since?,
+                signal: self.confirmed_raid,
+            })
+        });
+        Self {
+            policy: self.policy,
+            interrupted: true,
+            continuity,
+            // Un inventaire diminué ne prouve toujours pas un retour sain.
+            coverage: self.coverage,
+            slots: std::mem::take(&mut self.slots),
+            ..Self::default()
+        }
+    }
+
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
         // Reclasser une mesure n’est ni une guérison ni un incident sur les
         // autres cadrans. Conserver uniquement les règles de ce signal.
@@ -174,7 +206,7 @@ impl Trace {
             .ok()
             .filter(|v| {
                 v.policy == policy
-                    && ((1..=now).contains(&v.last)
+                    && (v.last > 0
                         || (v.last == 0
                             && v.interrupted
                             && v.active == Level::Ok
@@ -186,7 +218,11 @@ impl Trace {
                     && (v.active >= Warning) == v.since.is_some()
                     && v.episode_since
                         .is_none_or(|t| v.since.is_some_and(|s| (1..=s).contains(&t)))
+                    && v.continuity.is_none_or(|c| {
+                        c.origin > 0 && c.origin <= c.occurrence && c.occurrence <= c.through
+                    })
             })
+            .map(|v| if v.last > now { v.rewind() } else { v })
             .unwrap_or(Self {
                 policy,
                 ..Self::default()
@@ -243,7 +279,7 @@ impl Trace {
                 }
             }
         } else if row.level == Level::Ok
-            && self.active >= Warning
+            && (self.active >= Warning || self.continuity.is_some())
             && (count < self.coverage
                 || self
                     .slots
@@ -271,12 +307,9 @@ impl Trace {
         }
         let at = row.at?;
         if at < self.last {
-            *self = Self {
-                policy: self.policy,
-                interrupted: true,
-                raid_signal: self.raid_signal,
-                ..Self::default()
-            };
+            let signal = self.raid_signal;
+            *self = std::mem::take(self).rewind();
+            self.raid_signal = signal;
         }
         let fresh = at > self.last;
         let gap = at - self.last > row.lifetime(s);
@@ -294,7 +327,8 @@ impl Trace {
         self.candidate = row.level;
         self.last = at;
         let start = self.started.unwrap_or(at);
-        let active = self.active >= Warning;
+        let active = self.active >= Warning || self.continuity.is_some();
+        let origin = self.continuity.map(|c| c.origin);
         if row.level < Warning {
             self.legacy_since = None;
         }
@@ -318,7 +352,7 @@ impl Trace {
                 self.episode_since = episode.or(Some(since));
                 if self.active < row.level {
                     events.push(json!({"code":row.code,"kind":"open","level":row.level,
-                        "at":at,"since":self.episode_since,"text":row.fact}));
+                        "at":at,"since":origin.or(self.episode_since),"text":row.fact}));
                 }
                 self.active = row.level;
                 row.since = Some(since);
@@ -333,15 +367,21 @@ impl Trace {
                     .push_str(" Un nouveau relevé doit confirmer la durée de cette situation.");
             }
         } else if active {
-            if fresh && at - start >= i64::from(s.alertes.retablissement_s) {
+            if fresh
+                && at - start >= i64::from(s.alertes.retablissement_s)
+                && self
+                    .continuity
+                    .is_none_or(|c| at >= c.through && at > c.origin)
+            {
                 let text = row.recovery();
                 events.push(json!({"code":row.code,"kind":"recovery","level":Level::Ok,
-                    "at":at,"since":self.episode_since.or(self.since),"text":text}));
+                    "at":at,"since":origin.or(self.episode_since).or(self.since),"text":text}));
                 self.recovered = Some(at);
                 self.coverage = 0;
                 self.slots.clear();
                 self.since = None;
                 self.episode_since = None;
+                self.continuity = None;
                 self.active = Level::Ok;
                 self.confirmed_raid = None;
                 self.raid_signal = None;
@@ -511,6 +551,7 @@ pub(crate) fn update(
             recoveries.push(recovery);
         }
         if trace.active >= Warning
+            || trace.continuity.is_some()
             || trace.candidate >= Warning
             || trace.recovered.is_some()
             || ((trace.last > 0 || trace.interrupted) && matches!(row.code, "cpu" | "ram"))
@@ -542,7 +583,7 @@ pub(crate) fn update(
             legacy[code] = json!(t);
         }
         let mut held = Trace::restore(&previous["memory"][code], now, code, settings);
-        if held.active >= Warning {
+        if held.active >= Warning || held.continuity.is_some() {
             held.started = None;
             memory[code] = json!(held);
             // Si la source principale attend encore sa première réponse,
@@ -628,8 +669,15 @@ pub(crate) fn update(
                     Warning => "warning",
                     Unknown => continue,
                 };
-                occurrences[format!("{}.{kind}", row.code)] =
-                    json!(if confirmed { row.since } else { row.at });
+                let stamp = if confirmed {
+                    trace["continuity"]["occurrence"]
+                        .as_i64()
+                        .filter(|_| trace["continuity"]["signal"] == trace["confirmed_raid"])
+                        .or(row.since)
+                } else {
+                    row.at
+                };
+                occurrences[format!("{}.{kind}", row.code)] = json!(stamp);
             }
             facts.push(
                 json!({"index":facts.len(),"section":section,"level":row.level,"text":row.fact}),

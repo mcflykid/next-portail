@@ -1147,3 +1147,17 @@ fn an_unreadable_main_response_does_not_authorize_a_balance_query() {
         );
     }
 }
+
+#[test]
+fn reconfirmation_on_either_side_of_a_paid_timestamp_keeps_one_reservation() {
+    for rewind in [-10, 5, 35] {
+        let mut b = Bench::new(settings("openai"), vec![None, None]);
+        let mut last = Value::Null;
+        for t in [0, 30, 40, rewind, rewind + 30, 75, 95, 160] {
+            let current = confirmed_connection_state(NOW + t, "stopped", Some(true), &last);
+            b.settle(NOW + t, &current);
+            last = current;
+        }
+        assert_eq!(b.calls(), 1, "{rewind}");
+    }
+}

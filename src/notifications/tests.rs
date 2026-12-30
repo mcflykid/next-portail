@@ -494,6 +494,97 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
 }
 
 #[test]
+fn a_rewound_healthy_sample_requires_catchup_before_the_next_episode() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let mut previous = Value::Null;
+    let mut last = Value::Null;
+    for (t, status, expected) in [
+        (1000, "stopped", None),
+        (1030, "stopped", Some("critical")),
+        (1040, "stopped", None),
+        (940, "unknown", None),
+        (950, "healthy", None),
+        (980, "healthy", None),
+        (1010, "healthy", None),
+        (1041, "healthy", Some("recovery")),
+        (1050, "stopped", None),
+        (1080, "stopped", Some("critical")),
+    ] {
+        let (mut worker, _) = simulation();
+        let current = vpn(t, status, &s, &last);
+        let state = worker.prepare(t, &current, &json!([]), &previous, &s, true);
+        assert_eq!(worker.queued.len(), usize::from(expected.is_some()), "{t}");
+        if let Some(kind) = expected {
+            assert_eq!(state["notice"], json!({"kind":kind,"at":t}));
+        } else if t < 1040 {
+            assert!(
+                current["report"]["recoveries"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        previous = state;
+        last = current;
+    }
+}
+
+#[test]
+fn a_partially_rewound_episode_has_one_notification_and_one_return() {
+    for rewind in [990, 1005] {
+        let mut s = settings();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        s.alertes.silence_s = 0;
+        let mut last = Value::Null;
+        let mut state = Value::Null;
+        for t in [
+            1000,
+            1030,
+            1040,
+            rewind,
+            rewind + 30,
+            1045,
+            1095,
+            1110,
+            1140,
+        ] {
+            let (mut worker, _) = simulation();
+            let status = if t < 1110 { "stopped" } else { "healthy" };
+            let current = vpn(t, status, &s, &last);
+            let next = worker.prepare(t, &current, &json!([]), &state, &s, true);
+            let expected = match t {
+                1030 => Some("critical"),
+                1140 => Some("recovery"),
+                _ => None,
+            };
+            assert_eq!(
+                worker.queued.len(),
+                usize::from(expected.is_some()),
+                "{rewind} {t}"
+            );
+            if let Some(kind) = expected {
+                assert_eq!(next["notice"], json!({"kind":kind,"at":t}));
+            } else {
+                assert_ne!(next["notice"]["at"], t);
+            }
+            if t == rewind {
+                assert_ne!(current["report"]["level"], "critical");
+                assert!(
+                    current["report"]["incidents"][0]["since"]
+                        .as_i64()
+                        .is_none_or(|v| v <= t)
+                );
+            }
+            state = next;
+            last = current;
+        }
+    }
+}
+
+#[test]
 fn confirmation_during_clock_rollback_waits_until_catchup_and_is_rechecked() {
     for still_active in [true, false] {
         let mut s = settings();
