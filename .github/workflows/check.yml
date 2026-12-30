@@ -49,6 +49,8 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
+    env:
+      DOCKER_CONTEXT: default
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,5 +58,6 @@ jobs:
       - name: Construire sans secret puis vérifier trois configurations
         run: |
           docker build --pull -t next-portail:test .
+          sh scripts/reference.sh
           sh scripts/smoke.sh next-portail:test
           sh scripts/rehearse.sh next-portail:test

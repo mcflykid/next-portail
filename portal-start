@@ -1,13 +1,18 @@
 #!/bin/sh
 set -eu
 binary=/usr/local/bin/next-portal
+[ "$#" -le 1 ] || exit 2
 case "${1:---network}" in
     --health)
-        set -f
-        set -- $(cat /out/.progress)
-        set +f
-        [ "$#" = 4 ] && [ "$2" = ready ] && [ "$4" = "$(cat /tmp/portal-run)" ] || exit 1
-        [ "$(readlink "/proc/$1/exe")" = "$binary" ] || exit 1
+        [ -L /out/current ] && [ -f /out/current/cadrans.json ] || exit 1
+        progress=$(cat /out/.progress)
+        printf '%s\n' "$progress" | grep -Eq '^[0-9]+ ready [0-9]+ [0-9a-f-]+$' || exit 1
+        read -r pid status stamp run <<EOF
+$progress
+EOF
+        [ "$progress" = "$pid ready $stamp $run" ] && [ "$status" = ready ] &&
+            [ "$run" = "$(cat /tmp/portal-run)" ] || exit 1
+        [ "$(readlink "/proc/$pid/exe")" = "$binary" ] || exit 1
         count=0
         for exe in /proc/[0-9]*/exe; do
             if [ "$(readlink "$exe" 2>/dev/null)" = "$binary" ]; then
@@ -15,7 +20,7 @@ case "${1:---network}" in
             fi
         done
         [ "$count" = 1 ] || exit 1
-        age=$(( $(date +%s) - $3 ))
+        age=$(( $(date +%s) - stamp ))
         [ "$age" -ge 0 ] && [ "$age" -le 75 ] || exit 1
         for page in / /cadrans.json /portal/modules.txt; do
             env -i PATH="$PATH" wget -T 1 -q -O /dev/null "http://127.0.0.1:8080$page" || exit 1
@@ -25,7 +30,17 @@ case "${1:---network}" in
     --network|--demo) mode=${1:---network} ;;
     *) exit 2 ;;
 esac
-[ "$#" -le 1 ] || exit 2
+# Refuser une ancienne stack qui remonterait ses données persistantes sur /out.
+export PORTAL_APPDATA=/appdata
+if ! awk '
+    $5 == "/appdata" { data = 1 }
+    $5 == "/out" && $(NF-2) == "tmpfs" { temporary = 1 }
+    END { exit !(data && temporary) }
+' /proc/self/mountinfo || [ "$(stat -c '%u:%g:%a' /out)" != 1000:1000:700 ] ||
+    [ ! -d /appdata ] || [ ! -w /appdata ]; then
+    echo "Vérifiez les montages privés /appdata et /out (tmpfs, 1000:1000, 0700)." >&2
+    exit 1
+fi
 stop() {
     trap '' TERM INT
     kill -TERM "$server" "$collector" 2>/dev/null || true

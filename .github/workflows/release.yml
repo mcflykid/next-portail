@@ -68,6 +68,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
+      DOCKER_CONTEXT: default
       ARCH: ${{ matrix.arch }}
       STAGING: build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     outputs:
@@ -86,6 +87,7 @@ jobs:
           docker image inspect "$IMAGE:$STAGING" > "$RUNNER_TEMP/inspect.json"
           node scripts/promotion.mjs local "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/inspect.json" \
             "$ARCH" "$GITHUB_SHA" "$VERSION" >> "$GITHUB_OUTPUT"
+          sh scripts/reference.sh
           sh scripts/smoke.sh "$IMAGE:$STAGING"
           sh scripts/rehearse.sh "$IMAGE:$STAGING"
       - name: Inventorier les composants de l’image vérifiée

@@ -1,6 +1,6 @@
 services:
   next-portail:
-    image: "ghcr.io/mcflykid/next-portail:${PORTAL_VERSION:-0.1.0}"
+    image: "ghcr.io/mcflykid/next-portail:${PORTAL_VERSION:-latest}"
     command: ["${PORTAL_MODE:---network}"]
     restart: unless-stopped
     user: "1000:1000"
@@ -9,10 +9,22 @@ services:
     security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+      # Plafond à la demande. Travail et deux générations de six fiches
+      # (64 Mio chacune) et un index (8 Mio), plus 104 Mio de marge.
+      - /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"
     ports:
       - "${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"
     volumes:
-      - state:/out
+      - type: bind
+        source: "${PORTAL_APPDATA_DIR:-../appdata/next-portail}"
+        target: /appdata
+        bind:
+          create_host_path: false
     environment:
       TZ: "${TZ:-Europe/Paris}"
       PORTAL_MODULES: "${PORTAL_MODULES-clock}"
@@ -94,6 +106,3 @@ services:
       NEXT_REFRESH_STORAGE: "${NEXT_REFRESH_STORAGE:-30}"
       NEXT_REFRESH_TAUTULLI: "${NEXT_REFRESH_TAUTULLI:-900}"
       NEXT_REFRESH_WEATHER: "${NEXT_REFRESH_WEATHER:-900}"
-volumes:
-  state:
-    name: "${PORTAL_VOLUME:-next-portail-data}"

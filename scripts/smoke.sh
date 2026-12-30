@@ -1,43 +1,126 @@
 #!/bin/sh
 set -eu
+[ "$#" = 1 ] || exit 2
 image=${1:?image}
+case "$image" in -*) exit 2 ;; esac
+: "${DOCKER_CONTEXT:?Banc Docker isolé explicite requis}"
+unset DOCKER_HOST
+candidate=$(docker image inspect --format '{{.Id}}' "$image")
 id=
 cleanup() {
-  if [ -n "$id" ]; then docker stop -t 10 "$id" >/dev/null || true; fi
+  if [ -n "$id" ]; then docker stop -t 10 "$id" >/dev/null; fi
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 for mode in minimal partial demo; do
   set -- --network
   modules=clock
-  expected=1
+  expected=2
   case "$mode" in
-    partial) modules=clock,github,cpu; expected=2 ;;
+    partial) modules=clock,github,cpu; expected=4 ;;
     demo) set -- --demo; expected=31 ;;
   esac
-  id=$(docker run --rm -d --read-only --network none --cap-drop=ALL \
+  id=$(docker run --pull=never --rm -d --read-only --network none --cap-drop=ALL \
     --security-opt=no-new-privileges --pids-limit=64 --memory=128m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
-    --tmpfs /out:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000 \
+    --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
+    --tmpfs /appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700 \
+    -e PORTAL_APPDATA=/tmp/forbidden -e PLEX_API=private-sentinel-test \
     -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$image" "$@")
+  test "$(docker inspect --format '{{.Image}}' "$id")" = "$candidate"
   i=0
   until docker exec "$id" portal-start --health >/dev/null 2>&1; do
     i=$((i + 1))
     [ "$i" -lt 20 ] || exit 1
     sleep 1
   done
-  docker exec "$id" sh -ec '
-    test "$(id -u)" = 1000
-    for cmd in cargo rustc python python3; do if command -v "$cmd"; then exit 1; fi; done
-    test ! -e /var/run/docker.sock
-    get() { wget -q -T 2 -O - "http://127.0.0.1:8080/$1"; }
-    for file in .env .progress .next-portal-rust Caddyfile src/main.rs; do
-      if get "$file" >/dev/null; then exit 1; fi
-    done
-    get icons/next.svg >/dev/null
-    test "$(get portal/modules.txt | wc -l)" -eq "$(($1 + 1))"
-  ' sh "$expected"
-  docker exec "$id" wget -q -O - http://127.0.0.1:8080/cadrans.json | \
-    node -e 'const d=JSON.parse(require("fs").readFileSync(0)); if(Object.keys(d.failures).length || Object.keys(d.observed).length!==Number(process.argv[1]))process.exit(1)' "$(if [ "$mode" = demo ]; then echo 25; else echo 0; fi)"
+  docker exec -i "$id" sh -eu -s -- "$expected" "$mode" <<'PROBES'
+test "$(id -u):$(id -g)" = 1000:1000
+for cmd in cargo rustc python python3 node; do if command -v "$cmd"; then exit 1; fi; done
+test ! -e /var/run/docker.sock
+test ! -e /tmp/forbidden
+test -L /out/current
+test "$(stat -c '%a' /out)" = 700
+for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock; do
+  test -f "$file"
+  test -s "$file" || test "$file" = /appdata/.portal.lock
+  test "$(stat -c '%u:%g:%a' "$file")" = 1000:1000:600
+done
+get() { wget -q -T 2 -O - "http://127.0.0.1:8080/$1"; }
+probe() {
+  printf '%s /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" "$2" |
+    nc -w 3 127.0.0.1 8080 > /tmp/response
+  awk -v status="$3" -v method="$1" '
+    NR == 1 { ok = ($1 == "HTTP/1.1" && $2 == status) }
+    /^\r$/ { end = NR }
+    END { exit !(ok && end && (method != "HEAD" || end == NR)) }
+  ' /tmp/response || { echo "Réponse HTTP inattendue ($1 /$2)." >&2; exit 1; }
+}
+probe GET "" 200
+grep -iq '^Cache-Control: no-store[[:space:]]*$' /tmp/response
+grep -iq '^Content-Security-Policy:' /tmp/response
+probe HEAD cadrans.json 200
+for method in POST PUT PATCH DELETE OPTIONS TRACE; do
+  probe "$method" cadrans.json 405
+  grep -iq '^Allow: GET, HEAD[[:space:]]*$' /tmp/response
+done
+for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml portail.sqlite3 \
+    .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 backup/manifest.json \
+    .public-a/site/cadrans.json .public-b/site/cadrans.json current/cadrans.json \
+    icons/Next.svg portal/modules.TXT modules/clock/Module.json catalogue; do
+  probe GET "$file" 404
+  probe HEAD "$file" 404
+done
+get icons/next.svg >/dev/null
+get portal/modules.txt >/tmp/registry
+test "$(wc -l </tmp/registry)" -eq "$(($1 + 1))"
+cd /out/current || exit 1
+find . -type f > /tmp/list
+while IFS= read -r file; do
+  get "${file#./}" > /tmp/served
+  test -s /tmp/served
+  # Les fiches et l’index peuvent tourner pendant la lecture des ressources.
+  case "$file" in ./modules/*|./icons/*|./portal/*|./index.html) cmp "$file" /tmp/served ;; esac
+done < /tmp/list
+if grep -rFq private-sentinel-test . /appdata/config.yaml /appdata/portail.sqlite3; then
+  exit 1
+else
+  test "$?" -eq 1
+fi
+if [ "$2" = minimal ]; then
+  # Vérifier le refus même en présence du fichier dans la génération active.
+  for file in .env details-secret.json modules/clock/config.json portal/private.js; do
+    test ! -e "$file"
+    printf 'private-sentinel-test' > "$file"
+    probe GET "$file" 404
+  done
+  probe GET modules/github/github.svg 404
+fi
+PROBES
+  node - "$id" "$mode" <<'CHECK'
+const {execFileSync} = require('node:child_process');
+const [id, mode] = process.argv.slice(2);
+const run = (...args) => execFileSync('docker', args, {encoding:'utf8', stdio:['ignore','pipe','pipe']});
+try {
+  const local = JSON.parse(run('exec',id,'cat','/out/cadrans.json'));
+  const page = JSON.parse(run('exec',id,'wget','-q','-O','-','http://127.0.0.1:8080/cadrans.json'));
+  const visible = 'additions airvpn docker_updates downloads dsm freebox location maintenance myelectricaldata plex raid releases requests storage system tautulli uploads vpn weather';
+  const hidden = 'bookorbit disks operation services volumes waiting';
+  for (const [index, keys] of [[local, visible+' '+hidden], [page, visible]]) {
+    const expected = mode === 'demo' ? keys.split(' ').sort().join() : '';
+    if (Object.keys(index.failures).length || Object.keys(index.observed).sort().join() !== expected) throw Error();
+  }
+  if (mode !== 'demo' && page.status.weather.state !== 'unconfigured') throw Error();
+  if (mode === 'partial' && page.status.cpu.state !== 'unconfigured') throw Error();
+  if (mode === 'demo' && (!page.weatherRevision ||
+      Object.keys(page.versions).sort().join() !== 'additions,downloads,plex,releases,requests')) throw Error();
+  const logs = require('node:child_process').spawnSync('docker',['logs',id],{encoding:'utf8'});
+  if (logs.status !== 0 || (logs.stdout+logs.stderr).includes('private-sentinel-test')) throw Error();
+} catch {
+  console.error('Relevé ou journal non conforme pour le profil '+mode+'.');
+  process.exitCode = 1;
+}
+CHECK
   docker stop -t 10 "$id" >/dev/null
   id=
   echo "$mode OK"

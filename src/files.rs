@@ -37,7 +37,10 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
     let status = unsafe {
         #[cfg(target_os = "linux")]
         {
-            libc::renameat2(
+            // Le compilateur Alpine statique ne fournit pas toujours le
+            // symbole C renameat2. Employer le numéro de la cible Linux.
+            libc::syscall(
+                libc::SYS_renameat2,
                 libc::AT_FDCWD,
                 source.as_ptr(),
                 libc::AT_FDCWD,

@@ -128,3 +128,17 @@ test('un constructeur relié à un autre moteur ne peut recevoir le contexte', t
   assert.match(result.trace, /docker buildx inspect banc-fictif/);
   assert.doesNotMatch(result.trace, /docker buildx build /);
 });
+
+test('les trois filières exigent la référence publique avant la restauration',t=>{
+  for (const name of ['check','release']) {
+    const source=fs.readFileSync('.github/workflows/'+name+'.yml','utf8');
+    assert.match(source,/DOCKER_CONTEXT: default/);
+    const step=source.indexOf('sh scripts/reference.sh');
+    assert(step>=0 && step<source.indexOf('sh scripts/rehearse.sh'));
+  }
+  const result=fixture(t,'final')('--release');
+  assert.equal(result.trace.match(/^sh scripts\/reference\.sh$/gm)?.length,2,result.trace);
+  const blocks=result.trace.split(/^sh scripts\/reference\.sh$/m);
+  assert(!blocks[0].includes('rehearse.sh next-portail:'));
+  assert(blocks.slice(1).every(block=>block.includes('sh scripts/rehearse.sh next-portail:')));
+});

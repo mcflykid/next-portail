@@ -106,6 +106,7 @@ if [ "$release" = 1 ]; then
         node scripts/promotion.mjs local "$evidence/build.json" "$evidence/guest.json" \
           "$arch" "$revision" "$version"
       fi
+      sh scripts/reference.sh
       sh scripts/smoke.sh "$image"
       sh scripts/rehearse.sh "$image"
     )
