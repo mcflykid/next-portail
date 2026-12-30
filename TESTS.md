@@ -181,3 +181,9 @@ Depuis la racine, `sh scripts/verify.sh --browser --security` et `sh scripts/ver
 | macOS 26 | `sh scripts/browser.sh animations` | Appuis à froid et en mouvement, actualisations, clavier, personnalisation, galeries, projections publiques, comparaisons, Alertes et mesures animées sur les deux moteurs. |
 
 `node --test tests/verify.test.mjs` compare les appels des deux groupes avec ceux de la commande complète, contrôle leur caractère obligatoire et provoque des échecs avant et après génération des démonstrations. Sur une copie isolée, retirer la dépendance de la distribution envers la tâche macOS, rendre cette tâche conditionnelle ou supprimer le second essai de fermeture en mouvement entraîne trois refus distincts.
+
+### Rotation avec BookOrbit ouvert
+
+Sur la démo historique isolée, exécuter `node tests/personalization.cjs "$OUT" "$SONDE"` vers un dossier neuf extérieur au dépôt. Dans le parcours portrait, ouvrir une galerie, tourner l’écran, vérifier le sélecteur, fermer, vérifier le focus et revenir à la position initiale. Vérifier les 31 cadrans, leur ordre et les débordements sur les deux grilles.
+
+Sur une copie instrumentée avant correction, Chromium a mesuré 594 px dans les 338 px du paysage, avec les neuf anciennes rangées encore présentes. Après leur remplacement, les cinq nouvelles rangées tiennent dans 338 px. Huit allers-retours après correction conservent le focus, les positions attendues et une hauteur de 338 px en paysage ou 792 px en portrait sans défilement vertical. En différant de 340 ms le rappel de changement de média dans une copie, le contrôle attend la reconstruction. En bloquant ce rappel, il échoue à 4 500 ms. En ajoutant 256 px de remplissage à la grille paysage, il rejette les 254 px de défilement réel même après reconstruction.

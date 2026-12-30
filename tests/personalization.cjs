@@ -57,9 +57,11 @@ async function geometry(page,count) {
         fits:r.top>=0 && r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 &&
           Math.abs(r.width-r.height)<1 && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1};
     }
-    return {keys,overflow:main.scrollHeight-main.clientHeight,horizontal:main.scrollWidth-main.clientWidth};
+    return {keys,overflow:main.scrollHeight-main.clientHeight,horizontal:main.scrollWidth-main.clientWidth,
+      width:innerWidth,height:innerHeight,rows:document.querySelectorAll('nav > div:not([hidden])').length};
   });
-  assert(layout.overflow<=1,'Défilement vertical '+layout.overflow+' px');
+  const size=layout.width+' × '+layout.height+', '+layout.rows+' rangées';
+  assert(layout.overflow<=1,'Défilement vertical '+layout.overflow+' px à '+size);
   assert(layout.horizontal<=1,'Défilement horizontal '+layout.horizontal+' px');
   assert.equal(Object.keys(layout.keys).length,count);
   for (const [id,r] of Object.entries(layout.keys)) assert(r.fits,id);
@@ -278,17 +280,24 @@ async function exercise(browser,engine,viewport) {
     }
     if(viewport==='desktop') assert(widths.every((w,i)=>!i||w>widths[i-1]));
     if(viewport==='portrait') {
+      // La cinquième rangée existe déjà en portrait. Attendre la nouvelle
+      // disposition, indépendamment de la hauteur que l'on va contrôler.
+      const rowsReady = async count=>{
+        await page.waitForFunction(n=>document.querySelectorAll('nav > div:not([hidden])').length===n,count);
+        await q('nav > div:not([hidden])').nth(count-1).waitFor();
+      };
       await q('nav [data-key=bookorbit]').click();
       await q('dialog .slide').first().waitFor();
       await page.setViewportSize({width:844,height:390});
-      await q('nav > div:not([hidden])').nth(4).waitFor();
+      await rowsReady(5);
       await q('dialog .gallery-picker').waitFor();
       await close();
       assert(await q('nav [data-key=bookorbit]').evaluate(n=>n===document.activeElement));
-      await geometry(page,31);
+      assert.equal(Object.keys(await geometry(page,31)).indexOf('cpu'),2);
       await page.setViewportSize({width:390,height:844});
-      await q('nav > div:not([hidden])').nth(8).waitFor();
-      await geometry(page,31);
+      await rowsReady(9);
+      assert.equal(Object.keys(await geometry(page,31)).indexOf('cpu'),0);
+      assert(await q('nav [data-key=bookorbit]').evaluate(n=>n===document.activeElement));
     }
     catalog=configured('auto',false,'M',true);
     await page.emulateMedia({colorScheme:'light'});
