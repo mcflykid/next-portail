@@ -200,6 +200,44 @@ fn clock_rollback_hides_future_samples_without_losing_them_or_blocking_neighbors
 }
 
 #[test]
+fn clock_rollback_accepts_a_new_sample_from_the_same_source_and_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::open(dir.path(), true).unwrap();
+    let stamp = (EPOCH / 86400) * 86400 + 400;
+    for (at, value, success) in [
+        (stamp, 75., true),
+        (stamp - 60, 21., true),
+        (stamp - 30, 29., false),
+    ] {
+        state
+            .checkpoint(
+                FIRST,
+                &json!({"timestamp":at}),
+                dir.path(),
+                &[Attempt {
+                    source: "system",
+                    at,
+                    success: success.then_some(at),
+                }],
+                &[Measure {
+                    metric: Metric::Cpu,
+                    at,
+                    value,
+                }],
+            )
+            .unwrap();
+        drop(state);
+        state = State::open(dir.path(), true).unwrap();
+        assert_eq!(state.last_attempt("system").unwrap(), Some(at));
+        assert_eq!(
+            state.last_success("system").unwrap(),
+            Some(if success { at } else { stamp - 60 })
+        );
+        assert_eq!(state.history(Metric::Cpu, at).unwrap(), [(at, value)]);
+    }
+}
+
+#[test]
 fn fresh_private_database_refuses_another_owner_or_runtime_mode() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = State::open(dir.path(), true).unwrap();

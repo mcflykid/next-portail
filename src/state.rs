@@ -733,14 +733,16 @@ impl State {
             save_document(&tx, name, &bytes)?;
         }
         {
+            // Après un recul, une vraie tentative remplace la date devenue
+            // future de sa source. Un résultat simplement retardé ne le peut pas.
             let mut upsert = tx
                 .prepare(
                     "INSERT INTO observations(source,attempted,success) VALUES(?1,?2,?3)
                  ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,
-                 success=CASE WHEN observations.success IS NULL OR
+                 success=CASE WHEN observations.success IS NULL OR observations.success>excluded.attempted OR
                      excluded.success > observations.success THEN excluded.success
                      ELSE observations.success END
-                 WHERE observations.attempted < excluded.attempted OR
+                 WHERE observations.attempted > ?4 OR observations.attempted < excluded.attempted OR
                  (excluded.attempted=observations.attempted AND excluded.success IS NOT NULL AND
                   (observations.success IS NULL OR excluded.success>observations.success))",
                 )
@@ -753,7 +755,7 @@ impl State {
                     continue;
                 }
                 upsert
-                    .execute(params![item.source, item.at, item.success])
+                    .execute(params![item.source, item.at, item.success, now])
                     .map_err(db_error)?;
             }
         }
@@ -764,7 +766,7 @@ impl State {
                 .prepare(
                     "INSERT INTO measures(metric,day,stamp,value) VALUES(?1,?2,?3,?4)
                  ON CONFLICT(metric,day) DO UPDATE SET stamp=excluded.stamp,value=excluded.value
-                 WHERE measures.stamp < excluded.stamp",
+                 WHERE measures.stamp > ?5 OR measures.stamp < excluded.stamp",
                 )
                 .map_err(db_error)?;
             for m in measures {
@@ -773,7 +775,7 @@ impl State {
                     continue;
                 }
                 insert
-                    .execute(params![m.metric.name(), day, m.at, m.value])
+                    .execute(params![m.metric.name(), day, m.at, m.value, now])
                     .map_err(db_error)?;
             }
         }
