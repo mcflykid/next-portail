@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 // Les binaires factices n'ont ni réseau ni identifiants. Le script exercé est le vrai.
-function fixture(t, failure = '', {dual=false, hook=false}={}) {
+function fixture(t, failure = '', {dual=false, hook=false, cwd=process.cwd()}={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'next-guard-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const temp = path.join(root, 'sorties de test');
@@ -42,14 +42,29 @@ proof_id() {
   esac
 }
 case "$name $1" in
+  'cargo fmt')
+    test "$*" = 'fmt --all -- --check'
+    release_step format 73 ;;
+  'cargo check')
+    test "$*" = 'check --locked --all-targets'
+    release_step contrôle 74 ;;
+  'cargo test')
+    test "$*" = 'test --locked'
+    release_step rust 75 ;;
   'cargo metadata')
+    test "$*" = 'metadata --format-version 1 --locked'
     echo metadata
     release_step metadata 50 ;;
   'cargo build')
     test "$*" = 'build --locked --bin next-portal --message-format=json'
     echo compiler
     release_step compilation 51 ;;
-  'node --test') release_step node 52 ;;
+  'node --test')
+    original="$*"
+    set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
+    test "$original" = "$*"
+    release_step node 52 ;;
+  'node scripts/check-assets.mjs') release_step ressources 76 ;;
   'node scripts/licenses.mjs')
     test "$#" = 3 && test "$2" = --check || exit 99
     test "$(cat "$3")" = metadata
@@ -184,17 +199,25 @@ case "$name $1" in
   'node tests/activate-alerts.cjs')
     if test "$FAILURE" = activate; then exit 36; fi ;;
   'cargo clippy')
-    if test "$FAILURE" = clippy; then exit 26; fi ;;
+    test "$*" = 'clippy --locked --all-targets -- -D warnings'
+    release_step clippy 26 ;;
   'git status')
     if test "$FAILURE" = status; then exit 77; fi
     if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
     touch "$HOME/status" ;;
   'git rev-parse')
-    echo "$revision"
+    test "$2" = --verify
     if test "$3" = HEAD; then
+      if test -f "$HOME/head" && test "$FAILURE" = changed; then
+        echo ffffffffffffffffffffffffffffffffffffffff
+      else echo "$revision"; fi
       if test -f "$HOME/head"; then release_step head-final 67; fi
       touch "$HOME/head"
     else
+      test "$3" = 'cccccccccccccccccccccccccccccccccccccccc^{commit}'
+      if test "$FAILURE" = not-head; then
+        echo ffffffffffffffffffffffffffffffffffffffff
+      else echo "$revision"; fi
       release_step resolution 66
     fi ;;
   'docker buildx')
@@ -210,8 +233,15 @@ case "$name $1" in
       test "$DOCKER_CONTEXT" = banc-fictif
       arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
       shift 2
-      while test "$1" != --metadata-file; do shift; done
-      echo "build-$arch" > "$2"
+      test "$1" = --builder
+      test "$2" = "$DOCKER_CONTEXT"
+      test "$3" = --platform
+      test "$4" = "$DOCKER_DEFAULT_PLATFORM"
+      shift 4
+      test "$1 $2 $3 $4" = '--pull --load --provenance=false --metadata-file'
+      echo "build-$arch" > "$5"
+      shift 5
+      test "$*" = "--label org.opencontainers.image.revision=$revision --label org.opencontainers.image.version=0.2.0 -t next-portail:verify-$revision-$arch ."
       release_step "construction-$arch" 68
     fi ;;
   'docker image')
@@ -231,6 +261,11 @@ case "$name $1" in
         test "$5" = "next-portail:verify-$revision-$arch"
         test "$DOCKER_CONTEXT" = banc-fictif
         echo "save-$arch" > "$4"
+        case "$FAILURE" in
+          save-HUP) kill -HUP "$PPID" ;;
+          save-INT) kill -INT "$PPID" ;;
+          save-TERM) kill -TERM "$PPID" ;;
+        esac
         release_step "save-$arch" 71 ;;
       load)
         test "$DOCKER_CONTEXT" = invité
@@ -251,6 +286,7 @@ exit 0
   }
   return (...args) => {
     const run = spawnSync('/bin/sh', [hook?'.githooks/pre-push':'scripts/verify.sh', ...args], {
+      cwd,
       input:hook ? 'refs/tags/v0.2.0 ' + 'c'.repeat(40) + ' refs/tags/v0.2.0 ' + '0'.repeat(40) + '\n' : '',
       env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
         DUAL:dual?'1':'0', NEXT_TEST_DOCKER_AMD64_CONTEXT:dual?'invité':'',
@@ -357,7 +393,8 @@ test('les trois filières exigent la référence publique avant la restauration'
 });
 
 const checks = [
-  ['node',52],['metadata',50],['notices',53],['compilation',51],['binary',54],
+  ['format',73],['contrôle',74],['clippy',26],['rust',75],['node',52],['ressources',76],
+  ['metadata',50],['notices',53],['compilation',51],['binary',54],
   ['exemples',57],['version',55],['security',62],['moving',58],['moving-alerts',59],['t8',60],
   ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
   ['save-amd64',71],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
@@ -395,3 +432,50 @@ for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-fin
     if(failure==='resolution') assert.doesNotMatch(result.trace,/sh scripts\/verify.sh/);
   });
 }
+
+for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
+  test('F11, le signal ' + signal + ' pendant l’export arrête la recette et retire la copie',t=>{
+    const result=fixture(t,'save-'+signal,{dual:true})('--release');
+    assert.equal(result.code,code,result.err);
+    assert.deepEqual(result.files,['sentinelle']);
+    assert.ok(controls(result).includes('save-amd64'));
+    assert.doesNotMatch(result.trace,/docker image load|sh scripts\/smoke\.sh/);
+  });
+}
+
+for (const kind of ['répertoire','lien','vide','absent']) {
+  test('refuse avant compilation une suite obligatoire remplacée ou absente · ' + kind,t=>{
+    const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'next-copie-'));
+    t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+    for (const dir of ['scripts','tests','.githooks']) fs.cpSync(dir,path.join(cwd,dir),{recursive:true});
+    fs.copyFileSync('portal-start',path.join(cwd,'portal-start'));
+    const target=path.join(cwd,'tests','journal.rs');
+    fs.unlinkSync(target);
+    if (kind==='répertoire') fs.mkdirSync(target);
+    if (kind==='lien') fs.symlinkSync('appdata.rs',target);
+    if (kind==='vide') fs.writeFileSync(target,'');
+    const result=fixture(t,'',{cwd})();
+    assert.equal(result.code,1,result.err);
+    assert.match(result.err,/tests\/journal\.rs/);
+    assert.doesNotMatch(result.trace,/cargo (check|clippy|test|build)|node --test/);
+    assert.deepEqual(result.files,['sentinelle']);
+  });
+}
+
+for (const failure of ['not-head','changed']) {
+  test('le crochet refuse une divergence de révision · '+failure,t=>{
+    const result=fixture(t,failure,{hook:true})();
+    assert.equal(result.code,1,result.err);
+    assert.deepEqual(controls(result),failure==='not-head' ? ['resolution'] : ['resolution','crochet','head-final']);
+  });
+}
+
+test('la recette exige chaque suite de la révision, même si le fichier manque ensuite',()=>{
+  const text=fs.readFileSync('scripts/verify.sh','utf8');
+  const required=text.match(/for suite in ([^;]+); do/)[1].replace(/\\\n/g,' ').split(/\s+/);
+  const files=[
+    ...fs.readdirSync('scripts').filter(file=>/^test.*\.mjs$/.test(file)).map(file=>'scripts/'+file),
+    ...fs.readdirSync('tests').filter(file=>/\.(rs|cjs|mjs)$/.test(file)).map(file=>'tests/'+file),
+  ];
+  assert.deepEqual(required.sort(),files.sort());
+});

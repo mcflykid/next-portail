@@ -37,21 +37,24 @@ if [ "$release" = 1 ]; then
   docker compose --env-file .env.example config --quiet
 fi
 
-cargo fmt --all -- --check
-cargo check --locked --all-targets
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
 for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs \
   tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
-  tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs \
+  tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
   tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/moving-close.cjs tests/journal.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs \
   tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
-  test -s "$suite" || { echo "Suite obligatoire absente : $suite" >&2; exit 1; }
+  test -f "$suite" && test ! -L "$suite" && test -s "$suite" || {
+    echo "Suite obligatoire absente ou invalide · $suite" >&2
+    exit 1
+  }
 done
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
 for file in portal-start scripts/*.sh .githooks/pre-push; do sh -n "$file"; done
 node scripts/check-assets.mjs
@@ -113,7 +116,9 @@ if [ "$release" = 1 ]; then
   umask 077
   evidence=$(mktemp -d "${TMPDIR:-/tmp}/next-images.XXXXXXXX")
   trap 'rm -rf -- "$evidence"' EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   for arch in amd64 arm64; do
     image="next-portail:verify-$revision-$arch"
     export DOCKER_DEFAULT_PLATFORM="linux/$arch"
