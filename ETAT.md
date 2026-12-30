@@ -1,6 +1,6 @@
 # Point de reprise · 2026-12-30
 
-Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier noyau vérifié sur copie locale `478ae9f` (278 tests Rust). Le raccordement au portail reste à geler. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
+Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1dbde60d508971a0ab2270fc5617b5a9c11b`. P2 en consolidation et P3 en cours. Dernier lot de configuration vérifié sur copie locale `4c81c9d` (298 tests Rust, 27 contrôles Node, format, Clippy strict et Compose). Le cadran Alertes est raccordé au rapport local, les acteurs externes restent en intégration. Aucune publication ou bascule. [PLAN](PLAN.md) et [TESTS](TESTS.md) font foi pour les conditions de réception.
 
 ## Résultats effectivement obtenus
 
@@ -13,11 +13,11 @@ Branche locale `develop/portail-0.2`. Base applicative `v0.1.0` au commit `eacf1
 
 ## Réservations et prochaine action
 
-**Première action inachevée** — vérifier le gel conjoint du rapport et de son cadran puis intégrer les comparaisons, les notifications et les budgets privés. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
+**Première action inachevée** — intégrer les fournisseurs et les canaux privés à la transaction de publication. Reproduire sur la copie les contre-épreuves de 10 et la reprise de l’état non public avant toute émission simulée. P2 et P3 avancent en parallèle. Aucune livraison avant les contrôles T0 à T11, les revues indépendantes, une restauration prouvée et les protections de branche.
 
 - 01 coordonne la mémoire et prend en charge les fichiers d’intégration Rust, la configuration, les journaux, les essais d’installation, Cargo, les listes de ressources, les scripts de vérification, Compose, le banc et `tests/managed*`.
-- 07 garde l’interface Alertes et le contrôle de retrait dans le cœur et les fiches. 09 revoit les publications et les galeries, puis corrige la mesure des premières trames indépendamment de la sonde à froid.
-- 02 a libéré les fournisseurs. 03 garde les canaux privés et le signal optionnel des notifications sur le navigateur. 10 a terminé la revue de 07fb528 à bae5a94, les contre-épreuves sont consignées en fin de journal.
+- 07 reprend la validation du rapport et des permissions dans Alertes. 09 revoit les publications et les six fiches comparatives. 06 détient le benchmark, les 31 fiches et les guides sont gelés pour la validation avec les visuels de 01.
+- 02 et 03 ont libéré leurs fichiers. 01 prend les ajustements de la revue P3-B par 10. Les reprises et les preuves de chaque revue sont consignées en fin de journal.
 - Les affectations plus anciennes ci-dessous constituent l’historique des reprises. Les réservations figurant dans la présente section priment sur les mentions anciennes.
 
 ### Complément de reprise
@@ -109,3 +109,37 @@ bae5a94. 20 cas supplémentaires de synthèse locale (dont les dix premiers en �
 Le raccordement P3-A en cours part de 478ae9f. Les trois essais du collecteur ont échoué sur la copie initiale puis réussi, dont perte du stockage temporaire et import limité du début de l’incident. Autres défauts reproduits sur le texte nominal et sur l’indentation des exemples YAML du fichier généré. Après correction, 283 tests Rust, Clippy strict et 32 manifestes sur la copie du lot. Deux nouvelles erreurs simulées d’activation et de recette ne bloquaient pas la vérification. La copie isolée corrigée passe les 24 contrôles Node, les deux démonstrations du collecteur et les six rejets de mutation. Sur l’arbre de travail intermédiaire, le contrôle d’inventaire refuse les fichiers des deux lots de fournisseurs et de notifications encore non intégrés, comme prévu. La recette intégrée et les revues restent à faire.
 
 01 réserve `src/comparisons.rs` avec `src/lib.rs`, `src/state.rs` et les essais de comparaison pour D16. Le prochain lot de 05 portera sur le rendu des seuls écarts publiables dans les fiches concernées.
+
+Suite à la revue de 09, 01 réserve aussi `tests/galleries.cjs` pour conserver les premiers parcours sur le jeu historique sans statut de serveur et contrôler également les scénarios de révocation avec le véritable site géré.
+
+05 réserve le rendu des comparaisons dans `site/modules/{cpu,ram,storage,dsm,freebox-delta,myelectricaldata}`, `site/portal/media.js` et `tests/comparisons*`. 06 réserve `docs/modules/`, `docs/guide.md`, `tests/examples*` et le README. Les attributions de licences, le benchmark, les variables Compose et les modes de démarrage, restauration et promotion restent coordonnés par 01. Les étapes précédentes requièrent une révision indépendante.
+
+01 réserve `tests/options.test.mjs`, `.env.example`, `compose.yaml`, `config.example.yaml` et `tests/config.rs` pour l’intégration des autorisations, des budgets et des canaux privés.
+
+01 prend `docs/{dashboard,weather}.png`, `docs/previews/`, `docs/alertes.md`, `docs/restauration.md` et la génération à partir des démonstrations. Les deux variantes d’inventaire et de galerie demandent des contre-épreuves distinctes. Sur une copie privée sans la commande de galerie brute, 09 a encore obtenu le succès F11. 01 reprend ce contrôle. 06 détient aussi README.fr.md.
+
+À partir de l’intégration du gel P3-A et P3-C, 05 prend aussi `site/portal/{panels.css,details.js}` pour partager les écarts dans les six fenêtres, après le commit de 01.
+
+01 réserve `scripts/smoke.sh`, `tests/smoke.test.mjs` et le registre de vérification. La revue de 10 a reproduit avec le code 77 une lecture des journaux Docker défaillante interprétée à tort comme une preuve du refus des permissions.
+
+Le gel 4ef2a10 reprend le lot Alertes de 07 avec les documents gérés de 01. 283 essais Rust, 26 contrôles Node, deux inventaires et 6 rejets de mutation. 68 parcours de galeries en deux séries de 34 (données brutes et projection), 18 d’Alertes sur le gel. Échec de la suppression de chacune des étapes distinguées F11 confirmé. 10 poursuit la revue. Réserve sur la confirmation lorsque le premier état CPU ou mémoire est déjà périmé. 01 conserve `src/report/{resources,tests}.rs`, `src/report.rs` et les réservations D16 pour dater les observations de température avec la même règle dans le bilan et la base.
+
+Transfert à 06 de `docs/restauration.md` pour les procédures Docker d’installation, de migration et de retour arrière sur le périmètre générique. 01 conserve le guide des alertes et les captures de démonstration.
+
+9a928e9 a fait passer les cinq essais sur l’historique puis la reprise avec retrait CPU et stockage. 289 tests Rust, même horodatage thermique pour comparaison et synthèse. 12cc2bc intègre les empreintes des deux fichiers de 09, 13 essais Node et deux séries de 32 actions de fermeture rapide sur copie. Le protocole dismiss/2 mesure le délai réel et requiert l’animation en cours. Les preuves de version restent à produire.
+
+4a6d01c. Trois nouveaux cas échouaient avant correction. Un premier état de collecte inconnu laissait la courbe confirmer une situation à travers une lacune. Une dégradation RAID héritée datait à tort le début d’une opération suivante. Deux symptômes RAID différents de même niveau se confirmaient mutuellement. 292 essais Rust, format et Clippy strict sur le correctif. 14d83d3. 3 échecs de commande Docker masqués par le contrôle des montages, reproduits puis corrigés. 28 essais Node, ShellCheck, refus 0755 et 0777 puis 3 profils rejoués sur la précédente image d’essai arm64. Aucun volume ni conteneur résiduel. Revue à poursuivre.
+
+Pour la procédure de 06, Compose 5.8.1 sur client macOS a extrait les données du volume nommé arrêté de la 0.1.0 de démonstration. Avec et sans option d’archive, 13 entrées dont le marqueur caché et le même index. La copie appartient au compte du client. Vérifier le propriétaire à destination. Le volume et le conteneur du banc ont été retirés. 01 reprend `src/runtime.rs`, `tests/appdata.rs` et les deux contrôles d’inventaire `tests/managed*.cjs` pour le recul d’horloge et les variantes du rapport.
+
+Retours de revue en cours, 01 garde `src/report*` pour dissocier un état RAID provisoire de la confirmation de rétablissement puis `src/{state,comparisons}.rs` et `tests/state.rs` pour l’historique électrique. 09 a livré ses sondes, 10 a validé 12cc2bc. Le retour d’horloge f685276 reproduisait la perte de la date de tentative devant la nouvelle observation. 293 essais Rust réussis, à relire.
+
+06 prend aussi `docs/benchmark.md` pour le comparatif de conception et ses références publiques, sans reprise de code tiers. 01 conserve la vérification des dépendances effectivement distribuées et des attributions.
+
+512525a et 4fe467c étendent l’inventaire public. Après 11 nouvelles altérations acceptées à tort, 09 a pu passer encore 7 valeurs incompatibles sur des copies de test. Contrôle strict du périmètre, de la rubrique, des dates et du type de chaque entrée. Rejet de 13 altérations sur la démonstration historique gérée et 26 sur celle avec Alertes. Témoins intacts vérifiés.
+
+738c957. À la suite d’un incident, une opération RAID transitoire supprimait le délai de confirmation du retour. Une vérification pouvait aussi donner son heure de début à une reconstruction différente. Ces deux cas ont échoué avant la correction. 295 essais Rust après correction. 10 confirme la levée des réserves sur 14d83d3, f685276 et 738c957 avec 5 essais de commandes factices, 4 sur le recul d’horloge et 52 sur le rapport dont une matrice de 20 transitions.
+
+79f6ee8. Les 365 jours de comparaison électrique expiraient avant la dernière journée complète reçue. Deux tests échouaient, dont une série de 364 points au lieu des 366 attendus. Après correction, 297 essais réussis. 1487ee4. Échec de la suppression F11 en premier, puis 40 contrôles Node et la recette des six fiches refaits sur la démo régénérée, 48 ouvertures sur quatre formats et deux moteurs. Relecture de 09 en cours. Après 4ef2a10, il confirme également les deux séries de 34 galeries et les 18 scénarios Alertes. Nouvelles réserves sur rapport altéré et sur une révocation pendant une demande de permission. 07 reprendra `site/modules/alerts/widget.js` et `tests/alerts.cjs`.
+
+01 intègre les fichiers P3-B de 02 et 03 et les tests complémentaires de 10. Les modèles et le booléen YAML ont été contrôlés sans fournisseur actif. Conserver les preuves d’échec avant corrections de la comptabilité et du lien entre un incident et les avis. Revoir séparément les étapes F11 de construction et les validations du navigateur. Les captures des fiches et les contrôles de documentation nécessitent encore la démo intégrée.
