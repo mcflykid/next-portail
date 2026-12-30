@@ -1,8 +1,9 @@
 // Depuis la racine, sans téléchargement. Voir THIRD_PARTY.md pour la régénération.
 import {createHash} from 'node:crypto';
-import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {noticeDigests, releaseURL, source as archive} from './distribution.mjs';
 import {gunzipSync} from 'node:zlib';
 
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -164,6 +165,42 @@ export function checkIcons(icons) {
     'Jaquettes ou cloche à revoir dans ICONS.md');
 }
 
+// Les relevés des deux architectures sont réexaminés lors de toute mise à jour
+// des images de base. Contrôler chaque octet, y compris les fins de ligne amont.
+export function checkDistribution(bytes = readFileSync) {
+  function verifyList(folder, file, digest) {
+    const list = bytes(folder + '/' + file);
+    requireThat(sha(list) === digest, 'Inventaire de sources modifié');
+    for (const line of list.toString().trimEnd().split('\n')) {
+      const [,sum,path] = line.match(/^([a-f0-9]{64})  ([a-zA-Z0-9./_-]+)$/) ?? [];
+      requireThat(sum && sha(bytes(folder + '/' + path)) === sum, 'Fichier de provenance altéré');
+    }
+  }
+  verifyList('tools/sources','KIT-SHA256SUMS','4720bf180eb4285116b3d705b5c4355e5790b2de6eedcf574bfd1a5a8d84de25');
+  verifyList('licenses/rust','SHA256SUMS','4e7e12f6c8ea1f11119065458af64f0e6e6ae9fe192764d526355a6f3a26f8ad');
+  const runtime = JSON.parse(bytes('licenses/rust/runtime.lock.json'));
+  const targets = JSON.parse(bytes('tools/sources/kit/targets.json'));
+  const dockerfile = bytes('Dockerfile').toString().replaceAll('\r\n','\n');
+  const from = dockerfile.split('\n').filter(line => /^ *FROM\s/i.test(line));
+  requireThat(from.length === 2 && from[0] === 'FROM ' + runtime.official_rust_image + ' AS builder' &&
+    from[1] === 'FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0',
+    'Revoir la provenance des images de base');
+  const version = bytes('Cargo.toml').toString().match(/^version = "([^"]+)"$/m)?.[1];
+  requireThat(version && bytes('Cargo.lock').toString().replaceAll('\r\n','\n')
+    .includes('name = "next-portal"\nversion = "' + version + '"\n'), 'Version Rust incohérente');
+  const doc = bytes('THIRD_PARTY.md').toString();
+  requireThat(archive.name === 'alpine-' + targets.alpine + '-sources.tar' &&
+    doc.includes('](' + releaseURL(version) + ')') && doc.includes(archive.sha256) &&
+    bytes('tools/sources/kit/test_sources.py').toString().includes('SOURCES = "' + archive.sha256 + '"'),
+    'Référence des sources Alpine incohérente');
+  const checks = [targets.alpine_notice_sha256,targets.go_notice_sha256,runtime.notices_sha256];
+  for (const [path,digest] of Object.entries(noticeDigests)) {
+    requireThat(checks.shift() === digest && sha(bytes(path)) === digest &&
+      doc.includes('](' + path + ')'), 'Notice de distribution absente ou altérée');
+  }
+  requireThat(!checks.length, 'Liste de notices incomplète');
+}
+
 function main([mode, source, ...rest]) {
   requireThat(!mode || (['--check', '--write'].includes(mode) && source && !rest.length),
     'Commande attendue — node scripts/licenses.mjs [--check|--write metadata.json]');
@@ -173,11 +210,16 @@ function main([mode, source, ...rest]) {
   const result = checkNotices(lock, text);
   requireThat(!source || generated === text, 'Les notices diffèrent du cache Cargo');
   if (mode === '--write') writeFileSync(output, text);
-  else checkIcons(read('ICONS.md'));
+  else {
+    checkIcons(read('ICONS.md'));
+    checkDistribution();
+  }
   console.log(result.packages, 'paquets Cargo et', result.texts, 'textes distincts vérifiés');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+const mainScript = process.argv[1];
+if (import.meta.main ?? (mainScript && existsSync(mainScript) &&
+    import.meta.url === pathToFileURL(realpathSync(mainScript)).href)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

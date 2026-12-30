@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, symlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {gzipSync} from 'node:zlib';
 
@@ -88,5 +91,64 @@ test('icônes locales, références amont et visuels synthétiques restent assoc
   ]) {
     assert.ok(mutation !== icons);
     assert.throws(() => checkIcons(mutation));
+  }
+});
+
+const sourceName = 'alpine-3.24.4-sources.tar';
+const sourceSha = '36b766d8b177c258fb621fe93cf2f6eddfdccdd82ff4adb751f2d0b57b40fdd3';
+const extra = ['licenses/alpine-3.24.4-NOTICE.txt','licenses/caddy-go.txt','licenses/rust/rust-runtime.txt'];
+
+test('la commande lancée depuis un lien exécute vraiment le contrôle', t => {
+  const temp = mkdtempSync(join(tmpdir(), 'next-licences-'));
+  t.after(() => rmSync(temp,{force:true,recursive:true}));
+  const script = join(temp,'control.mjs');
+  symlinkSync(resolve('scripts/licenses.mjs'),script);
+  const check = (...args) => spawnSync(process.execPath,[script,...args],{encoding:'utf8'});
+  const refused = check('--check');
+  assert.equal(refused.status,1);
+  assert.match(refused.stderr,/Commande attendue/);
+  const valid = check();
+  assert.equal(valid.status,0);
+  assert.match(valid.stdout,/paquets Cargo/);
+});
+
+test('la construction normalise les droits et n’embarque que les notices', () => {
+  const rules = read('.dockerignore').split(/\r?\n/);
+  for (const path of extra) assert.ok(rules.includes('!' + path),path);
+  assert.ok(!rules.some(r => r.includes('tools/') || /\.(?:py|tar)$/.test(r)));
+  const dockerfile = read('Dockerfile');
+  assert.match(dockerfile,/^COPY --chown=1000:1000 --chmod=u=rwX,go=rX site\/ \/site\/$/m);
+  const list = dockerfile.split('\n').filter(line => line.endsWith(' /usr/share/licenses/next-portail/'));
+  assert.deepEqual(list,['COPY --chmod=0644 LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt ' +
+    extra.join(' ') + ' /usr/share/licenses/next-portail/']);
+});
+
+test('les notices et les sources sont figées pour les deux socles de cette version', async () => {
+  const {checkDistribution} = await import('../scripts/licenses.mjs');
+  const {source,noticeDigests,releaseURL} = await import('../scripts/distribution.mjs');
+  assert.deepEqual(source,{name:sourceName,bytes:82585600,sha256:sourceSha});
+  assert.deepEqual(Object.keys(noticeDigests),extra);
+  for (const path of extra) assert.equal(sha(readFileSync(path)),noticeDigests[path]);
+  const version = read('Cargo.toml').match(/^version = "([^"]+)"$/m)[1];
+  assert.match(version,/^\d+\.\d+\.\d+$/);
+  assert.ok(lock.includes('name = "next-portal"\nversion = "' + version + '"'));
+  assert.equal(releaseURL(version),'https://github.com/mcflykid/next-portail/releases/download/v' + version + '/' + sourceName);
+  for (const bad of [null,1,'0','v1.0.0','1.0.0-rc1','0.2.0/..','01.0.2']) assert.throws(() => releaseURL(bad));
+  checkDistribution();
+  for (const [file,mutate] of [
+    ...extra.map(path => [path,bytes => bytes.subarray(0,-1)]),
+    ['tools/sources/kit/targets.json',bytes => Buffer.concat([bytes,Buffer.from('\n')])],
+    ['licenses/rust/verify-runtime.py',bytes => bytes.subarray(1)],
+    ['Dockerfile',b => Buffer.from(b.toString().replace('FROM caddy:', 'FROM caddy:9'))],
+    ['Dockerfile',b => Buffer.from(b.toString().replace(/sha256:[a-f0-9]+/, 'sha256:' + '0'.repeat(64)))],
+    ['THIRD_PARTY.md',b => Buffer.from(b.toString().replace(sourceSha, '0'.repeat(64)))],
+    ['THIRD_PARTY.md',b => Buffer.from(b.toString().replace(releaseURL(version),'https://example.invalid/'))],
+    ['Cargo.toml',b => Buffer.from(b.toString().replace(version,'9.0.0'))],
+    ['Cargo.lock',b => Buffer.from(b.toString().replace('name = "next-portal"','name = "other"'))],
+  ]) {
+    const original = readFileSync(file);
+    const changed = mutate(original);
+    assert.ok(!original.equals(changed),file);
+    assert.throws(() => checkDistribution(path => path === file ? changed : readFileSync(path)),undefined,file);
   }
 });

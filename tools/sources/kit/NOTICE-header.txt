@@ -1,0 +1,31 @@
+Composants Alpine Linux 3.24.4 pour linux/amd64 et linux/arm64
+============================================================
+
+Ce relevé accompagne l’archive alpine-3.24.4-sources.tar.
+Les sources des versions ci-dessous, les recettes et les correctifs se trouvent
+dans cette archive. Les tables packages.tsv et sources.tsv relient chaque paquet
+à sa recette et aux fichiers correspondants. Les deux architectures utilisent
+les mêmes versions avec des binaires distincts.
+
+Le tableau principal recense les 32 paquets installés. Un tableau séparé
+donne les versions de deux bibliothèques de construction de BusyBox selon
+les journaux Alpine pour les deux architectures. Les sources de ces deux
+compléments sont livrées avec les mentions ISC d’origine. La documentation
+de skalibs conserve ses conditions propres dans doc/license.html.
+
+Les licences déclarées concernent les paquets indiqués. Le relevé réunit aussi
+des mentions présentes dans les archives source, notamment celles de composants
+facultatifs ou de test. Chaque bloc conserve les octets et le nom du fichier
+ou de l’en-tête d’origine. Les autres en-têtes restent dans les sources.
+
+Pour alpine-baselayout et les composants concernés de musl-utils, le texte
+de la GPL version 2 figure notamment dans la copie de COPYING de pax-utils.
+Pour les utilitaires musl, voir également les mentions dans les en-têtes de
+getconf.c, getent.c et iconv.c. Pour les certificats, voir certdata.txt et
+c_rehash.c ainsi que les textes de référence MPL 2.0 et MIT en fin de relevé.
+Les recettes alpine-base et alpine-keys déclarent MIT sans mention distincte
+de titulaire dans leur répertoire. Les champs génériques du modèle MIT de
+SPDX sont reproduits tels quels et ne constituent pas une attribution.
+
+Le tableau donne le nom du paquet, la version, la licence déclarée, l’origine
+et la révision du dépôt Alpine aports.

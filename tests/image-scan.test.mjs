@@ -42,7 +42,8 @@ const base = Array.from({length:5}, (_,i) => tar([file('etc/base-' + i, json(i))
 const trusted = hash(json(base.map(hash)));
 const site = read('.dockerignore').toString().split(/\r?\n/).filter(s => s.startsWith('!site/'))
   .map(s => file(s.slice(1), read(s.slice(1)), 0o644, 1000));
-const licenses = ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt']
+const licenses = ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt',
+  'licenses/alpine-3.24.4-NOTICE.txt','licenses/caddy-go.txt','licenses/rust/rust-runtime.txt']
   .map(path => file('usr/share/licenses/next-portail/' + path.split('/').at(-1), read(path)));
 const oci = 'application/vnd.oci.image.';
 const media = 'application/vnd.docker.';
@@ -182,6 +183,10 @@ for (const [reason, edit, format] of [
   ['inventaire du site incomplet', {files:p => p[4].pop()}],
   ['ressource altérée sans secret', {files:p => { p[4][0].data=json('autre'); }}],
   ['licence manquante', {files:p => p[5].shift()}],
+  ['notice Alpine manquante', {files:p => p[5].splice(4,1)}],
+  ['mentions de Caddy à la place du recueil Rust', {files:p => { p[5][6].data=p[5][5].data; }}],
+  ['mentions de Go tronquées', {files:p => { p[5][5].data=p[5][5].data.subarray(0,-1); }}],
+  ['droits des notices hérités du poste local', {files:p => { p[5][4].mode=0o600; }}],
   ['script du site exécutable', {files:p => { p[4][0].mode=0o755; }}],
   ['témoin embarqué dans le binaire', {files:p => p[0][0].data.write(marker,32)}],
   ['jeton factice dans le binaire', {files:p => {

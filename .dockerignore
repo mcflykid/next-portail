@@ -9,7 +9,10 @@
 !THIRD_PARTY.md
 !build.rs
 !config.example.yaml
+!licenses/alpine-3.24.4-NOTICE.txt
+!licenses/caddy-go.txt
 !licenses/cargo.txt
+!licenses/rust/rust-runtime.txt
 !portal-start
 !site/icons/next.svg
 !site/icons/vpn-map.svg

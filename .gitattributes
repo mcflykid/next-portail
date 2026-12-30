@@ -1,2 +1,10 @@
 # Notices fournies par les éditeurs, contrôlées octet pour octet par scripts/licenses.mjs.
 licenses/cargo.txt -text whitespace=-blank-at-eol,-blank-at-eof,cr-at-eol
+
+# Le titre « Authors » d’OpenSSL comporte un soulignement de sept signes =.
+licenses/alpine-3.24.4-NOTICE.txt -text whitespace=-blank-at-eol,-blank-at-eof,cr-at-eol conflict-marker-size=13
+licenses/caddy-go.txt -text whitespace=-blank-at-eol,-blank-at-eof,cr-at-eol
+licenses/rust/rust-runtime.txt -text whitespace=-blank-at-eol,-blank-at-eof,cr-at-eol
+# Sources vérifiées par empreinte. Préserver aussi les octets sur un clone avec autocrlf.
+tools/sources/** -text
+licenses/rust/* -text

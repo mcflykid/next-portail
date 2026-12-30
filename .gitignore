@@ -31,3 +31,6 @@
 *.sqlite*
 compose.override.y*ml
 node_modules/
+
+__pycache__/
+*.pyc

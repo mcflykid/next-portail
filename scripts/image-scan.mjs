@@ -4,6 +4,7 @@ import {closeSync, constants, fstatSync, openSync, readFileSync, readSync, realp
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import * as zlib from 'node:zlib';
+import {noticeDigests} from './distribution.mjs';
 
 const MiB = 1024 * 1024;
 const limit = 128 * MiB;
@@ -287,7 +288,7 @@ function project() {
     site.set(name,{path:name,owner:1000});
   }
   check(site.has('site/index.html'), 'inventaire du site absent');
-  for (const path of ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt']) {
+  for (const path of ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt',...Object.keys(noticeDigests)]) {
     licenses.set('usr/share/licenses/next-portail/' + path.split('/').at(-1),{path});
   }
   const privateDir = {directory:true,mode:0o700,owner:1000};

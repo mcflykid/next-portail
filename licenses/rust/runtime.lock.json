@@ -1,0 +1,320 @@
+{
+  "copyright_library_sha256": "6ff267b906703be75054cd9148037ad347f3afa78f189108e60bd9933a0e3766",
+  "copyright_toolchain_sha256": "52bbaa39ec86b32565e411ba7240111acc0a48c4fc38037bcc1776e500f8f7d3",
+  "llvm": "23.1.8",
+  "llvm_commit": "92e03afdfa564c44fe05fac9cc43180df9a9859d",
+  "musl": "1.2.5",
+  "musl_cross_make": "3635262e4524c991552789af6f36211a335a77b3",
+  "musl_fingerprint": "836489290BB6B70F99FFDA0556BCDB593020450F",
+  "notices_sha256": "a87e654e7ba4c2ac8a66cccde0bf786314fc9dc69b399cbc4b5ebfbc09b6750d",
+  "official_rust_image": "rust:1.101.0-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997",
+  "rust": "1.101.0",
+  "rust_commit": "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25",
+  "rust_date": "2026-12-24",
+  "rust_fingerprint": "108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE",
+  "sources": {
+    "channel-rust-1.101.0.toml": {
+      "bytes": 893976,
+      "sha256": "b750ac42a1da37e4f7cb272b27926dccfd7832a5c502ec5706a4bb9c6e1f441f",
+      "url": "https://static.rust-lang.org/dist/channel-rust-1.101.0.toml"
+    },
+    "channel-rust-1.101.0.toml.asc": {
+      "bytes": 801,
+      "sha256": "a0635de7a23d71abe3b30412acaa44a56f0e36ee1444c15a0e110fbaa2ba1425",
+      "url": "https://static.rust-lang.org/dist/channel-rust-1.101.0.toml.asc"
+    },
+    "docker-rust-alpine": {
+      "bytes": 1731,
+      "sha256": "682f739172fdd8b672f6cf170ce0d9aa6be004b94ec3fc03f2b031c4635b0527",
+      "url": "https://raw.githubusercontent.com/rust-lang/docker-rust/79d8ef656bee86cedacc426b8095dfe05b0e3696/stable/alpine/3.25/Dockerfile"
+    },
+    "llvm-compiler-rt-CREDITS.TXT": {
+      "bytes": 1049,
+      "sha256": "a9901f47a089da41e4690682d00ce4cedaa2baf41fedbe79beee366d43ac2461",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/compiler-rt/CREDITS.TXT"
+    },
+    "llvm-compiler-rt-LICENSE.TXT": {
+      "bytes": 16708,
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/compiler-rt/LICENSE.TXT"
+    },
+    "llvm-crtbegin.c": {
+      "bytes": 5750,
+      "sha256": "914d5440e1d1009aa63ab2597026d02fe0d4b772ac648a1d4dd16b0a6add2c6b",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/compiler-rt/lib/builtins/crtbegin.c"
+    },
+    "llvm-crtend.c": {
+      "bytes": 890,
+      "sha256": "6d5a61b8f2f6fa541a12ec52aea40b5085e40fcf8626984d318523cb30335d06",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/compiler-rt/lib/builtins/crtend.c"
+    },
+    "llvm-libunwind-LICENSE.TXT": {
+      "bytes": 16706,
+      "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/libunwind/LICENSE.TXT"
+    },
+    "llvm-version.cmake": {
+      "bytes": 325,
+      "sha256": "3deac937fe08393e4112c29b86fc911319409c0503c9dba3bac284fd8af4ec81",
+      "url": "https://raw.githubusercontent.com/rust-lang/llvm-project/92e03afdfa564c44fe05fac9cc43180df9a9859d/cmake/Modules/LLVMVersion.cmake"
+    },
+    "mcm-Makefile": {
+      "bytes": 5721,
+      "sha256": "6ba8e8f0d7d46a32e4644d5de2e537c33c854c8956990b8bd475c1c310ff9a6d",
+      "url": "https://raw.githubusercontent.com/richfelker/musl-cross-make/3635262e4524c991552789af6f36211a335a77b3/Makefile"
+    },
+    "mcm-patch1.diff": {
+      "bytes": 1394,
+      "sha256": "89ec5af152afb9c0ba8e37ecdca63a7a7fd13b60247f1a2d8024a59baa18e7dc",
+      "url": "https://raw.githubusercontent.com/richfelker/musl-cross-make/3635262e4524c991552789af6f36211a335a77b3/patches/musl-1.2.5/0001-cve-2025-26519-p1.diff"
+    },
+    "mcm-patch2.diff": {
+      "bytes": 1368,
+      "sha256": "d5b88fe87f9554238bdd69235694b0d50bb909f38149a7be417a0240a490e813",
+      "url": "https://raw.githubusercontent.com/richfelker/musl-cross-make/3635262e4524c991552789af6f36211a335a77b3/patches/musl-1.2.5/0002-cve-2025-26519-p2.diff"
+    },
+    "musl-1.2.5.tar.gz": {
+      "bytes": 1080786,
+      "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz"
+    },
+    "musl-1.2.5.tar.gz.asc": {
+      "bytes": 490,
+      "sha256": "d9030116fd03e4acfa0b665a13a5de46110296b4e30bb8e67be1f08af29f6306",
+      "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz.asc"
+    },
+    "musl-key.asc": {
+      "bytes": 1707,
+      "sha256": "bf6baaa63c2c4958636850a24bb9d2d514c8b6a1b3ab9c08f3b75910fb6f57be",
+      "url": "https://musl.libc.org/musl.pub"
+    },
+    "pinned-library-Cargo.lock": {
+      "bytes": 10042,
+      "sha256": "e3007071f73ee4fddcf817e4a19c1ecea766b590c9a5469980341aa79473914e",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/Cargo.lock"
+    },
+    "pinned-library-std-Cargo.toml": {
+      "bytes": 5649,
+      "sha256": "587f0624587d17e44ef8fa2e17f8871742ef50899e8f53a92a6615428ce2021c",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std/Cargo.toml"
+    },
+    "pinned-link.rs": {
+      "bytes": 176856,
+      "sha256": "923492fa61999eb3456250b94b61f88ddf786a8db8947df064f098767ad03674",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/link.rs"
+    },
+    "pinned-musl-aarch64.rs": {
+      "bytes": 1584,
+      "sha256": "4dc921d7cc332ba7d761fa38504ae4d02a4aac91b8f8b960fafbb69d20c1fc6f",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_target/src/spec/targets/aarch64_unknown_linux_musl.rs"
+    },
+    "pinned-musl-base.rs": {
+      "bytes": 443,
+      "sha256": "50debea4db31eee19b094ed8158ae5cd9fc50199425efa9bbec883f37bd989f8",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_target/src/spec/base/linux_musl.rs"
+    },
+    "pinned-musl-x86_64.rs": {
+      "bytes": 1329,
+      "sha256": "4a4ebd2457d856e6a2c7d6daf582f25e6a1fc472da34533292dec25cf074c900",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_target/src/spec/targets/x86_64_unknown_linux_musl.rs"
+    },
+    "pinned-rust-build-compile.rs": {
+      "bytes": 126817,
+      "sha256": "1247c0e7ef25d7ca3c305e0f6aff14c06526745836339e276bd1b60ddda12f05",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/bootstrap/src/core/build_steps/compile.rs"
+    },
+    "pinned-rust-build-dist.rs": {
+      "bytes": 119760,
+      "sha256": "023a21ced85864f0e5a451a8e4b645367f009a760ebb13171c2dea693deab0ac",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/bootstrap/src/core/build_steps/dist.rs"
+    },
+    "pinned-unwind-lib.rs": {
+      "bytes": 7296,
+      "sha256": "241f53465adc37c509d8612a25a7617fb0f9156a8d95164e94164c3bacd6d968",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/unwind/src/lib.rs"
+    },
+    "rust-arm-ci-dockerfile": {
+      "bytes": 1040,
+      "sha256": "e55808936d5a7a8fbcb3d33e8c28fe3365eb5763ffd1df29cc7cf6dfede36f8a",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile"
+    },
+    "rust-build-llvm.rs": {
+      "bytes": 97392,
+      "sha256": "32c17a48f2a9477db0153c8b00cbf372725fe8003ce00fa0b726b6eb632474cf",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/bootstrap/src/core/build_steps/llvm.rs"
+    },
+    "rust-ci-crt-flags.rs": {
+      "bytes": 69825,
+      "sha256": "67f45d630699453c06704d7fa63dcc2695e0b615da98141fc3f3c34f7fae3ea6",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/bootstrap/src/core/builder/cargo.rs"
+    },
+    "rust-ci-musl-toolchain.sh": {
+      "bytes": 2830,
+      "sha256": "e3638af5585f105c3ef4daa9b2bf0a5a3316f470d2fd4d58eab652d0a7535add",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/scripts/musl-toolchain.sh"
+    },
+    "rust-crt.rs": {
+      "bytes": 7076,
+      "sha256": "b8293ec9e6ead83a82f666d947e5f407569a525759eb46dbe73bbfcdacb86bfb",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_target/src/spec/crt_objects.rs"
+    },
+    "rust-docker-library-pinned": {
+      "bytes": 2156,
+      "sha256": "2eedaae516db705343eb007facd40f3f655303419b11a0e3acde699943f990c4",
+      "url": "https://raw.githubusercontent.com/docker-library/official-images/523b2ed362a99560af104a25d9b006e848c4ec69/library/rust"
+    },
+    "rust-key.gpg.ascii": {
+      "bytes": 5326,
+      "sha256": "e54b09a439647e006b4831eec9785cbaaf3e07ab371c3a6ee6a68e1bdb9fbc6b",
+      "url": "https://static.rust-lang.org/rust-key.gpg.ascii"
+    },
+    "rust-linker.rs": {
+      "bytes": 70133,
+      "sha256": "d2e8ebb98e1a5a17008885c97757029867402d2b453d6b493c557db67df36880",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/linker.rs"
+    },
+    "rust-llvm.json": {
+      "bytes": 963,
+      "sha256": "8d2e2433a925e0976b13fb2ec6b6486307e3daa76dfb2eda111d0f5f594bce01",
+      "url": "https://api.github.com/repos/rust-lang/rust/contents/src/llvm-project?ref=4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"
+    },
+    "rust-musl-cve-2026-107891.diff": {
+      "bytes": 5943,
+      "sha256": "0cf0090ab433e8f9ed08ae03a0c93aff557c1d3e347260f62a61a10281f5333b",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/scripts/musl-cve-2026-107891.diff"
+    },
+    "rust-musl-cve-2026-40200.diff": {
+      "bytes": 5594,
+      "sha256": "1ee29f64f9ca8e8ad7c349779d661ff6b52126a27575d3586981357a52c406fb",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/scripts/musl-cve-2026-40200.diff"
+    },
+    "rust-musl-cve-2026-6042.diff": {
+      "bytes": 7502,
+      "sha256": "444fa70e52ca158fb7d4bad560637790bbf8f72e80b82fff840dd66fa83091e3",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/scripts/musl-cve-2026-6042.diff"
+    },
+    "rust-src-1.101.0.tar.xz": {
+      "bytes": 6031636,
+      "sha256": "3b07a7dead424a5f21ed8a09e5b6547180db934f1236b89ad3cd72a2df677256",
+      "url": "https://static.rust-lang.org/dist/2026-12-24/rust-src-1.101.0.tar.xz"
+    },
+    "rust-std-1.101.0-aarch64-unknown-linux-musl.tar.xz": {
+      "bytes": 31520768,
+      "sha256": "3202ef1435128e17bfea24abbd542467c1028b9769682b9868f0142b37c85b74",
+      "url": "https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-aarch64-unknown-linux-musl.tar.xz"
+    },
+    "rust-std-1.101.0-x86_64-unknown-linux-musl.tar.xz": {
+      "bytes": 41598164,
+      "sha256": "51845309afbdfe1f5b4139f82c9843ad848ad3f909a54feb7ed5f5d28f60d368",
+      "url": "https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-x86_64-unknown-linux-musl.tar.xz"
+    },
+    "rust-target-spec.rs": {
+      "bytes": 127426,
+      "sha256": "6a606de618b8e30ed9cdb9e449b581cea5c7ba461338e26251aa5dce0131ff99",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_target/src/spec/mod.rs"
+    },
+    "rust-x86_64-ci-dockerfile": {
+      "bytes": 1838,
+      "sha256": "cacd1176765ebedca11dec1b7d83f9a9951ebade1ae542dfb2c081e9b03e4d6a",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile"
+    },
+    "rust.sha256": {
+      "bytes": 92,
+      "sha256": "46db823fd6857acfa98f85187c28f3752cee1e26d1dc49e3363dd1107e62f491",
+      "url": "https://static.rust-lang.org/dist/channel-rust-1.101.0.toml.sha256"
+    },
+    "rustc-1.101.0-aarch64-unknown-linux-musl.tar.xz": {
+      "bytes": 117600692,
+      "sha256": "9df3e39b044d0ae4a86a320e58dd460c087e1327389cd6640683ce7ce786a7c8",
+      "url": "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-musl.tar.xz"
+    },
+    "rustc-1.101.0-x86_64-unknown-linux-musl.tar.xz": {
+      "bytes": 109443040,
+      "sha256": "cdefbf2de00478e8c404877ef90cac6166fca7c3dc309119dea0e62037950736",
+      "url": "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-musl.tar.xz"
+    }
+  },
+  "targets": {
+    "aarch64-unknown-linux-musl": {
+      "libaddr2line-edd3818620b85a47.rlib": "bf615e07a1ec9d194526397d8ed909f51063dfa2010efc411c17f6c995c6d817",
+      "libadler2-5cb2942100ce7672.rlib": "233bf8f7fc632496a396a9a00e7966f180ced1c010c0c8dc88156dcdaa0bf70b",
+      "liballoc-7ec4eca039ca41ff.rlib": "17ed8a64142ba3658e668ec6b3b56544013d287b40afed418c8af2b8bbe15338",
+      "libcfg_if-a170889354fd34da.rlib": "08631e6cf9c6a9c3570ecd753e803ec85704419d9d14e3355dab20edb4c9df53",
+      "libcompiler_builtins-dadfe4e80065cf87.rlib": "094548192434a6e8c12ff274c07a4f0462e09945b1fbf6c05817778406d77a58",
+      "libcore-9079e7fd37930184.rlib": "dc0882abec31511e87740d79293da11e10d7f6aa48f826600ea3e0c9f155733b",
+      "libgetopts-949b74a6c933418b.rlib": "3c712a9e4504427f79893dc6751dcc7288d5fd82bc6264eadb9195aa534156bc",
+      "libgimli-8c6001a61f22e046.rlib": "a71449e1e4bb2d9c0f316559fd4f7b1a46181aa68f9f790783bb72b68f668c6e",
+      "libhashbrown-38c963a91ff076a7.rlib": "a6a4fd47b1534c58eef7168cfa88f41637d62ed9946915645ad52330dc7311fe",
+      "liblibc-b7f5b0b0196e2a89.rlib": "ad19fb3c2e74e2081251aaf6e2c0eee0850cb2e5f5d3257f5cb32ad8508e3272",
+      "libmemchr-c6e6c8bdf8aedf40.rlib": "ef6834a836c4fc14375307cb47139e154e184f5dea07eca520f8effb1f8f4c0b",
+      "libminiz_oxide-5ba0503f7ea5eaf6.rlib": "41ab13cc7c065b1e962f13950b5c4604740bab304157078a4564ad21b6b79dc9",
+      "libobject-3b5c2372457b7694.rlib": "f51fe099bbe571ab3f2c6402b746fc61615156d797c8e62b8d3d0c483dd84157",
+      "libpanic_abort-20564e2b9fa9dfd3.rlib": "9033909e08080af3243e85b38e2fea094b8525967a2a9533d94e51a5e42d3dff",
+      "libpanic_unwind-c633069b9040c8b3.rlib": "f3d2a9642e402193e99b9bdee78269ecf8dd7bf8d7b24b0f6620bebc5c18bf0e",
+      "libproc_macro-5023c6e0aaf244a9.rlib": "aec40530b32104817c27ccccfada4bbb65b9a375dba42ff55e7bd903f6e3573d",
+      "libprofiler_builtins-47ca4ea62a6b796c.rlib": "ba3a5671b825cfae3373b494b5bf71087f5beb054f2db34c853c10076c764754",
+      "librustc_demangle-3427cb4fc061b80e.rlib": "49fe74d042a9800836a0ef443eba6652ea8c1581ad63830ac51a6c7a44bcf9b4",
+      "librustc_literal_escaper-89dddd8dfdc8797d.rlib": "f1a6aaf3527ac356c92314617a92e1ecd4464c88d67b1a62e3c3b9e6fd7139fe",
+      "librustc_std_workspace_alloc-74892cf58ef97a65.rlib": "1ba2f501604dda3ec8646b15a26987473b30223a4c29b4ca984304027dff7c3a",
+      "librustc_std_workspace_core-3d393d9ece50079f.rlib": "f24ca124e5eed5851e450f6aac1f7ba01324ddfb7f007987f2871994a5359cc6",
+      "librustc_std_workspace_std-6f56d5f2b12cc31e.rlib": "9dc89a8f1ec5c8b14866d8217de727d5fad628b19e3a60cb161e386ada896933",
+      "libstd-245bcf3b665b04ce.rlib": "dc9d21e294c66c13bc76d4c5b9c197187ceaa16c18754720b5154459ea441086",
+      "libstd_detect-eb83d9f94ef420b1.rlib": "3360edef33d557af5f9fb81dfcf89018a49a60db1d85beb67dd60d267193561e",
+      "libsysroot-cefaee9c1cb2177b.rlib": "1e60daa9683ea48ffaab5882a2dce2d3fe37470613128a1325ee32fd0d000569",
+      "libtest-6c082b85b7ab0a3e.rlib": "1d1051bbb1d35da55e37b464f23570d6549ccd87f49482c2ea12ce07693cf3fc",
+      "libunwind-f32fe6625f7269d3.rlib": "eec55caabf828c66368726b63d719323f830fcf6f70c3451c4a7a421d2976712",
+      "self-contained/Scrt1.o": "8bb3021de91cbf0132042a13851deec579519b3b4644ad5f1c6ddbb4ff3be4ef",
+      "self-contained/crt1.o": "2c8595cff75b182ad59c0278d5f81bed2cf1e51b5bf9324db52142c89dd6479f",
+      "self-contained/crtbegin.o": "522c4ac7628b80df407f1873be18b6b9b398db5be7f9f5586835cdfd189f6a9e",
+      "self-contained/crtbeginS.o": "522c4ac7628b80df407f1873be18b6b9b398db5be7f9f5586835cdfd189f6a9e",
+      "self-contained/crtend.o": "9fd9518f8a0ba537a77c5d5c638ec30efa388a9458c21ad84f5607c535547adb",
+      "self-contained/crtendS.o": "9fd9518f8a0ba537a77c5d5c638ec30efa388a9458c21ad84f5607c535547adb",
+      "self-contained/crti.o": "b49a67e2e36eed4836023fc26ff9da617e2020a2317aadfeb7971e4cbe612bf7",
+      "self-contained/crtn.o": "b2f52a98df83f38814f34f7477aeb629d5e1fb1c1379ef2739cad91ab9ab8734",
+      "self-contained/libc.a": "de9524828066f315bfa9d27b399e1df5383326f5bdc1e30403bccbe10547bdd0",
+      "self-contained/libunwind.a": "3ff5dcd17b4fe703ac91edf8ed0434ffa66c9ccd33701e940cfb8daab1dfda23",
+      "self-contained/rcrt1.o": "e65dadc816775ab1d8d915f7f6fc4baa5080c1bea633b4372ff73e3b7b2df81c"
+    },
+    "x86_64-unknown-linux-musl": {
+      "libaddr2line-5aad98167ff71afe.rlib": "59b9085c688bbdf00b8744e4ae41b67dbeae75173f70178269d3fb764dd25c0d",
+      "libadler2-72fa5aedfb9c6a1b.rlib": "47b367001014d6168da5d1ed384a786d489d012f0a617dc9608ff29171190b97",
+      "liballoc-5fee2c9ee001f6bf.rlib": "4489419241eee4840eea8c0f1056fd31879412303d5b793efedebb879bc827af",
+      "libcfg_if-95ec6801ba1bf2fd.rlib": "734499889077b09cdd121d6e99562a49222f09d0056f8f7ac4b7278ffffc49e4",
+      "libcompiler_builtins-abc6e340566360c6.rlib": "be5ffd8a2be695fe1759b0f6782b5e84f5af283b8a5fe79d8b21563e4d8cd0fa",
+      "libcore-6b51a876518f9f1f.rlib": "10a559c5b78dcf91849779c0263ee6363f49a62e50e6f718a6e73f65b250d8f0",
+      "libgetopts-8e57581d554934ad.rlib": "807ded5b64a545d88c2ed5715f50dcbe5df53a9d7e7c3e4d120a768d0ea59434",
+      "libgimli-c8dd7af8795c82bf.rlib": "23c57c13d436c8d5e4e3074a6f5fab800834df30b555cfd21950b9786120f46b",
+      "libhashbrown-aeab8919ed06dd88.rlib": "40b7840c80b963aa009b22d22a3f530e131c056a64a4fa772ec5fac9093e0aba",
+      "liblibc-d3488bbe8ab03c9e.rlib": "cb2d242b4d929ed6b1ba1429cc811bc4fcef709defa5bd9acc48cecd32aa755b",
+      "libmemchr-5aad5248ca52280e.rlib": "671fde2d879cfc9b40b83534716f7fba2d2f7bf4da9531789e9f29eb17796b39",
+      "libminiz_oxide-fa81bf79c9d5f58d.rlib": "68a8e6cb81cc7ccc15e671420f7d8228a870d774967f5407f6b5eb5f02a4d41b",
+      "libobject-83f18153dc7be696.rlib": "a8eb332520426a45e96f82952021b9193b5b82625c786705ab15e0feb9714ecb",
+      "libpanic_abort-7d50f26dea567e5d.rlib": "5b3bbf245e923ad1503c8935978d6d43dd6b38de13e8f0044e121cff0dbed244",
+      "libpanic_unwind-e46b731f970db6e7.rlib": "69331ebcf1b0a06af350a5f62bfc38d9fb1295e0427bbeb7d7aebd40fe0ea580",
+      "libproc_macro-1359ce89852f3b22.rlib": "f2805741621c45afb5481ea1c805270d3e7edece40e617ba897cc7ae5dde6a5b",
+      "libprofiler_builtins-c234059857f4b5b8.rlib": "c1338c673444f7749358ef91dd10548f8aba2863c594edeb84d7237889365bac",
+      "librustc_demangle-4dd204b80463f077.rlib": "16a8b2bca0eb39cac446cfb3d322003bc1cda6dae2b738f2784b737c117e6800",
+      "librustc_literal_escaper-9b96624012723d0f.rlib": "cbc46f832cd44a59d6441538513ca40c29d7036fad85dfcb818ca731356090c5",
+      "librustc_std_workspace_alloc-7bcbb79fd28d9156.rlib": "86b924bcb756092412021ab8c23fd2a652117302c529426b4dbb2880c9e38215",
+      "librustc_std_workspace_core-f7eeb48f2a748791.rlib": "4ac2f5dd673958278657647a8ee059f90613e166193b6f5f260595922d73c776",
+      "librustc_std_workspace_std-7c9fc29447189402.rlib": "55ce8baaddc5cec95b11fadecc8d8f0769c6f0655e956422e88fd08512701ad0",
+      "libstd-06619b1dbd7c238b.rlib": "81d53296aa4beb7de66d14876a1b49bdcacc41f13f9e671f67c2ae3d50e7cec3",
+      "libstd_detect-89b3097974f24e24.rlib": "d989877b2e5d6c90467f9cf6996a0ea87e1d53517a0cc6d0acb99046c21364da",
+      "libsysroot-a408a5fce7735bc5.rlib": "39f90b879eb729ab51749453e04aadf0bbf88119c358f914fcef5f20f079a14c",
+      "libtest-70fd840c26fafad2.rlib": "81960ddab6c33e9fb7163c980e93f784387bb37102d1c3ba2fb607fab13d96b3",
+      "libunwind-c8ca742710ee9594.rlib": "cbc5aafac9630b2beffd6447a8324e8e87c6fe7b0a90d35f821e9dee9b74f955",
+      "self-contained/Scrt1.o": "cfb5b001408261d562d809eea6af636cf7ac10a233895a611ef79bbe4f8c60de",
+      "self-contained/crt1.o": "03c4111a1bc81580c7388e4227a889cebe978faa46c965bbdde4f2d8de1fc3a2",
+      "self-contained/crtbegin.o": "297960e338581a38bbfcbee45169a847bcdc5527ccaf68abe95b72b3b0856bed",
+      "self-contained/crtbeginS.o": "297960e338581a38bbfcbee45169a847bcdc5527ccaf68abe95b72b3b0856bed",
+      "self-contained/crtend.o": "0d11009c048ae289cdf184d726b767debc2972321e143838d28d7b6802b69c7c",
+      "self-contained/crtendS.o": "0d11009c048ae289cdf184d726b767debc2972321e143838d28d7b6802b69c7c",
+      "self-contained/crti.o": "5343749d306ea3578a4ae5c796be362100273f3314cec283be621bbe4a8ec720",
+      "self-contained/crtn.o": "794abd4b28db5de5f993b1445460d90fa3191cc9556a8b8881d5d34a5e8dfa87",
+      "self-contained/libc.a": "61a48c024d4ba909d11b58b12120009909ac9bda40fe8673cc91cc70846c47a1",
+      "self-contained/libunwind.a": "18ad5e6b1b383da0f07b64e94f68f20021412490d38835e99268569a03c7f449",
+      "self-contained/rcrt1.o": "7998a49f23b463b1bf59aecd8fde59df5d0f0bf819d1272d92c6f00ae81fc429"
+    }
+  },
+  "version": 1
+}

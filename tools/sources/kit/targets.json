@@ -1,0 +1,290 @@
+{
+  "alpine": "3.24.4",
+  "alpine_notice_sha256": "d23ed663c769c640c2a30ecea7e3d9f9313b6b1b666a943efa5687f9beb27a88",
+  "bundle_sha256": "4808febc8fea255323f1bc9848e0928b204dd82736d63b551b69d3c37ab95e57",
+  "busybox_config_sha256": "65290dba19ad49da626a177ba59bdc8b08d5b192508ace15178bb01e264bc0bf",
+  "go_lock_sha256": "06b18081d47bccc96c0b7bad90fe5b3876c938123fff195537ae8d83a5f7ada1",
+  "go_notice_sha256": "b61ef67bff95d57a38b1e14abf873407944bebace21c0a7a3a6e96158f82d8e1",
+  "packages_sha256": "749f3e1a1ebd658cf8d23dfad06a5725edaabf2030c1b583671e3ea6fc9aace7",
+  "platforms": {
+    "amd64": {
+      "apk_arch": "x86_64",
+      "files": {
+        "bin/busybox": {
+          "bytes": 804616,
+          "sha256": "01a989eb4d1d04b0d146c790ac536abd88f374ec74a2e110c58910b840d42045"
+        },
+        "etc/alpine-release": {
+          "bytes": 7,
+          "sha256": "ebb5a99add24e36b1e381fcc0ccabe226be23a3d6aaa464e6ae2032166d8402f"
+        },
+        "etc/apk/arch": {
+          "bytes": 7,
+          "sha256": "aaf631698ae5160ceb04a97681a14887fdcab47cd6e0f163c87485b3b1340b62"
+        },
+        "etc/busybox-paths.d/busybox": {
+          "bytes": 3986,
+          "sha256": "ad43f2888aa6679930812faef33672c45e98021d3be0d0ed08d257c1d957a968"
+        },
+        "etc/ca-certificates.conf": {
+          "bytes": 4784,
+          "sha256": "d4d00881fce4064cb75817c5592a8867e032bf48ca5d82ea2c857e93e76e7438"
+        },
+        "etc/ssl/certs/ca-certificates.crt": {
+          "bytes": 178791,
+          "sha256": "5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b"
+        },
+        "lib/apk/db/installed": {
+          "bytes": 31819,
+          "sha256": "ab87366a9cefb465806c998ee2166538536c8b60f07640ec8686187cf2901d2f"
+        },
+        "lib/ld-musl-x86_64.so.1": {
+          "bytes": 670312,
+          "sha256": "095b047c631447e4fa50401fa7ffce01f678587040d65ba18c574981dc630de5"
+        },
+        "sbin/apk": {
+          "bytes": 115096,
+          "sha256": "11618d6b74dd157d1e42e6d946815fb205dd74889560a55fc4a20ce2db18ed40"
+        },
+        "usr/bin/caddy": {
+          "bytes": 50892960,
+          "sha256": "a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf"
+        },
+        "usr/bin/curl": {
+          "bytes": 272432,
+          "sha256": "9eb8284fd54bcecc516acf5102c4ddd80732fae8fb563c93a5737a5ee1c0b47d"
+        },
+        "usr/bin/scanelf": {
+          "bytes": 67504,
+          "sha256": "beebb8f7be5cdcf5a2d12a5eb78736ff65b361396da4a47fd4d2b7d76ca40251"
+        },
+        "usr/bin/ssl_client": {
+          "bytes": 14384,
+          "sha256": "8b23a9dbfea3da8c6da65b93c0fc6d979a82245c17c40d8fbf94d531263b98b4"
+        },
+        "usr/lib/libapk.so.3.0.0": {
+          "bytes": 281344,
+          "sha256": "7a185ddba5ded58eb1a2a3b4919d2dc506d00837a446c1278e6eb8788642c066"
+        },
+        "usr/lib/libbrotlicommon.so.1.2.1": {
+          "bytes": 140992,
+          "sha256": "570b996f56d64d9136900203e3d919d2386280365d3ec3c86906ff38ffed78e8"
+        },
+        "usr/lib/libbrotlidec.so.1.2.1": {
+          "bytes": 54896,
+          "sha256": "79077f16b521a3f2b945a7eec5a2d16caacbc66fe0f60be4ecaa4a93135aca0c"
+        },
+        "usr/lib/libbrotlienc.so.1.2.1": {
+          "bytes": 784600,
+          "sha256": "452902a60ed97316fc63b4d29b8aae41c7ab0ce37861c07324190baff21147a2"
+        },
+        "usr/lib/libcap.so.2.78": {
+          "bytes": 34608,
+          "sha256": "e19ccee8034f555ce276b96fbd2fec45052b335d252ce47ac05d328ae9604fe8"
+        },
+        "usr/lib/libcares.so.2.19.8": {
+          "bytes": 247512,
+          "sha256": "ea80a8184082a25891b95a4c5c48d08de90eb7a133f9d6484de8c94874168f46"
+        },
+        "usr/lib/libcrypto.so.3": {
+          "bytes": 4993808,
+          "sha256": "bb2d86be6845456696f90f0948b6de6369f66612b7cf3ffa755e664436fdbc88"
+        },
+        "usr/lib/libcurl.so.4.8.0": {
+          "bytes": 750432,
+          "sha256": "1ee394034d4872936a253abf0f3c22f88677f450fe56b810efab2e3820184c04"
+        },
+        "usr/lib/libidn2.so.0.4.0": {
+          "bytes": 198632,
+          "sha256": "9e6121c48274280c4258f1b3da895c5e63266639cd7ff611e9a562311e210263"
+        },
+        "usr/lib/libnghttp2.so.14.29.5": {
+          "bytes": 132896,
+          "sha256": "efaa3700ec84c79857c4a5aad9d6f0c858d83bba3506350c5e80c684cc7d5a5a"
+        },
+        "usr/lib/libpsl.so.5.3.5": {
+          "bytes": 75536,
+          "sha256": "7072595d6c575fd8576208944b1428d97c88998ba21b9f649c9b7aace3559d5d"
+        },
+        "usr/lib/libssl.so.3": {
+          "bytes": 843640,
+          "sha256": "ed8d30405217b3904a8df9ac311002d0ae43df516e60c5b3a8a998eda68ee340"
+        },
+        "usr/lib/libunistring.so.5.2.1": {
+          "bytes": 1922880,
+          "sha256": "62fe5110253cb5ba3a1673e33097b0bca9903b5e016ed50aca4977bd9b905009"
+        },
+        "usr/lib/libz.so.1.3.2": {
+          "bytes": 108376,
+          "sha256": "ecc8b9dfc45eb7fa29b410ffaca6257873890de53b80fe91735737b49067c5f2"
+        },
+        "usr/lib/libzstd.so.1.5.7": {
+          "bytes": 714432,
+          "sha256": "a0a285da817a61e65d9e89bbfd38243cf8a4798cc429adc2772b5931f1d4fbb6"
+        }
+      },
+      "layers": [
+        {
+          "blob": "881fc932939efef04ca120ad44bbd2c0917851eb247aa4995428afb1e80ede17",
+          "diff_id": "75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064"
+        },
+        {
+          "blob": "c4d6974dbf71e422d13654405f502ff60ea306943b999003c012ecc6dd93d317",
+          "diff_id": "538b20aafc64550968e8f6c8219c50aed66e5af56082b44de65e11f3e6a79ce1"
+        },
+        {
+          "blob": "e3a802d3a0a957e15ac518be2f3f3e786b9965895265888c3390753c81d1c085",
+          "diff_id": "5f471d241d8de1309a6b818322285801ae6dc9860c1f8979b34121ca861832b4"
+        },
+        {
+          "blob": "5000c332a1cc372a1a248c2923696c0bc7817d213f2db0f4161fc18a3fc17cd7",
+          "diff_id": "9967a2865cff91c5c642d08363efa666854a7f6d7d3b27b589cc1a1484dcfa49"
+        },
+        {
+          "blob": "4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+          "diff_id": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+        }
+      ]
+    },
+    "arm64": {
+      "apk_arch": "aarch64",
+      "files": {
+        "bin/busybox": {
+          "bytes": 919304,
+          "sha256": "97d52efa149563c8d886e3670e2496d4140d3c54138017afd3a105e0397fae2e"
+        },
+        "etc/alpine-release": {
+          "bytes": 7,
+          "sha256": "ebb5a99add24e36b1e381fcc0ccabe226be23a3d6aaa464e6ae2032166d8402f"
+        },
+        "etc/apk/arch": {
+          "bytes": 8,
+          "sha256": "5121ae59314a84da7b4d9587374398f1afa2000b243b3e54f491adefaac54f92"
+        },
+        "etc/busybox-paths.d/busybox": {
+          "bytes": 3986,
+          "sha256": "ad43f2888aa6679930812faef33672c45e98021d3be0d0ed08d257c1d957a968"
+        },
+        "etc/ca-certificates.conf": {
+          "bytes": 4784,
+          "sha256": "d4d00881fce4064cb75817c5592a8867e032bf48ca5d82ea2c857e93e76e7438"
+        },
+        "etc/ssl/certs/ca-certificates.crt": {
+          "bytes": 178791,
+          "sha256": "5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b"
+        },
+        "lib/apk/db/installed": {
+          "bytes": 31794,
+          "sha256": "6a5ff35c9b311e799a8ea6826e6302765c243701bf785402aa144a65c22fdd1c"
+        },
+        "lib/ld-musl-aarch64.so.1": {
+          "bytes": 723480,
+          "sha256": "53282acc2be8a08a9fdcf880334bf35bbfd0a13862b7f3616be3919fcda11793"
+        },
+        "sbin/apk": {
+          "bytes": 135248,
+          "sha256": "b73e829e29dea36a4ee916c053ce39182fe76f345ab9a8abff0ab9a1ee422f65"
+        },
+        "usr/bin/caddy": {
+          "bytes": 47317152,
+          "sha256": "762d7763ed8e303d50bf11fb0274627266907ea8c170720d7d9a6fd0b9bf5c65"
+        },
+        "usr/bin/curl": {
+          "bytes": 329672,
+          "sha256": "3eb058d9b59a2b1aaa164e9be5d2897f8794050e672333f83dc5aafa391f5ec8"
+        },
+        "usr/bin/scanelf": {
+          "bytes": 67424,
+          "sha256": "2a1cb9642c0156432844a8e736a17b9ffa070ce8dc8bee6c789a6a63357216dd"
+        },
+        "usr/bin/ssl_client": {
+          "bytes": 67472,
+          "sha256": "171f6cea11a9dc95f1b7f1c911358a58c8f5cd81ae4ea3bd283d8649b7891701"
+        },
+        "usr/lib/libapk.so.3.0.0": {
+          "bytes": 330416,
+          "sha256": "142c5f9df1dfbc014146f87192fd87577b859de1f59e332d68c4b41eb7714a55"
+        },
+        "usr/lib/libbrotlicommon.so.1.2.1": {
+          "bytes": 198392,
+          "sha256": "7290b4c522c5879623318abda732991cad9922cc507b833e85900a3855c2fa18"
+        },
+        "usr/lib/libbrotlidec.so.1.2.1": {
+          "bytes": 67240,
+          "sha256": "0357b8e5a9d2bdcc5baa9a066a1fc723058a4222762be2cb1d9f8e5a9686388c"
+        },
+        "usr/lib/libbrotlienc.so.1.2.1": {
+          "bytes": 723120,
+          "sha256": "a59978d921d68c9ed61d7d080b54c11b8b6498d18399f34a002bf3af411ffdce"
+        },
+        "usr/lib/libcap.so.2.78": {
+          "bytes": 67432,
+          "sha256": "b9b99aeed8398489c52c605a92ce9f2418641c6f744832eab76d6400776c9120"
+        },
+        "usr/lib/libcares.so.2.19.8": {
+          "bytes": 263952,
+          "sha256": "3134d1e5c78694a44edff0e898efc37925661be606ecf2d128afbc7faf090d20"
+        },
+        "usr/lib/libcrypto.so.3": {
+          "bytes": 4533144,
+          "sha256": "699d362147ff3d99d23aa84bdb353a86cc5cdc56a6bf3e1fafea7a9304f37b3e"
+        },
+        "usr/lib/libcurl.so.4.8.0": {
+          "bytes": 790928,
+          "sha256": "1fa7e2ad51a11d8ef97448af420d68aad917ce9484059597627e08d7efddf4cf"
+        },
+        "usr/lib/libidn2.so.0.4.0": {
+          "bytes": 198640,
+          "sha256": "7023b0733eb32fac513a865d4630a13e266c0ce30196cd3e74948ee8fffae7a7"
+        },
+        "usr/lib/libnghttp2.so.14.29.5": {
+          "bytes": 198456,
+          "sha256": "f244a1ab310681330e04c97d88c57409883f4e5e56679c7979e971317f18f514"
+        },
+        "usr/lib/libpsl.so.5.3.5": {
+          "bytes": 132936,
+          "sha256": "02407ec457513ded172fe186024dc8f838fe003c9e9780138c122cee09b24972"
+        },
+        "usr/lib/libssl.so.3": {
+          "bytes": 868240,
+          "sha256": "74d73f8a6ded282a7e5c305b92772815b2b9ceee9fb67e3082e2412d282658e6"
+        },
+        "usr/lib/libunistring.so.5.2.1": {
+          "bytes": 1967944,
+          "sha256": "a74bede34b08f19eec13e53fca147c6409070a49261e0ce1df9d85a7e841d0cf"
+        },
+        "usr/lib/libz.so.1.3.2": {
+          "bytes": 133008,
+          "sha256": "afe41fdd58868461eae3b04068f334bfad2d4ecd0e11c7e30f9afafe06f28528"
+        },
+        "usr/lib/libzstd.so.1.5.7": {
+          "bytes": 657240,
+          "sha256": "baeb93cf3904f55809f9229c7b0e9348bfe07b80d319a477df9ac63657a9fa55"
+        }
+      },
+      "layers": [
+        {
+          "blob": "b90627b8f4292fd3cb63f0f27f0b11c37f04ba88ef3b78d4948ea0ace18c85e9",
+          "diff_id": "3d971ddbca237031066ab6609a11ae2e9e5b109da24d5c5d94d2e584dd94bd54"
+        },
+        {
+          "blob": "87e497759aee7d9c950b851bea6e1d811959081c4a4b3cf5f39a93d29116fc15",
+          "diff_id": "4b0924ff9de293eae7d708bc6b23452854cdeabefa6ef3f9866a1b3359ad24d2"
+        },
+        {
+          "blob": "020ddb702a1f9fc85a74366f5fd4a440005584a112914474e7407f8f648ec0ce",
+          "diff_id": "368561040feaa3a5600933cda635f1d4b962b3f8845165de00db7bddb56906c4"
+        },
+        {
+          "blob": "d01380b75b6b6cab3c9576b3e6b5f55a8fb00a4d253f0850a2813b9f5c463537",
+          "diff_id": "d6b7595fcf2e9f00031f4628552e93da6a019add23df7f33ea13ba89347b943d"
+        },
+        {
+          "blob": "4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+          "diff_id": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+        }
+      ]
+    }
+  },
+  "roots_sha256": "0c8f66b66ec845a199986af8b16cb34ebdad5873d8065e050e5d946149d3692e"
+}
