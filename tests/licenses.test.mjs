@@ -119,7 +119,8 @@ test('la construction normalise les droits et n’embarque que les notices', () 
   const dockerfile = read('Dockerfile');
   assert.match(dockerfile,/^COPY --chown=1000:1000 --chmod=u=rwX,go=rX site\/ \/site\/$/m);
   const list = dockerfile.split('\n').filter(line => line.endsWith(' /usr/share/licenses/next-portail/'));
-  assert.deepEqual(list,['COPY --chmod=0644 LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt ' +
+  // Un mode 0644 appliqué aux dossiers créés par BuildKit interdit leur traversée.
+  assert.deepEqual(list,['COPY --chmod=u=rwX,go=rX LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt ' +
     extra.join(' ') + ' /usr/share/licenses/next-portail/']);
 });
 

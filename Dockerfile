@@ -16,7 +16,7 @@ RUN mkdir -m 0700 /appdata /out && chown 1000:1000 /appdata /out
 COPY --chmod=0555 portal-start /usr/local/bin/portal-start
 COPY --chmod=0444 Caddyfile /etc/caddy/Caddyfile
 COPY --chown=1000:1000 --chmod=u=rwX,go=rX site/ /site/
-COPY --chmod=0644 LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt licenses/alpine-3.24.4-NOTICE.txt licenses/caddy-go.txt licenses/rust/rust-runtime.txt /usr/share/licenses/next-portail/
+COPY --chmod=u=rwX,go=rX LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt licenses/alpine-3.24.4-NOTICE.txt licenses/caddy-go.txt licenses/rust/rust-runtime.txt /usr/share/licenses/next-portail/
 USER 1000:1000
 ENV PORTAL_APPDATA=/appdata
 EXPOSE 8080
