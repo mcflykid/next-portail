@@ -11,6 +11,17 @@ const {inflateSync} = require('node:zlib');
 
 // 33 captures relues sur la démo en alvéoles D3. Une régénération du manifeste seule ne vaut pas revue.
 const approved = '0be29e3b696dfc7b93e6dc3bd257c2cc42012d992eb82874d6c308619f770735';
+const readmes = ['README.md', 'README.fr.md'];
+const signatures = {
+  'docs/identite/next-portail.svg': '7ece75da6df08081c3f329148fcd833136a23bf393ab709ab5f1eb5351c06f90',
+  'docs/identite/next-portail-sur-sombre.svg': '8f785edef7a37b72ff010c0455663a44e0cce8d3995dd60476eeb533ebfff736'
+};
+const signature = `<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/identite/next-portail-sur-sombre.svg">
+    <img alt="Next Portail" width="424" src="./docs/identite/next-portail.svg">
+  </picture>
+</h1>`.split('\n');
 const dimensions = {
   'docs/dashboard.png': '1440x910', 'docs/weather.png': '390x844',
   agregarr: '300x334', airvpn: '638x766', alerts: '808x466', beszel: '300x333', bookorbit: '884x802',
@@ -76,7 +87,8 @@ function checkPreviews(root, expected, errors) {
   function visit(dir) {
     for (const entry of fs.readdirSync(path.join(root, dir), {withFileTypes: true})) {
       const file = dir + '/' + entry.name;
-      if (entry.isSymbolicLink() || (dir === 'docs/previews' && !expected.includes(file))) {
+      if (entry.isSymbolicLink() || (dir === 'docs/previews' && !expected.includes(file)) ||
+          (dir === 'docs/identite' && !Object.hasOwn(signatures, file))) {
         errors.push('docs — lien symbolique ou fichier inattendu');
       } else if (entry.isDirectory()) visit(file);
       else if (/\.png$/i.test(file)) {
@@ -109,8 +121,18 @@ function checkPreviews(root, expected, errors) {
 // Les extraits shell et dotenv ne constituent pas des liens ni des titres Markdown.
 function markdown(file, contents, errors) {
   const yaml = [], text = [];
+  const lines = contents.split(/\r?\n/);
+  // Seul le titre exact des deux index peut contenir ces balises HTML.
+  if (readmes.includes(file)) {
+    if (lines[signature.length] !== '' || !signature.every((line, i) => line === lines[i])) {
+      errors.push(file + ' — signature attendue pour les deux thèmes');
+    } else {
+      lines.fill('', 0, signature.length);
+      lines[0] = '# Next Portail';
+    }
+  }
   let fence;
-  for (const [index, line] of contents.split(/\r?\n/).entries()) {
+  for (const [index, line] of lines.entries()) {
     if (fence) {
       if (fence.end.test(line)) {
         if (fence.yaml) yaml.push({label: file + ' ligne ' + fence.start, value: fence.lines.join('\n') + '\n'});
@@ -269,13 +291,18 @@ function audit(directory) {
   const previews = ['docs/dashboard.png', 'docs/weather.png', ...ids.map(id => 'docs/previews/' + id + '.png')].sort();
   if (!isFile('docs/previews.sha256')) errors.push('docs/previews.sha256 — manifeste absent');
   else checkPreviews(root, previews, errors);
+  for (const [file, hash] of Object.entries(signatures)) {
+    const source = path.join(root, file);
+    if (!isFile(file)) errors.push(file + ' — signature absente');
+    else if (fs.statSync(source).size > 8192 || sha256(fs.readFileSync(source)) !== hash)
+      errors.push(file + ' — signature non approuvée');
+  }
 
   const expected = ids.map(id => 'docs/modules/' + id + '.md');
   const modules = path.join(root, 'docs/modules');
   const actual = fs.existsSync(modules) ? fs.readdirSync(modules)
     .filter(name => name.endsWith('.md')).map(name => 'docs/modules/' + name) : [];
   if (actual.some(file => !expected.includes(file))) errors.push('docs/modules — fiche sans cadran');
-  const readmes = ['README.md', 'README.fr.md'];
   for (const file of [...readmes, 'docs/guide.md', 'docs/alertes.md', 'docs/restauration.md', 'docs/benchmark.md', ...expected]) {
     if (!isFile(file)) {
       errors.push(file + ' — document absent');

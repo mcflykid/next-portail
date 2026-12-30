@@ -1,6 +1,11 @@
-[English](README.md) · **Français**
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/identite/next-portail-sur-sombre.svg">
+    <img alt="Next Portail" width="424" src="./docs/identite/next-portail.svg">
+  </picture>
+</h1>
 
-# Next Portail
+[English](README.md) · **Français**
 
 L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. Next Portail rassemble vos services en alvéoles autour d’une horloge. Touchez une tuile pour consulter le détail et gardez vos raccourcis à portée de main.
 

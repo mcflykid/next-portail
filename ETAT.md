@@ -78,6 +78,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - Décalage de matière confirmé dans les deux axes sur `b5ea5f5` par Chromium et WebKit. Quand la largeur passe de 1 231 à 1 233 px ou la hauteur de 1 332 à 1 336 px, l’échantillon changeait de case. Après report des indices de rangée et de colonne, les quatre reproductions passent, ainsi que les 8 démarrages, les 14 parcours et les variantes de démonstration. La géométrie demeure inchangée.
 
+- **Identité b2, documentation.** Les README français et anglais utilisent les deux dessins validés, en fonction du thème du lecteur. Sur les copies de contrôle, le titre manquant ou une signature altérée est refusé. Les 67 tests passent, les 31 fiches et les 34 configurations aussi. L’aperçu social 1 280 × 640 est prêt dans le dossier de livraison distinct. Aucun changement de profil en ligne.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

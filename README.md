@@ -1,6 +1,11 @@
-**English** · [Français](README.fr.md)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/identite/next-portail-sur-sombre.svg">
+    <img alt="Next Portail" width="424" src="./docs/identite/next-portail.svg">
+  </picture>
+</h1>
 
-# Next Portail
+**English** · [Français](README.fr.md)
 
 Check the free space on your NAS, browse this morning’s new films, or see when the rain will start. Next Portail arranges your services in a honeycomb around a clock. Tap a tile for the latest readings or follow a shortcut to the service.
 

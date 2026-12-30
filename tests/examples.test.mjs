@@ -10,6 +10,13 @@ import {audit} from './examples.cjs';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'next-docs-'));
 const manifest = 'docs/previews.sha256', cpu = 'docs/previews/cpu.png';
+const light = 'docs/identite/next-portail.svg', dark = 'docs/identite/next-portail-sur-sombre.svg';
+const signature = `<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/identite/next-portail-sur-sombre.svg">
+    <img alt="Next Portail" width="424" src="./docs/identite/next-portail.svg">
+  </picture>
+</h1>`;
 const read = file => fs.readFileSync(path.join(root, file));
 function write(file, value) {
   const target = path.join(root, file);
@@ -22,6 +29,7 @@ function write(file, value) {
 before(() => {
   const copy = file => write(file, fs.readFileSync(path.join(repo, file)));
   for (const file of [manifest, 'docs/dashboard.png', 'docs/weather.png', '.env.example']) copy(file);
+  for (const file of [light, dark]) copy(file);
   for (const entry of fs.readdirSync(path.join(repo, 'site/modules'), {withFileTypes: true})) {
     if (entry.isDirectory()) copy('site/modules/' + entry.name + '/module.json');
   }
@@ -34,7 +42,7 @@ before(() => {
     copy('docs/modules/' + id + '.md');
     index += '[' + id + '](docs/modules/' + id + '.md)\n';
   }
-  for (const file of ['README.md', 'README.fr.md']) write(file, index);
+  for (const file of ['README.md', 'README.fr.md']) write(file, signature + '\n\n' + index);
   // Autre rédaction du raccourci pour éprouver les rubriques indépendamment de la prose publiée.
   write('docs/modules/github.md', [
     '# GitHub',
@@ -106,6 +114,22 @@ function changeBlock(type, replace) {
     return Buffer.concat([png.subarray(0, start), replace(data), png.subarray(end)]);
   };
 }
+
+reject('signature sombre absente', {[dark]: null}, /signature absente/);
+reject('signature claire remplacée par la sombre', {[light]: () => read(dark)}, /signature non approuvée/);
+reject('ajout dans le SVG sombre', {[dark]: data => data + '<script/>'}, /signature non approuvée/);
+reject('autre fichier dans le dossier des signatures', {'docs/identite/tiers.svg': () => read(light)}, /fichier inattendu/);
+reject('signature absente de la version anglaise', {
+  'README.md': data => data.toString().replace(signature, '# Next Portail')
+}, /signature attendue/);
+reject('texte alternatif absent de la version française', {
+  'README.fr.md': data => data.toString().replace('alt="Next Portail"', 'alt=""')
+}, /signature attendue/);
+reject('variante sombre distante', {
+  'README.md': data => data.toString().replace('./' + dark, 'https://example.invalid/logo.svg')
+}, /signature attendue/);
+reject('signature dupliquée', {'README.fr.md': data => data + '\n' + signature}, /syntaxe Markdown/);
+reject('signature hors des index', {'docs/guide.md': data => signature + '\n\n' + data}, /syntaxe Markdown/);
 
 reject('PNG de 45 octets', {[cpu]: png => png.subarray(0, 45)}, /tronqué/, /SHA-256/);
 reject('copie de la grille à la place du CPU', {
