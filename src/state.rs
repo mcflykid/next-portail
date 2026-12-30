@@ -52,6 +52,15 @@ pub enum Metric {
 }
 
 impl Metric {
+    pub(crate) fn day(self, at: i64) -> Result<i64> {
+        let stamp = if self == Self::Energy {
+            meter_calendar(at)?
+        } else {
+            at
+        };
+        Ok(stamp.div_euclid(DAY))
+    }
+
     const ALL: [Self; 10] = [
         Self::Cpu,
         Self::Ram,
@@ -447,6 +456,28 @@ fn first_day(now: i64) -> i64 {
     now.saturating_sub(RETENTION).div_euclid(DAY) + 1
 }
 
+// Une date de compteur est un jour civil, sans instant de mesure précis.
+// Dans la base, son heure est exprimée sur un calendrier à jours entiers.
+// Midi reste midi, même lors d’un changement d’heure à Auckland. Les
+// autres grandeurs gardent leur horodatage Unix.
+fn meter_calendar(at: i64) -> Result<i64> {
+    let instant = jiff::Timestamp::from_second(at).map_err(|_| "timestamp")?;
+    let civil = crate::config::timezone().to_datetime(instant);
+    jiff::tz::TimeZone::UTC
+        .to_timestamp(civil)
+        .map(|t| t.as_second())
+        .map_err(|_| "timestamp")
+}
+
+fn meter_instant(at: i64) -> Result<i64> {
+    let value = jiff::Timestamp::from_second(at).map_err(|_| "timestamp")?;
+    let civil = jiff::tz::TimeZone::UTC.to_datetime(value);
+    crate::config::timezone()
+        .to_timestamp(civil)
+        .map(|t| t.as_second())
+        .map_err(|_| "timestamp")
+}
+
 // Conserver au maximum 366 journées du compteur. Un arrêt de collecte
 // ne doit pas geler la conservation de la série indéfiniment.
 fn first_meter_day(db: &Connection, latest: i64) -> Result<i64> {
@@ -465,7 +496,8 @@ fn first_meter_day(db: &Connection, latest: i64) -> Result<i64> {
 }
 
 fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
-    let meter_first = first_meter_day(db, latest)?;
+    let meter_now = meter_calendar(latest)?;
+    let meter_first = first_meter_day(db, meter_now)?;
     let mut query = db
         .prepare("SELECT metric,day,stamp,value FROM measures")
         .map_err(db_error)?;
@@ -485,7 +517,12 @@ fn verify_measures(db: &Connection, latest: i64) -> Result<()> {
         let value: f64 = row.get(3).map_err(db_error)?;
         if !metric.accepts(value)
             || at <= 0
-            || at > latest
+            || at
+                > if metric == Metric::Energy {
+                    meter_now
+                } else {
+                    latest
+                }
             || at.div_euclid(DAY) != day
             || day
                 < if metric == Metric::Energy {
@@ -745,6 +782,8 @@ impl State {
         }
         // Un point par jour et par grandeur, aucune copie des séries détaillées Beszel.
         let first = first_day(latest);
+        let meter_latest = meter_calendar(latest)?;
+        let meter_now = meter_calendar(now)?;
         {
             let mut insert = tx
                 .prepare(
@@ -754,23 +793,30 @@ impl State {
                 )
                 .map_err(db_error)?;
             for m in measures {
-                let day = m.at.div_euclid(DAY);
-                let lower = if m.metric == Metric::Energy {
-                    first - METER_LAG_DAYS
+                if m.at > now || m.at <= 0 || !m.metric.accepts(m.value) {
+                    continue;
+                }
+                let (at, lower, ceiling) = if m.metric == Metric::Energy {
+                    (
+                        meter_calendar(m.at)?,
+                        first_day(meter_latest) - METER_LAG_DAYS,
+                        meter_now,
+                    )
                 } else {
-                    first
+                    (m.at, first, now)
                 };
-                if day < lower || m.at > now || m.at <= 0 || !m.metric.accepts(m.value) {
+                let day = at.div_euclid(DAY);
+                if day < lower || at <= 0 || at > ceiling {
                     continue;
                 }
                 insert
-                    .execute(params![m.metric.name(), day, m.at, m.value, now])
+                    .execute(params![m.metric.name(), day, at, m.value, ceiling])
                     .map_err(db_error)?;
             }
         }
-        let meter_first = first_meter_day(&tx, latest)?;
+        let meter_first = first_meter_day(&tx, meter_latest)?;
         tx.execute(
-            "DELETE FROM measures WHERE day<?1 AND (metric!='energy' OR day<?2)",
+            "DELETE FROM measures WHERE (metric!='energy' AND day<?1) OR (metric='energy' AND day<?2)",
             [first, meter_first],
         )
         .map_err(db_error)?;
@@ -809,19 +855,30 @@ impl State {
     }
     pub fn history(&self, metric: Metric, now: i64) -> Result<Vec<(i64, f64)>> {
         let tx = self.checked()?;
+        let limit = if metric == Metric::Energy {
+            meter_calendar(now)?
+        } else {
+            now
+        };
         let mut query = tx
             .prepare(
                 "SELECT stamp,value FROM measures WHERE metric=?1 AND day>=?2 AND stamp<=?3
              ORDER BY day LIMIT 366",
             )
             .map_err(db_error)?;
-        query
-            .query_map(params![metric.name(), first_day(now), now], |r| {
+        let mut points: Vec<(i64, f64)> = query
+            .query_map(params![metric.name(), first_day(limit), limit], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .map_err(db_error)?
             .collect::<rusqlite::Result<_>>()
-            .map_err(db_error)
+            .map_err(db_error)?;
+        if metric == Metric::Energy {
+            for (at, _) in &mut points {
+                *at = meter_instant(*at)?;
+            }
+        }
+        Ok(points)
     }
 }
 

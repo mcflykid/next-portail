@@ -785,3 +785,66 @@ fn delayed_energy_keeps_at_most_366_meter_days_and_expires_when_disabled() {
         .unwrap();
     assert!(store.history(Metric::Energy, end + DAY).unwrap().is_empty());
 }
+
+#[test]
+fn the_eleventh_meter_day_is_counted_in_the_portal_time_zone_even_before_midnight() {
+    // Le cache du fuseau du collecteur est propre au processus.
+    const CHILD: &str = "NEXT_TEST_METER_ZONE";
+    if std::env::var_os(CHILD).is_none() {
+        for zone in [
+            "America/New_York",
+            "Europe/Paris",
+            "Pacific/Auckland",
+            "Pacific/Kiritimati",
+        ] {
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","the_eleventh_meter_day_is_counted_in_the_portal_time_zone_even_before_midnight"])
+                .env_clear().env("TZ",zone).env(CHILD,"1").output().unwrap();
+            assert!(
+                result.status.success(),
+                "{zone} {}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+        }
+        return;
+    }
+    use jiff::ToSpan;
+    let zone = next_portal::config::timezone();
+    let date = jiff::civil::date(2026, 12, 30);
+    let now = zone
+        .to_timestamp(date.at(23, 59, 59, 0))
+        .unwrap()
+        .as_second();
+    let samples = (11..=391)
+        .map(|d| {
+            let local = date.checked_sub(d.days()).unwrap();
+            Measure {
+                metric: Metric::Energy,
+                at: zone
+                    .to_timestamp(local.at(12, 0, 0, 0))
+                    .unwrap()
+                    .as_second(),
+                value: d as f64,
+            }
+        })
+        .collect::<Vec<_>>();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    store
+        .checkpoint(FIRST, &json!({"timestamp":now}), dir.path(), &[], &samples)
+        .unwrap();
+    drop(store);
+    let mut store = State::open(dir.path(), true).unwrap();
+    let history = store.history(Metric::Energy, samples[0].at).unwrap();
+    assert_eq!(history.len(), 366);
+    for (sample, point) in samples.iter().zip(history.iter().rev()) {
+        assert_eq!((sample.at, sample.value), *point);
+    }
+    store
+        .checkpoint(FIRST, &json!({"timestamp":now+86400}), dir.path(), &[], &[])
+        .unwrap();
+    assert_eq!(
+        store.history(Metric::Energy, samples[0].at).unwrap().len(),
+        365
+    );
+}

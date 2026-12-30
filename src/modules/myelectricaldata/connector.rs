@@ -59,10 +59,18 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
         .ok_or("invalid")?;
     Ok(json!({"myelectricaldata":{"days":&days[7..],"previous":previous,"end":end.to_string()}}))
 }
+#[cfg(test)]
+fn december_25() -> i64 {
+    crate::config::timezone()
+        .to_timestamp(jiff::civil::date(2026, 12, 25).at(12, 0, 0, 0))
+        .unwrap()
+        .as_second()
+}
+
 #[test]
 fn duplicate_day_is_not_a_valid_week() {
     for duplicate in [1, 999] {
-        let ctx = Context::mock(1_798_200_000, move |_, path| {
+        let ctx = Context::mock(december_25(), move |_, path| {
             let mut points = (1..=14)
                 .map(|i| json!({"d":format!("2026-12-{i:02}"),"v":i}))
                 .collect::<Vec<_>>();
@@ -81,7 +89,7 @@ fn duplicate_day_is_not_a_valid_week() {
 #[test]
 fn two_weeks() {
     for n in [13, 14] {
-        let ctx = Context::mock(1_798_200_000, move |_, path| {
+        let ctx = Context::mock(december_25(), move |_, path| {
             let d = if path == "/api/pdl" {
                 json!([{"is_active":true,"has_consumption":true,"usage_point_id":"123"}])
             } else {
@@ -100,14 +108,14 @@ fn two_weeks() {
 
 #[test]
 fn fourteen_complete_days_must_all_belong_to_the_requested_interval() {
-    // Le 25 décembre à midi UTC. La première date admise est le 1er.
+    // Le 25 décembre à midi local. La première date admise est le 1er.
     for (oldest, accepted) in [
         ("2026-11-30", false),
         ("2026-12-01", true),
         ("2026-12-11", true),
     ] {
         let start = crate::parse_day(oldest).unwrap();
-        let ctx = Context::mock(1_798_200_000, move |_, path| {
+        let ctx = Context::mock(december_25(), move |_, path| {
             let data = if path == "/api/pdl" {
                 json!([{"is_active":true,"has_consumption":true,"usage_point_id":"123"}])
             } else {

@@ -57,7 +57,7 @@ impl History {
         }
         self.by_metric.retain(|name, _| latest.contains_key(name));
         for (name, m) in latest {
-            let day = m.at.div_euclid(DAY);
+            let day = m.metric.day(m.at)?;
             // Les points antérieurs au jour observé ne sont plus écrits par
             // le collecteur. À la rotation de jour, relire les dates réelles.
             if self.by_metric.get(name).is_none_or(|v| v.day != day) {
