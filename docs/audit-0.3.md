@@ -21,3 +21,9 @@ Deux fonctions ont été retirées sur décision explicite. Le code vocal de `ed
 - **Configuration.** Les 31 fiches de modules ont été rapprochées des manifestes, les 132 variables de l’exemple de leur déclaration dans Compose, les 23 liens et 16 fréquences des capacités correspondantes. Les modules masqués restent installés. `src/settings.rs:568–575` accepte encore une cadence pour Horloge. Elle peut accélérer la lecture de l’index par le navigateur sans créer de collecte. Le [guide](guide.md) décrit ce cas et le placement de Plex près de l’horloge.
 
 Les comparaisons sont effectuées sur données fictives. Ces vérifications ciblées complètent les [contrôles de livraison](../TESTS.md).
+
+## Complément du 30 décembre 2026 · `5ca0442`
+
+Le quatrième volume porte l’inventaire de `site/` à 119 fichiers dont 32 images. Le gabarit du livre rejoint la liste de `src/engine.rs:66–69` et les quatre projections de `site/portal/carousel.css:184–199`. Les appels à `jacket` et `printCover` dans `site/portal/artwork.js:13–60` sont communs aux lecteurs de jaquettes. Le relief CSS de l’ancien livre et le dessin du disque ont été retirés. `.disc` ne porte plus que le reflet sur le disque rendu. La BD, les comics et le manga gardent leurs propres plis. Les [tests de galerie](../tests/galleries.cjs) ouvrent les sept familles et vérifient le format, la projection et le cadre. Le contrôle de distribution refuse toute autre image WebP.
+
+Sur le contour de la grille, l’animation SVG du dégradé a été remplacée par la mise à jour des coordonnées de la lumière. Une seule source se déplace sur le tracé existant. Les [tests de grille](../tests/honeycomb.cjs) suivent la trajectoire sur un tour et l’arrêt à l’ouverture du menu, en arrière-plan et en mouvement réduit.
