@@ -646,3 +646,61 @@ fn the_shared_summary_covers_separate_uses_without_recomposing_on_a_new_timestam
     assert_ne!(next["report"]["summary"], summary);
     assert_eq!(cache.updated, 1510);
 }
+
+#[test]
+fn a_first_gap_prevents_confirming_from_an_older_graph() {
+    for id in ["cpu", "ram"] {
+        let s = config(&[id]);
+        for state in ["stale", "unavailable", "waiting"] {
+            let first = json!({"timestamp":1030,"status":{(id):{"state":state,"lastSuccess":1000}},
+                "stale":{"system":1000},"system":{(id):99,"history":[[1000,99,99]]}});
+            let old = build(&first, &s, &Value::Null);
+            assert_eq!(old["report"]["level"], "unknown");
+            let mut first_real = fresh(id, "system", 1060);
+            first_real["system"] = json!({(id):99,"history":[[1000,99,99],[1060,99,99]]});
+            let current = build(&first_real, &s, &old);
+            assert_eq!(current["events"], json!([]), "{id} {state}");
+            assert_eq!(current["report"]["level"], "warning");
+            assert_eq!(current["report"]["incidents"][0]["since"], 1060);
+            let mut second_real = fresh(id, "system", 1120);
+            second_real["system"] =
+                json!({(id):99,"history":[[1000,99,99],[1060,99,99],[1120,99,99]]});
+            let confirmed = build(&second_real, &s, &current);
+            assert_eq!(confirmed["events"][0]["since"], 1060);
+        }
+    }
+}
+
+#[test]
+fn another_raid_operation_never_inherits_a_degradation_start() {
+    let settings = config(&["raid"]);
+    let old = json!({"incidents":[{"kind":"raid","start":100,"since":200,"end":null}]});
+    let mut result = migrate(&old, 1000);
+    for (t, state) in [(1000, "degraded"), (1030, "busy"), (1090, "busy")] {
+        let mut p = fresh("raid", "raid", t);
+        p["raid"] = json!(state);
+        p["disks"] = json!([{"slot":1,"state":"sync","ok":true}]);
+        result = build(&p, &settings, &result);
+    }
+    assert_eq!(result["events"][0]["since"], 1030);
+    assert_eq!(result["report"]["incidents"][0]["since"], 1030);
+}
+
+#[test]
+fn two_raid_symptoms_with_the_same_level_cannot_confirm_each_other() {
+    let settings = config(&["raid"]);
+    for (first, second) in [("degraded", "offline"), ("warning", "busy")] {
+        let read = |t, state: &str| {
+            let mut p = fresh("raid", "raid", t);
+            p["raid"] = json!(state);
+            p["disks"] = json!([{"slot":1,"state":"sync","ok":true}]);
+            p
+        };
+        let observed = build(&read(1000, first), &settings, &Value::Null);
+        let changed = build(&read(1060, second), &settings, &observed);
+        assert!(changed["events"].as_array().unwrap().is_empty());
+        assert_eq!(changed["report"]["incidents"][0]["since"], 1060);
+        let confirmed = build(&read(1120, second), &settings, &changed);
+        assert_eq!(confirmed["events"][0]["since"], 1060);
+    }
+}

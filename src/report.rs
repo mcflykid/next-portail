@@ -108,6 +108,15 @@ impl Reading {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RaidSignal {
+    Offline,
+    Degraded,
+    Busy,
+    Warning,
+}
+
 // L'état mémorisé ne contient aucune phrase. Une ancienne formulation, même
 // correcte au moment de sa production, ne constitue jamais une observation.
 #[derive(Default, Serialize, Deserialize)]
@@ -125,6 +134,10 @@ struct Trace {
     slots: Vec<u64>,
     #[serde(default)]
     legacy_since: Option<i64>,
+    #[serde(default)]
+    interrupted: bool,
+    #[serde(default)]
+    raid_signal: Option<RaidSignal>,
 }
 impl Trace {
     fn restore(value: &Value, now: i64, code: &str, settings: &Settings) -> Self {
@@ -150,7 +163,11 @@ impl Trace {
             .ok()
             .filter(|v| {
                 v.policy == policy
-                    && (1..=now).contains(&v.last)
+                    && ((1..=now).contains(&v.last)
+                        || (v.last == 0
+                            && v.interrupted
+                            && v.active == Level::Ok
+                            && v.candidate == Level::Ok))
                     && [v.since, v.started, v.recovered, v.legacy_since]
                         .into_iter()
                         .flatten()
@@ -161,6 +178,26 @@ impl Trace {
                 policy,
                 ..Self::default()
             })
+    }
+
+    // Deux opérations différentes ne se confirment pas mutuellement,
+    // même si elles ont le même niveau. Un retour sain, lui, doit encore
+    // être confirmé en regard de l'incident ouvert.
+    fn identify_raid(&mut self, public: &Value) {
+        let current = match public["raid"].as_str() {
+            Some("degraded") => RaidSignal::Degraded,
+            Some("offline") => RaidSignal::Offline,
+            Some("busy") => RaidSignal::Busy,
+            Some("warning") => RaidSignal::Warning,
+            _ => return,
+        };
+        if self.raid_signal != Some(current) {
+            *self = Self {
+                policy: self.policy,
+                raid_signal: Some(current),
+                ..Self::default()
+            };
+        }
     }
 
     // La disparition du disque ou du conteneur en erreur ne valide pas
@@ -209,12 +246,15 @@ impl Trace {
         // Une lacune suspend le constat sans prouver un retour à la normale.
         if row.level == Unknown || row.at.is_none() {
             self.started = None;
+            self.interrupted = true;
             return None;
         }
         let at = row.at?;
         if at < self.last {
             *self = Self {
                 policy: self.policy,
+                interrupted: true,
+                raid_signal: self.raid_signal,
                 ..Self::default()
             };
         }
@@ -224,12 +264,13 @@ impl Trace {
             // À la toute première mesure seule, la courbe peut fournir le
             // début. Ensuite une mesure normale ou une lacune observée prime
             // toujours sur le sous-échantillonnage du graphique.
-            self.started = Some(if self.last == 0 {
+            self.started = Some(if self.last == 0 && !self.interrupted {
                 row.since.unwrap_or(at)
             } else {
                 at
             });
         }
+        self.interrupted = false;
         self.candidate = row.level;
         self.last = at;
         let start = self.started.unwrap_or(at);
@@ -422,6 +463,9 @@ pub(crate) fn update(
             continue;
         }
         let mut trace = Trace::restore(&previous["memory"][row.code], now, row.code, settings);
+        if row.code == "raid" && row.level >= Warning {
+            trace.identify_raid(public);
+        }
         if let Some(t) = previous["legacy"][row.code]
             .as_i64()
             .filter(|t| *t > 0 && *t <= now)
@@ -442,7 +486,7 @@ pub(crate) fn update(
         if trace.active >= Warning
             || trace.candidate >= Warning
             || trace.recovered.is_some()
-            || (trace.last > 0 && matches!(row.code, "cpu" | "ram"))
+            || ((trace.last > 0 || trace.interrupted) && matches!(row.code, "cpu" | "ram"))
         {
             memory[row.code] = json!(trace);
         }
