@@ -128,7 +128,7 @@ impl Lane {
         rules: &Alerts,
         available: bool,
         browser: bool,
-    ) -> (Vec<&'a Cause>, Value) {
+    ) -> (Vec<&'a Cause>, Vec<ReservedMark>) {
         let mut pending = Vec::new();
         let mut first = now;
         // Une mesure normale entre deux épisodes, ou un coût révisé
@@ -148,12 +148,21 @@ impl Lane {
             .map(|(key, _, _)| key)
             .chain(financial.into_iter().filter(|_| !browser));
         for key in keys {
+            // Les réservations en attente masquent temporairement les seuils
+            // du jour ou du mois. Garder les marques, jamais les montants.
+            let period = if !financial.contains(&key) {
+                0
+            } else if key.starts_with("budget-") {
+                31 * 86400
+            } else {
+                86400
+            };
             if let Ok(track) = Track::deserialize(&previous[key])
                 && (1..=now).contains(&track.first)
                 && track.sent.values().any(|&(since, at)| {
                     (1..=now).contains(&at)
                         && (0..=at).contains(&since)
-                        && now - at < i64::from(rules.silence_s)
+                        && (now - at < i64::from(rules.silence_s) || now - since < period)
                 })
             {
                 self.0.insert(key.to_owned(), track);
@@ -180,16 +189,23 @@ impl Lane {
             self.0.insert(cause.key.clone(), track);
         }
         if pending.is_empty() || now - first < i64::from(rules.regroupement_s) {
-            return (vec![], Value::Null);
+            return (vec![], vec![]);
         }
-        let before = if browser { Value::Null } else { json!(&*self) };
+        let mut marks = Vec::new();
         for cause in &pending {
             let mark = cause.mark;
             if let Some(track) = self.0.get_mut(&cause.key) {
-                track.sent.insert(mark.kind, (mark.since, now));
+                let replaced = track.sent.insert(mark.kind, (mark.since, now));
+                if !browser {
+                    marks.push(ReservedMark {
+                        key: cause.key.clone(),
+                        mark,
+                        replaced,
+                    });
+                }
             }
         }
-        (pending, before)
+        (pending, marks)
     }
 
     fn signal(&self, causes: &[Cause], now: i64) -> Option<Value> {
@@ -222,13 +238,55 @@ impl Permit {
     }
 }
 
+struct ReservedMark {
+    key: String,
+    mark: Mark,
+    replaced: Option<(i64, i64)>,
+}
+
 struct Reservation {
-    before: Value,
-    marks: Vec<(String, Mark)>,
+    at: i64,
+    marks: Vec<ReservedMark>,
     revoked: Arc<AtomicBool>,
 }
 
 impl Reservation {
+    // Réparer uniquement la marque que ce lot a réservée. Depuis cette
+    // décision une autre cause peut être apparue, ou le retour a été annulé.
+    fn release(&self, saved: &Value) -> Value {
+        let mut next = saved.clone();
+        for ReservedMark {
+            key,
+            mark,
+            replaced,
+        } in &self.marks
+        {
+            let Ok(mut track) = Track::deserialize(&saved[key]) else {
+                continue;
+            };
+            if track.sent.get(&mark.kind) != Some(&(mark.since, self.at)) {
+                continue;
+            }
+            if let Some(pair) = replaced {
+                track.sent.insert(mark.kind, *pair);
+            } else {
+                track.sent.remove(&mark.kind);
+            }
+            // Un retour constaté pendant l’attente ne doit jamais partir
+            // si son unique ouverture a finalement été omise.
+            if track.mark.kind == Kind::Recovery
+                && matches!(mark.kind, Kind::Warning | Kind::Critical)
+                && !track.sent.iter().any(|(kind, &(since, _))| {
+                    matches!(kind, Kind::Warning | Kind::Critical) && since == mark.since
+                })
+            {
+                track.cancelled = true;
+            }
+            next[key] = json!(track);
+        }
+        next
+    }
+
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
     }
@@ -295,7 +353,7 @@ impl Notifications {
         enabled: bool,
     ) -> Value {
         self.queued.clear();
-        // Réutiliser la piste antérieure seulement si le travailleur vivant
+        // Libérer la réservation seulement si le travailleur vivant
         // atteste que l'appel n'a pas démarré. Une erreur de transport, une
         // panique ou une reprise après arrêt laissent l'issue incertaine.
         let mut skipped = BTreeMap::new();
@@ -307,11 +365,11 @@ impl Notifications {
                 }
                 Some(task) => {
                     if matches!(task.join(), Ok(false)) {
-                        skipped.insert(channel, reserved.before);
+                        skipped.insert(channel, reserved);
                     }
                 }
                 None => {
-                    skipped.insert(channel, reserved.before);
+                    skipped.insert(channel, reserved);
                 }
             }
         }
@@ -351,7 +409,7 @@ impl Notifications {
         for (channel, reserved) in &self.reservations {
             if quiet
                 || !rules.canaux.contains(channel)
-                || reserved.marks.iter().any(|(key, mark)| {
+                || reserved.marks.iter().any(|ReservedMark { key, mark, .. }| {
                     (mark.kind == Kind::Recovery && !rules.avis_retablissement)
                         || !causes
                             .iter()
@@ -371,12 +429,9 @@ impl Notifications {
             let key = json!(channel);
             let mut lane = Lane::default();
             let saved = &previous["channels"][key.as_str().unwrap_or_default()];
-            let prior = skipped
-                .get(&channel)
-                .filter(|_| saved.is_object())
-                .unwrap_or(saved);
-            let (lines, before) = lane.prepare(
-                prior,
+            let restored = skipped.get(&channel).map(|lot| lot.release(saved));
+            let (lines, marks) = lane.prepare(
+                restored.as_ref().unwrap_or(saved),
                 &causes,
                 observed,
                 rules,
@@ -412,8 +467,8 @@ impl Notifications {
                         revoked: revoked.clone(),
                     },
                     reservation: Some(Reservation {
-                        before,
-                        marks: lines.into_iter().map(|c| (c.key.clone(), c.mark)).collect(),
+                        at: observed,
+                        marks,
                         revoked,
                     }),
                 });

@@ -321,9 +321,11 @@ fn a_busy_channel_cannot_block_collection_or_another_destination() {
     let (mut worker, _) = simulation();
     let (send, recv) = mpsc::channel();
     let (resume, wait) = mpsc::channel();
+    let (busy, started) = mpsc::channel();
     let wait = std::sync::Mutex::new(wait);
     worker.send = Arc::new(move |item| {
         if item.channel == Channel::Ntfy {
+            busy.send(()).unwrap();
             let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
         }
         let _ = send.send(item);
@@ -333,6 +335,9 @@ fn a_busy_channel_cannot_block_collection_or_another_destination() {
     let state = worker.prepare(1000, &current, &json!([]), &Value::Null, &s, true);
     worker.dispatch();
     assert_eq!(received(&recv).channel, Channel::Webhook);
+    // Une tâche réservée dont le départ n’est pas encore engagé doit
+    // être annulée quand les faits changent. Ici on vérifie l’autre cas.
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
     let other = confirmed(1100, &s);
     worker.prepare(1100, &other, &json!([]), &state, &s, true);
     assert!(!worker.queued.iter().any(|e| e.channel == Channel::Ntfy));
@@ -494,6 +499,140 @@ fn opting_out_of_recovery_cancels_both_notices_even_mid_group_without_replay() {
             last = current;
         }
     }
+}
+
+#[test]
+fn unsettled_quota_does_not_repeat_the_same_warning_after_silence() {
+    for silence in [0, 60] {
+        let mut s = settings();
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        s.alertes.silence_s = silence;
+        let mut previous = Value::Null;
+        for (now, count, expected) in [
+            (1000, 8, true),
+            (1100, 0, false),
+            (1110, 8, false),
+            (1200, 0, false),
+            (1220, 9, false),
+            (1300, 10, true),
+            (1350, 0, false),
+            (1370, 10, false),
+            (87500, 8, true),
+        ] {
+            let notices = if count == 0 {
+                json!([])
+            } else {
+                json!([{"kind":"quota","provider":"global","period":if now < 86400 {"1970-01-01"} else {"1970-01-02"},
+                        "level":if count==10 {"critical"}else{"warning"},
+                        "unit":"requests","spent":count,"limit":10}])
+            };
+            let current = vpn(now, "healthy", &s, &Value::Null);
+            let (mut worker, queue) = simulation();
+            previous = worker.prepare(now, &current, &notices, &previous, &s, true);
+            assert!(previous["notice"].is_null());
+            assert_eq!(
+                worker.queued.len(),
+                usize::from(expected),
+                "{silence} / {now}"
+            );
+            if expected {
+                worker.dispatch();
+                let item = received(&queue);
+                assert!(item.text.contains(&format!("{count}/10")));
+            }
+        }
+    }
+}
+
+fn hold_before_dispatch(worker: &mut Notifications) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (ready, barrier) = mpsc::channel();
+    let (wake, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    worker.clock = Arc::new(move |t| {
+        let _ = ready.send(());
+        let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(3));
+        t
+    });
+    (barrier, wake)
+}
+
+fn finish_blocked(worker: &mut Notifications, wake: mpsc::Sender<()>) {
+    wake.send(()).unwrap();
+    let limit = Instant::now() + Duration::from_secs(2);
+    while worker.running.values().any(|task| !task.is_finished()) {
+        assert!(Instant::now() < limit);
+        std::thread::yield_now();
+    }
+    worker.clock = Arc::new(|t| t);
+}
+
+#[test]
+fn skipped_recovery_keeps_its_explicit_cancellation_across_a_second_publication() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut original, first_queue) = simulation();
+    let initial = confirmed(1000, &s);
+    let opened = original.prepare(1000, &initial, &json!([]), &Value::Null, &s, true);
+    original.dispatch();
+    assert!(received(&first_queue).text.contains("VPN"));
+    let (mut worker, queue) = simulation();
+    let (ready, wake) = hold_before_dispatch(&mut worker);
+    let middle = vpn(1030, "healthy", &s, &initial);
+    let mut previous = worker.prepare(1030, &middle, &json!([]), &opened, &s, true);
+    let mut last = vpn(1060, "healthy", &s, &middle);
+    previous = worker.prepare(1060, &last, &json!([]), &previous, &s, true);
+    assert_eq!(worker.queued.len(), 1);
+    assert!(worker.queued[0].text.contains("rétablissement"));
+    worker.dispatch();
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    s.alertes.avis_retablissement = false;
+    last = vpn(1061, "healthy", &s, &last);
+    previous = worker.prepare(1061, &last, &json!([]), &previous, &s, true);
+    assert_eq!(previous["channels"]["ntfy"]["airvpn"]["cancelled"], true);
+    finish_blocked(&mut worker, wake);
+    assert!(queue.try_recv().is_err());
+    s.alertes.avis_retablissement = true;
+    last = vpn(1062, "healthy", &s, &last);
+    previous = worker.prepare(1062, &last, &json!([]), &previous, &s, true);
+    assert!(worker.queued.is_empty());
+    assert_eq!(previous["channels"]["ntfy"]["airvpn"]["cancelled"], true);
+    assert!(previous["channels"]["ntfy"]["airvpn"]["sent"]["recovery"].is_null());
+}
+
+#[test]
+fn skipped_opening_preserves_the_next_incident_but_never_sends_an_orphan_recovery() {
+    let mut s = settings();
+    s.alertes.canaux = vec![Channel::Ntfy];
+    s.alertes.regroupement_s = 0;
+    let (mut worker, queue) = simulation();
+    let (ready, wake) = hold_before_dispatch(&mut worker);
+    let mut last = confirmed(1000, &s);
+    let mut previous = worker.prepare(1000, &last, &json!([]), &Value::Null, &s, true);
+    worker.dispatch();
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
+    for t in [1030, 1060, 1061] {
+        let status = json!({"state":"fresh","attempt":t,"lastSuccess":t});
+        last = report::build(
+            &json!({"timestamp":t,"vpn":"healthy","freebox":{"online":false},
+           "observed":{"vpn":t,"freebox":t},"status":{"airvpn":status,"freebox-delta":status}}),
+            &s,
+            &last,
+        );
+        previous = worker.prepare(t, &last, &json!([]), &previous, &s, true);
+        if t == 1060 {
+            assert_eq!(previous["channels"]["ntfy"]["freebox-delta"]["first"], 1060);
+            finish_blocked(&mut worker, wake.clone());
+            assert!(queue.try_recv().is_err());
+        }
+    }
+    assert_eq!(worker.queued.len(), 1);
+    assert_eq!(previous["channels"]["ntfy"]["freebox-delta"]["first"], 1060);
+    worker.dispatch();
+    let sent = received(&queue);
+    assert!(sent.text.contains("Internet"));
+    assert!(!sent.text.contains("VPN"));
 }
 
 pub(crate) fn controlled() -> (Notifications, mpsc::Receiver<()>) {
