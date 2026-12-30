@@ -259,7 +259,22 @@ fn verify(db: &Connection, mode: &str, version: i64) -> Result<Verified> {
     if ok != "ok" {
         return Err("integrity");
     }
-    let verified = verify_documents(db, version)?;
+    let mut verified = verify_documents(db, version)?;
+    // Pour les dernières v2, contrôler aussi la rétention et le dernier
+    // point en jours civils, avant la migration. Les v2 Unix conservent
+    // le contrôle original jusqu’à la conversion de toutes leurs mesures.
+    if version == 2
+        && db
+            .query_row(
+                "SELECT count(*) > 0 AND min(stamp % ?1 = ?2)
+         FROM measures WHERE metric='energy'",
+                params![DAY, DAY / 2],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(db_error)?
+    {
+        verified.meter_latest = Some(meter_calendar(verified.latest)?);
+    }
     if version >= 2 {
         verify_attempts(db, verified.latest)?;
         verify_measures(db, &verified, version)?;
@@ -534,8 +549,7 @@ fn migrate_meter(tx: &Transaction<'_>, verified: &mut Verified) -> Result<()> {
     if previous.is_empty() {
         return Ok(());
     }
-    let normalized = previous.iter().all(|(at, _)| at.rem_euclid(DAY) == DAY / 2);
-    if !normalized {
+    if verified.meter_latest.is_none() {
         tx.execute("DELETE FROM measures WHERE metric='energy'", [])
             .map_err(db_error)?;
         let mut insert = tx

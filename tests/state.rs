@@ -984,5 +984,89 @@ fn meter_v2_migrates_unix_days_once_and_refuses_a_damaged_anchor() {
     drop(db);
     let original = fs::read(&file).unwrap();
     assert!(State::open(root.path(), true).is_err());
+    assert_eq!(fs::read(&file).unwrap(), original);
+    let db = Connection::open(&file).unwrap();
+    let digest = format!("{:x}", Sha256::digest((now + 90_000).to_be_bytes()));
+    assert_eq!(
+        db.execute(
+            "UPDATE documents SET revision=?1 WHERE name='meter-clock'",
+            [&digest[..20]],
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let original = fs::read(&file).unwrap();
+    assert!(matches!(State::open(root.path(), true), Err("timestamp")));
     assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
+fn meter_v2_already_normalized_is_verified_on_its_civil_day() {
+    const CHILD: &str = "NEXT_TEST_CIVIL_V2";
+    if std::env::var_os(CHILD).is_none() {
+        let mut failures = vec![];
+        for zone in ["America/New_York", "Pacific/Kiritimati"] {
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "meter_v2_already_normalized_is_verified_on_its_civil_day",
+                ])
+                .env_clear()
+                .env("TZ", zone)
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            if !result.status.success() {
+                failures.push((zone, String::from_utf8_lossy(&result.stdout).into_owned()));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+        return;
+    }
+    use jiff::ToSpan;
+    let zone = next_portal::config::timezone();
+    let date = jiff::civil::date(2026, 12, 30);
+    let (hour, delay) = if std::env::var("TZ").unwrap() == "America/New_York" {
+        (23, 11)
+    } else {
+        (1, 1)
+    };
+    let now = zone
+        .to_timestamp(date.at(hour, 59, 0, 0))
+        .unwrap()
+        .as_second();
+    let samples = (delay..delay + 366)
+        .map(|d| Measure {
+            metric: Metric::Energy,
+            at: zone
+                .to_timestamp(date.checked_sub(d.days()).unwrap().at(12, 0, 0, 0))
+                .unwrap()
+                .as_second(),
+            value: d as f64,
+        })
+        .collect::<Vec<_>>();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = State::open(dir.path(), true).unwrap();
+    store
+        .checkpoint(FIRST, &json!({"timestamp":now}), dir.path(), &[], &samples)
+        .unwrap();
+    drop(store);
+    Connection::open(dir.path().join(DB_NAME))
+        .unwrap()
+        .execute_batch("PRAGMA user_version=2; DELETE FROM documents WHERE name='meter-clock'")
+        .unwrap();
+    for _ in 0..2 {
+        let store = State::open(dir.path(), true).unwrap();
+        // La fenêtre de lecture s'achève à la date demandée. L'historique
+        // annuel complet, lui, s'achève au dernier relevé connu du compteur.
+        let current = store.history(Metric::Energy, now).unwrap();
+        assert_eq!(current.len(), 366 - delay as usize);
+        assert!(current.iter().all(|(at, _)| *at <= now));
+        let history = store.history(Metric::Energy, samples[0].at).unwrap();
+        assert_eq!(history.len(), 366);
+        for (sample, point) in samples.iter().zip(history.iter().rev()) {
+            assert_eq!((sample.at, sample.value), *point);
+        }
+    }
 }
