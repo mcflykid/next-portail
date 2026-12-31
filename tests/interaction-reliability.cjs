@@ -591,12 +591,45 @@ async function lostAnimationSignal(page) {
   await dismiss(page);
 }
 
+// Isoler la dépendance à la variable d’arrivée. La laisser figée au
+// retour ne doit empêcher ni la réduction du panneau ni son fondu.
+async function frozenReturn(page) {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto(origin+'/');
+  const trigger=page.locator('nav.ready [data-key=cpu][aria-haspopup]');
+  await trigger.click();
+  await page.locator('dialog[open]:not(.moving)').waitFor();
+  const initial=await page.evaluate(()=>{
+    const dialog=document.querySelector('dialog');
+    const animate=dialog.animate.bind(dialog);
+    const samples=window.returnSamples=[];
+    dialog.animate=(frames,options)=>{
+      if(options.duration!==200) return animate(frames,options);
+      const fixed=frames.map(frame=>({...frame,'--arrival':'1'}));
+      const back=animate(fixed,options);
+      requestAnimationFrame(function measure(){
+        if(!dialog.open || !dialog.classList.contains('closing')) return;
+        const opacity=Number(getComputedStyle(dialog).opacity);
+        samples.push({opacity,width:dialog.getBoundingClientRect().width});
+        requestAnimationFrame(measure);
+      });
+      return back;
+    };
+    return dialog.getBoundingClientRect().width;
+  });
+  await dismiss(page);
+  const samples=await page.evaluate(()=>window.returnSamples);
+  assert(samples.some(s=>s.width>0 && s.width<initial-1 && s.opacity<1),
+    'La fenêtre doit rétrécir et disparaître même si la variable reste figée');
+  assert(await trigger.evaluate(button=>document.activeElement===button));
+}
+
 for (const engine of ['webkit','chromium']) {
   test(engine, async t => {
     const browser = await playwright[engine].launch();
     try {
       for (const run of [galleries,revokedBooks,revokedWeather,lateWeather,outageWeather,rotatedWeather,legacyWeather,
-        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex,lostAnimationSignal]) {
+        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex,lostAnimationSignal,frozenReturn]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }

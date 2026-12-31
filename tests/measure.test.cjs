@@ -264,6 +264,28 @@ test('la fermeture exige trois instants distincts d’ouverture et une décroiss
   assert.deepEqual(dismissErrors(sample),[]);
   assert.deepEqual(sample.openingTimes,[100,116,134]);
   assert.match(dismissErrors({...sample,closing:[455,455]}).join(' '),/fermeture animée/);
+  const stopped={...sample,opening:[94.4,94.4,94.4,579.3606],
+    action:{...sample.action,width:579.3606,elapsedMs:90},
+    closing:Array(9).fill(579.36047),closingTimes:[491,508,538,570,588,618,639,670,687]};
+  assert.deepEqual(dismissErrors(stopped),['fermeture animée non observée']);
+  const pose=(scale,opacity)=>({width:590,opacity,transform:'matrix('+scale+',0,0,'+scale+',-12.5,0)'});
+  const styles=[pose(.982,.97857),pose(.832,.8),pose(.688,.62857),pose(.58,.5),
+    pose(.436,.32857),pose(.32,.19048),pose(.25,.10714),pose(.18,.02381),pose(.16,0)];
+  const stale={...stopped,engine:'webkit',closingStyles:styles};
+  assert.deepEqual(dismissErrors(stale),[]);
+  const refused=changes=>assert.deepEqual(dismissErrors({...stale,...changes}),['fermeture animée non observée']);
+  refused({engine:'chromium'});
+  refused({closing:stale.closing.with(1,580)});
+  refused({closingStyles:styles.slice(1)});
+  refused({closingTimes:stale.closingTimes.with(1,491)});
+  refused({closingStyles:styles.map(()=>styles[0])});
+  refused({closingStyles:styles.map((v,i)=>pose(.982-i/10000,.97857-i/8400))});
+  refused({closingStyles:styles.map(v=>({...v,opacity:1}))});
+  refused({closingStyles:styles.with(4,styles[2])});
+  for (const defect of [{transform:'none'},{transform:'matrix(.5,0,0,.4,0,0)'},
+    {width:592},{opacity:NaN},{opacity:1.02},{opacity:null}]) {
+    refused({closingStyles:styles.with(4,{...styles[4],...defect})});
+  }
 });
 
 test('trois trames identiques ne déclenchent pas une fermeture rapide', () => {

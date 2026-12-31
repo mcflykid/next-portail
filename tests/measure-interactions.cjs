@@ -8,6 +8,7 @@ const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
 const {prepare, provenance, origin, viewports, localPage, gestureRelay} = require('./measure.cjs');
 const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
+const {panelScale} = require('./moving-close.cjs');
 
 // Durée de la trajectoire aller dans portal/core.js, depuis le clic d'ouverture.
 const openingMs = 240;
@@ -16,6 +17,30 @@ const suites = {
   dismiss:[{id:'cpu',mode:'escape',early:true}, {id:'plex',mode:'backdrop',early:true},
     {id:'bookorbit',mode:'escape',early:false}, {id:'weather',mode:'backdrop',early:false}]
 };
+
+// WebKit peut conserver exactement le même rectangle pendant tout le
+// retour. Mesurer alors les pixels du calque avec la matrice calculée à
+// chaque trame et la largeur hors transformation, jamais avec le temps
+// écoulé ou les poses déclarées. Exiger aussi un fondu dans le même sens.
+function layerShrinks({engine,closing,closingTimes,closingStyles}) {
+  if(engine!=='webkit' || closing.length<3 || closingStyles?.length!==closing.length ||
+      closingTimes?.length!==closing.length || !Number.isFinite(closing[0]) || closing[0]<=0 ||
+      !closing.every(width=>width===closing[0])) return false;
+  const width=closingStyles[0]?.width;
+  if(!Number.isInteger(width) || width<=0) return false;
+  let previous=Infinity, alpha=1, time=-Infinity, first;
+  for(const [i,style] of closingStyles.entries()) {
+    if(style?.width!==width || !Number.isFinite(closingTimes[i]) || closingTimes[i]<=time) return false;
+    const pixels=width*panelScale(style.transform);
+    if(!Number.isFinite(pixels) || pixels>previous || !Number.isFinite(style.opacity) ||
+        style.opacity<0 || style.opacity>alpha) return false;
+    first??=pixels;
+    previous=pixels;
+    alpha=style.opacity;
+    time=closingTimes[i];
+  }
+  return Math.abs(first-closing[0])<=1 && first-previous>1 && closingStyles[0].opacity>alpha;
+}
 
 function dismissErrors(s) {
   const errors = [];
@@ -31,7 +56,7 @@ function dismissErrors(s) {
   if (!s.opening.some(width => width-s.opening[0] > 1) || !(s.action?.width-s.opening[0] > 1)) {
     errors.push('ouverture animée non observée');
   }
-  if (!(s.closing[0]-s.closing.at(-1) > 1)) errors.push('fermeture animée non observée');
+  if (!(s.closing[0]-s.closing.at(-1) > 1) && !layerShrinks(s)) errors.push('fermeture animée non observée');
   if (!s.closed) errors.push('fenêtre encore ouverte');
   if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
   return errors;
@@ -106,6 +131,7 @@ function trackDismiss(options) {
     if (times.length && time<=times.at(-1)) return;
     times.push(time);
     (back?probe.closing:probe.opening).push(width);
+    return true;
   }
   function readyToDismiss(early, probe = window.dismissProbe, dialog = document.querySelector('dialog')) {
     const widths = probe.opening;
@@ -118,7 +144,7 @@ function trackDismiss(options) {
   if (!options) return {recordFrame,readyToDismiss};
   const {mode,early,openingMs}=options;
   const dialog = document.querySelector('dialog');
-  const result = window.dismissProbe = {opening:[],closing:[],openingTimes:[],closingTimes:[]};
+  const result = window.dismissProbe = {opening:[],closing:[],openingTimes:[],closingTimes:[],closingStyles:[]};
   const moving = duration => dialog.getAnimations().some(a => a.effect.target===dialog &&
     a.effect.getTiming().duration===duration && (a.playState==='running' || a.pending));
   let started, deadline, sent=false;
@@ -149,9 +175,12 @@ function trackDismiss(options) {
     const back=dialog.classList.contains('closing');
     if (back!==!!result.action || !moving(back?200:openingMs)) return;
     // Sur WebKit, synchroniser la transformation avant de lire la largeur.
-    const transform=getComputedStyle(dialog).transform;
+    const style=getComputedStyle(dialog);
+    const transform=style.transform;
     if (!transform || transform==='none') return;
-    recordFrame(result,back,document.timeline.currentTime,dialog.getBoundingClientRect().width);
+    if (recordFrame(result,back,document.timeline.currentTime,dialog.getBoundingClientRect().width) && back) {
+      result.closingStyles.push({transform,opacity:Number(style.opacity),width:dialog.offsetWidth});
+    }
     if (early && !sent && !back && readyToDismiss(true,result,dialog)) {
       notify(performance.now()-started<openingMs);
     }
@@ -225,7 +254,7 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const protocol = suite === 'dismiss' ? 'dismiss/4' : 'updates/1';
+  const protocol = suite === 'dismiss' ? 'dismiss/5' : 'updates/1';
   const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
   if (suite === 'dismiss') {
@@ -262,7 +291,7 @@ async function main() {
               process.exitCode = 1;
               const trace = suite==='updates' ? sample.peakDistancePx :
                 {action:sample.action,opening:sample.opening,closing:sample.closing,
-                  openingTimes:sample.openingTimes,closingTimes:sample.closingTimes};
+                  openingTimes:sample.openingTimes,closingTimes:sample.closingTimes,closingStyles:sample.closingStyles};
               console.error(engine,viewport,input,scenario,trace,sample.errors);
             }
           }

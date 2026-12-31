@@ -155,8 +155,10 @@ window.addEventListener('resize',sizePanel);
 let flight;
 function transition(reverse,startTime,openedAt) {
   if(!motion.matches) return Promise.resolve();
-  // Le retour reprend la progression de la dernière image calculée.
-  const current=reverse?getComputedStyle(panel).getPropertyValue('--arrival'):'0';
+  // Copier la pose visible avant l’annulation de l’aller. La variable
+  // d’arrivée peut rester figée alors que le calque a déjà grandi.
+  const style=reverse && flight ? getComputedStyle(panel) : null;
+  const current=style && {transform:style.transform,opacity:style.opacity,'--arrival':style.opacity};
   flight?.cancel();
   const box=selected.firstElementChild.getBoundingClientRect();
   const x=box.left+box.width/2-innerWidth/2;
@@ -176,8 +178,8 @@ function transition(reverse,startTime,openedAt) {
   // l’icône et la croix sont dans deux coins opposés de l’écran.
   const approach=.975;
   const frames=reverse ? [
-    {'--arrival':current,easing:'cubic-bezier(.2,.5,.5,1)'},
-    {'--arrival':'0'}
+    {...(current || pose(1)),easing:'cubic-bezier(.2,.5,.5,1)'},
+    pose(0)
   ] : [
     {...pose(0),easing:'cubic-bezier(.28,.55,.3,1)'},
     {...pose(approach),offset:1/3,easing:'ease-out'},
