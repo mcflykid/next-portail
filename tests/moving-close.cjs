@@ -55,6 +55,12 @@ function instrument() {
       // Compter les images distinctes sans consulter la position de la croix.
       let previous = s.aimTime = document.timeline.currentTime;
       requestAnimationFrame(function wait() {
+        if (window.delayedOpening) {
+          const {effect} = window.delayedOpening;
+          s.initialDelay = effect.getTiming().delay;
+          effect.updateTiming({delay:0});
+          delete window.delayedOpening;
+        }
         const time = document.timeline.currentTime;
         if (time > previous) {
           previous = time;
@@ -67,6 +73,21 @@ function instrument() {
       });
     });
   });
+}
+
+// Reproduire une première pose encore à l'origine après 100 ms.
+// Le moteur rattrape le trajet une fois les coordonnées de visée figées.
+function delayOpening() {
+  const panel = document.querySelector('dialog');
+  const animate = panel.animate.bind(panel);
+  panel.animate = (frames,options)=>{
+    const animation = animate(frames,options);
+    if (options.duration===240) {
+      animation.effect.updateTiming({delay:140});
+      window.delayedOpening = animation;
+    }
+    return animation;
+  };
 }
 
 function movingHit(result,id) {
@@ -106,7 +127,7 @@ async function main() {
   const {values,positionals} = parseArgs({allowPositionals:true,options:{compare:{type:'string'}}});
   assert.equal(positionals.length,2,'node tests/moving-close.cjs DEMO DOSSIER_NEUF [--compare RAPPORT]');
   const demo = prepare(...positionals,values.compare);
-  const report = {application:demo.application,fixtures:demo.fixtures,results:[],errors:[]};
+  const report = {application:demo.application,fixtures:demo.fixtures,results:[],delayed:[],errors:[]};
   for (const engine of ['chromium','webkit']) {
     const browser = await require('playwright')[engine].launch();
     try {
@@ -123,6 +144,14 @@ async function main() {
               if (!sample.passed) console.error(engine,viewport,id,frames,sample);
             }
           }
+          if (viewport==='desktop' || viewport==='portrait') {
+            await page.evaluate(delayOpening);
+            for (const frames of [1,2]) {
+              const sample = await exercise(page,touch,'deemix',frames);
+              report.delayed.push({engine,viewport,...sample});
+              if (!sample.passed) console.error(engine,viewport,'retard',frames,sample);
+            }
+          }
         } finally { await context.close(); }
       }
     } finally { await browser.close(); }
@@ -132,6 +161,10 @@ async function main() {
   console.log(passed+'/'+report.results.length,'fermetures en mouvement');
   assert.deepEqual(report.errors,[]);
   assert.equal(passed,report.results.length);
+  assert.equal(report.delayed.length,8);
+  const delayed = report.delayed.filter(s=>s.initialDelay===140 && s.passed).length;
+  console.log(delayed+'/'+report.delayed.length,'fermetures avec retard initial');
+  assert.equal(delayed,report.delayed.length);
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
 module.exports = {movingHit,instrument};

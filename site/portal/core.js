@@ -149,7 +149,7 @@ function sizePanel() {
 window.addEventListener('resize',sizePanel);
 
 let flight;
-function transition(reverse,startTime) {
+function transition(reverse,startTime,openedAt) {
   if(!motion.matches) return Promise.resolve();
   // Le retour reprend la progression de la dernière image calculée.
   const current=reverse?getComputedStyle(panel).getPropertyValue('--arrival'):'0';
@@ -170,12 +170,13 @@ function transition(reverse,startTime) {
   // Amortir le trajet initial avant que les commandes soient visées.
   // Le dernier ajustement reste lent et sans dépassement, même quand
   // l’icône et la croix sont dans deux coins opposés de l’écran.
+  const approach=.975;
   const frames=reverse ? [
     {'--arrival':current,easing:'cubic-bezier(.2,.5,.5,1)'},
     {'--arrival':'0'}
   ] : [
     {...pose(0),easing:'cubic-bezier(.28,.55,.3,1)'},
-    {...pose(.975),offset:1/3,easing:'ease-out'},
+    {...pose(approach),offset:1/3,easing:'ease-out'},
     pose(1)
   ];
   const duration=reverse?200:240;
@@ -183,12 +184,29 @@ function transition(reverse,startTime) {
   // Sans origine explicite, le navigateur peut attendre le prochain rendu
   // pour lancer le trajet, après le chargement des premières couvertures.
   if(Number.isFinite(startTime)) animation.startTime=startTime;
+  // Sur une première image coûteuse, WebKit peut encore donner la position
+  // de l'icône alors que le premier tiers du trajet devrait être terminé.
+  // Rattraper uniquement cette portion, sans avancer l'horloge de l'animation.
+  let frame;
+  if(!reverse) {
+    function checkApproach() {
+      if(flight!==animation || closing) return;
+      if(performance.now()-openedAt < duration*frames[1].offset) {
+        frame=requestAnimationFrame(checkApproach);
+        return;
+      }
+      const progress=Number(getComputedStyle(panel).getPropertyValue('--arrival'));
+      if(progress<approach) animation.effect.setKeyframes([pose(approach),frames[1],frames[2]]);
+    }
+    checkApproach();
+  }
   // WebKit peut finir le rendu sans livrer la notification de fin.
   // Laisser une durée supplémentaire avant de libérer la fenêtre et le focus.
   let timer;
   const limit=new Promise(resolve=>{timer=setTimeout(resolve,2*duration)});
   return Promise.race([animation.finished,limit]).finally(()=>{
     clearTimeout(timer);
+    if(frame!==undefined) cancelAnimationFrame(frame);
     if(!reverse && flight===animation) {
       panel.classList.remove('moving');
       animation.cancel();
@@ -297,6 +315,7 @@ function bindPanel(button,id,name) {
   };
 }
 function present(button,id,name) {
+  const openedAt=performance.now();
   const startTime=document.timeline.currentTime;
   session=viewSession();
   selected = button;
@@ -339,7 +358,7 @@ function present(button,id,name) {
   }
   sizePanel();
   content.scrollTop = 0;
-  if(!replacing) transition(false,startTime).catch(()=>{});
+  if(!replacing) transition(false,startTime,openedAt).catch(()=>{});
 }
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);

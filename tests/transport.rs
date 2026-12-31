@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, TcpListener},
     process::Command,
     time::{Duration, Instant},
@@ -8,15 +8,52 @@ use std::{
 
 #[test]
 fn local_http_contract() {
-    check_local_http(false);
+    check_local_http(false, 1);
+}
+
+#[test]
+fn local_http_refuses_a_diagnostic_larger_than_the_read_buffer() {
+    check_local_http(false, 1024);
 }
 
 #[test]
 fn local_http_confirms_default_seedbox_volume_without_a_second_inventory() {
-    check_local_http(true);
+    check_local_http(true, 1);
 }
 
-fn check_local_http(sync: bool) {
+// Une réponse 403 est rejetée dès son en-tête. Si des octets du diagnostic
+// restent en attente, Linux peut signaler la fermeture par RST au lieu de FIN.
+fn confirms_close(path: &str, status: &str, read: &io::Result<usize>) -> bool {
+    match read {
+        Ok(n) => *n == 0,
+        Err(e) => {
+            path == "/api/v2/sync/maindata"
+                && status == "403 Forbidden"
+                && e.kind() == ErrorKind::ConnectionReset
+        }
+    }
+}
+
+#[test]
+fn only_the_rejected_inventory_can_close_with_a_reset() {
+    let path = "/api/v2/sync/maindata";
+    let denied = "403 Forbidden";
+    let reset = Err(ErrorKind::ConnectionReset.into());
+    assert!(confirms_close(path, denied, &reset));
+    assert!(confirms_close(path, "200 OK", &Ok(0)));
+    assert!(!confirms_close(path, "200 OK", &reset));
+    assert!(!confirms_close("/status/sessions", denied, &reset));
+    assert!(!confirms_close(path, denied, &Ok(1)));
+    for kind in [
+        ErrorKind::TimedOut,
+        ErrorKind::WouldBlock,
+        ErrorKind::InvalidData,
+    ] {
+        assert!(!confirms_close(path, denied, &Err(kind.into())));
+    }
+}
+
+fn check_local_http(sync: bool, repetitions: usize) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     let modules = dir.join("modules");
@@ -95,6 +132,7 @@ fn check_local_http(sync: bool) {
     let server = std::thread::spawn(move || {
         let start = Instant::now();
         let mut calls = Vec::new();
+        let diagnostic = "private-diagnostic".repeat(repetitions);
         while calls.len() < 5 && start.elapsed() < Duration::from_secs(8) {
             let Ok((mut stream, _)) = listener.accept() else {
                 std::thread::sleep(Duration::from_millis(2));
@@ -133,7 +171,7 @@ fn check_local_http(sync: bool) {
                         }}"#
                     } else {
                         status = "403 Forbidden";
-                        "private-diagnostic"
+                        diagnostic.as_str()
                     }
                 }
                 "/api/v2/app/defaultSavePath" if sync => {
@@ -177,14 +215,17 @@ fn check_local_http(sync: bool) {
                 _ => panic!("Requête inattendue"),
             };
             calls.push(path.to_string());
-            write!(
-                reader.get_mut(),
+            let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
-            )
-            .unwrap();
+            );
+            reader.get_mut().write_all(response.as_bytes()).unwrap();
             // Même sans confirmation du serveur, ne jamais recycler cette connexion.
-            assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+            let next = reader.read(&mut [0]);
+            assert!(
+                confirms_close(path, status, &next),
+                "{path} {status} {next:?}"
+            );
         }
         calls.sort();
         calls.dedup();
@@ -234,6 +275,7 @@ raccourcis: []"#,
     );
     assert_eq!(d["uploads"], serde_json::json!({"count":0,"speed":0}));
     assert!(!d.to_string().contains("private-"));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("private-"));
     assert!(!String::from_utf8_lossy(&result.stderr).contains("private-"));
     assert_eq!(d["additions"]["counts"]["Comics"], 0);
 }

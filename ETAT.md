@@ -14,6 +14,11 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 **E3 · contrôle des fermetures.** L’envoi de `d5aa681` a été arrêté à 47 fermetures mesurées sur 48. Sur douze démarrages à froid de Chromium, la reproduction a montré deux rappels au même instant lors d’un essai. La croix a fonctionné, mais aucune progression n’était mesurable. 01 a corrigé le décompte des images et le diagnostic dans le seul banc de test. La nouvelle régression a échoué avant correction. Les 22 tests de mesure, les 96 fermetures sur les deux moteurs et les 12 nouveaux démarrages à froid ont réussi. L’appui le plus tardif est intervenu à 170 ms. 10 a vérifié que les critères et les délais sont conservés. Reprendre par la recette complète avant envoi.
 
+**E4 · deux échecs de la [vérification distante](https://github.com/mcflykid/next-portail/actions/runs/52860521658).** La recette locale sur `21a600a` avait réussi avec 534 tests Rust, 863 tests Node et 32 contrôles Node complémentaires. Le serveur HTTP de test sous Linux n’a pas reconnu une fermeture TCP par réinitialisation après un refus. WebKit sur macOS a perdu deux clics pendant l’ouverture de Deemix. Les deux vérifications de distribution dépendantes n’ont donc pas été exécutées sur la forge.
+
+- Le transport applicatif reste identique. Le serveur de test accepte la réinitialisation uniquement après l’envoi complet du refus attendu. Les quatre contrôles ont réussi sur Mac et trente fois sur le banc Linux ARM64 isolé.
+- Une ouverture dont le premier tiers est encore en retard rejoint désormais sa position prévue sans avancer la fin du mouvement. À données identiques, les 48 fermetures initiales réussissent avant et après. Les huit cas supplémentaires passent de 0 à 8 réussites. La recette intégrale et les contrôles distants de la nouvelle révision restent à vérifier.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -24,6 +29,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E4 · Revue du transport par 02 et des fenêtres par 10 terminées. Fichiers libérés. 01 conserve le suivi de la livraison. La branche 0.3.0 conserve le voile de survol approuvé.
 
 - E1 et E2 · lots relus par 10. Les sources et tests sont libérés. 01 tient les six documents de suivi pendant la préparation de la livraison. Aucune autre réservation active.
 
