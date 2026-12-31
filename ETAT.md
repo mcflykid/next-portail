@@ -79,6 +79,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Seuls les contrôles évoluent. Conserver les deux bornes de 240 ms, les trois poses de référence avant l’appui immobile et le seuil strict de 1 px. Les diagnostics et contre-épreuves figurent dans [TESTS](TESTS.md#e15--chronologie-des-gestes-et-repos-effectif).
 - Les 37 tests unitaires sont passés. La vérification locale de livraison et les quatre contrôles de la forge doivent réussir sur le commit candidat. Rapprocher les entrées de distribution de la démo avant l’envoi. La production reste à la version précédente.
 
+**E15 suite · contrôles indépendants.** L’envoi local de `bde2130` s’est arrêté avant le navigateur. Le contrôle de complétude a refusé la sonde `tests/input-timing.cjs` absente de la liste obligatoire. La liste inclut la sonde et les tests de diagnostic. Les 165 tests ciblés passent. Les revues 06 et 10 ont validé le blocage de la livraison, les dépendances et la confidentialité. Les ressources livrées restent celles de `7995cff`. Reprendre par la recette complète sur la révision enregistrée et les quatre contrôles de la forge.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -95,6 +97,7 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - E13 · 01 intègre le retour animé et ses contrôles. 02, 06 et 10 ont recoupé les mesures, le code et les cas limites. Les résultats d’envoi et d’installation restent à consigner séparément.
 - E14 · 01 intègre les deux corrections. 02 vérifie la station de test, 06 les parcours, 10 le lot et ses preuves. 01 reprend la livraison de la PR 6 après validation.
 - E15 · 01 intègre les cinq fichiers du banc et leurs preuves. 06 et 10 ont validé les contre-épreuves, le suivi des deux gestes et les règles de confirmation. Reprendre par les contrôles du commit exact de la PR 6.
+- E15 suite · 01 réserve `scripts/verify.sh` pour compléter la liste vérifiée, `scripts/browser.sh`, le champ de version du navigateur dans `tests/moving-close.cjs`, `tests/verify.test.mjs`, `tests/browser-report.test.mjs` et la documentation de recette pour la conservation des traces expurgées et l’agrégation des échecs demandées. 02 prépare `scripts/browser-report.mjs` sur copie, 01 intègre, 06 et 10 vérifient les dépendances, la confidentialité et la règle de blocage. Conserver le même périmètre de tests et de publication.
 
 - E10 · 02, 06 et 10 ont relu les mesures et la transmission du geste. 02 a revu la vérification des largeurs et de la visée. 06 a revu le prélèvement du seul instant initial à l’installation de chaque effet. 01 reprend le contrôle de livraison sur la branche de développement. Aucun fichier applicatif modifié.
 - E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.

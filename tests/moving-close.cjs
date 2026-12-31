@@ -237,7 +237,7 @@ async function series(browser,demo,engine,viewport,errors,controlled,only) {
         'Le calque doit être préparé pendant le trajet');
       assert.equal(sample.afterChange,'auto','Libérer le calque après la fermeture');
       if (delayed) assert.equal(sample.initialDelay,140);
-      rows.push({engine,viewport,delayed,...sample});
+      rows.push({engine,version:browser.version(),viewport,delayed,...sample});
     }
     for (const id of ['deemix','sonarr','bookorbit'])
       for (const frames of [1,2]) await run(id,frames,false);

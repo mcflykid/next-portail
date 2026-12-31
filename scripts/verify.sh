@@ -37,13 +37,13 @@ if [ "$release" = 1 ]; then
   docker compose --env-file .env.example config --quiet
 fi
 
-for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs \
+for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs tests/browser-report.test.mjs \
   tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
   tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
-  tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/moving-close.cjs tests/journal.rs \
+  tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/input-timing.cjs tests/moving-close.cjs tests/journal.rs \
   tests/media.test.mjs tests/sbom.test.mjs tests/inventory.test.mjs tests/ownership.rs tests/provenance.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs tests/visibility.rs \
   tests/personal_assets.rs tests/complications.test.mjs tests/honeycomb.cjs tests/windows.cjs tests/components.test.mjs tests/rotation.test.mjs \

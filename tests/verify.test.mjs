@@ -217,9 +217,13 @@ case "$name $1" in
     esac ;;
   'node tests/interaction-reliability.cjs')
     if test "$FAILURE" = interactions; then exit 28; fi ;;
+  'node scripts/browser-report.mjs')
+    test "$#" = 2 && test "$2" = "$(demo_root)"
+    sed 's/^/code /' "$2/codes.tsv" >> "$TRACE" ;;
   'node tests/early-close.cjs')
-    if test "$FAILURE" = early; then exit 29; fi ;;
+    case "$FAILURE" in early|multiple) exit 29 ;; esac ;;
   'node tests/measure-interactions.cjs')
+    if test "$FAILURE:$5" = multiple:dismiss; then exit 30; fi
     if test "$FAILURE" = "$5"; then exit 30; fi ;;
   'node tests/personalization.cjs')
     if test "$FAILURE" = personalization; then exit 31; fi ;;
@@ -248,6 +252,7 @@ case "$name $1" in
     test "$2" = "$out/public-alerts"
     release_step honeycomb 89 ;;
   'node tests/windows.cjs')
+    if test "$FAILURE" = multiple; then exit 90; fi
     out=$(demo_root)
     test "$#" = 2
     test "$2" = "$out/public-alerts"
@@ -430,6 +435,52 @@ test('chaque tâche navigateur refuse les échecs et nettoie sa démonstration',
   }
 });
 
+const codes=result=>Object.fromEntries([...result.trace.matchAll(/^code ([a-z0-9-]+)\t(\d+)$/gm)]
+  .map(([,name,value])=>[name,Number(value)]));
+
+test('trois échecs indépendants laissent trois preuves, un refus final et aucune image',t=>{
+  const result=fixture(t,'multiple',{dual:true})('--release');
+  assert.equal(result.code,29,result.err);
+  const steps=codes(result);
+  assert.equal(Object.keys(steps).length,25);
+  assert.deepEqual(Object.entries(steps).filter(([,n])=>n),[['early',29],['dismiss',30],['windows',90]]);
+  assert.equal(steps.t8,0);
+  assert.doesNotMatch(result.trace,/docker buildx build |docker push|imagetools create/);
+  assert.deepEqual(result.files,['sentinelle']);
+});
+
+test('la perte d’une projection ne bloque que ses consommateurs',t=>{
+  const run=name=>{
+    const result=fixture(t,name,{browsers:true})('animations');
+    assert.notEqual(result.code,0);
+    assert.deepEqual(result.files,['sentinelle']);
+    return codes(result);
+  };
+  const lost=run('managed');
+  assert.equal(lost.managed,33);
+  for(const name of ['public-browser','public-galleries','comparisons']) assert(!Object.hasOwn(lost,name));
+  for (const name of ['mutations','activate','managed-alerts','t8']) assert.equal(lost[name],0);
+  const alerts=run('managed-alerts');
+  assert.equal(alerts['mutations-alerts'],0);
+  for(const k of ['alerts','honeycomb','windows','moving-alerts','t8']) assert(!Object.hasOwn(alerts,k));
+  const raw=run('generation');
+  assert(!Object.hasOwn(raw,'early'));
+  assert.equal(raw.t8,0);
+  const config=run('check-config');
+  assert.equal(config['check-config'],43);
+  assert.equal(Object.keys(config).at(-1),'check-config');
+  assert.equal(Object.keys(run('managed-generation')).at(-1),'managed-generation');
+  assert.equal(Object.keys(run('activate')).at(-1),'activate');
+  assert.equal(Object.keys(run('alerts-generation')).at(-1),'alerts-generation');
+});
+
+test('le défaut d’un parcours Linux ne fait pas disparaître son voisin',t=>{
+  const source=fixture(t,'browser',{browsers:true})('source');
+  assert.equal(source.code,25);
+  assert.deepEqual(codes(source),{generation:0,browser:25,interactions:0});
+  assert.deepEqual(source.files,['sentinelle']);
+});
+
 test('une option de vérification inconnue est bloquante', t => {
   const result = fixture(t)('--browzer');
   assert.equal(result.code, 2);
@@ -508,7 +559,10 @@ for (const [index,[failure,code]] of checks.entries()) {
   test('refus de la livraison à l’étape ' + failure,t=>{
     const result=fixture(t,failure,{dual:true})('--release');
     assert.equal(result.code,code,result.err);
-    assert.deepEqual(controls(result),checks.slice(0,index+1).map(([name])=>name));
+    const browserEnd=checks.findIndex(([name])=>name==='t8');
+    const last=['moving','honeycomb','windows','moving-alerts','t8'].includes(failure)?browserEnd:index;
+    assert.deepEqual(controls(result),checks.slice(0,last+1).map(([name])=>name));
+    if (last===browserEnd) assert.doesNotMatch(result.trace,/docker buildx build /);
     assert.deepEqual(result.files,['sentinelle']);
     assert.doesNotMatch(result.trace,/docker push|imagetools create/);
   });
