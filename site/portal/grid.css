@@ -255,6 +255,9 @@ html[data-motion=off] dialog::backdrop {animation:none!important;transition:none
 
 @property --arrival {syntax:"<number>";inherits:false;initial-value:1}
 dialog.moving {
+  /* Réutiliser la même image pendant le changement d’échelle.
+     Le cœur retire cette classe à la fin de chaque trajet. */
+  will-change:transform,opacity;
   opacity:var(--arrival);
   transform:
     translate(calc(var(--from-x) * (1 - var(--arrival))),calc(var(--from-y) * (1 - var(--arrival))))

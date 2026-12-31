@@ -51,6 +51,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Le protocole `dismiss/4` distingue les instants de mesure et contrôle les gestes réels. Les 28 tests de mesure et les 32 scénarios locaux passent. Les deux blocages volontaires restent détectés. Les [résultats et limites](TESTS.md#e10--fermetures-au-clavier-et-sur-le-fond) incluent deux échecs sous charge artificielle extrême.
 - Le portail distribué, les seuils et les workflows sont inchangés. Vérifier la concordance avec la démo, le crochet de livraison complet et les quatre contrôles distants avant toute fusion.
 
+**E11 · dessin de la fenêtre en mouvement.** Les [deux essais de 479c9f2](https://github.com/mcflykid/next-portail/actions/runs/52910088230) ont accepté les sources et refusé les animations. Deux gestes Chromium sont arrivés trop tard. Sept mesures WebKit fournissaient une largeur constante pendant une progression effective de l’échelle.
+
+- Le contrôle WebKit vérifie désormais cette échelle quand les deux autres lectures restent identiques. Les deux appuis Chromium tardifs et 21 contre-épreuves sont toujours refusés.
+- Seule la consigne de préparation de la couche de la fenêtre change dans l’application. Les 112 parcours ciblés ont réussi localement. Les [mesures de dessin et les différences de pixels](TESTS.md#e11--mesure-et-dessin-du-trajet) sont conservées. Les délais des gestes et des animations restent identiques. Le travail de validation macOS dispose de 30 minutes pour exécuter la suite entière.
+- Avant l’envoi, vérifier l’image de développement sur sa pile Linux isolée et exécuter le crochet complet. Les quatre contrôles de la forge restent indispensables avant fusion.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -61,6 +67,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E11 · 06 a corrigé la lecture de la transformation, 01 a préparé le calque et vérifié la durée du contrôle distant. 02 et 10 ont relu les changements et les preuves. 01 reprend la livraison de la branche. Préserver la démo et la référence de retour.
 
 - E10 · 02, 06 et 10 ont relu les mesures et la transmission du geste. 02 a revu la vérification des largeurs et de la visée. 06 a revu le prélèvement du seul instant initial à l’installation de chaque effet. 01 reprend le contrôle de livraison sur la branche de développement. Aucun fichier applicatif modifié.
 - E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.

@@ -632,3 +632,34 @@ test('une animation déclarée en cours exige une croissance réelle du panneau 
   assert.equal(check({width:610,moving:false}),false);
   assert.equal(check({width:610,hit:false}),false);
 });
+
+test('WebKit peut agrandir le calque de BookOrbit malgré deux lectures figées de largeur et de progression', () => {
+  const {movingHit} = require('./moving-close.cjs');
+  const frozen = {width:610.87890625,arrival:.982486};
+  const aim = {...frozen,transform:'matrix(0.985289, 0, 0, 0.985289, 5.06911, -0.000137)'};
+  const down = {...frozen,transform:'matrix(0.995241, 0, 0, 0.995241, 1.639936, -0.000044)',
+    moving:true,hit:true,ms:164};
+  const sample = {engine:'webkit',id:'bookorbit',visible:true,siblings:true,focus:true,
+    clicked:true,closed:true,returned:'bookorbit',aimMs:110,aim,down};
+  const check = (before={},after={},fields={}) =>
+    movingHit({...sample,...fields,aim:{...aim,...before},down:{...down,...after}},'bookorbit');
+  assert.equal(check(),true);
+  for (const fields of [{engine:'chromium'},{engine:undefined},{aimMs:99},{visible:false},
+    {siblings:false},{clicked:false},{focus:false},{closed:false},{returned:'deemix'}])
+    assert.equal(check({},{},fields),false);
+  for (const after of [{ms:240},{ms:110},{moving:false},{hit:false},{width:610},{arrival:.98}])
+    assert.equal(check({},after),false);
+  for (const missing of [{width:null},{width:0},{width:Infinity},{arrival:undefined},{arrival:NaN},
+    {arrival:-1},{arrival:1.01}]) assert.equal(check(missing,missing),false);
+  for (const transform of [undefined,null,'none','matrix(0.99,0,0,0.99,0)',
+    'matrix(0.99,0,0,0.99,0,0,0)','matrix(0.99,,0,0.99,0,0)','matrix(0.99,0,0,0.99,NaN,0)',
+    'matrix(0.99,0,0,0.99,0,1e999)','matrix(0.99,0,0,0.99,0,0) rotate(5deg)',
+    'matrix(0.99,0.01,-0.01,0.99,0,0)','matrix(0.99,0,0.001,0.99,0,0)',
+    'matrix(0.99,0,0,0.991,0,0)','matrix(1.001,0,0,1.001,0,0)','matrix(0.15,0,0,0.15,0,0)']) {
+    assert.equal(check({transform}),false,transform);
+    assert.equal(check({},{transform}),false,transform);
+  }
+  assert.equal(check({},{transform:aim.transform}),false);
+  assert.equal(check({},{transform:'matrix(0.985289,0,0,0.985289,2,1)'}),false);
+  assert.equal(check({transform:down.transform},{transform:aim.transform}),false);
+});

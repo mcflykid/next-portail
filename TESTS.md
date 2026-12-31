@@ -30,7 +30,7 @@ Pour les deux séries de `tests/moving-close.cjs`, une ou deux images signifient
 
 Les 48 visées initiales de chaque série sont complétées par huit visées de Deemix avec une première pose en retard. Le banc retarde de 140 ms le départ de l’effet, puis lève ce retard après avoir figé la cible. Les critères restent communs à tous les essais, y compris le déplacement réel, l’appui avant 240 ms, la fermeture et la restitution du focus. Pour comparer à données identiques, passer `--compare CHEMIN_DU_RAPPORT_INITIAL` à `tests/moving-close.cjs`. Le jeu d’essai du correctif a conservé les 48 réussites et résolu les huit pertes de cible.
 
-Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel déclenche la visée après le gestionnaire qui ouvre la fenêtre. La page transmet au pilote les coordonnées figées dès la dernière image demandée. L’ouverture et l’appui doivent tous deux aboutir. Le rapport enregistre chaque instant, la transformation du calque, la largeur, la variable CSS d’arrivée et le moment de l’événement. Seule une croissance de la largeur ou de l’arrivée entre visée et appui prouve le mouvement. Aucun geste synthétique, réessai ou report de la borne de 240 ms n’est admis.
+Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel déclenche la visée après le gestionnaire qui ouvre la fenêtre. La page transmet au pilote les coordonnées figées dès la dernière image demandée. L’ouverture et l’appui doivent tous deux aboutir. Le rapport enregistre chaque instant, la transformation du calque, la largeur, la variable CSS d’arrivée et le moment de l’événement. Exiger une croissance de la largeur ou de l’arrivée entre visée et appui. Si WebKit rend ces deux lectures valides mais identiques, vérifier la [croissance effective de l’échelle](#e11--mesure-et-dessin-du-trajet) du calque. Aucun geste synthétique, réessai ou report de la borne de 240 ms n’est admis.
 
 Les essais `firstRender` de `tests/galleries.cjs` contrôlent dans les deux moteurs les couvertures visibles, la mise en attente des onglets masqués et la finition des teintes. Ils incluent la perte de la notification de fin d’animation. La première couverture doit apparaître sans attendre sa couleur. La lecture des pixels pour la teinte attend la fin de l’ouverture, même quand le mécanisme de secours prend le relais.
 
@@ -349,3 +349,23 @@ Rejouer les tests de `tests/measure.test.cjs` puis la suite `dismiss` sur une d�
 | Ralentissement artificiel ×10, Chromium à froid | Un succès sur trois après correction. Météo ne fournit qu’un instant. Plex reçoit le clic à 270 ms. Les deux refus sont conservés. |
 
 À vitesse normale, 28 tests de mesure et 32 scénarios sur 32 passent sur les deux moteurs réunis. Au second relevé comparé, le dernier des 16 gestes précoces arrive à 61 ms. Au moins 13 instants sont relevés à l’ouverture des fenêtres fermées au repos et 10 au retour sur l’ensemble des cas. Ces expériences isolent des causes possibles sans attribuer une durée de blocage au Mac distant. La recette complète reste obligatoire.
+
+## E11 · Mesure et dessin du trajet
+
+Le [premier essai de 479c9f2](https://github.com/mcflykid/next-portail/actions/runs/52910088230/attempts/1) a enregistré un appui Chromium à 269 ms sur BookOrbit, après une remise au pilote à 144 ms. Sur copie, seul le diagnostic du transport synchronise les deux horloges, en tenant compte de leur résolution à la milliseconde. L’appui arrive à 155 ms à vitesse normale et 179 ms avec un ralentissement ×8. Un retard du pilote puis une occupation de la page, imposés séparément pendant 125 ms, provoquent les refus attendus à 288 et 293 ms. La trace distante ne distingue pas ces causes.
+
+Le [second essai sur le même commit](https://github.com/mcflykid/next-portail/actions/runs/52910088230/attempts/2) a refusé la première fermeture de Deemix en portrait sur Chromium. Une interruption de 100 ms entre deux instants du document repousse la remise à 245 ms et l’appui à 316 ms. Les sept refus WebKit affichent une largeur et une progression identiques malgré une échelle croissante dans la transformation calculée. Sur BookOrbit en paysage, le facteur uniforme passe de 0,985289 à 0,995241.
+
+- Le test de la matrice a commencé par échouer, puis les 29 tests de `tests/measure.test.cjs` ont réussi. La relecture des neuf traces constate les sept croissances et refuse toujours les deux appuis Chromium. Les 21 contre-épreuves, avec échelle figée, autre moteur ou délai de 240 ms, restent refusées.
+- Exécuter `node tests/moving-close.cjs "$DEMO" "$SORTIE_NEUVE" --compare "$REFERENCE/report.json"` sur chacun des deux jeux. Le contrôle complémentaire de la propriété `will-change` a rejeté le témoin. Les deux séries corrigées ont validé chacune 48 gestes et huit retards initiaux. La propriété indique `transform` pendant le trajet et reprend `auto` à la fermeture. Le navigateur décide de la durée de vie physique du calque. Les appuis les plus tardifs arrivent à 167 ms et 152 ms.
+- Pour isoler le travail de dessin, relever les tâches Chromium `RasterTask` démarrées dans les 240 ms suivant chaque ouverture, en portrait 390 × 844, sur deux ouvertures successives de Deemix, Sonarr et BookOrbit. Les valeurs sont des sommes de durées de tâches potentiellement parallèles sur les six parcours. Le délai des gestes est mesuré séparément.
+
+| Série | Temps cumulé initial | Temps cumulé corrigé | Dernier appui corrigé |
+| --- | ---: | ---: | ---: |
+| Classique | 677,1 ms | 134,3 ms | 150 ms |
+| Classique, processeur ralenti ×8 | 548,5 ms | 67,3 ms | 191 ms |
+| Alertes, processeur ralenti ×8 | 559,7 ms | 68,7 ms | 196 ms |
+
+Sur le diagnostic ×10 avec traçage, la première ouverture avant correction arrive au repos à 234 ms et reste refusée. La variante sur copie passe avec un premier appui à 227 ms. Ne pas généraliser ces mesures locales à la machine de la forge.
+
+Les 12 comparaisons de fenêtres stabilisées sur les deux moteurs, en portrait et sur ordinateur, retrouvent les mêmes dimensions, les mêmes pixels sources des couvertures et les mêmes teintes. La comparaison stricte des captures intérieures est identique pour neuf images sur douze. Sur 3 549 644 pixels, 112 diffèrent, dont deux de deux niveaux sur 255, les autres d’un seul niveau.

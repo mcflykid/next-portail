@@ -24,7 +24,8 @@ function instrument() {
     const style = getComputedStyle(dialog);
     const transform = style.transform;
     const arrival = style.getPropertyValue('--arrival').trim();
-    return {transform,width:dialog.getBoundingClientRect().width,arrival:arrival ? Number(arrival) : null};
+    return {transform,width:dialog.getBoundingClientRect().width,arrival:arrival ? Number(arrival) : null,
+      willChange:style.willChange};
   }
   document.addEventListener('pointerdown', e=>{
     const s = window.attempt;
@@ -98,6 +99,18 @@ function delayOpening() {
   };
 }
 
+// La pose de core.js combine seulement une translation et une échelle
+// uniforme de 0,16 à 1. Les translations ne prouvent aucune croissance.
+function panelScale(transform) {
+  const matrix = typeof transform==='string' && /^matrix\(([^()]*)\)$/.exec(transform);
+  if (!matrix) return NaN;
+  const values = matrix[1].split(',').map(value=>value.trim());
+  const number = /^[+-]?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/;
+  if (values.length!==6 || !values.every(v=>number.test(v) && Number.isFinite(Number(v)))) return NaN;
+  const [a,b,c,d] = values.map(Number);
+  return b===0 && c===0 && a===d && a>=.16 && a<=1 ? a : NaN;
+}
+
 function movingHit(result,id) {
   const {aimMs,aim,down} = result;
   // La croix peut rester au même endroit pendant que la fenêtre grandit.
@@ -105,10 +118,15 @@ function movingHit(result,id) {
     Number.isFinite(down?.width) && down.width > aim.width;
   const advanced = Number.isFinite(aim?.arrival) && aim.arrival >= 0 &&
     Number.isFinite(down?.arrival) && down.arrival > aim.arrival && down.arrival <= 1;
+  // WebKit peut figer ces deux lectures alors que le calque grandit.
+  const scaled = result.engine==='webkit' &&
+    Number.isFinite(aim?.width) && aim.width > 0 && down?.width===aim.width &&
+    Number.isFinite(aim.arrival) && aim.arrival >= 0 && aim.arrival <= 1 && down.arrival===aim.arrival &&
+    panelScale(down.transform) > panelScale(aim.transform);
   return Boolean(result.id===id && result.visible && result.siblings && result.focus &&
     down?.moving && down.hit && result.clicked && result.closed && result.returned===id &&
     Number.isFinite(aimMs) && aimMs >= 100 && Number.isFinite(down.ms) && down.ms > aimMs && down.ms < 240 &&
-    (wider || advanced));
+    (wider || advanced || scaled));
 }
 
 // Commencer sur le clic dans la page, après le gestionnaire d'ouverture.
@@ -134,15 +152,16 @@ async function inputRelay(page,touch) {
   };
 }
 
-async function exercise(page,start,id,frames) {
+async function exercise(page,start,id,frames,engine) {
   const trigger = page.locator('nav.ready [data-key="'+id+'"][aria-haspopup]');
   await start(trigger,frames);
   const dialog = page.locator('dialog[open]');
   try { await dialog.waitFor({state:'hidden',timeout:900}); }
   catch (error) { if (error.name!=='TimeoutError') throw error; }
   const result = await page.evaluate(()=>({...window.attempt,
-    closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key}));
-  const passed = movingHit(result,id) && result.framesSeen.length===frames;
+    closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key,
+    afterChange:getComputedStyle(document.querySelector('dialog')).willChange}));
+  const passed = movingHit({...result,engine},id) && result.framesSeen.length===frames;
   if (!result.closed) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
@@ -167,7 +186,7 @@ async function main() {
           const start=await inputRelay(page,touch);
           for (const id of ['deemix','sonarr','bookorbit']) {
             for (const frames of [1,2]) {
-              const sample = await exercise(page,start,id,frames);
+              const sample = await exercise(page,start,id,frames,engine);
               report.results.push({engine,viewport,...sample});
               if (!sample.passed) console.error(engine,viewport,id,frames,sample);
             }
@@ -175,7 +194,7 @@ async function main() {
           if (viewport==='desktop' || viewport==='portrait') {
             await page.evaluate(delayOpening);
             for (const frames of [1,2]) {
-              const sample = await exercise(page,start,'deemix',frames);
+              const sample = await exercise(page,start,'deemix',frames,engine);
               report.delayed.push({engine,viewport,...sample});
               if (!sample.passed) console.error(engine,viewport,'retard',frames,sample);
             }
@@ -194,6 +213,11 @@ async function main() {
   const delayed = report.delayed.filter(s=>s.initialDelay===140 && s.passed).length;
   console.log(delayed+'/'+report.delayed.length,'fermetures avec retard initial');
   assert.equal(delayed,report.delayed.length);
+  for (const sample of [...report.results,...report.delayed]) {
+    assert(sample.aim.willChange.split(',').some(k=>k.trim()==='transform'),
+      'Le calque doit être préparé pendant le trajet');
+    assert.equal(sample.afterChange,'auto','Libérer le calque après la fermeture');
+  }
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
 module.exports = {movingHit,instrument,arm,inputRelay};

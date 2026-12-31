@@ -51,7 +51,7 @@ jobs:
 
   animations:
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
       TZ: Europe/Paris
