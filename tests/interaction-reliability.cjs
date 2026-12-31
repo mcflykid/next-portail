@@ -555,6 +555,36 @@ async function plex(page, {index}) {
   assert(await shortcut.evaluate(a=>a===document.activeElement));
 }
 
+// La fiche est déjà disponible. Simuler 26 ms de calcul du cadre dans la
+// seule pile synchrone d’ouverture, sans changer l’horloge des animations.
+async function plexBusyFrame(page,{index}) {
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto(origin+'/');
+  const dial=page.locator('nav.ready [data-key=plex][aria-haspopup]');
+  await dial.waitFor();
+  await page.evaluate(async version=>{
+    const {readSheet}=await import('/portal/cache.js');
+    await readSheet('plex',version,'details-plex');
+    const panel=document.querySelector('dialog');
+    const open=panel.showModal.bind(panel);
+    panel.showModal=()=>{
+      open();
+      delete panel.showModal;
+      const now=performance.now;
+      performance.now=()=>now.call(performance)+26;
+      queueMicrotask(()=>{performance.now=now});
+    };
+    panel.addEventListener('portal:opened',()=>{
+      window.plexAtArrival={mounted:!!panel.querySelector('.player'),module:panel.dataset.module};
+    },{once:true});
+  },index.versions.plex);
+  await dial.tap();
+  await page.waitForFunction(()=>window.plexAtArrival && document.querySelector('dialog .player'));
+  assert.deepEqual(await page.evaluate(()=>window.plexAtArrival),{mounted:false,module:'plex'});
+  await dismiss(page);
+  assert(await dial.evaluate(button=>document.activeElement===button));
+}
+
 // Garder les vraies animations, mais retenir leurs notifications de fin.
 // WebKit peut signaler une animation terminée sans libérer la fenêtre.
 async function lostAnimationSignal(page) {
@@ -629,7 +659,7 @@ for (const engine of ['webkit','chromium']) {
     const browser = await playwright[engine].launch();
     try {
       for (const run of [galleries,revokedBooks,revokedWeather,lateWeather,outageWeather,rotatedWeather,legacyWeather,
-        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex,lostAnimationSignal,frozenReturn]) {
+        retiredWeather,calendar,icons,failedLoad,lateDetails,plexLandscape,plex,plexBusyFrame,lostAnimationSignal,frozenReturn]) {
         await t.test(run.name,()=>scenario(browser,run));
       }
     } finally { await browser.close(); }

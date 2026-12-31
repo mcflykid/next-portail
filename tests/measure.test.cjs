@@ -329,6 +329,25 @@ test('une animation immobile ou un clic dans la fenêtre ne valide pas le fond',
     action:{trusted:true, direct:true, moving:true,width:450,elapsedMs:50}, opening:[200,250,440], closing:[450,270,120]};
   assert.deepEqual(dismissErrors(sample),[]);
   assert(dismissErrors({...sample,action:{...sample.action,direct:false}}).length);
+  // Le contact tactile sur le fond doit se terminer par le clic direct
+  // pendant le trajet. Un pointerdown à temps ne suffit pas.
+  const touch={...sample,id:'plex',engine:'chromium',input:'touch'};
+  const contact=(pointerId,target)=>['pointerdown','pointerup','click'].map(type=>({
+    type,pointerId,target,pointerType:'touch',trusted:true
+  }));
+  const contacts=[...contact(2,'plex'),...contact(3,'fond')];
+  const check=(events,action=touch.action)=>dismissErrors({...touch,contacts:events,action});
+  assert.deepEqual(check(contacts),[]);
+  for(const sequence of [undefined,contacts.slice(1),[...contacts,contacts[5]],
+    [...contact(2,'plex'),...contact(2,'fond')],[...contact(2,'plex'),...contact(3,'fermer')]]) {
+    assert.match(check(sequence).join(' '),/contacts/);
+  }
+  for(const change of [{target:'plex'},{trusted:false},{type:'pointercancel'},{pointerType:'mouse'}]) {
+    assert.match(check(contacts.with(3,{...contacts[3],...change})).join(' '),/contacts/);
+  }
+  const late=check(contacts,{...sample.action,moving:false,elapsedMs:285});
+  assert.match(late.join(' '),/phase/);
+  assert.match(late.join(' '),/délai/);
   assert(dismissErrors({...sample,closing:[450,450]}).length);
   assert(dismissErrors({...sample,early:false}).length);
   assert(dismissErrors({...sample,mode:'escape',action:null}).length);

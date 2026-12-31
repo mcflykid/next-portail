@@ -8,7 +8,7 @@ const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
 const {prepare, provenance, origin, viewports, localPage, gestureRelay} = require('./measure.cjs');
 const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
-const {panelScale} = require('./moving-close.cjs');
+const {panelScale,touchSequence} = require('./moving-close.cjs');
 
 // Durée de la trajectoire aller dans portal/core.js, depuis le clic d'ouverture.
 const openingMs = 240;
@@ -44,6 +44,9 @@ function layerShrinks({engine,closing,closingTimes,closingStyles}) {
 
 function dismissErrors(s) {
   const errors = [];
+  if (s.engine==='chromium' && s.input==='touch' && !touchSequence(s.contacts,s.id,'fond')) {
+    errors.push('contacts tactiles incomplets ou incorrects');
+  }
   if (!s.action?.trusted || !s.action.direct) errors.push('action absente ou mauvaise cible');
   if (s.action?.moving !== s.early) errors.push('action hors de la phase attendue');
   const elapsed = s.action?.elapsedMs;
@@ -148,10 +151,22 @@ function trackDismiss(options) {
   const moving = duration => dialog.getAnimations().some(a => a.effect.target===dialog &&
     a.effect.getTiming().duration===duration && (a.playState==='running' || a.pending));
   let started, deadline, sent=false;
+  if (options.auditTouch) {
+    result.contacts=[];
+    const record=e=>{
+      const target=e.target===dialog?'fond':e.target.closest('nav [aria-haspopup]')?.dataset.key;
+      result.contacts.push({target,type:e.type,trusted:e.isTrusted,pointerType:e.pointerType,
+        pointerId:e.pointerId,elapsedMs:started==null?null:performance.now()-started});
+    };
+    for (const type of ['pointerdown','pointerup','pointercancel','click']) {
+      document.addEventListener(type,record,true);
+    }
+  }
   function notify(ready) {
     if (sent) return;
     sent=true;
     clearTimeout(deadline);
+    result.signalMs=performance.now()-started;
     window.dismissReady(ready);
   }
   document.addEventListener('click', e => {
@@ -212,7 +227,7 @@ async function dismiss(page, sample) {
     assert.equal(ready,true,'Aucune croissance sur trois trames pendant l’ouverture');
     return close();
   });
-  await page.evaluate(trackDismiss,{mode,early,openingMs});
+  await page.evaluate(trackDismiss,{mode,early,openingMs,auditTouch:sample.engine==='chromium' && input==='touch'});
   if (mode==='escape') await trigger.focus();
   const open=()=>mode==='escape'?page.keyboard.press('Enter'):
     input==='touch'?trigger.tap():trigger.click();
@@ -254,11 +269,12 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const protocol = suite === 'dismiss' ? 'dismiss/5' : 'updates/1';
+  const protocol = suite === 'dismiss' ? 'dismiss/6' : 'updates/1';
   const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
   if (suite === 'dismiss') {
     report.openingMs = openingMs;
+    report.chromiumTouch='Playwright tap';
     if (demo.previous) assert.equal(demo.previous.openingMs,openingMs,'Durée d’ouverture incompatible');
   }
   if (demo.previous) assert.deepEqual(report.scenarios,demo.previous.scenarios);
@@ -290,7 +306,7 @@ async function main() {
             if (sample.errors.length) {
               process.exitCode = 1;
               const trace = suite==='updates' ? sample.peakDistancePx :
-                {action:sample.action,opening:sample.opening,closing:sample.closing,
+                {action:sample.action,signalMs:sample.signalMs,contacts:sample.contacts,opening:sample.opening,closing:sample.closing,
                   openingTimes:sample.openingTimes,closingTimes:sample.closingTimes,closingStyles:sample.closingStyles};
               console.error(engine,viewport,input,scenario,trace,sample.errors);
             }

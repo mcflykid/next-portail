@@ -68,6 +68,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - La fenêtre anime directement sa transformation et son opacité à partir de la position visible. Les 34 contrôles complémentaires et les 112 fermetures à la croix passent localement. Le contrôle par Échap et sur le fond garde le seuil d’un pixel et mesure aussi le calque pour WebKit. Les 32 gestes passent directement sur les rectangles. Voir [les reproductions et limites](TESTS.md#e13--retour-de-la-fenêtre).
 - Vérifier la démo Linux isolée avec le binaire inchangé, puis la recette complète avant envoi. Attendre les quatre résultats de la forge sur la même révision avant toute fusion.
 
+**E14 · station de provenance et premier affichage de Plex.** Les contrôles locaux de `b7d693b` ont réussi avec 536 tests Rust, 872 tests Node et 34 contrôles complémentaires, installation, migration et retour sur les deux architectures. La [forge](https://github.com/mcflykid/next-portail/actions/runs/52930020305) a ensuite relevé une interruption du serveur fictif et un clic tardif sur le fond.
+
+- Le client de la station de test lit maintenant la réponse complète. Les preuves isolées macOS et Linux sur les deux architectures distinguent une réponse valide d’une réponse altérée ou tronquée. Le binaire de production reste inchangé.
+- Le lecteur Plex réutilise la règle de montage des galeries quand le calcul du cadre coûte plus de 25 ms. Sur la copie intégrée, les 36 contrôles de fiabilité, les 32 trajets de fermeture et les 44 actualisations en cours d’appui ont réussi. Dérive maximale nulle. Voir [les reproductions et mesures](TESTS.md#e14--lecture-complète-et-charge-à-louverture-de-plex).
+- Vérifier l’image de la démo isolée, le crochet complet et les quatre contrôles de la forge sur la même révision avant fusion. Conserver le retour sur la démo précédente.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -82,6 +88,7 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - E11 · 06 a corrigé la lecture de la transformation, 01 a préparé le calque et vérifié la durée du contrôle distant. 02 et 10 ont relu les changements et les preuves. 01 reprend la livraison de la branche. Préserver la démo et la référence de retour.
 - E12 · 01 a vérifié la transmission des gestes Chromium. 02 a confirmé la conservation des options et critères, 10 a relu les tests et les résultats des deux séries. 01 reprend le suivi de la livraison sans réassembler le portail inchangé.
 - E13 · 01 intègre le retour animé et ses contrôles. 02, 06 et 10 ont recoupé les mesures, le code et les cas limites. Les résultats d’envoi et d’installation restent à consigner séparément.
+- E14 · 01 intègre les deux corrections. 02 vérifie la station de test, 06 les parcours, 10 le lot et ses preuves. 01 reprend la livraison de la PR 6 après validation.
 
 - E10 · 02, 06 et 10 ont relu les mesures et la transmission du geste. 02 a revu la vérification des largeurs et de la visée. 06 a revu le prélèvement du seul instant initial à l’installation de chaque effet. 01 reprend le contrôle de livraison sur la branche de développement. Aucun fichier applicatif modifié.
 - E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.

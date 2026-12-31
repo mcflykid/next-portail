@@ -237,6 +237,10 @@ export function detailView(context) {
   return Boolean(existing);
 }
 
+// La fiche est demandée dès le clic. Sur un appareil lent, monter la
+// jaquette et le fond après le trajet du cadre, comme dans les galeries.
+detailView.deferLayout=true;
+
 function bindGestures(stage,box) {
   let start;
   function scrollsTitle(target) {

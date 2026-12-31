@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     process::Command,
@@ -15,6 +15,8 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
+
+const SESSION: &str = r#"<MediaContainer size="1"><Video type="movie" title="Film-Jonquille" duration="100000" viewOffset="2000"><Player state="playing"/></Video></MediaContainer>"#;
 
 struct Station {
     addr: String,
@@ -57,7 +59,7 @@ impl Station {
                     503
                 };
                 if code == 200 && query.starts_with("GET /status/sessions ") {
-                    let body = r#"<MediaContainer size="1"><Video type="movie" title="Film-Jonquille" duration="100000" viewOffset="2000"><Player state="playing"/></Video></MediaContainer>"#;
+                    let body = SESSION;
                     write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -104,8 +106,15 @@ fn station_waits_for_a_split_http_request_on_a_nonblocking_listener() {
     write!(stream, "GET /status/sessions HTTP/1.1\r\n").unwrap();
     thread::sleep(Duration::from_millis(80));
     write!(stream, "X-Plex-Token: fictif-1\r\n\r\n").unwrap();
-    let response = BufReader::new(&stream).lines().next().unwrap().unwrap();
-    assert_eq!(response, "HTTP/1.1 200 OK");
+    // La station ferme la connexion après le corps. Partir dès la ligne
+    // de statut peut interrompre son écriture si la réponse est fragmentée.
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert_eq!(headers.lines().next(), Some("HTTP/1.1 200 OK"));
+    let length = format!("Content-Length: {}", SESSION.len());
+    assert!(headers.lines().any(|line| line == length));
+    assert_eq!(body, SESSION);
 }
 
 fn clean(bytes: &[u8]) {

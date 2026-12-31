@@ -18,13 +18,13 @@ function inputOptions(engine,legacy=Boolean(process.env.PLAYWRIGHT_LEGACY_SCREEN
   return {ignoreDefaultArgs:[original],args:[original+',SyntheticPointerActions']};
 }
 
-function touchSequence(events,id) {
+function touchSequence(events,id,control='fermer') {
   if(!Array.isArray(events) || events.length!==6) return false;
   const types=['pointerdown','pointerup','click'];
   return events[0].pointerId!==events[3].pointerId && events.every((e,i)=>
     e.trusted===true && e.pointerType==='touch' && e.type===types[i%3] &&
     Number.isSafeInteger(e.pointerId) && e.pointerId>0 &&
-    e.pointerId===events[i<3?0:3].pointerId && e.target===(i<3?id:'fermer'));
+    e.pointerId===events[i<3?0:3].pointerId && e.target===(i<3?id:control));
 }
 
 function instrument(auditTouch) {
