@@ -30,6 +30,11 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Les galeries ne décodent désormais que les couvertures visibles et diffèrent la mesure des teintes jusqu’à la fin du mouvement. Le mécanisme de secours couvre aussi la perte de notification WebKit. Les 28 teintes comparées sont identiques à celles du témoin dans chaque moteur.
 - Les 24 appuis avec latence ajoutée réussissent, au plus tard à 156 ms. Les 48 fermetures et les huit ouvertures retardées passent à données identiques. Les 25 contrôles unitaires de mesure et les 40 parcours de galerie sur la démonstration passent. Les revues de 06 et 10 ont confirmé le maintien des exigences de mouvement, du clic réel et du retour du focus.
 
+**E7 · notifications du bilan entre onglets.** Le crochet sur `3fcec67` a bloqué l’envoi à la forge après les 536 tests Rust, 866 tests Node, 32 contrôles complémentaires et 80 parcours de galerie. Dans WebKit, `tests/alerts.cjs` a compté trois créations d’avis simulés au lieu de deux. Les identifiants des branches distantes sont restés inchangés.
+
+- En retenant les deux onglets derrière le même verrou, les traces ont montré deux lectures de l’ancien état suivies de deux écritures pour le même avis. Sur 24 arrivées successives après un rétablissement, le témoin a produit 37 avis fictifs. L’acquittement dans une transaction IndexedDB en produit 25, dont le rétablissement, sans doublon. Aucune permission ni notification réelle.
+- Le retrait est enregistré avant d’actualiser le bouton. Si l’enregistrement d’un nouvel accord échoue, l’accord provisoire est effacé. Les contre-épreuves de lecture retardée et de retrait interrompu reproduisent les deux défauts dans WebKit et Chromium. Les 32 scénarios Alertes passent après correction. Les revues de 02 et 10 ont levé les réserves sur le retrait et la réactivation.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -40,6 +45,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E7 · Revue des notifications terminée par 02 et 10. Les fichiers sont libérés. 01 conserve la recette de la branche, le suivi de la PR nº 6 et les contrôles de publication.
 
 - E4 · Revue du transport par 02 et des fenêtres par 10 terminées. Fichiers libérés. 01 conserve le suivi de la livraison. La branche 0.3.0 conserve le voile de survol approuvé.
 

@@ -73,6 +73,8 @@ alertes:
 
 **Navigateur.** Sur un appareil compatible, ouvrez le cadran puis choisissez **Activer les notifications**. Acceptez la demande du navigateur. La page doit rester visible. Seuls une alerte critique publique et son retour peuvent être signalés. Le navigateur ignore les signaux vieux de 90 secondes ou plus. Les frais, les soldes et les diagnostics demeurent privés. Le même bouton permet de désactiver les notifications.
 
+Les onglets d’un même profil partagent les avis pour cette adresse. Le portail utilise le verrou du navigateur et une transaction IndexedDB pour enregistrer un avis avant de l’afficher. Les deux dates traitées et le compteur de retraits restent sur l’appareil, sans texte du bilan ni nom de service. Si le navigateur refuse l’enregistrement, aucun nouvel avis n’est envoyé. Si le bouton signale que le retrait reste à confirmer, réessayez ou retirez la permission dans les réglages du navigateur. Le bilan écrit reste accessible.
+
 **Canaux privés.** Un canal exige à la fois son nom dans `alertes.canaux` et son interrupteur à `1` dans le fichier privé `.env`. Par exemple, pour ntfy, utilisez `canaux: [ntfy]` et `NEXT_NOTIFY_NTFY=1`. Donnez aussi à `NEXT_NOTIFY_NTFY_URL` l’adresse HTTPS de votre sujet privé. Les valeurs secrètes restent dans `.env`. Les variables de chaque ligne ci-dessous se forment en ajoutant un trait de soulignement puis le suffixe à l’interrupteur.
 
 | Nom YAML | Interrupteur | Suffixes et destination |

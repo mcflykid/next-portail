@@ -708,6 +708,117 @@ async function notifications(browser) {
   },{reduced:true});
 }
 
+// WebKit peut rendre la main au second onglet avant que sa copie du
+// stockage local reflète l’acquittement ou le retrait du premier.
+async function delayedStorage(browser) {
+  await visit(browser,'desktop',async(page,state)=>{
+    install(state,sample());
+    await ready(page);
+    await page.locator(dial).click();
+    await page.locator(notify).click();
+    await page.locator(notify+'[aria-pressed=true]').waitFor();
+    const twin=await page.context().newPage();
+    try {
+      await ready(twin);
+      await twin.locator(dial+'[data-level=critical]').waitFor();
+      const tabs=[page,twin];
+      const deliver=async(tab,offset,kind)=>{
+        const title='Bilan simulé '+offset;
+        install(state,{...sample(offset),title,notice:{kind,at:start+offset}});
+        await refresh(tab);
+        await tab.locator(dial+'[title^="'+title+' ·"]').waitFor();
+        await tab.evaluate(()=>navigator.locks.request('portail.alertes',()=>{}));
+      };
+      const messages=()=>Promise.all(tabs.map(tab=>tab.evaluate(()=>mock.messages.map(x=>x.options.body))));
+      await twin.evaluate(()=>{
+        const old=Storage.prototype.getItem;
+        const frozen=new Map(['portail.alertes','portail.alertes.retrait'].map(k=>[k,localStorage.getItem(k)]));
+        if(!frozen.get('portail.alertes')) throw Error('Accord initial absent');
+        Storage.prototype.getItem=function(k){
+          return this===localStorage && frozen.has(k)?frozen.get(k):old.call(this,k);
+        };
+      });
+      await deliver(page,10,'critical');
+      await page.waitForFunction(()=>mock.messages.length===1);
+      const first=await messages();
+      assert.match(first[0][0],/Incident/);
+      assert.deepEqual(first[1],[]);
+      await deliver(twin,10,'critical');
+      assert.deepEqual(await messages(),first,'Lecture retardée, aucun doublon');
+      await deliver(twin,11,'recovery');
+      await twin.waitForFunction(()=>mock.messages.length===1);
+      const recovery=await messages();
+      assert.match(recovery[1][0],/Rétablissement/);
+      await deliver(page,11,'recovery');
+      assert.deepEqual(await messages(),recovery);
+      await page.evaluate(()=>{
+        const save=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(k,v){
+          if(k==='portail.alertes.retrait'){
+            Storage.prototype.setItem=save;
+            mock.refused=true;
+            throw new DOMException('Refus simulé','QuotaExceededError');
+          }
+          return save.call(this,k,v);
+        };
+      });
+      await page.locator(notify).click();
+      await page.locator(notify+'[aria-pressed=false]').waitFor();
+      assert(await page.evaluate(()=>mock.refused));
+      await deliver(twin,12,'critical');
+      assert.deepEqual(await messages(),recovery,'Le retrait prévaut même si la copie locale est ancienne');
+    } finally {await twin.close()}
+  },{mock:true,reduced:true});
+}
+
+async function failNextReceipt(page) {
+  await page.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(...args){
+      const result=put.apply(this,args);
+      if(this.transaction.db.name==='portail.alertes') {
+        IDBObjectStore.prototype.put=put;
+        this.transaction.abort();
+        mock.aborted=true;
+      }
+      return result;
+    };
+  });
+}
+
+async function abortedReceipt(browser) {
+  await visit(browser,'desktop',async(page,state)=>{
+    install(state,sample());
+    await ready(page);
+    await page.locator(dial).click();
+    await page.locator(notify).click();
+    await page.locator(notify+'[aria-pressed=true]').waitFor();
+    await failNextReceipt(page);
+    const notice={kind:'critical',at:start+10};
+    install(state,{...sample(10),notice});
+    await refresh(page);
+    await page.waitForFunction(()=>mock.aborted);
+    await page.evaluate(()=>navigator.locks.request('portail.alertes',()=>{}));
+    assert.deepEqual(await page.evaluate(()=>[mock.messages.length,mock.aborted]),[0,true],
+      'Aucun avis avant la validation de la transaction');
+    install(state,{...sample(11),notice});
+    await refresh(page);
+    await page.waitForFunction(()=>mock.messages.length===1);
+    assert.equal(await page.evaluate(()=>mock.calls),1,'Reprise sans nouvelle demande de permission');
+    await failNextReceipt(page);
+    const button=page.locator(notify);
+    await button.click();
+    await page.locator(notify+':enabled').waitFor();
+    assert.equal(await button.getAttribute('aria-pressed'),'true','Ne pas confirmer un retrait interrompu');
+    await button.click();
+    await page.locator(notify+'[aria-pressed=false]').waitFor();
+    await failNextReceipt(page);
+    await button.click();
+    await page.locator(notify+':enabled').waitFor();
+    assert.equal(await button.getAttribute('aria-pressed'),'false','Un accord interrompu reste sans effet');
+  },{mock:true,reduced:true});
+}
+
 async function permissionRevoked(browser) {
   await visit(browser,'desktop',async(page,state)=>{
     await ready(page);
@@ -907,7 +1018,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [reportPages,landscapeMessages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,gestures,visitors,variants,continuity,revoke,writtenReport]) {
+      for(const check of [reportPages,landscapeMessages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,delayedStorage,abortedReceipt,gestures,visitors,variants,continuity,revoke,writtenReport]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

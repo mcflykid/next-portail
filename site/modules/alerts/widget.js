@@ -104,7 +104,8 @@ let opening;
 function subscription() {
   try {
     const saved=JSON.parse(localStorage.getItem(preference));
-    if(saved && stamp(saved.critical) && stamp(saved.recovery)) return saved;
+    if(saved && stamp(saved.critical) && stamp(saved.recovery))
+      return {critical:saved.critical,recovery:saved.recovery};
   } catch {}
 }
 function supported() {
@@ -115,6 +116,36 @@ function available(report) {
   return report===latest && !report.unavailable && !document.hidden &&
     now()<report.validUntil && navigator.onLine;
 }
+
+// Le verrou organise les gestes et les retraits. Deux processus WebKit
+// peuvent pourtant lire des copies différentes de localStorage. La même
+// transaction doit donc lire et réserver l'avis pour tous les onglets.
+function changeReceipt(change) {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open(preference,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('avis');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      try {
+        const tx=db.transaction('avis','readwrite');
+        const store=tx.objectStore('avis');
+        const read=store.get(1);
+        let next;
+        read.onsuccess=()=>{
+          try {
+            next=change(read.result);
+            if(next!==undefined) store.put(next,1);
+          } catch {tx.abort()}
+        };
+        tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=()=>resolve(next);
+      } catch(error) {reject(error)}
+      finally {db.close()}
+    };
+  });
+}
+
 function observe(report) {
   const notice=report.notice;
   // Figer la paire d’ouverture avant toute attente. Un second relevé peut
@@ -127,12 +158,17 @@ function observe(report) {
   if(kind===opening.kind && at===opening.at) return;
   // Sérialiser les onglets et acquitter avant l’affichage. En cas d’arrêt
   // incertain, un ancien événement ne sera pas rejoué à l’ouverture.
-  navigator.locks.request(preference,()=>{
-    const seen=subscription();
-    if(!seen || !available(report) || Notification.permission!=='granted' || at<=seen[kind]) return;
-    seen[kind]=at;
+  const active=()=>available(report) && Notification.permission==='granted' && subscription();
+  navigator.locks.request(preference,async()=>{
+    const saved=active();
+    if(!saved || at<=saved[kind]) return;
+    const seen=await changeReceipt((prior=saved)=>{
+      if(!active() || !stamp(prior.critical) || !stamp(prior.recovery) || at<=prior[kind]) return;
+      return {critical:prior.critical,recovery:prior.recovery,[kind]:at};
+    });
+    if(!seen || !active()) return;
     localStorage.setItem(preference,JSON.stringify(seen));
-    if(now()-at>90) return;
+    if(now()-at>=90) return;
     new Notification('Next Portail',{tag:'portail-alertes',silent:true,
       body:kind==='critical'?'Incident critique confirmé.':'Rétablissement confirmé.'});
   }).catch(()=>view?.failure());
@@ -157,8 +193,8 @@ function notifications(root,signal) {
   button.onclick=async event=>{
     if(!event.isTrusted || signal.aborted || requesting) return;
     note.textContent='';
+    const disable=button.getAttribute('aria-pressed')==='true';
     try {
-      const disable=button.getAttribute('aria-pressed')==='true';
       const before=localStorage.getItem(revocation);
       requesting=true;
       refresh();
@@ -166,18 +202,48 @@ function notifications(root,signal) {
       // l’invite. Un autre onglet peut encore retirer son accord entre-temps.
       if(!disable && Notification.permission!=='granted' &&
         await Notification.requestPermission()!=='granted') return;
-      await navigator.locks.request(preference,()=>{
-        const current=localStorage.getItem(revocation);
+      await navigator.locks.request(preference,async()=>{
         if(disable) {
+          // Un onglet en retard doit voir le retrait même si la mise à
+          // jour de sa copie locale échoue. Ne confirmer qu'après commit.
+          const current=Number(localStorage.getItem(revocation))||0;
+          const {withdrawn}=await changeReceipt(prior=>({
+            withdrawn:String(Math.max(current,Number(prior?.withdrawn)||0)+1)
+          }));
           localStorage.removeItem(preference);
-          localStorage.setItem(revocation,String((Number(current)||0)+1));
-        } else if(before===current && !signal.aborted && !document.hidden &&
-          Notification.permission==='granted' && !subscription()) {
-          const at=Math.floor(now());
-          localStorage.setItem(preference,JSON.stringify({critical:at,recovery:at}));
+          localStorage.setItem(revocation,withdrawn);
+        } else {
+          const canEnable=()=>before===localStorage.getItem(revocation) && !signal.aborted &&
+            !document.hidden && Notification.permission==='granted' && !subscription();
+          if(!canEnable()) return;
+          // L'accord local doit réussir avant la levée du retrait partagé.
+          // Si la transaction avorte, effacer l'accord provisoire sous verrou.
+          let provisional=false;
+          try {
+            await changeReceipt(prior=>{
+              if(!canEnable()) return;
+              if(prior?.withdrawn && prior.withdrawn!==before) {
+                localStorage.setItem(revocation,prior.withdrawn);
+                failure();
+                return;
+              }
+              const at=Math.floor(now());
+              const floor=value=>stamp(value)?Math.max(value,at):at;
+              const next={critical:floor(prior?.critical),recovery:floor(prior?.recovery)};
+              localStorage.setItem(preference,JSON.stringify(next));
+              provisional=true;
+              return next;
+            });
+          } catch(error) {
+            if(provisional) localStorage.removeItem(preference);
+            throw error;
+          }
         }
       });
-    } catch {failure()}
+    } catch {
+      if(disable && subscription()) note.textContent='Retrait non confirmé. Réessayez.';
+      else failure();
+    }
     finally {requesting=false;refresh()}
   };
   window.addEventListener('storage',refresh,{signal});
