@@ -604,10 +604,13 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "next-portal"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.4.4",
  "hmac",
+ "icu_normalizer",
+ "icu_properties",
  "image",
  "jiff",
  "lettre",

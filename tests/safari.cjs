@@ -7,7 +7,7 @@ const {once} = require('node:events');
 const {spawn} = require('node:child_process');
 const {setTimeout:pause} = require('node:timers/promises');
 const {parseArgs} = require('node:util');
-const {prepare, origin, quantile, differences} = require('./measure.cjs');
+const {prepare, origin, quantile, differences, phases} = require('./measure.cjs');
 
 // node tests/safari.cjs DEMO SORTIE [--compare AVANT/report.json]
 // Une session W3C macOS dédiée. Aucun rattachement à une fenêtre existante.
@@ -15,10 +15,14 @@ const loopback = '127.0.0.1';
 const types = {html:'text/html', js:'text/javascript', css:'text/css', txt:'text/plain',
   json:'application/json', svg:'image/svg+xml', png:'image/png', jpg:'image/jpeg', webp:'image/webp'};
 
-function requestPath(request, host) {
+function requestPath(request, host, grid) {
   const {headers, method, url, socket} = request;
   if (method !== 'GET' || headers.host !== host || socket.remoteAddress !== loopback ||
-    (headers.origin && headers.origin !== 'http://' + host)) return null;
+    (headers.origin && headers.origin !== 'http://' + host) || headers['transfer-encoding'] ||
+    (headers['content-length'] && headers['content-length']!=='0')) return null;
+  // Seules les réponses publiques figées par prepare sont disponibles.
+  // Le GET de Réglages est reconnu pour opposer un 404 vide, sans lecture.
+  if (grid && (grid.files.has(url) || url==='/api/reglages')) return url;
   const name = url.split('?')[0];
   if (name === '/' || name === '/index.html' || name === '/portal/modules.txt' ||
     /^\/(?:cadrans|meteo|nouveautes|details-[a-z0-9-]+)\.json$/.test(name) ||
@@ -34,7 +38,7 @@ function initialReport(demo) {
     session:{created:false, deleted:false}, requests:[], samples:[], errors:[], screenshots:0,
     note:'Safari macOS dans sa fenêtre dédiée. La grille est observée après la navigation WebDriver.'};
 }
-module.exports = {requestPath, dedicated, initialReport};
+module.exports = {requestPath, dedicated, initialReport, checkGrid, checkNative};
 
 async function listen(handler) {
   const server = http.createServer(handler);
@@ -45,7 +49,12 @@ async function listen(handler) {
 
 async function serve(demo, report) {
   const server = await listen((request, response) => {
-    const name = requestPath(request, loopback + ':' + server.address().port);
+    const name = requestPath(request, loopback + ':' + server.address().port, demo.grid);
+    if (name==='/api/reglages') {
+      report.requests.push({path:name,bytes:0,status:404});
+      response.writeHead(404,{'Cache-Control':'no-store','Content-Type':types.json}).end();
+      return;
+    }
     const file = name && demo.resolve(origin + name);
     if (!file) {
       if (request.url !== '/favicon.ico') report.errors.push('Ressource refusée ou absente');
@@ -55,7 +64,7 @@ async function serve(demo, report) {
     const bytes = fs.readFileSync(file);
     report.requests.push({path:name, bytes:bytes.length});
     response.writeHead(200, {
-      'Content-Type':types[path.extname(file).slice(1)],
+      'Content-Type':name==='/api/positions'?types.json:types[path.extname(file).slice(1)],
       'Cache-Control':'no-store', 'Date':new Date(1000*demo.fixtures.timestamp).toUTCString(),
       'X-Content-Type-Options':'nosniff', 'X-DNS-Prefetch-Control':'off',
       'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
@@ -155,7 +164,7 @@ async function automate(report, visit) {
 
 // Exécuté seulement après navigation vers la démo. Horloge réelle de Safari,
 // sans modifier les préférences d'animation ou de navigation au clavier.
-function observe() {
+function observe(expected) {
   const nav = document.querySelector('nav');
   const panel = document.querySelector('dialog');
   const section = panel.querySelector('section');
@@ -168,12 +177,18 @@ function observe() {
     else probe.gridStableMs = performance.now();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && panel.open) probe.sample.closeAt = performance.now();
+    if (e.key === 'Escape' && panel.open) {
+      probe.sample.closeAt = performance.now();
+      probe.sample.trustedClose=e.isTrusted;
+      probe.sample.target=panel.contains(e.target)?'escape':'other';
+    }
   }, true);
   document.addEventListener('click', e => {
     if (panel.open) {
       probe.sample.closeAt = performance.now();
-      probe.sample.target = button.contains(e.target) ? 'close' : e.target === panel ? 'backdrop' : 'other';
+      const r=panel.getBoundingClientRect();
+      const outside=e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom;
+      probe.sample.target = button.contains(e.target) ? 'close' : e.target === panel && outside ? 'backdrop' : 'other';
       probe.sample.trustedClose = e.isTrusted;
       return;
     }
@@ -190,10 +205,23 @@ function observe() {
       last = now;
       if (active(panel)) sample.animated = true;
       else if (sample.contentMs != null && sample.frames.length) {
+        if (sample.id==='settings' && !section.querySelector('.reg-intro h3')) return requestAnimationFrame(frame);
+        if (sample.id==='alerts' && expected && !section.querySelector('.alerts-intro[data-level=ok]'))
+          return requestAnimationFrame(frame);
         sample.stableMs = now-sample.start;
+        sample.correctPanel=panel.dataset.module===sample.id;
         sample.focusInside = panel.contains(document.activeElement);
         sample.overflowPx = Math.max(section.scrollWidth-section.clientWidth, heading.scrollWidth-heading.clientWidth);
         sample.unavailable = /impossible|(?:détails|données) indisponibles|relevé expiré/i.test(section.textContent);
+        const empty=!panel.querySelector('input,.readings time');
+        if (sample.id==='settings') sample.unconfigured=empty &&
+          section.querySelector('.reg-intro h3')?.textContent==='Accès non configuré';
+        if (sample.id==='alerts') {
+          const intro=section.querySelector('.alerts-intro[data-level=ok]');
+          sample.fallback=empty && section.textContent.trim()==='Données indisponibles';
+          sample.report=!!expected && intro?.querySelector('h3')?.textContent===expected.title &&
+            intro?.querySelector('p')?.textContent===expected.summary;
+        }
         return;
       }
       requestAnimationFrame(frame);
@@ -217,6 +245,43 @@ function observe() {
     readyObservedMs:probe.readyObservedMs, dials:nav.querySelectorAll('.bubble').length,
     ids:[...nav.querySelectorAll('[aria-haspopup]')].map(e => e.dataset.key).sort()
   };
+}
+
+function checkNative(id,s,active) {
+  if (id==='alerts' && !active) return s.fallback===true && s.unavailable===true;
+  return s.unavailable===false && (id!=='alerts' || s.report===true) &&
+    (id!=='settings' || s.unconfigured===true);
+}
+
+function readGrid(images) {
+  const rows=[...document.querySelectorAll('nav > div:not([hidden])')];
+  const slots=rows.flatMap(row=>[...row.children]);
+  const positions=slots.map(n=>n.dataset.key??null);
+  const face=id=>{
+    const r=slots[positions.indexOf(id)].querySelector('.bubble').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2,size:r.width};
+  };
+  const art=[...document.querySelectorAll('nav .hex-decor img')];
+  return {positions,keys:positions.filter(Boolean),width:innerWidth,height:innerHeight,
+    clock:face('clock'),plex:face('plex'),
+    center:[...rows[Math.floor(rows.length/2)].children].map(n=>n.dataset.key??null),
+    images:art.length===images.length && art.every((img,i)=>img.getAttribute('src')===images[i] &&
+      img.complete && img.naturalWidth>0 && !img.hidden && img.alt===''),
+    inert:slots.every((n,i)=>n.dataset.position===String(i) && (n.dataset.key ||
+      (n.matches('span.hex-decor[aria-hidden=true]') && n.tabIndex<0 && getComputedStyle(n).pointerEvents==='none' &&
+        !n.querySelector('a,button,[tabindex],.caption,.orbit-edge,.grid-glint'))))};
+}
+
+function checkGrid(start,grid) {
+  let close=start.ids;
+  if (grid) {
+    const errors=[];
+    const {first}=phases(start,{positions:grid.positions,priority:[]},errors);
+    assert.deepEqual(errors,[]);
+    assert(start.grid.images,'Décors absents ou mal ordonnés');
+    close=[...first,'alerts','settings'];
+  } else assert(start.dials===30 && close.length===19,'Grille de démo incomplète');
+  return {close,escape:['cpu','plex','bookorbit'],backdrop:['airvpn','weather','plex']};
 }
 
 async function exercise(send, address, demo, report) {
@@ -246,20 +311,42 @@ async function exercise(send, address, demo, report) {
     fs.writeFileSync(path.join(demo.destination,id+'.png'),image,{mode:0o600});
     report.screenshots++;
   };
+  let expected=null;
+  if (demo.grid) {
+    const {alerts}=JSON.parse(fs.readFileSync(demo.resolve(origin+'/cadrans.json')));
+    const supplied=!!demo.resolve(origin+'/modules/alerts/module.json');
+    assert.equal(supplied,!!alerts,'Projection Alertes incohérente');
+    if (supplied) {
+      assert(alerts.level==='ok' && alerts.updatedAt===demo.fixtures.timestamp &&
+        Number.isSafeInteger(alerts.validUntil) && alerts.validUntil>alerts.updatedAt &&
+        alerts.validUntil<=alerts.updatedAt+180 && alerts.title==='Aucune anomalie détectée' &&
+        typeof alerts.summary==='string' && alerts.summary.length,'Bilan de démo incorrect');
+      expected={title:alerts.title,summary:alerts.summary};
+    }
+  }
   await post('/url',{url:address});
   await wait('document.querySelector("nav.ready")');
-  const start = report.startup = await evaluate('return (' + observe.toString() + ')()');
+  const start = report.startup = await evaluate('return (' + observe.toString() + ')(arguments[0])',expected);
   await wait('window.portalProbe.gridStableMs != null');
   start.gridStableMs = await evaluate('return window.portalProbe.gridStableMs');
   assert(start.ids.every(id => /^[a-z0-9-]+$/.test(id)));
-  if (start.dials !== 30 || start.ids.length !== 19) report.errors.push('Grille de démo incomplète');
+  if (demo.grid) {
+    const images=[...demo.grid.files.keys()].filter(name=>name.startsWith('/decors/'));
+    await wait('[...document.querySelectorAll("nav .hex-decor img")].every(i=>i.complete && !i.hidden)');
+    start.grid=await evaluate('return (' + readGrid.toString() + ')(arguments[0])',images);
+    start.grid.theme=images[0]?.split('/')[2] ?? null;
+    for (const name of demo.grid.files.keys()) {
+      assert(report.requests.some(r=>r.path===name && r.bytes>0),'Ressource de grille non lue');
+    }
+  }
   if (!start.motion) report.errors.push('Réduction des animations active sur ce Mac');
   await photo('initial');
   const close = 'dialog[open] header button[aria-label="Fermer"]';
-  const sequence = {close:start.ids, escape:['cpu','plex','bookorbit'], backdrop:['airvpn','weather','plex']};
+  const sequence = checkGrid(start,demo.grid);
   for (const [mode, ids] of Object.entries(sequence)) for (const id of ids) {
     const selector = 'nav [aria-haspopup][data-key="'+id+'"]';
     const errors = [];
+    const before=report.requests.length;
     try {
       await evaluate('window.portalProbe.sample = null');
       if (mode === 'escape') {
@@ -281,13 +368,15 @@ async function exercise(send, address, demo, report) {
       const sample = await evaluate('return {...window.portalProbe.sample, focusReturned:' +
         'document.activeElement===document.querySelector(arguments[0])}',selector);
       report.samples.push({...sample, mode});
-      if (!sample.trustedOpen || sample.id !== id || sample.closeMs == null) errors.push('interaction non mesurée');
-      if (mode === 'escape' ? !sample.keyboard : (!sample.trustedClose || sample.target !== mode)) {
+      if (!sample.trustedOpen || !sample.correctPanel || sample.id !== id || sample.closeMs == null) errors.push('interaction non mesurée');
+      if ((mode==='escape' && !sample.keyboard) || !sample.trustedClose || sample.target !== mode) {
         errors.push('mauvaise cible');
       }
       if (!sample.focusInside || !sample.focusReturned) errors.push('focus perdu');
       if (sample.overflowPx > 1) errors.push('débordement horizontal');
-      if (sample.unavailable) errors.push('contenu indisponible');
+      if (!checkNative(id,sample,!!expected)) errors.push('contenu indisponible ou repli incorrect');
+      if (id==='settings' && !report.requests.slice(before).some(r=>r.path==='/api/reglages' && r.status===404))
+        errors.push('refus de la démo non observé');
       if (start.motion && !sample.animated) errors.push('animation non observée');
     } catch (e) {
       errors.push(e.message);
@@ -299,6 +388,7 @@ async function exercise(send, address, demo, report) {
     }
   }
   assert.equal((await send('GET','/window/handles')).length, 1, 'Une autre fenêtre a été ouverte');
+  assert.equal(report.samples.length,demo.grid?27:25,'Parcours Safari incomplet');
 }
 
 async function main() {
@@ -329,6 +419,8 @@ async function main() {
     if (demo.previous) {
       assert.deepEqual(demo.previous.browser,report.browser,'Version Safari différente');
       for (const key of ['width','height','dpr','motion','ids']) assert.deepEqual(demo.previous.startup[key],startup[key]);
+      assert.deepEqual(demo.previous.startup.grid?.positions,startup.grid?.positions,'Dispositions différentes');
+      assert.equal(demo.previous.startup.grid?.theme,startup.grid?.theme,'Collections différentes');
       report.delta = differences(demo.previous.summary, report.summary);
     }
   } catch (e) {

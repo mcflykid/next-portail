@@ -1,7 +1,7 @@
 import {nav,panel,element} from './ui.js';
 import {services,links} from './catalog.js';
 import {widgets} from './modules.js';
-import {status} from './preferences.js';
+import {categories,shortcuts,status} from './preferences.js';
 
 const menu=element(document.body,'div');
 menu.id='actions';
@@ -50,11 +50,33 @@ export function installMenu(refresh,getData) {
     element(menu,'strong',name);
     if(node.hasAttribute('aria-haspopup')) action('Ouvrir la fiche',()=>node.click());
     if(widgets.has(id) && !widgets.get(id).passive) action('Actualiser la vue',refresh);
-    if(link) {
-      const entry=action('Ouvrir le lien ↗');
-      entry.href=link.href;
+    function openLink(label,href) {
+      const entry=action(label+' ↗');
+      entry.href=href;
       entry.target='_blank';
       entry.rel='noopener noreferrer';
+    }
+    if(link) openLink('Ouvrir le lien',link.href);
+    // Garder uniquement les liens déjà validés par le catalogue public.
+    if(id==='settings' && shortcuts.length) {
+      const mode=matchMedia('(max-width: 600px) and (orientation: portrait)').matches?'portrait':
+        matchMedia('(max-height: 530px) and (orientation: landscape)').matches?'short':'order';
+      const rank=s=>s[mode] ?? s.order;
+      const names=new Set(),duplicates=new Set(),groups=new Map();
+      for(const entry of shortcuts) {
+        if(entry.access!=='web') continue;
+        if(!groups.has(entry.category)) groups.set(entry.category,[]);
+        groups.get(entry.category).push(entry);
+        if(names.has(entry.name)) duplicates.add(entry.name);
+        names.add(entry.name);
+      }
+      for(const category of categories) {
+        const entries=groups.get(category.id) ?? [];
+        for(const entry of entries.sort((a,b)=>rank(a)-rank(b))) {
+          const label=duplicates.has(entry.name)?entry.name+' · '+category.nom+' · '+rank(entry):entry.name;
+          openLink(label,entry.url);
+        }
+      }
     }
     const info=action('Informations',()=>{});
     info.onclick=()=>{
@@ -72,6 +94,7 @@ export function installMenu(refresh,getData) {
       place();
     };
     menu.hidden=false;
+    menu.scrollTop=0;
     place();
     menu.querySelector('[role=menuitem]').focus({preventScroll:true});
   }

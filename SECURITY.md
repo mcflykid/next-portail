@@ -2,11 +2,17 @@
 
 Signalez une vulnérabilité via [le signalement privé de GitHub](https://github.com/mcflykid/next-portail/security/advisories/new) lorsqu’il est disponible. Ne déposez aucun secret ni détail exploitable dans une issue publique. En l’absence de canal privé, demandez son activation sans publier la vulnérabilité.
 
-La branche principale et la dernière version stable concentrent les correctifs. Le portail ne fournit pas d’authentification. Filtrez l’accès en amont et considérez tous les champs affichables comme publics. Les intégrations doivent utiliser des comptes de consultation et des API restreintes. Un administrateur Docker peut consulter les variables d’environnement.
+La branche principale et la dernière version stable concentrent les correctifs. La consultation du tableau de bord reste anonyme. Filtrez l’accès en amont et considérez chaque donnée de la grille, des fiches et des raccourcis comme publique. Les intégrations doivent utiliser des comptes de consultation et des API restreintes. Un administrateur Docker peut consulter les variables d’environnement.
 
 Si vous avez exposé un secret, révoquez-le auprès de sa source avant de traiter les copies. Ne transmettez jamais votre configuration, vos captures de production, vos journaux bruts ou des archives de données.
 
-Les icônes et les fonds personnels sont privés sur disque. Le portail en publie une version filtrée pour les modules actifs et le fond sélectionné. Choisissez des images que vous acceptez de rendre visibles. Gardez les sauvegardes et les fichiers de configuration hors des dossiers d’images.
+Les icônes, fonds et collections personnels sont privés sur disque. Le portail en publie une version filtrée pour les modules actifs, le fond et les décors sélectionnés. Choisissez des images que vous acceptez de rendre visibles. Gardez les sauvegardes et les fichiers de configuration hors des dossiers d’images.
+
+## Réglages privés en 0.4.0
+
+Laissez les trois [variables de Réglages](docs/guide.md#accès-privé-aux-réglages) vides pour interdire les modifications dans le navigateur. En mode réseau géré, imposez HTTPS, préservez l’hôte et l’origine exacts, désactivez les caches et gardez le socket local hors d’accès. Les écritures exigent une session valide, un jeton CSRF et la révision courante. Le panneau ne donne aucun droit sur les services liés.
+
+Gardez les accès dans le seul `.env` privé. Après rotation, recréez le conteneur et vérifiez la révocation de la session précédente. Excluez des journaux et des preuves les corps privés, cookies, jetons et copies du YAML. Protégez aussi les fichiers cachés de récupération.
 
 ## Isolation de la version 0.3.0
 

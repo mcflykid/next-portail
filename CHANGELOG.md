@@ -1,13 +1,15 @@
 # Historique
 
-## 0.3.0
+## 0.4.0
 
-- La grille en alvéoles remplace les icônes rondes. Les bordures indiquent la catégorie et les états s’appuient sur les relevés. Les raccourcis sans mesure affichent uniquement leur logo et leur nom.
+- La ruche compte 37 positions, centrées sur l’horloge. Les mêmes tuiles se réorganisent en hauteur sur téléphone. Au survol ou au clavier, le contour de la tuile prend la couleur de sa catégorie. Les images décoratives restent inactives en consultation.
+- Avec [Réglages](docs/guide.md#accès-privé-aux-réglages), le propriétaire peut modifier l’apparence et déplacer les tuiles à la souris, au clavier ou au toucher. La connexion exige une origine HTTPS et deux identifiants privés. Elle reste désactivée sans configuration et dans la démonstration. La lecture publique ne demande aucun compte.
+- Deux collections de 36 images, Espace et Nature, occupent les positions libres. On peut ajouter ses propres thèmes. Une tuile réactivée retrouve sa place. Un service en panne reste visible.
 - Le motif et les tuiles apparaissent à la même échelle dès la première image. La date de l’horloge s’aligne sur les titres. RAM indique la mémoire disponible sur la capacité mesurée. Les données tardives s’affichent sans déplacer les cartes.
-- Choisissez le plastique, le métal brossé, le métal texturé ou le carbone avec Pulse, Balayage, Balayage libre ou une lumière fixe. Une image personnelle remplace entièrement ce fond. Le retrait d’une icône rétablit celle du portail. Les préférences de réduction des animations restent prioritaires.
+- Quatre matières et quatre couleurs de lumière accompagnent Pulse, Balayage, Balayage libre, Lueur intérieure, Circuit et le mode fixe. Le premier démarrage utilise Espace et une lumière jaune. Un fond personnel remplace la matière et son éclairage. Les préférences de réduction des animations restent prioritaires.
 - Le compteur Plex ne retient que les lectures récentes confirmées. La fenêtre distingue les sessions sans publier de titre, d’image ou d’identifiant de lecture.
-- Personnalisation des cadrans, des pages, des raccourcis et des fenêtres depuis un [fichier YAML](config.example.yaml). Utilisez `afficher: false` pour désactiver un module facultatif sans perdre ses réglages. Rechargement après validation, restauration de la dernière configuration valide et persistance de l’historique dans SQLite.
-- Nouveau cadran facultatif [Alertes](docs/modules/alerts.md). Le bilan public en français distingue incidents, rétablissements et données insuffisantes. La synthèse locale fonctionne sans clé. Le classement assisté et les notifications privées sont désactivés par défaut.
+- Le [fichier YAML](config.example.yaml) personnalise les modules, les raccourcis et les fenêtres. L’option `afficher: false` désactive un module facultatif sans perdre ses réglages. La dernière configuration valide peut être restaurée. L’historique persiste dans SQLite.
+- [Alertes](docs/modules/alerts.md) fait partie des quatre tuiles natives avec Horloge, Météo et Réglages. Le bilan public en français distingue incidents, rétablissements et données insuffisantes. La synthèse locale fonctionne sans clé. Le classement assisté et les notifications privées sont désactivés par défaut.
 - Galeries à défilement contrôlable, conservation de la sélection, couvertures et teintes par collection. BookOrbit réunit quatre catégories de lecture avec des gestes séparés pour les ouvrages et les onglets.
 - Amélioration du ciblage des commandes pendant l’animation, de la navigation clavier, du suivi de Plex, de l’actualisation et des états de collecte. Les raccourcis vers les services externes conservent leurs protections.
 - Construction Linux amd64 et arm64, inventaire de l’image, [mentions et sources](THIRD_PARTY.md). Les [guides d’installation](docs/guide.md) et les fiches décrivent les données publiques, les permissions et des exemples de configuration.

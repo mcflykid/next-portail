@@ -18,6 +18,49 @@ sh scripts/verify.sh --browser
 
 Pour une vérification complète, ajouter les contrôles de sécurité et les étapes Docker décrits ci-dessous. Le statut de disponibilité des nouvelles commandes figure dans ETAT. Reproduire sur la révision examinée, conserver les codes de sortie, les versions et les comptes, ne jamais recopier un secret dans le rapport.
 
+## Recette intégrée 0.4.0
+
+E16a désigne la base de développement `e1910e5aa7a90d61e99bc6b46346c251cd951d82`. Ses résultats servent de comparaison. Refaire les contrôles concernés sur le candidat exact et après intégration. Les points ci-dessous complètent T0 à T11.
+
+Sur une copie fictive, commencer par `cargo test --locked --lib appdata::`, `cargo test --locked --lib collections::` et `node --test tests/options.test.mjs tests/ressources-grille.test.mjs tests/raccourcis.test.mjs`. Vérifier que chaque filtre a bien sélectionné les tests attendus. Poursuivre par `sh scripts/verify.sh`, la recette navigateur et sécurité puis la recette de livraison de T2.
+
+| Périmètre | Résultat requis |
+|---|---|
+| Accès | Lecture anonyme et raccourcis préservés. Réglages privés fermés en démo, hors pile ou sans origine et paire valides. Refus des en-têtes ambigus, de l’origine étrangère, des corps supérieurs à 2 048 octets, du jeton CSRF absent et d’une session remplacée, expirée ou révoquée pendant la lecture. Cinq échecs en une minute déclenchent la limitation. Une lecture en échec ne renouvelle pas les 300 s d’inactivité. La limite absolue reste de 600 s. |
+| Persistance | Comparer les valeurs avant et après première sauvegarde, y compris les modules masqués, les anciens raccourcis, Alertes en mode local et les réservations. Provoquer un conflit de révision ou de catalogue et attendre un refus 409 sans écrasement. Vérifier l’original, le précédent et la reprise en cas d’échange incertain. Recréer pour la rotation des accès et vérifier la perte de session. |
+| Interface | Vérifier les 37 positions dans les deux orientations, le centre fixe, les quatre natifs jaunes, les cinq cases libres, les réservations et le menu historique sans liste vide. Tester clavier, tactile, clic droit, déplacement après connexion, annulation et persistance. Contrôler l’absence d’action, de halo et de cadre des décors en consultation. Vérifier l’onde, Circuit, les 20 s de lueur intérieure, les quatre couleurs et la réduction des animations. |
+| Décors | Tester Espace, Nature et une collection synthétique réordonnée. Refuser les doublons, liens, dépassements et images invalides. Vérifier sélection, repli, retrait, réinstallation et absence du manifeste privé, des thèmes inactifs et des réservations nominatives en public. |
+| Distribution | Sur chaque architecture, vérifier l’image exacte, l’installation neuve, la migration depuis la 0.1.0, les protections de Caddy, l’accès HTTPS, le rechargement du YAML, le redémarrage ciblé et la restauration de la pile, des données et de l’image d’origine. |
+
+### Placement et images
+
+Lancer `node --test tests/decor-cache.test.mjs tests/measure-grid.test.cjs`. Contrôler les deux côtés de la limite d’un pixel physique avant division. Sur une installation fictive, échanger deux images et déplacer Météo sur une place libre. Vérifier les pixels affichés en édition, après annulation, puis après enregistrement et rechargement. Les rangs publics réaffectés doivent charger l’image courante, même avec les anciens pixels en mémoire. Vérifier aussi les refus, la suppression d’une image et une réponse arrivée après un autre déplacement.
+
+Sur un profil de quatre tuiles natives, vérifier les 33 images, les accès anonymes et authentifiés, les conflits de révision, le refus d’une autre origine ou d’une requête sans jeton, puis la révocation de la session. Distinguer une sélection à chaud du cas où un ancien catalogue est relu à la première actualisation ([nº 8](https://github.com/mcflykid/next-portail/issues/8)). Ne jamais utiliser un compte ou un mot de passe de service pour ces essais.
+
+### Décision de livraison à partir de la 0.4.0
+
+Exécuter tous les contrôles et conserver leurs résultats par SHA, moteur, architecture et banc. Les seuils restent utiles pour caractériser les écarts. La décision suit le tableau ci-dessous, y compris pour les scénarios historiques de ce document.
+
+| Portée | Verdict |
+| --- | --- |
+| Contrôles de compilation, sécurité, usage essentiel et compatibilité fonctionnelle, intégrité des données et persistance, installation et distribution Docker, migration, restauration et retour arrière, régressions graves | Bloquant. Toute preuve requise manquante ou tout échec interdit la livraison. Exiger le succès des contrôles GitHub obligatoires sur le SHA final exact. |
+| Mesures de fluidité, performance du banc, petits défauts visuels et autres anomalies mineures qualifiées | Non bloquant après analyse de l’impact. Conserver le rapport et le verdict, documenter la reproduction et ouvrir un ticket par anomalie avec une version corrective prévue, par exemple 0.4.1 ou 0.4.2. |
+
+Une mesure de cadence basse isolée se consigne. Si un geste se perd, si une commande devient inaccessible ou si une sauvegarde se perd, le défaut fonctionnel bloque la livraison. Faire relire toute qualification ambiguë. Ne jamais masquer, déclasser ou retirer un défaut sérieux pour faire passer une vérification.
+
+### E16 · Critères de la forge
+
+La cible Ubuntu conserve les gestes et données obligatoires sur WebKit et Chromium. Le diagnostic provisoire de rendu et de cadence doit avoir un verdict séparé par moteur. Documenter les conditions de retour au contrôle obligatoire dans le [ticket de réactivation nº 7](https://github.com/mcflykid/next-portail/issues/7). Une mesure absente reste inconnue. Maintenir les seuils sur les bancs représentatifs Mac et Linux. Vérifier la répartition sur la révision examinée et conserver toutes les protections existantes. Voir la [procédure](docs/procedure-04.md).
+
+### Procédure du candidat
+
+1. Sur le SHA propre à proposer, exécuter `sh scripts/browser.sh benchmark` sur le banc de référence. Archiver les sept séries, leur code, les lignes `NP_TIMING` et, en cas de refus, `NP_TRACE`. La commande garde un code non nul si une mesure échoue. Comparer les temps du navigateur, du pilote et de la machine. Qualifier les écarts avant de décider de la livraison.
+2. Le crochet de pré-envoi lance `sh scripts/verify.sh --release`. Pour la partie navigateur, `sh scripts/browser.sh qualification` réunit sur la même démo les deux groupes de contrôles fonctionnels requis sur Ubuntu. Pour exécuter aussi la recette historique stricte en une commande, utiliser `sh scripts/verify.sh --browser --security`.
+3. Sur GitHub, `source` et `compatibility` exécutent les parcours requis. Les profils `--actions` prouvent le geste réel, la cible et le résultat. Les profils `--compatibility` vérifient la présentation et la réception des données indépendamment du temps de pilotage. Contrôler chaque groupe dans les journaux liés au SHA et au moteur. L’échec d’une projection bloque ses consommateurs. Chaque groupe indépendant fournit son propre code et le premier échec est conservé.
+4. Le diagnostic Ubuntu `sh scripts/browser.sh diagnostics` exécute les quatre séries de trajectoires avec leur propre statut. Le résumé GitHub reprend le résultat avant traitement de l’étape. Une interruption conserve les groupes déjà achevés lorsque le processus peut encore traiter le signal. Une trace incomplète doit être signalée.
+5. Contrôler la même image sur AMD64 et ARM64. Pour les deux architectures, la panne simulée du service privé doit produire une erreur 502 sans requête, cookie ou jeton dans le journal. Refaire le trajet 0.1.0 → 0.4.0 → 0.1.0 avec sauvegarde, restauration et vérification des données. Reprendre la qualification après toute correction qui touche la preuve.
+
 ## T0 · Protections et reprise
 
 Contrôler racine, origin, branche, HEAD, tag, worktrees, statut et historique avant modification. Protéger les écarts non suivis et vérifier le point local de reprise. Sur une copie sans destination de publication ni données réelles, introduire une régression volontaire, exiger un code non nul et l’absence de promotion. Interrompre ensuite un lot après une étape démontrée et une autre partielle. Demander à une session vierge de retrouver seule règles, exclusions, révision, preuves et tâche suivante. Comparer les empreintes des fichiers, l’index et le statut avant et après.
@@ -68,7 +111,7 @@ Vérifier l’installation vierge sans tiers et la migration d’une copie exist
 
 ## T5 · Interactions
 
-Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination manuelle mémorisée, geste tactile, pavé tactile, zoom du navigateur, pincement natif, réduction des animations, visibilité, changement d’orientation et perte du réseau.
+Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination dans les fenêtres et galeries, geste tactile, pavé tactile, zoom du navigateur, pincement natif, réduction des animations, visibilité, changement d’orientation et perte du réseau.
 
 ## T6 · Galeries
 
@@ -76,11 +119,11 @@ Sur chaque support de D50, aller au troisième élément, insérer une nouveaut�
 
 ## T7 · Distribution et restauration
 
-Sur réseau et volumes de test dédiés, vérifier deux architectures, Compose générique et image exacte, droits minimaux, aucun socket ni montage général. Exécuter installations vierge, partielle, démonstration et migration depuis l’empreinte de `scripts/previous-release.json`. Vérifier santé, HTTP GET/HEAD, refus explicite des méthodes et routes privées, secrets témoins absents y compris réponses directes, sauvegardes, états SQLite et fichiers historiques. Restaurer sur une seconde copie avec les bons schémas, configuration et image. Comparer aux empreintes initiales. Aucun nettoyage global.
+Sur réseau et volumes de test dédiés, vérifier deux architectures, Compose générique et image exacte, droits minimaux, aucun socket Docker ni montage général. Exécuter installations vierge, partielle, démonstration et migration depuis l’empreinte de `scripts/previous-release.json`. Vérifier santé, HTTP GET/HEAD, refus explicite des méthodes interdites et des accès privés non autorisés, secrets témoins absents y compris réponses directes, sauvegardes, états SQLite et fichiers historiques. Restaurer sur une seconde copie avec les bons schémas, configuration et image. Comparer aux empreintes initiales. Aucun nettoyage global.
 
 ## T8 · Rapport public
 
-Deux visiteurs sans identité lisent immédiatement le même texte, horodaté. Avec une voix française disponible, vérifier l’absence de commande de lecture, d’accès aux voix ou d’action sur le lecteur du navigateur, y compris au changement de bilan, à la fermeture et en cas de coupure. Vérifier aussi les libellés accessibles, le focus et la pagination du texte intégral. Couvrir état normal, inconnu, périmé, critique valide avec source absente, trois galeries affectées par une cause, deux incidents distincts, reprise confirmée et redémarrage pendant un incident. Comparer pointe CPU et saturation, mémoire stable ou croissante, volume sans historique et tendance mesurable, RAID synchronisé sans SMART. Désactiver un module et contrôler cache, liens, erreurs, JSON et restauration. Aucun fait provenant d’un champ non visible ou d’une source retirée. Rejouer T1 avec Alertes en 31e position logique, sans déplacer le couple central.
+Deux visiteurs sans identité lisent immédiatement le même texte, horodaté. Avec une voix française disponible, vérifier l’absence de commande de lecture, d’accès aux voix ou d’action sur le lecteur du navigateur, y compris au changement de bilan, à la fermeture et en cas de coupure. Vérifier aussi les libellés accessibles, le focus et la pagination du texte intégral. Couvrir état normal, inconnu, périmé, critique valide avec source absente, trois galeries affectées par une cause, deux incidents distincts, reprise confirmée et redémarrage pendant un incident. Comparer pointe CPU et saturation, mémoire stable ou croissante, volume sans historique et tendance mesurable, RAID synchronisé sans SMART. Désactiver un module et contrôler cache, liens, erreurs, JSON et restauration. Aucun fait provenant d’un champ non visible ou d’une source retirée. Rejouer T1 avec et sans bilan configuré. Garder la tuile Alertes et le centre fixe.
 
 ## T9 · Canaux et fournisseurs simulés
 
@@ -187,9 +230,11 @@ Avec la démo isolée, `node tests/interaction-reliability.cjs "$OUT"` vérifie 
 
 Sur la base `1a4bcaf`, les deux moteurs ont expiré à 900 ms pendant la fermeture. En vérifiant aussi la fin de l’ouverture avant de cliquer, le même défaut apparaît dès cette étape. Après correction, les 32 contrôles d’interactions passent, dont les deux cas ajoutés, sans omission. Le journal de cette passe locale a pour SHA-256 `3935c06767b15a6ddeed4e2d757f47c7daf9bfe249fb1feb2fb9ea182fe42ba4`.
 
-### Contrôles navigateur répartis en intégration continue
+### Répartition historique des contrôles navigateur de la 0.3.0
 
-Depuis la racine, `sh scripts/verify.sh --browser --security` et `sh scripts/verify.sh --release` conservent toutes les épreuves sur une machine. Pour reproduire la répartition des [contrôles GitHub](.github/workflows/check.yml) avec la même version verrouillée de Playwright, utiliser les commandes suivantes.
+Le tableau suivant conserve la répartition historique de la 0.3.0. Pour la cible, voir les [critères E16](#e16--critères-de-la-forge).
+
+Sur la branche 0.3.0, les deux commandes de vérification incluaient toutes les mesures. Les commandes ci-dessous décrivent cette ancienne branche. La répartition actuelle est définie dans le [workflow de vérification](.github/workflows/check.yml).
 
 | Environnement | Commandes | Résultat requis |
 |---|---|---|
@@ -198,7 +243,7 @@ Depuis la racine, `sh scripts/verify.sh --browser --security` et `sh scripts/ver
 
 `node --test tests/verify.test.mjs` compare les appels des deux groupes avec ceux de la commande complète, contrôle leur caractère obligatoire et provoque des échecs avant et après génération des démonstrations. Sur une copie isolée, retirer la dépendance de la distribution envers la tâche macOS, rendre cette tâche conditionnelle ou supprimer le second essai de fermeture en mouvement entraîne trois refus distincts.
 
-### Rotation avec BookOrbit ouvert
+### Historique 0.3.0 · Rotation avec BookOrbit ouvert
 
 Sur la démo historique isolée, exécuter `node tests/personalization.cjs "$OUT" "$SONDE"` vers un dossier neuf extérieur au dépôt. Dans le parcours portrait, ouvrir une galerie, tourner l’écran, vérifier le sélecteur, fermer, vérifier le focus et revenir à la position initiale. Vérifier les 31 cadrans, leur ordre et les débordements sur les deux grilles.
 

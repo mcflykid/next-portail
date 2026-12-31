@@ -1,3 +1,4 @@
+import {appliquerDecor} from './grille.js';
 import {installBackdrop} from './backdrop.js';
 // Ce module ne lit que les champs publics du catalogue déjà chargé.
 const root=document.documentElement;
@@ -13,7 +14,8 @@ export function configure(catalog) {
   const view=clock?.interface;
   samplePlayers=view?.apercu_lectures===true && catalog.some(m=>
     m.id==='plex' && m.url==='https://plex.example.invalid/');
-  const settings=view?.apparence;
+  let settings=view?.apparence;
+  appliquerDecor(settings?.theme_decor===undefined?'espace':settings.theme_decor);
   if(settings) {
     if(typeof settings.titre==='string' && settings.titre.trim()) {
       document.title=settings.titre;
@@ -36,11 +38,20 @@ export function configure(catalog) {
     installBackdrop({
       mode:choice?.[2]??settings?.animation_fond,
       material:choice?.[1]??settings?.matiere_fond,
+      glow:settings?.couleur_lueur,
       image:photo
     });
   }
   background();
   if(preview) window.addEventListener('hashchange',background);
+  window.addEventListener('portal-appearance',({detail})=>{
+    if(!detail || typeof detail!=='object') return;
+    if(detail.animations===false) root.dataset.motion='off';
+    else if(detail.animations===true) delete root.dataset.motion;
+    settings={...settings,...detail};
+    appliquerDecor(settings.theme_decor);
+    background();
+  });
   function theme() {
     root.dataset.theme=settings?.theme==='clair' || (settings?.theme==='auto' && light.matches)?'clair':'sombre';
   }

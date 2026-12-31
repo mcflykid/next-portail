@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import {runInNewContext} from 'node:vm';
 
 const candidate = 'sha256:' + 'a'.repeat(64);
 const other = 'sha256:' + 'b'.repeat(64);
@@ -42,7 +43,7 @@ function run(t, script, failure='', args=['synthetic', candidate]) {
   }
   const result = spawnSync('/bin/sh',['scripts/'+script+'.sh',...args],{encoding:'utf8',timeout:15000,env});
   assert.ifError(result.error);
-  assert(!/private-sentinel-test/.test(result.stdout+result.stderr));
+  assert(!/private-sentinel-test|smoke-csrf-test|smoke-header-test/i.test(result.stdout+result.stderr));
   result.trace = fs.existsSync(log) ? fs.readFileSync(log,'utf8').trim().split('\n') : [];
   return result;
 }
@@ -54,6 +55,11 @@ const sample = keys => JSON.stringify({
   status:{weather:{state:'unconfigured'},cpu:{state:'unconfigured'}}, weatherRevision:1,
   versions:{additions:1,plex:1,releases:1,requests:1}
 });
+const dials = 'cpu ram raid settings storage dockhand - beszel freebox-delta - homebridge myelectricaldata weather freetv - dsm tautulli releases clock plex seerr bookorbit agregarr freshrss posterizarr radarr sonarr c411 - prowlarr deemix github - cloudflare airvpn c411-site alerts'.split(' ');
+const grid = (...extra) => JSON.stringify({positions:dials.map(id =>
+  ['clock','weather','alerts','settings',...extra].includes(id) && id!=='-' ? id : null)});
+const failure502 = {level:'error',logger:'http.log.error',status:502,
+  msg:'dial unix /tmp/absente-smoke.sock: connect: no such file or directory'};
 const smoke = `#!/bin/sh
 set -eu
 candidate=${candidate}
@@ -154,6 +160,34 @@ case "$1" in
     fi
     if test "$3" = portal-start; then exit 0; fi
     read -r mode < "$LOG.mode"
+    if test "$3" = sh; then
+      test "$mode" = demo
+      test "$4" = -eu && test "$5" = -c || exit 89
+      echo proxy >> "$LOG"
+      printf 'HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\\000'
+      echo '${JSON.stringify(failure502)}'
+      if test "$FAILURE" = proxy-leak; then echo fault >> "$LOG"; echo smoke-csrf-test; fi
+      exit 0
+    fi
+    for path in "$@"; do :; done
+    case "$path" in
+      */api/positions)
+        case "$mode-$FAILURE" in
+          minimal-private-slots) echo fault >> "$LOG"; echo '${grid().slice(0,-1)},"libres":[6,9,14,28,32]}' ;;
+          minimal-hidden-plex) echo fault >> "$LOG"; echo '${grid('plex')}' ;;
+          partial-missing-cpu) echo fault >> "$LOG"; echo '${grid('github')}' ;;
+          demo-missing-alerts) echo fault >> "$LOG"; echo '${grid(...dials).replace('"alerts"','null')}' ;;
+          minimal-*) echo '${grid()}' ;;
+          partial-*) echo '${grid('cpu','github')}' ;;
+          demo-*) echo '${grid(...dials)}' ;;
+        esac
+        exit 0 ;;
+      */modules/clock/module.json)
+        theme=espace
+        if test "$FAILURE" = bad-theme; then echo fault >> "$LOG"; theme=nature; fi
+        echo '{"interface":{"apparence":{"theme_decor":"'$theme'","couleur_lueur":"jaune"}}}'
+        exit 0 ;;
+    esac
     case "$mode-$3" in
       demo-cat) echo '${sample(visible+' '+hidden)}' ;;
       demo-wget) echo '${sample(visible)}' ;;
@@ -205,7 +239,55 @@ for (const [failure,expected,last] of [
   });
 }
 
+test('smoke exige la réponse de la socket Caddy même pour les refus de Réglages',()=>{
+  const script = fs.readFileSync('scripts/smoke.sh','utf8');
+  const probes = script.split("<<'PROBES'\n")[1].split('\nPROBES')[0];
+  const syntax = spawnSync('/bin/sh',['-n'],{input:probes,encoding:'utf8'});
+  assert.ifError(syntax.error);
+  assert.equal(syntax.status,0,syntax.stderr);
+  assert.match(probes,/test -S \/tmp\/next-portail\.sock/);
+  assert.match(probes,/Cross-Origin-Resource-Policy: same-origin/);
+  assert.match(probes,/Set-Cookie:/);
+  for (const [method,path] of [['GET',''],['PATCH',''],['POST','/login'],['POST','/logout']]) {
+    assert(probes.includes('probe '+method+' api/reglages'+path+' 404'));
+  }
+  assert(probes.includes('probe GET api/positions 200'));
+  assert(probes.includes('probe HEAD decors/espace/01.webp 200'));
+  assert(probes.includes('probe GET decors/nature/01.webp 404'));
+  assert.match(script,/demo\).*PORTAL_SETTINGS_ORIGIN=https:\/\/essai\.invalid.*--demo/);
+});
+
+test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les deux sorties',()=>{
+  const script = fs.readFileSync('scripts/smoke.sh','utf8');
+  const begin = script.indexOf('const privateMarker =');
+  const end = script.indexOf('\ntry {',begin);
+  assert(begin>=0 && end>begin);
+  const {checkProxy,proxy} = runInNewContext(script.slice(begin,end)+'\n({checkProxy,proxy})',
+    {},{timeout:1000,codeGeneration:{strings:false,wasm:false}});
+  const syntax = spawnSync('/bin/sh',['-n'],{input:proxy,encoding:'utf8'});
+  assert.ifError(syntax.error);
+  assert.equal(syntax.status,0,syntax.stderr);
+  for (const fragment of ['/etc/caddy/Caddyfile','bind 127.0.0.1','/tmp/absente-smoke.sock',
+    'PATCH /api/reglages HTTP/1.1','X-CSRF-Token: smoke-csrf-test','X-Smoke: smoke-header-test']) {
+    assert(proxy.includes(fragment));
+  }
+  const response = 'HTTP/1.1 502 Bad Gateway\r\n\r\n';
+  const log = JSON.stringify(failure502);
+  const packet = (reply=response,journal=log)=>reply+'\0'+journal;
+  checkProxy(packet());
+  for (const broken of [packet(response.replace('502','404')),packet(response,''),packet(response,'{}'),
+    packet(response,log.replace('502','500')),packet(response,log.replace('absente-smoke','autre')),
+    packet(response,JSON.stringify({...failure502,request:{}}))]) {
+    assert.throws(()=>checkProxy(broken));
+  }
+  for (const marker of ['smoke-csrf-test','smoke-header-test']) {
+    assert.throws(()=>checkProxy(packet(response+marker)));
+    assert.throws(()=>checkProxy(packet(response,log+'\n'+marker)));
+  }
+});
+
 for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',
+  'private-slots','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
   'log-error','log-signal','logs-cut']) {
   test('smoke refuse un résultat incomplet et protège les autres conteneurs · '+failure, t => {
     const result = run(t,'smoke',failure);
@@ -223,6 +305,7 @@ for (const mode of ['classic','containerd']) {
     const result = run(t,'smoke',mode);
     assert.equal(result.status,0,result.stderr);
     assert(result.stdout.endsWith('minimal OK\npartial OK\ndemo OK\n'));
+    assert.equal(result.trace.filter(k => k === 'proxy').length,1);
     assert.equal(result.trace.filter(k => k === 'id-probe').length,2);
     assert.equal(result.trace.filter(k => k === 'id-logs').length,2);
     assert.equal(result.trace.filter(k => k === 'id-profile').length,3);
@@ -252,6 +335,7 @@ function fakeRehearsal(candidate) {
     'org.opencontainers.image.revision':prior.revision,
     'org.opencontainers.image.version':prior.version
   };
+  const version = fs.readFileSync('Cargo.toml','utf8').match(/^version = "([^"]+)"$/m)[1];
   const volumes = new Map(), containers = new Map();
   let active, serial=0, step=0, after=false, signaled=false, retry=false;
   const newId = () => (++serial).toString(16).padStart(64,'0');
@@ -262,7 +346,8 @@ function fakeRehearsal(candidate) {
   function image(ref) {
     const legacy = ref === old;
     const Id = legacy ? oldId : candidate;
-    const item = {Id,Os:'linux',Architecture:'arm64',Config:{Labels:legacy ? {...labels} : {}},
+    const item = {Id,Os:'linux',Architecture:'arm64',Config:{Labels:legacy ? {...labels} :
+      {'org.opencontainers.image.version':change('wrong-version') ? prior.version : version}},
       RepoDigests:[ref]};
     if (!classic) item.Descriptor = {digest:Id,platform:{architecture:'arm64',os:'linux'}};
     if (legacy && classic) change('index-classic');
@@ -320,8 +405,16 @@ function fakeRehearsal(candidate) {
       for (const name of selection === '.' ? data : selection.split(' ')) target.add(name);
     } else if (cmd.includes('/out/nouveautes.json')) {
       volumes.get(c.Mounts[1].Name).files.add('nouveautes.json');
+    } else if (cmd.includes('/out/themes/jardin')) {
+      const target = volumes.get(c.Mounts[1].Name).files;
+      target.add('themes/jardin/theme.yaml');
+      for (let n=1;n<=36;n++) target.add('themes/jardin/'+String(n).padStart(2,'0')+'.webp');
+      if (change('missing-decor')) target.delete('themes/jardin/36.webp');
     } else if (cmd.includes('sha256sum')) {
-      return [...data].sort().map(key => 'a'.repeat(64)+'  ./'+key).join('\n');
+      return [...data].sort().map(key => {
+        const mutated = step===4 && key==='themes/jardin/theme.yaml' && change('changed-theme');
+        return (mutated ? 'b' : 'a').repeat(64)+'  ./'+key;
+      }).join('\n');
     } else if (cmd.includes('base64')) {
       const header = Buffer.alloc(100);
       header.write('SQLite format 3\0');
@@ -363,7 +456,10 @@ function fakeRehearsal(candidate) {
         const source = require('node:path').resolve(dir,'../appdata/next-portail');
         return {services:{'next-portail':{
           image:legacy ? old : prior.image+':latest',user:'1000:1000',read_only:true,cap_drop:['ALL'],
-          security_opt:options.SecurityOpt,environment:{},command:['--network'],
+          security_opt:options.SecurityOpt,environment:legacy ? {} : {
+            PORTAL_SETTINGS_USER:'',PORTAL_SETTINGS_PASSWORD:'',
+            PORTAL_SETTINGS_ORIGIN:change('enabled-settings') ? 'https://essai.invalid' : ''
+          },command:['--network'],
           volumes:[legacy ? {target:'/out'} : {target:'/appdata',type:'bind',source}],
           tmpfs:legacy ? ['/tmp:'+tmp] : ['/tmp:'+tmp,'/out:'+out],
           logging:{driver:'local',options:{'max-size':'5m','max-file':'3'}},
@@ -418,6 +514,23 @@ function fakeRehearsal(candidate) {
     }
     if (a[0] === 'exec') {
       if (last.endsWith('/cadrans.json')) return {failures:{},status:{plex:{state:'unconfigured'}}};
+      if (last.endsWith('/api/positions')) {
+        const positions = Array(37).fill(null);
+        const moved = step>2 && !change('unrestored-order');
+        positions[moved?19:3]='settings';
+        positions[moved?3:19]='plex';
+        positions[12]='weather';
+        positions[18]='clock';
+        positions[36]='alerts';
+        return {positions};
+      }
+      if (last.endsWith('/modules/clock/module.json')) {
+        return {interface:{apparence:{theme_decor:step===2 || change('unrestored-theme') ? 'espace' : 'jardin'}}};
+      }
+      if (last.includes('decors/') && last.includes('sha256sum')) {
+        const order = step===2 || change('unrestored-art') ? 'abc' : 'cab';
+        return [...order].map(ch=>ch.repeat(64)+'  /tmp/decor').join('\n');
+      }
       if (last.endsWith('/module.json')) return {url:'https://example.invalid/films/',refreshSeconds:32};
       return '';
     }
@@ -481,7 +594,8 @@ for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifes
   'cap-helper','cap-service','host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
   'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
   'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
-  'bad-create-id','pre-origin-schema']) {
+  'bad-create-id','pre-origin-schema','wrong-version','enabled-settings','missing-decor',
+  'changed-theme','unrestored-order','unrestored-theme','unrestored-art']) {
   test('la répétition bloque et nettoie les ressources du banc · '+failure, t => {
     const result = run(t,'rehearse',failure);
     assert.equal(result.status,1);

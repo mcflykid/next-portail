@@ -26,6 +26,9 @@ services:
         bind:
           create_host_path: false
     environment:
+      PORTAL_SETTINGS_ORIGIN: "${PORTAL_SETTINGS_ORIGIN:-}"
+      PORTAL_SETTINGS_USER: "${PORTAL_SETTINGS_USER:-}"
+      PORTAL_SETTINGS_PASSWORD: "${PORTAL_SETTINGS_PASSWORD:-}"
       TZ: "${TZ:-Europe/Paris}"
       PORTAL_MODULES: "${PORTAL_MODULES-clock}"
       PORTAL_MD: "${PORTAL_MD:-0}"

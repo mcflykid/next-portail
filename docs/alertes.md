@@ -25,7 +25,7 @@ Le rapport expire au plus tard trois minutes après sa production, parfois plus 
 
 ## Activer le cadran
 
-En mode réseau, ajoutez `alerts` à `modules` dans votre propre `config.yaml`. Conservez les autres entrées dont vous avez besoin. Voici un fichier complet pour commencer, avec les deux modules natifs et le bilan. Sans autre source, le bilan peut rester gris.
+En mode réseau, ajoutez `alerts` à `modules` dans votre propre `config.yaml`. Conservez les autres entrées dont vous avez besoin. Voici un fichier complet pour commencer, avec les deux entrées YAML obligatoires et le bilan. La tuile native reste présente même quand le bilan est désactivé. Sans autre source, le bilan peut rester gris.
 
 ```yaml
 version: 1

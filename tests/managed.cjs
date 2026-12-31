@@ -48,7 +48,10 @@ assert.deepEqual(fs.readdirSync(current).sort(),[
 ]);
 // Le jeu complet active les 30 cadrans historiques et leur module partagé.
 // Les réglages privés ne font jamais partie des manifestes servis.
+// Seuls les rangs publics du thème actif sont lisibles par la route des décors.
+// La projection statique ne doit inclure ni le paquet complet ni les manifestes.
 const files=fs.readdirSync('site',{recursive:true})
+  .filter(file=>file!=='themes' && !file.startsWith('themes/'))
   .filter(file=>alerts || (file!=='modules/alerts' && !file.startsWith('modules/alerts/')));
 const generated=['cadrans.json','details-plex.json','details-releases.json',
   'details-requests.json','meteo.json','nouveautes.json','portal/modules.txt'];

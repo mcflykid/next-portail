@@ -1,3 +1,5 @@
+import {detailView,initialise} from './reglages.js';
+import {completer} from './natifs.js';
 import {readPortal,loadStyle,retryAssets} from './cache.js';
 import {configure} from './preferences.js';
 // Seuls les composants visuels publiés par le cœur sont chargés ici.
@@ -41,15 +43,20 @@ async function readCatalog() {
   return 'catalog-v1\n' + text.trim().split('\n').slice(1).sort().join('\n');
 }
 
-const initial = await readCatalog().catch(() => '');
+const [initial] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
-  try { return decode(line) || []; } catch { return []; }
+  try { const spec=decode(line); return spec && spec.id!=='settings' ? spec : []; } catch { return []; }
 });
-configure(catalog);
+// Réserver Réglages aux composants locaux, jamais à un lien du catalogue.
+const visibles=catalog.slice();
+const locaux=new Map();
+completer(visibles,locaux);
+locaux.set('settings',{allowEmpty:true,refresh(){},detailView});
+configure(visibles);
 
 // Un composant défectueux ne doit pas masquer le lien de son application.
-export const modules=catalog;
-export const widgets=new Map();
+export const modules=visibles;
+export const widgets=locaux;
 const missing=new Map(), pending=new Map(), retired=new Set(), styles=new Map(), attempts=new Map();
 let mounted,unmounted;
 export function watchWidgets(ready,removed) { mounted=ready; unmounted=removed }
@@ -104,7 +111,8 @@ clearTimeout(timer);
 
 let checking=false,changed=false;
 function applyCatalog() {
-  if(changed && !document.hidden && !document.querySelector('dialog[open]')) location.reload();
+  if(changed && !document.hidden &&
+      !document.querySelector('dialog[open],dialog[data-placement],body[data-placement]')) location.reload();
 }
 async function checkModules(scheduled=false) {
   if(checking || document.hidden) return;
@@ -140,3 +148,4 @@ window.addEventListener('online',()=>checkModules());
 setInterval(()=>checkModules(true),initial ? 30000 : 5000);
 document.addEventListener('visibilitychange',()=>checkModules());
 document.addEventListener('close',applyCatalog,true);
+document.addEventListener('portal-placement-end',applyCatalog);

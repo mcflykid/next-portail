@@ -120,20 +120,31 @@ async function geometry(page) {
   const result=await page.evaluate(()=>{
     const main=document.querySelector('main');
     const nodes=[...document.querySelectorAll('nav > div:not([hidden]) > *')];
-    const keys=nodes.map(n=>n.dataset.key);
+    const keys=nodes.filter(n=>n.hasAttribute('data-key')).map(n=>n.dataset.key);
     const rows=[...document.querySelectorAll('nav > div:not([hidden])')];
     const center=rows[Math.floor(rows.length/2)];
     return {keys,pair:[...center.children].map(n=>n.dataset.key).join(' '),
+      lengths:rows.map(r=>r.childElementCount),
+      vertical:matchMedia('(max-width: 600px) and (orientation: portrait)').matches,
+      ordered:nodes.every((n,i)=>n.dataset.position===String(i)),
+      clock:nodes[18]?.dataset.key,decor:nodes.filter(n=>n.classList.contains('hex-decor')).length,
       overflow:Math.max(main.scrollHeight-main.clientHeight,main.scrollWidth-main.clientWidth),
       fits:nodes.every(node=>{
         const bubble=node.querySelector('.bubble').getBoundingClientRect();
         return Math.abs(bubble.width-bubble.height*104/116)<1 && bubble.top>=0 && bubble.left>=0
           && bubble.right<=innerWidth+1 && bubble.bottom<=innerHeight+1
-          && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1;
+          && (node.hasAttribute('data-key') ? node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1 :
+            node.getAttribute('aria-hidden')==='true' && getComputedStyle(node).pointerEvents==='none' &&
+            node.tabIndex<0 && !node.querySelector('.caption,.orbit-edge,button,a'));
       })};
   });
-  assert.equal(result.keys.length,31);
-  assert.equal(new Set(result.keys).size,31);
+  assert.deepEqual(result.lengths,result.vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4]);
+  assert(result.ordered);
+  assert.equal(result.clock,'clock');
+  assert.equal(result.decor,5);
+  assert.equal(result.keys.length,32);
+  assert.equal(new Set(result.keys).size,32);
+  for(const id of ['clock','weather','alerts','settings']) assert(result.keys.includes(id));
   assert.equal(result.keys.at(-1),'alerts');
   assert.match(result.pair,/\bclock plex\b/);
   assert(result.fits && result.overflow<=1,'Grille hexagonale sans débordement');
@@ -142,6 +153,7 @@ async function geometry(page) {
   assert.equal(await page.locator(dial).getAttribute('aria-haspopup'),'dialog');
   assert.equal(await page.locator(dial).getAttribute('href'),null);
   assert.equal(await page.locator(dial+' .dial svg path').count(),1);
+  assert.equal(await page.locator(dial+' .orbit').evaluate(n=>getComputedStyle(n).color),'rgb(255, 213, 74)');
 }
 async function layout(page) {
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
@@ -164,7 +176,9 @@ async function level(page,expected) {
   const button=page.locator(dial);
   await page.waitForFunction(([selector,state])=>document.querySelector(selector)?.dataset.level===state,[dial,expected]);
   assert.match(await button.getAttribute('aria-label'),/^Alertes\b/);
-  assert.equal(await button.locator('.orbit').evaluate(n=>getComputedStyle(n).color),colors[expected]);
+  // Le liseré indique un natif, la couleur du relevé porte encore la gravité.
+  assert.equal(await button.locator('.orbit').evaluate(n=>getComputedStyle(n).color),'rgb(255, 213, 74)');
+  assert.equal(await button.locator('.dial b').evaluate(n=>getComputedStyle(n).color),colors[expected]);
   assert.equal(await button.evaluate(n=>n.getAnimations({subtree:true}).length),0);
   if(page.viewportSize().width===320) {
     const {gap,label}=await button.evaluate(n=>{

@@ -274,3 +274,113 @@ fn continuous_service_claims_a_still_verified_one_shot_transition_once() {
         }
     }
 }
+
+fn with_migrated_alerts() -> Rig {
+    let mut rig = Rig::new(false);
+    load_migrated_alerts(&mut rig);
+    rig
+}
+
+fn load_migrated_alerts(rig: &mut Rig) {
+    let path = rig.root.path().join("data/config.yaml");
+    let hidden = fs::read_to_string(&path)
+        .unwrap()
+        .replace("id: alerts,", "id: alerts, afficher: false,");
+    let result = crate::appdata::migration::prepare(hidden.as_bytes()).unwrap();
+    fs::write(&path, result.candidate).unwrap();
+    assert!(rig.service.config.reload());
+}
+
+#[test]
+fn migrated_hidden_alerts_keep_a_local_report_without_sending_or_postponing() {
+    for continuous in [true, false] {
+        let mut rig = with_migrated_alerts();
+        let (result, first) = rig.publish(1000, &json!({}), continuous);
+        result.unwrap();
+        rig.assert_idle();
+        let (result, confirmed) = rig.publish(1030, &first, continuous);
+        result.unwrap();
+        assert_eq!(rig.public()["alerts"]["level"], "critical");
+        assert!(rig.public()["alerts"]["notice"].is_null());
+        rig.assert_idle();
+        assert_ne!(confirmed["_providers"]["accounting"]["pending"], true);
+        assert!(confirmed["_notifications"].is_null());
+        assert!(confirmed["_report"]["postponed"].is_null());
+    }
+}
+
+#[test]
+fn migrated_hidden_alerts_never_resume_a_deferred_notice_or_an_old_booking() {
+    let mut once = Rig::new(false);
+    let mut previous = Value::Null;
+    for at in [1000, 1030] {
+        let (result, next) = once.publish(at, &previous, false);
+        result.unwrap();
+        once.assert_idle();
+        previous = next;
+    }
+    assert!(previous["_report"]["postponed"].is_object());
+    let mut prior = Rig::new(false);
+    let (result, started) = prior.publish(1000, &Value::Null, true);
+    result.unwrap();
+    let (result, booked) = prior.publish(1030, &started, true);
+    result.unwrap();
+    prior.ai.recv_timeout(Duration::from_secs(2)).unwrap();
+    prior.notices.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(booked["_providers"]["accounting"]["pending"], true);
+    assert!(booked["_notifications"].is_object());
+    previous["_providers"] = booked["_providers"].clone();
+    previous["_notifications"] = booked["_notifications"].clone();
+    for continuous in [false, true] {
+        let mut rig = with_migrated_alerts();
+        let (result, next) = rig.publish(1060, &previous, continuous);
+        result.unwrap();
+        rig.assert_idle();
+        assert!(next["_report"]["postponed"].is_null());
+        assert!(next["_notifications"].is_null());
+        assert!(rig.public()["alerts"]["notice"].is_null());
+        let mut account = booked["_providers"]["accounting"].clone();
+        if continuous {
+            // Le service solde la réservation et avance sa date, sans
+            // réémettre la requête ni changer les compteurs ou l'estimation.
+            account["pending"] = json!(false);
+            account["updated"] = json!(1060);
+        }
+        assert_eq!(next["_providers"]["accounting"], account);
+    }
+}
+
+#[test]
+fn migrated_hidden_alerts_discard_unsent_work_after_a_failed_publication() {
+    let mut rig = Rig::new(false);
+    let (result, first) = rig.publish(1000, &json!({}), true);
+    result.unwrap();
+    let catalog = rig.ctx.output.join("portal/modules.txt");
+    let moved = rig.ctx.output.join("moved");
+    fs::rename(&catalog, &moved).unwrap();
+    let (result, booked) = rig.publish(1030, &first, true);
+    assert!(result.is_err());
+    rig.assert_idle();
+    assert_eq!(booked["_providers"]["accounting"]["pending"], true);
+    assert_eq!(
+        booked["_notifications"]["channels"]["ntfy"]["airvpn"]["sent"]["critical"],
+        json!([1000, 1030])
+    );
+    assert_eq!(
+        rig.service.state.restore_with(|_, _| Ok(())).unwrap(),
+        Some(booked.clone())
+    );
+    fs::rename(&moved, &catalog).unwrap();
+    load_migrated_alerts(&mut rig);
+    let (result, next) = rig.publish(1060, &booked, true);
+    result.unwrap();
+    assert_eq!(rig.public()["alerts"]["level"], "critical");
+    assert!(rig.public()["alerts"]["notice"].is_null());
+    assert!(next["_notifications"].is_null());
+    assert_eq!(next["_providers"]["accounting"]["pending"], false);
+    assert_eq!(
+        next["_providers"]["accounting"]["requests"],
+        booked["_providers"]["accounting"]["requests"]
+    );
+    rig.assert_idle();
+}

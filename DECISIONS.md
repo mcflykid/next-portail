@@ -2,6 +2,16 @@
 
 Les exigences fonctionnelles restent dans [SPEC](SPEC.md). Ce journal explique les choix d’implémentation, leurs coûts et leurs limites.
 
+## 2026-12-31 · Passage direct à la 0.4.0
+
+Les arbitrages suivants remplacent les points incompatibles des étapes 0.2.0 et 0.3.0 conservées ci-dessous. La référence de retour reste la 0.1.0 installée, avec ses données et son image identifiées en privé.
+
+- Garder une grille de 37 positions indépendante du nombre de modules activés. Les réservations privées évitent de déplacer les services lors d’un retrait. Le menu contextuel de Réglages conserve les raccourcis déjà publics et leurs protections.
+- Servir les lectures publiques et le panneau privé via Caddy et le collecteur Rust sur un socket local. Aucun port de gestion supplémentaire. L’origine HTTPS et la paire de connexion proviennent de `.env` à la création du conteneur. Le service géré en mode réseau reste seul autorisé à accepter les modifications.
+- Garder un document YAML complet, y compris les modules masqués. La lecture prépare la migration en mémoire. L’écriture vérifie révision et autorisation puis échange les fichiers. Conserver l’original et le prédécesseur. En cas d’incertitude, relire et protéger les copies avant toute reprise.
+- Séparer l’apparence publique du catalogue privé des décors. Une collection retirée garde sa préférence et perd ses droits de diffusion. Les dossiers d’origine et les manifestes personnels restent privés.
+- Maintenir les gestes et les données comme contrôles obligatoires. La [procédure 0.4.0](docs/procedure-04.md) distingue le diagnostic temporaire de rendu sur la forge des mesures de recette sur banc représentatif.
+
 ## 2026-12-30 · Point de départ
 
 - Conserver le dépôt existant et utiliser une branche locale dédiée. Le tag v0.1.0, le commit eacf1db et les manifestes Linux amd64 et arm64 sont les références de comparaison. L’index public est consigné dans [previous-release.json](scripts/previous-release.json). Une empreinte identifiée ne suffit pas à démontrer une restauration.

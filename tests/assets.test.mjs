@@ -149,3 +149,36 @@ test('Caddy accepte chaque élément du cœur et refuse les autres chemins du po
     'appdata/icons/next.svg','portail.sqlite3','carousel.js.map'])
     assert.ok(!allowed.test('/portal/'+name),name);
 });
+
+test('seuls les deux thèmes intégrés intacts entrent dans la construction',t=>{
+  const {root,checkInventory}=inventory(t);
+  const allow=path.join(root,'.dockerignore');
+  const initial=fs.readFileSync(allow,'utf8');
+  const themes=['espace','nature'];
+  const files=Array.from({length:36},(_,n)=>String(n+1).padStart(2,'0')+'.webp').concat('theme.yaml');
+  assert.deepEqual(fs.readdirSync(path.join(root,'site/themes')).sort(),themes);
+  for(const name of themes) {
+    const dir=path.join(root,'site/themes',name);
+    assert.deepEqual(fs.readdirSync(dir).sort(),files);
+    for(const entry of ['01.webp','theme.yaml']) {
+      const file=path.join(dir,entry);
+      const original=fs.readFileSync(file);
+      fs.writeFileSync(file,original.subarray(0,-1));
+      assert.notEqual(checkInventory().status,0,'altération '+entry);
+      fs.unlinkSync(file);
+      fs.symlinkSync('02.webp',file);
+      assert.notEqual(checkInventory().status,0,'lien '+entry);
+      fs.unlinkSync(file);
+      fs.writeFileSync(allow,initial.replace('!site/themes/'+name+'/'+entry+'\n',''));
+      assert.notEqual(checkInventory().status,0,'omission simultanée '+entry);
+      fs.writeFileSync(file,original);
+      fs.writeFileSync(allow,initial);
+    }
+    fs.copyFileSync(path.join(dir,'01.webp'),path.join(dir,'37.webp'));
+    fs.writeFileSync(allow,initial+'!site/themes/'+name+'/37.webp\n');
+    assert.notEqual(checkInventory().status,0,'hors liste '+name);
+    fs.unlinkSync(path.join(dir,'37.webp'));
+    fs.writeFileSync(allow,initial);
+  }
+  assert.equal(checkInventory().status,0);
+});

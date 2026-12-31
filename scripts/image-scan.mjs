@@ -34,12 +34,23 @@ function only(object,keys) {
 
 // Les noms seuls sont compilés dans Rust. Refuser les affectations du modèle
 // public, sans consulter de fichier de réglages. PORTAL_APPDATA est fixe dans l’image.
-const setting = /(?:_API|NEXT_[A-Z0-9_]{1,48}|PORTAL_(?:AI_[A-Z0-9_]{1,48}|APPDATA_DIR|VERSION|BIND|PORT|MODE|MODULES|MD)|BESZEL_[A-Z0-9_]{1,32}|GLUETUN_CONTAINER|METEO_URL|WEATHER_DAYS)["']?\s*(?:=(?!=)|:(?!:))/i;
+const setting = /(?:_API|NEXT_[A-Z0-9_]{1,48}|PORTAL_(?:SETTINGS_(?:USER|PASSWORD|ORIGIN)|AI_[A-Z0-9_]{1,48}|APPDATA_DIR|VERSION|BIND|PORT|MODE|MODULES|MD)|BESZEL_[A-Z0-9_]{1,32}|GLUETUN_CONTAINER|METEO_URL|WEATHER_DAYS)["']?\s*(?:=(?!=)|:(?!:))/i;
 const timezone = /\bTZ["']?\s*(?:=(?!=)|:(?!:))/;
 
 // Complément aux contrôles Gitleaks du contexte et de l’historique Git.
-function publicBytes(value) {
-  const text = Buffer.isBuffer(value) ? value.toString('latin1') : value;
+// Dans ces deux flux VP8 précis, trois octets compressés épellent TZ=.
+// Seule cette occurrence, sur le fichier et l’empreinte attendus, est binaire.
+const vp8TZ=new Map([
+  ['site/themes/nature/10.webp',29905],
+  ['site/themes/nature/27.webp',8551]
+]);
+function publicBytes(value, name) {
+  let text = Buffer.isBuffer(value) ? value.toString('latin1') : value;
+  const offset=vp8TZ.get(name);
+  if(offset!==undefined && text.startsWith('TZ=',offset) &&
+     hash(value)==='sha256:'+artworkDigests[name]) {
+    text=text.slice(0,offset)+'\0'+text.slice(offset+3);
+  }
   check(!setting.test(text) && !timezone.test(text) &&
     !/private-sentinel|legacy-sentinel|marqueur-prive|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[opusr]_[a-z0-9]{36}|github_pat_[a-z0-9_]{40,}|(?:AKIA|ASIA)[A-Z0-9]{16}|sk-[a-z0-9_-]{20,}|Bearer [a-z0-9_.-]{12,}/i.test(text) &&
     !/(?:^|[^a-z0-9])\/(?:Users|home)\/[a-z0-9._-]+\/|https?:\/\/[^\s/:@]{1,80}:[^\s/@]{1,160}@|(?:api[_-]?key|password|token|secret|plex_api)\s*=\s*(?:['"][a-z0-9._-]{4,}|[a-z0-9_-]{4,}(?![a-z0-9_.-]))/i.test(text),
@@ -292,10 +303,10 @@ function project() {
     const artwork = Object.hasOwn(artworkDigests,name);
     check((artwork || /^site\/(?:(?:icons|portal|modules\/[a-z0-9-]+)\/)?[a-z0-9_-]+\.(?:js|css|html|json|svg|png)$/.test(name)) &&
       !site.has(name), 'règle du site invalide');
-    if (artwork) check(hash(source(name)) === 'sha256:' + artworkDigests[name], 'rendu du site modifié');
+    if (artwork) check(hash(source(name)) === 'sha256:' + artworkDigests[name], 'illustration ou manifeste modifié');
     site.set(name,{path:name,owner:1000});
   }
-  check(Object.keys(artworkDigests).every(path => site.has(path)), 'rendu du site absent');
+  check(Object.keys(artworkDigests).every(path => site.has(path)), 'illustration ou manifeste absent');
   check(site.has('site/index.html'), 'inventaire du site absent');
   for (const path of ['LICENSE','ICONS.md','THIRD_PARTY.md','licenses/cargo.txt',...Object.keys(noticeDigests)]) {
     licenses.set('usr/share/licenses/next-portail/' + path.split('/').at(-1),{path});
@@ -325,7 +336,7 @@ function projectLayer(bytes, expected, arch) {
       'propriétaire ou droits inattendus');
     expected.delete(name);
     if (directory) continue;
-    publicBytes(data);
+    publicBytes(data,name);
     if (rule.path) check(data.equals(source(rule.path)), 'ressource différente de la révision');
     else check(data.length >= 64 && data.toString('latin1',0,7) === '\x7fELF\x02\x01\x01' &&
       data.readUInt16LE(18) === (arch === 'amd64' ? 62 : 183), 'binaire non natif');

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
-const {prepare,localPage,origin,viewports}=require('./measure.cjs');
+const {prepare,localPage,origin,viewports,readCatalog,gridService}=require('./measure.cjs');
 
 const demo=prepare(process.argv[2],process.argv[3]);
 const read=file=>JSON.parse(fs.readFileSync(demo.resolve(origin+'/'+file),'utf8'));
@@ -33,7 +33,15 @@ for(const name of names) {
 
 async function scene(browser,engine,viewport,run) {
   const errors=[];
-  const {page,context}=await localPage(browser,demo,viewport,errors,()=>{});
+  let fixture=demo,catalog;
+  const file=origin+'/portal/modules.txt';
+  if(run===withoutAdditions) {
+    // Les positions et les rangs de décor suivent le même catalogue que la page.
+    catalog=fs.readFileSync(demo.resolve(file),'utf8').split('\n')
+      .filter(line=>!['additions',...Object.keys(groups)].includes(line.split(' ')[0])).join('\n');
+    fixture={...demo,grid:gridService(readCatalog(catalog))};
+  }
+  const {page,context}=await localPage(browser,fixture,viewport,errors,()=>{});
   const resources=[];
   page.on('request',request=>{
     const file=new URL(request.url()).pathname;
@@ -76,25 +84,28 @@ async function scene(browser,engine,viewport,run) {
     await page.screenshot({path:path.join(demo.destination,[engine,viewport,label].join('-')+'.png')});
   };
   try {
-    if(run===withoutAdditions) {
-      const file=origin+'/portal/modules.txt';
-      const catalog=fs.readFileSync(demo.resolve(file),'utf8').split('\n')
-        .filter(line=>!['additions',...Object.keys(groups)].includes(line.split(' ')[0])).join('\n');
-      await page.route(file,r=>r.fulfill({body:catalog,contentType:'text/plain'}));
-    }
+    if(run===withoutAdditions) await page.route(file,r=>r.fulfill({body:catalog,contentType:'text/plain'}));
     await page.route(origin+'/cadrans.json',r=>r.fulfill({json:index,headers:{Date:new Date(index.timestamp*1000).toUTCString()}}));
     await page.route(origin+'/nouveautes.json?*',r=>r.fulfill({json:items}));
     await page.route(origin+'/details-plex.json?*',r=>r.fulfill({json:streams}));
     await page.goto(origin+'/');
     await q('nav.ready').waitFor();
-    await run({page,context,engine,viewport,q,card,index,items,streams,refresh,open,close,snap,resources});
+    await run({page,context,engine,viewport,q,card,index,items,streams,refresh,open,close,snap,resources,grid:fixture.grid});
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
 }
 
-async function withoutAdditions({q,resources}) {
+async function withoutAdditions({page,q,resources,grid}) {
   assert.equal(await q('nav [data-key=clock]').count(),1);
   for(const id of Object.keys(groups)) assert.equal(await q('nav [data-key='+id+']').count(),0);
+  const slots=q('nav.ready > div:not([hidden]) > [data-position]');
+  assert.deepEqual(await slots.evaluateAll(nodes=>nodes.map(n=>n.dataset.key??null)),grid.positions);
+  const images=[...grid.files.keys()].filter(name=>name.startsWith('/decors/'));
+  await page.waitForFunction(expected=>{
+    const art=[...document.querySelectorAll('nav .hex-decor img')];
+    return art.length===expected.length && art.every((img,i)=>img.getAttribute('src')===expected[i] &&
+      img.complete && !img.hidden && img.naturalWidth>0);
+  },images);
   assert.deepEqual(resources,[],'Aucun carrousel sans module utilisateur');
 }
 

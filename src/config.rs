@@ -148,7 +148,7 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
                     "titre":a.titre, "theme":a.theme, "fond":a.fond, "accent":a.accent,
                     "flou_px":a.flou_px, "espacement_px":a.espacement_px,
                     "animations":a.animations, "animation_fond":a.animation_fond,
-                    "matiere_fond":a.matiere_fond
+                    "matiere_fond":a.matiere_fond, "couleur_lueur":a.couleur_lueur, "theme_decor":ctx.decor
                 });
                 spec["interface"] = json!({"apparence":appearance,
                     "categories":settings.categories,"raccourcis":settings.raccourcis});

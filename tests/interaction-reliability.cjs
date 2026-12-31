@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const playwright = require('playwright');
-const {origin} = require('./measure.cjs');
+const {origin,gridService,readCatalog} = require('./measure.cjs');
 
 const root = fs.realpathSync(process.argv[2]);
 assert.equal(fs.readFileSync(path.join(root, '.next-portal-rust'), 'utf8'), 'isolated');
@@ -28,6 +28,7 @@ async function scenario(browser, run) {
   const index = JSON.parse(read('cadrans.json'));
   const clock = new Date(index.timestamp * 1000);
   const state = {index, catalog:read('portal/modules.txt')};
+  let published=state.catalog, grid=gridService(readCatalog(published));
   try {
     await page.clock.setFixedTime(clock);
     await page.context().routeWebSocket('**/*', socket => {
@@ -37,7 +38,18 @@ async function scenario(browser, run) {
     await page.context().route('**/*', route => {
       const url = new URL(route.request().url());
       const name = url.pathname.slice(1) || 'index.html';
-      if (url.origin !== origin || route.request().method() !== 'GET' || !files.has(name)) {
+      const projected=/^(?:api|decors|themes)\//.test(name);
+      if (url.origin===origin && route.request().method()==='GET' && projected) {
+        // Un retrait redistribue les décors avant la prochaine lecture des positions.
+        if (state.catalog!==published) {
+          published=state.catalog;
+          grid=gridService(readCatalog(published));
+        }
+        const body=grid.resolve(url.href);
+        if(body) return route.fulfill({body,contentType:name==='api/positions'?'application/json':'image/webp',
+          headers:{'Cache-Control':'no-store'}});
+      }
+      if (url.origin !== origin || route.request().method() !== 'GET' || projected || !files.has(name)) {
         errors.push('Requête hors démo');
         return route.abort();
       }
@@ -73,7 +85,8 @@ async function galleries(page, state) {
     // L'import réussit après les deux délais, sans changement de visibilité ni de réseau.
     await page.waitForTimeout(5100);
     gate.resolve();
-    await page.waitForFunction(() => document.querySelectorAll('nav [aria-haspopup]').length===19);
+    await page.waitForFunction(() => document.querySelectorAll('nav [aria-haspopup]').length===21);
+    assert.equal(await page.locator('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').count(),19);
     assert.equal(requests, 1);
     assert(await links[0].evaluate(a=>a===document.activeElement));
     for (const [i,link] of links.entries()) {
@@ -103,6 +116,7 @@ async function galleries(page, state) {
     await (await loaded).finished();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.locator('nav [data-key=bookorbit][aria-haspopup]').count(),0);
+    await page.waitForFunction(()=>document.querySelectorAll('nav .hex-decor img:not([hidden])').length===6);
   } finally { second.resolve(); }
 }
 
@@ -370,6 +384,7 @@ async function calendar(page, state) {
     await reset;
     await page.locator('nav.ready').waitFor();
     assert.equal(await page.locator('nav [data-key=releases],dialog[open]').count(),0);
+    await page.waitForFunction(()=>document.querySelectorAll('nav .hex-decor img:not([hidden])').length===8);
     state.catalog = catalog;
     await refresh(page);
     await page.locator('nav.ready [data-key=releases]').click();
@@ -380,7 +395,19 @@ async function calendar(page, state) {
 
 async function icons(page, state) {
   const broken = ['Seerr.svg','seerr.SVG','seerr.jpeg',undefined,['seerr.svg']];
-  for (const icon of broken) {
+  // Le serveur compte toujours Seerr. Seul le navigateur écarte sa fiche
+  // mal formée. Son sixième décor doit donc recevoir une 404 sans image.
+  const missing=origin+'/decors/espace/06.webp';
+  assert.equal(gridService(readCatalog(state.catalog)).resolve(missing),undefined);
+  let refusals=0;
+  await page.route(missing,route=>{
+    const request=route.request();
+    if (request.url()!==missing || request.method()!=='GET' || request.resourceType()!=='image')
+      return route.fallback();
+    refusals++;
+    return route.fulfill({status:404,body:'',headers:{'Cache-Control':'no-store'}});
+  });
+  for (const [i,icon] of broken.entries()) {
     state.catalog = state.catalog.replace(/^seerr (.+)$/m, (_,encoded)=>{
       const value = JSON.parse(Buffer.from(encoded,'base64'));
       return 'seerr '+Buffer.from(JSON.stringify({...value,icon})).toString('base64');
@@ -388,6 +415,11 @@ async function icons(page, state) {
     await page.goto(origin+'/');
     await page.locator('nav.ready').waitFor();
     assert.equal(await page.locator('nav img[src*="/modules/seerr/"]').count(),0,String(icon));
+    assert.equal(await page.locator('nav [data-key=seerr]').count(),0,String(icon));
+    await page.waitForFunction(()=>document.querySelectorAll('nav .hex-decor img').length===5 &&
+      !document.querySelector('nav .hex-decor img[hidden]'));
+    assert.equal(await page.locator('nav .hex-decor').count(),6);
+    assert.equal(refusals,i+1);
   }
 }
 

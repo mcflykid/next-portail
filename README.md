@@ -17,7 +17,9 @@ Check the free space on your NAS, browse this morning’s new films, or see when
 | --- | --- | --- |
 | ![Weather on a phone](docs/weather.png) | ![Four sample libraries](docs/previews/bookorbit.png) | ![Sample public report](docs/previews/alerts.png) |
 
-**One image, one container.** Rust collects and filters readings. Caddy serves the French interface. Access is anonymous and every visitor sees the same information. Access is limited to the host by default. For a public portal, decide what to share before setting up the HTTPS reverse proxy.
+**One image, one container.** Rust filters readings and Caddy serves the French interface. Visitors share the same anonymous view. The optional **Réglages** panel requires a separate sign-in. Access is limited to the host by default. Review the public data before enabling an HTTPS reverse proxy.
+
+This branch targets **0.4.0**. The screenshots above show the earlier demo. Use the instructions that match your installed release.
 
 ## Installation
 
@@ -42,13 +44,13 @@ docker compose up -d
 docker compose ps
 ```
 
-Open [the local dashboard](http://127.0.0.1:8080). The demo shows 30 icons with synthetic data. Add [Alerts](docs/modules/alerts.md) to the generated `config.yaml` to see the service report. Demo links point to fictional destinations.
+Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. In 0.4.0 the grid has 37 positions. Clock stays in the center. Clock, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
 
-To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Clock and Weather appear even without API access. Add public shortcuts or modules in `config.yaml`. Keep credentials and collection URLs in `.env`.
+To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Add public shortcuts or modules in `config.yaml`. Include [Alerts](docs/modules/alerts.md) in `modules` to generate the report. Keep credentials and collection URLs in `.env`.
 
 Add `afficher: false` to an optional module’s entry in `config.yaml` to [disable it without losing its settings](docs/guide.md#désactiver-un-module).
 
-[Choose a background animation and your own icons](docs/guide.md#fonds-et-icônes-personnels). Images in the data directory survive upgrades.
+To [enable editing](docs/guide.md#accès-privé-aux-réglages) in the managed network service, set `PORTAL_SETTINGS_ORIGIN` to the exact HTTPS origin without a trailing slash. Supply `PORTAL_SETTINGS_USER` and `PORTAL_SETTINGS_PASSWORD` in the private `.env`, then recreate the container. Leave all three blank to keep editing off. Once signed in, choose [artwork and lighting](docs/guide.md#fonds-et-icônes-personnels) or unlock the grid to move tiles. Saved changes apply to all visitors.
 
 ## Modules
 
@@ -63,7 +65,7 @@ Each guide is in French and includes a preview, access requirements and a comple
 | Transfers and tools | [Seedbox](docs/modules/c411.md) · [C411](docs/modules/c411-site.md) · [Agregarr](docs/modules/agregarr.md) · [Prowlarr](docs/modules/prowlarr.md) · [Posterizarr](docs/modules/posterizarr.md) |
 | Web services | [Free TV](docs/modules/freetv.md) · [FreshRSS](docs/modules/freshrss.md) · [GitHub](docs/modules/github.md) |
 
-Swipe between pages or use the arrow keys. Right-click or long-press for available actions. In an application panel, **Ouvrir** opens the service. Films, series and albums come from Plex libraries. BookOrbit only reads books from explicitly authorized libraries.
+Right-click or long-press **Réglages**, or focus it and press Shift+F10, to open existing public shortcuts without signing in. Each destination keeps its own access rules. In an application panel, **Ouvrir** opens the service. Films, series and albums come from Plex libraries. BookOrbit only reads books from explicitly authorized libraries.
 
 [Customize the grid](docs/guide.md#personnaliser-la-grille) · [Sample YAML](config.example.yaml) · [Environment variables](.env.example) · [Alerts and budgets](docs/alertes.md)
 

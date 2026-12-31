@@ -10,6 +10,17 @@ Livrer le portail Rust et Caddy en une image multiarchitecture. Conserver le reg
 
 Pour chaque ligne, reproduire l’écart par un test ciblé sur copie, constater l’échec, apporter la correction minimale, vérifier l’ensemble touché et le diff, consigner le commit local et demander la revue par une autre personne ou session. Refuser toute neutralisation d’un contrôle. En cas de retour, ouvrir un correctif traçable et refaire les vérifications concernées. Les preuves de version demeurent obligatoires même si un lot est terminé localement.
 
+## Intégration 0.4.0
+
+Préparer une seule livraison depuis la 0.1.0. Rapprocher chaque lot du SHA exact retenu. E16a désigne la base d’intégration de développement. Les anciens lots de publication ci-dessous sont historiques. Suivre la [procédure de revue et de version](docs/procedure-04.md) et les [critères de recette](TESTS.md#recette-intégrée-040).
+
+| Lot | Contrôle indépendant attendu |
+|---|---|
+| Configuration et migration | Ancien document complet, réservations, alertes locales, liens, conflits, restauration du YAML et reprise SQLite. |
+| Accès et données | Origine, session, révocation, écriture atomique et refus de tout accès aux données privées depuis la vue publique. |
+| Grille et thèmes | Géométrie, gestes réels, raccourcis, décors, retrait des ressources et persistance après redémarrage. |
+| Livraison | CI protégée, recette sur les deux architectures, retour éprouvé et autorisation explicite. Seul 01 publie et pilote la bascule. |
+
 ## Itération 0.3.0 · grille en alvéoles
 
 La base est la branche 0.2 sauvegardée. Sa livraison est annulée. La branche de travail 0.3 conserve la chaîne de contrôle et les fonctions transversales. Aucun envoi intermédiaire.

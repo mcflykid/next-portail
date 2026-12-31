@@ -36,3 +36,9 @@ test('les cinq canaux restent fermés et ne contiennent aucun destinataire',()=>
   assert.match(example,/^PORTAL_MODULES=clock$/m);
   assert.doesNotMatch(compose,/^\s*env_file:/m);
 });
+
+test('les trois entrées privées des réglages sont vides et facultatives',()=>{
+  options('PORTAL_SETTINGS_',{ORIGIN:'',USER:'',PASSWORD:''});
+  assert.doesNotMatch(compose,/^\s*env_file:/m);
+  assert.doesNotMatch(readFileSync('.dockerignore','utf8'),/^!.*\.env/m);
+});

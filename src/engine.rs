@@ -60,6 +60,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "index.html",
     "icons/next.svg",
     "icons/vpn-map.svg",
+    "portal/accueil.js",
     "portal/artwork.js",
     "portal/backdrop.css",
     "portal/backdrop.js",
@@ -72,6 +73,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/carousel.css",
     "portal/carousel.js",
     "portal/catalog.js",
+    "portal/circuit.js",
     "portal/complications.js",
     "portal/components.css",
     "portal/components.js",
@@ -79,6 +81,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/details.js",
     "portal/grid.css",
     "portal/grid.js",
+    "portal/grille.js",
     "portal/indicators.js",
     "portal/layout.js",
     "portal/media.js",
@@ -86,11 +89,19 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/metal-brosse.png",
     "portal/metal-texture.png",
     "portal/modules.js",
+    "portal/natifs.js",
     "portal/navigation.js",
+    "portal/onde.js",
     "portal/panels.css",
+    "portal/placement.js",
     "portal/preferences.js",
+    "portal/radial.js",
+    "portal/reglages.css",
+    "portal/reglages.js",
+    "portal/roue.svg",
     "portal/swipe.js",
     "portal/ui.js",
+    "portal/verticale.js",
 ];
 
 pub struct Engine {
@@ -105,6 +116,7 @@ pub struct Engine {
     assets: export::Assets,
     denied_posters: [bool; 2],
     runtime: Option<Runtime>,
+    portal: Option<crate::appdata::server::Service>,
     dirty: bool,
 }
 
@@ -159,6 +171,7 @@ impl Engine {
             assets: export::Assets::default(),
             denied_posters: [false; 2],
             runtime: None,
+            portal: None,
             dirty: true,
         })
     }
@@ -179,6 +192,9 @@ impl Engine {
         root: &Path,
         capture: impl FnOnce(&Context) -> origins::Inputs,
     ) -> Result<()> {
+        if let Some(portal) = &mut self.portal {
+            portal.begin()?;
+        }
         let old_inputs = self.ctx.inputs.clone();
         let mut access_changed = false;
         if let Some(rt) = self.runtime.as_mut() {
@@ -194,6 +210,12 @@ impl Engine {
                 self.ctx.inputs = Some(Arc::new(inputs));
                 access_changed = true;
             }
+        }
+        if let Some(portal) = &mut self.portal
+            && portal.scan(&mut self.ctx, root.parent().ok_or("site")?)?
+        {
+            self.catalog.invalidate();
+            self.dirty = true;
         }
         let old = self.ctx.active.clone();
         let owners = self.ctx.owners.clone();
@@ -710,6 +732,7 @@ impl Engine {
     }
 
     pub fn run(&mut self, modules: &Path) -> Result<()> {
+        self.portal = crate::appdata::server::Service::start(&self.ctx)?;
         let start = Instant::now();
         let mut scan = start;
         let mut last = None::<Instant>;
@@ -734,6 +757,14 @@ impl Engine {
             );
             if ready {
                 self.publish_cycle(true)?;
+                if let (Some(portal), Some(rt)) = (&mut self.portal, &self.runtime) {
+                    let source = if rt.config.failed {
+                        None
+                    } else {
+                        rt.config.fingerprint
+                    };
+                    portal.publish(&self.ctx, &rt.config.normalized, source)?;
+                }
                 // Seule une publication terminée prouve la progression du moteur.
                 let status = if self.progressing(Instant::now()) {
                     "ready"

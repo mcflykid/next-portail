@@ -167,7 +167,7 @@ nav .caption.extended {
 }
 nav .grid-glint {pointer-events:none}
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
-  html:not([data-motion=off]) nav :is(a,button):is(:not(:focus-visible),.pointer-open *) path.orbit-edge:has(+ .grid-glint) {
+  html:not([data-motion=off]) nav [data-key]:is(:not(:focus-visible),.pointer-open *) path.orbit-edge:has(+ .grid-glint) {
     stroke:url(#grid-reflection) currentColor
   }
   html:not([data-motion=off]) nav :is(a,button) path.orbit-edge {
@@ -263,4 +263,139 @@ dialog.moving {
   transform:
     translate(calc(var(--from-x) * (1 - var(--arrival))),calc(var(--from-y) * (1 - var(--arrival))))
     scale(calc(.16 + .84 * var(--arrival)))
+}
+
+/* La matière et les rainures sont communes à toutes les cases. */
+@media (forced-colors:none) {
+  /* Les accès gardent les teintes de la grille. Ne pas toucher à --hi de l'alerte. */
+  nav [data-key] .bubble .orbit {color:#5199fb}
+  nav :is([data-access=server],[data-key=releases]) .bubble .orbit {color:#aa72ff}
+  nav [data-access=lan] .bubble .orbit {color:#fa5861}
+  nav [data-key]:is([data-key=clock],[data-key=weather],[data-key=alerts],[data-key=settings]) .bubble .orbit {color:#ffd54a}
+  nav [data-key] .orbit {opacity:0;clip-path:url(#halo-exterieur)}
+  nav [data-key] .orbit path {fill:transparent!important;transition:none!important}
+  nav .bubble :is(.caption,b,.monogram) {text-shadow:0 1px 3px #000,0 0 6px #0009}
+  nav [data-key] .bubble .caption {color:#dae0e8}
+  #portal-backdrop[data-mode=image]::after,
+  html[data-theme=clair] #portal-backdrop::after {
+    content:"";position:absolute;inset:0;background:#090e18a8;pointer-events:none
+  }
+  nav [data-key]:active .orbit,body:not(.pointer-open) nav [data-key]:focus-visible .orbit {
+    opacity:1;filter:drop-shadow(0 0 3px currentColor)
+  }
+  body:not(.pointer-open) nav [data-key]:focus-visible .orbit path {
+    stroke-width:3.3
+  }
+}
+@media (hover:hover) and (pointer:fine) and (forced-colors:none) {
+  nav [data-key]:hover .orbit {
+    opacity:1;
+    filter:drop-shadow(0 0 2px color-mix(in srgb,currentColor 84%,transparent))
+           drop-shadow(0 0 7px color-mix(in srgb,currentColor 64%,transparent))
+  }
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html:not([data-motion=off]) nav [data-key] .orbit {transition:opacity .15s ease-out}
+  html:not([data-motion=off]) body:not(.pointer-open) nav [data-key]:focus-visible .orbit path:has(+ .grid-glint) {
+    stroke:url(#grid-reflection) currentColor
+  }
+}
+
+nav > div > .hex-decor {
+  position:relative;display:grid;place-items:center;flex:none;width:var(--step);height:var(--cell);
+  padding:0;margin:0;pointer-events:none;user-select:none;-webkit-user-select:none
+}
+nav .hex-decor .orbit {clip-path:url(#hex-decoupe)}
+nav .hex-decor img {width:100%;height:100%;object-fit:cover;pointer-events:none}
+@media (max-width:600px) {
+  nav .caption {--compact-label:clamp(5.5px,calc(var(--size)*.114),8px);line-height:1.04}
+  nav .bubble b.long {font-size:min(18px,calc(var(--size)*.108))}
+}
+@media (max-width:600px), (max-height:435px) {
+  nav [data-key=myelectricaldata] .caption {font-size:clamp(5px,calc(var(--size)*.09),12px);left:6%;width:88%}
+}
+
+nav [data-key=settings] .dial > svg {width:38%;height:34%;top:38%}
+body[data-placement] {--edit-margin:76px}
+body[data-placement] main {margin-block:var(--edit-margin)}
+body[data-placement] nav {touch-action:pinch-zoom}
+body[data-placement] nav [data-position] {
+  touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  -webkit-tap-highlight-color:transparent
+}
+body[data-placement] nav [data-modifiable] {pointer-events:auto;cursor:grab}
+body[data-placement] nav [data-modifiable]::after {
+  content:"";position:absolute;inset:5% 5%;pointer-events:none;
+  clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%,50% 0,50% 1.8%,1.8% 26%,1.8% 74%,50% 98.2%,98.2% 74%,98.2% 26%,50% 1.8%);
+  background:#d6e5f326
+}
+body[data-placement] nav [data-modifiable=libre] {cursor:crosshair}
+body[data-placement] nav [data-modifiable=libre]::after {background:#ffdf7b83}
+body[data-placement] nav [data-modifiable=libre]::before {
+  content:"";position:absolute;left:50%;top:50%;translate:-50% -50%;width:26%;aspect-ratio:1;border-radius:50%;
+  z-index:2;pointer-events:none;box-shadow:0 0 0 1px #ffd65a66;
+  background:linear-gradient(#ffdc7f,#ffdc7f) center/48% 2px no-repeat,
+             linear-gradient(#ffdc7f,#ffdc7f) center/2px 48% no-repeat,#13191fec
+}
+body[data-placement] nav [data-modifiable]:is(:focus-visible,[aria-pressed=true],[data-drop],[data-drag])::after {
+  background:#ffdf74;filter:drop-shadow(0 0 4px #ffbf4288)
+}
+body[data-placement] nav [data-modifiable]:is([aria-pressed=true],[data-drag],[data-drop]) .bubble {filter:brightness(1.12)}
+body[data-placement] nav [data-modifiable]:is([aria-pressed=true],[data-drag])::before {
+  content:"";position:absolute;inset:5%;pointer-events:none;background:#ffd45a20;
+  clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)
+}
+body[data-placement] nav [data-modifiable][data-drop]::after {background:#6ef5d0}
+body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness(1.24)}
+.order-tools {position:fixed;inset:0;pointer-events:none;z-index:20;color:#f6f7fb}
+.order-tools :is(header,footer),.order-result,.order-ghost {
+  position:fixed;left:50%;transform:translateX(-50%);display:flex;align-items:center;
+  width:max-content;max-width:calc(100vw - 24px);background:#121c29f5;
+  box-shadow:0 10px 24px #02050852,inset 0 1px #ffffff08;border:1px solid #ffffff26
+}
+.order-tools header {
+  top:12px;gap:15px;min-height:48px;padding:10px 19px;border-radius:19px;
+  font:500 13px/1.35 system-ui;color:#d1dfed;text-align:center
+}
+.order-tools header strong {font-weight:680;letter-spacing:-.02em;color:#ffe08c;font-size:15px}
+.order-tools header span {border-left:1px solid #ffffff26;padding-left:15px}
+.order-tools footer {bottom:10px;padding:6px;border-radius:21px;gap:6px;pointer-events:auto}
+.order-tools button {border-radius:15px;padding:0 17px;min-height:44px;font:620 14px/1.2 system-ui}
+.order-tools button:focus-visible {outline:2px solid #96ceff;outline-offset:2px}
+.order-tools .order-cancel {color:white}
+.order-cancel:hover {background:#ffffff10}
+.order-tools .order-save {display:flex;align-items:center;gap:10px;color:#292210;background:linear-gradient(#ffe281,#ffd34b)}
+.order-tools .order-save:hover {background:#ffe486}
+.order-tools .order-save span {
+  position:relative;width:14px;height:11px;margin-top:3px;border-radius:3px;background:currentColor
+}
+.order-tools .order-save span:before {
+  content:"";position:absolute;left:2px;top:-6px;width:10px;height:9px;
+  border:2px solid;border-radius:7px 7px 0 0
+}
+.order-tools [disabled] {opacity:.65}
+.order-result,.order-ghost {pointer-events:none;font:560 14px/1.3 system-ui;text-align:center}
+.order-result {bottom:16px;padding:12px 20px;z-index:30;border-radius:18px}
+.order-ghost {top:0;left:0;padding:8px 14px;border:1px solid #ffdc7f;border-radius:16px;color:#ffdf7f}
+.order-ghost[hidden] {display:none}
+@media (max-width:900px){
+  .order-tools header {flex-direction:column;gap:2px;top:7px;padding:8px 14px}
+  .order-tools header span {border-left:0;padding-left:0}
+}
+@media (max-width:620px){
+  body[data-placement] {--edit-margin:86px}
+  body[data-placement] #signature {visibility:hidden}
+  .order-tools header {width:calc(100vw - 24px);max-width:365px}
+  .order-tools footer {bottom:max(10px,env(safe-area-inset-bottom))}
+  .order-tools button {padding:0 10px;font-size:13px}
+  .order-tools .order-save {gap:7px}
+  .reg-animation_fond .reg-option {font-size:12px}
+}
+@media (max-height:435px) and (min-width:545px){
+  body[data-placement] {--edit-margin:0px}
+  body[data-placement] #signature {visibility:hidden}
+  .order-tools header,.order-tools footer {width:min(170px,calc((100vw - 7 * 44px)/2 - 15px));flex-direction:column}
+  .order-tools header {left:6px;top:50%;transform:translateY(-50%)}
+  .order-tools footer {left:auto;right:6px;bottom:50%;transform:translateY(50%)}
+  .order-tools button {width:100%;padding:5px;font-size:13px}
 }

@@ -5,6 +5,11 @@
 	log {
 		level ERROR
 		output stderr
+		# Une erreur de socket garde son statut, sans la requête privée.
+		format filter {
+			wrap json
+			request delete
+		}
 	}
 }
 
@@ -20,9 +25,29 @@
 	@denied not method GET HEAD
 	@portal {
 		method GET HEAD
-		path_regexp public ^/(index\.html|(cadrans|meteo|nouveautes|details-(plex|requests|releases))\.json|portal/(modules\.txt|boitier-(bluray|cd|dvd|livre)\.webp|(metal-(brosse|texture)|carbone)\.png|(backdrop|carousel|components|grid|panels)\.css|(artwork|backdrop|cache|carousel|catalog|complications|components|core|details|grid|indicators|layout|media|menu|modules|navigation|preferences|swipe|ui)\.js)|icons/(next|vpn-map)\.svg|modules/clock/background-[0-9a-f]{16}\.jpg|modules/[a-z0-9][a-z0-9-]*/(module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(png|svg)))?$
+		path_regexp public ^/(index\.html|(cadrans|meteo|nouveautes|details-(plex|requests|releases))\.json|portal/(roue\.svg|modules\.txt|boitier-(bluray|cd|dvd|livre)\.webp|(metal-(brosse|texture)|carbone)\.png|(backdrop|carousel|components|grid|panels|reglages)\.css|(accueil|artwork|backdrop|cache|carousel|catalog|circuit|complications|components|core|details|grid|grille|indicators|layout|media|menu|modules|natifs|navigation|onde|placement|preferences|radial|reglages|swipe|ui|verticale)\.js)|icons/(next|vpn-map)\.svg|modules/clock/background-[0-9a-f]{16}\.jpg|modules/[a-z0-9][a-z0-9-]*/(module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(png|svg)))?$
+	}
+	@readGrid {
+		method GET HEAD
+		path /api/positions /decors/*
+	}
+	@readSettings {
+		method GET
+		path /api/reglages
+	}
+	@writeSettings {
+		method PATCH
+		path /api/reglages
+	}
+	@session {
+		method POST
+		path /api/reglages/login /api/reglages/logout
 	}
 	route {
+		reverse_proxy @readGrid unix//tmp/next-portail.sock
+		reverse_proxy @readSettings unix//tmp/next-portail.sock
+		reverse_proxy @writeSettings unix//tmp/next-portail.sock
+		reverse_proxy @session unix//tmp/next-portail.sock
 		header @denied Allow "GET, HEAD"
 		respond @denied 405
 		encode gzip

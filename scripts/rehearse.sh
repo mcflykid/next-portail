@@ -31,7 +31,7 @@ const volumes = new Set();
 const stackFiles = ['.env','compose.yaml'];
 const tmp = 'rw,noexec,nosuid,nodev,size=16m,mode=1777';
 const out = 'rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700';
-let phase = 'référence', root, pending, candidate, previous, prior, platform;
+let phase = 'référence', root, pending, candidate, previous, prior, platform, version;
 let sequence = 0, interrupted = false, cleaning = false;
 for (const signal of ['SIGHUP','SIGINT','SIGTERM']) {
   process.on(signal,()=>{ interrupted = true; process.exitCode = 1; });
@@ -74,6 +74,8 @@ async function image(ref,expected) {
     check(item.RepoDigests.includes(ref) && labels['org.opencontainers.image.revision'] === expected.revision &&
       labels['org.opencontainers.image.version'] === expected.version && digest(expected.platforms[arch]));
     if (descriptor) check(descriptor.digest === expected.platforms[arch]);
+  } else {
+    check(labels['org.opencontainers.image.version'] === version);
   }
   const release = hash(JSON.stringify([labels['org.opencontainers.image.revision'], labels['org.opencontainers.image.version']]));
   return {ref,id:item.Id,manifest:descriptor?.digest ?? null,platform,release};
@@ -204,13 +206,16 @@ async function snapshot(source,data,dir) {
   const listing = await inventory(data);
   const modern = source === candidate;
   if (modern) {
-    check(listing.split('\n').map(line=>line.slice(66)).join() === './.portal.lock,./config.yaml,./portail.sqlite3');
+    const expected = ['./.portal.lock','./config.yaml','./portail.sqlite3',
+      ...Array.from({length:36},(_,i)=>'./themes/jardin/'+String(i+1).padStart(2,'0')+'.webp'),
+      './themes/jardin/theme.yaml'];
+    check(listing.split('\n').map(line=>line.slice(66)).join('\n') === expected.join('\n'));
     // En-tête SQLite, user_version (60) et application_id (68), en ordre réseau.
     const header = Buffer.from(await files(data,null,[
-      'mode=$(stat -c %a config.yaml)',
-      'test "$mode" = 600',
-      'mode=$(stat -c %a portail.sqlite3)',
-      'test "$mode" = 600',
+      'for dir in themes themes/jardin; do test "$(stat -c %u:%g:%a "$dir")" = 1000:1000:700; done',
+      'for file in .portal.lock config.yaml portail.sqlite3 themes/jardin/*; do',
+      '  test "$(stat -c %u:%g:%a "$file")" = 1000:1000:600',
+      'done',
       'head -c 100 portail.sqlite3 > /tmp/header',
       'base64 /tmp/header'
     ].join('\n')),'base64');
@@ -267,6 +272,7 @@ async function render(dir) {
   if (service.volumes[0].target === '/appdata') {
     const [mount] = service.volumes;
     check(service.image === 'ghcr.io/mcflykid/next-portail:latest' && mount.type === 'bind' &&
+      ['ORIGIN','USER','PASSWORD'].every(key=>service.environment['PORTAL_SETTINGS_'+key] === '') &&
       mount.source === resolve(dir,'../appdata/next-portail') && !mount.bind?.create_host_path &&
       service.tmpfs.includes('/out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700') &&
       service.logging.driver === 'local' && service.logging.options['max-size'] === '5m' &&
@@ -277,7 +283,51 @@ async function render(dir) {
   }
   return service;
 }
-async function start(source,data,dir,restored=false) {
+// Sur la copie moderne seulement, échanger Plex et Réglages, puis les deux
+// premiers décors. Le manifeste échange en plus les images 02 et 03.
+async function personalize(from,to) {
+  await files(from,to,String.raw`umask 077
+mkdir /out/themes /out/themes/jardin
+cp /site/themes/espace/*.webp /out/themes/jardin/
+sed 's/^name: Espace$/name: Jardin/;s/"02\.webp"/"XX.webp"/;s/"03\.webp"/"02.webp"/;s/"XX\.webp"/"03.webp"/' \
+  /site/themes/espace/theme.yaml > /out/themes/jardin/theme.yaml
+chmod 600 /out/themes/jardin/*
+sed '/^\.\.\.$/d; /^apparence:$/a\
+  theme_decor: jardin
+' config.yaml > /out/config.next
+cat >> /out/config.next <<'YAML'
+positions: [cpu, ram, raid, plex, storage, dockhand, null, beszel, freebox-delta, null, homebridge, myelectricaldata, weather, freetv, null, dsm, tautulli, releases, clock, settings, seerr, bookorbit, agregarr, freshrss, posterizarr, radarr, sonarr, c411, null, prowlarr, deemix, github, null, cloudflare, airvpn, c411-site, alerts]
+libres: [9, 6, 14, 28, 32]
+...
+YAML
+next-portal --check-config /out/config.next
+mv /out/config.next /out/config.yaml`);
+}
+async function grid(running,get,reference) {
+  const positions = Array(37).fill(null);
+  positions[3] = reference ? 'plex' : 'settings';
+  positions[12] = 'weather';
+  positions[18] = 'clock';
+  positions[19] = reference ? 'settings' : 'plex';
+  positions[36] = 'alerts';
+  check(JSON.stringify(JSON.parse(await get('api/positions'))) === JSON.stringify({positions}));
+  const theme = reference ? 'jardin' : 'espace';
+  check(JSON.parse(await get('modules/clock/module.json')).interface.apparence.theme_decor === theme);
+  // Les WebP sont réencodées. Comparer les réponses de Caddy entre générations
+  // aux trois premiers emplacements libres, après les réservations des absents.
+  const output = await docker(['exec',running,'sh','-eu','-c',`umask 077
+test -S /tmp/next-portail.sock
+for rank in 06 09 13; do
+  wget -q -T 2 -O /tmp/decor "http://127.0.0.1:8080/decors/${theme}/$rank.webp"
+  test -s /tmp/decor
+  sha256sum /tmp/decor
+done`]);
+  const hashes = output.split('\n').map(line=>line.match(/^([0-9a-f]{64})  \/tmp\/decor$/)[1]);
+  check(hashes.length === 3 && new Set(hashes).size === 3);
+  if (reference) check(hashes.join() === [reference[2],reference[0],reference[1]].join());
+  return hashes;
+}
+async function start(source,data,dir,reference) {
   check(volumes.has(data) && !pending);
   await checkImages();
   await checkVolume(data);
@@ -293,7 +343,7 @@ async function start(source,data,dir,restored=false) {
   Object.assign(service,{container_name:name,image:modern ? candidate.id : previous.ref,pull_policy:'never',network_mode:'none',
     restart:'no',volumes:['copy:'+target],labels:{'next-portail.test':id}});
   service.environment.PLEX_API = secret;
-  if (modern && restored) service.environment.PORTAL_MODULES = 'clock';
+  if (modern && reference) service.environment.PORTAL_MODULES = 'clock';
   const compose = {services:{'next-portail':service},volumes:{copy:{external:true,name:data}}};
   await docker(['compose','--env-file',join(dir,'.env'),'-p',project,'-f','-',
     'up','--pull','never','--no-build','--detach'],JSON.stringify(compose));
@@ -312,8 +362,10 @@ async function start(source,data,dir,restored=false) {
   check(plex.url === 'https://example.invalid/films/' && plex.refreshSeconds === 32 &&
     !index.includes(secret) && !index.includes('legacy-sentinel') &&
     !Object.keys(JSON.parse(index).failures).length);
+  let hashes;
   if (modern) {
     check(JSON.parse(index).status.plex.state === 'unconfigured');
+    hashes = await grid(running,get,reference);
     await docker(['exec',running,'next-portal','--check-config','/appdata/config.yaml']);
     await docker(['exec',running,'sh','-eu','-c',
       'test ! -e /out/current/nouveautes.json\nif grep -rFq legacy-sentinel /out/current/; then exit 1; else test "$?" -eq 1; fi']);
@@ -325,8 +377,11 @@ async function start(source,data,dir,restored=false) {
   await docker(['rm','-v',running]);
   pending = undefined;
   await checkImages();
+  return hashes;
 }
 async function rehearse() {
+  version = fs.readFileSync('Cargo.toml','utf8').match(/^\[package\]\r?\nname = "next-portal"\r?\nversion = "(\d+\.\d+\.\d+)"\r?$/m)?.[1];
+  check(version);
   prior = JSON.parse(fs.readFileSync('scripts/previous-release.json','utf8'));
   check(prior.image === 'ghcr.io/mcflykid/next-portail' && prior.version === '0.1.0' &&
     digest(prior.digest) && /^[0-9a-f]{40}$/.test(prior.revision));
@@ -360,11 +415,13 @@ async function rehearse() {
   let updated = example;
   for (const [k,v] of Object.entries(settings)) updated = updated.replace(new RegExp('^'+k+'=.*$','m'),k+'='+v);
   const dir = stack('modern',compose,updated);
-  await start(candidate,legacy,dir);
+  const reference = await start(candidate,legacy,dir);
   const latest = (await inventory(legacy)).split('\n');
   check(originals.every(line=>latest.includes(line)) &&
     latest.length === originals.length+3);
   const modernData = await copy(legacy,'config.yaml portail.sqlite3 .portal.lock');
+  phase = 'personnalisation sur la copie moderne';
+  await personalize(legacy,modernData);
   const current = await backup('backup-modern',candidate,modernData,dir);
 
   phase = 'refus de sauvegarde sans manifeste ou altérée';
@@ -380,11 +437,11 @@ async function rehearse() {
   for (const caddy of [false,true]) {
     phase = 'restauration moderne '+(caddy ? 'avec' : 'sans')+' ancien Caddyfile';
     const restored = await restore(current,'restored-'+Number(caddy),caddy);
-    await start(candidate,restored.data,restored.dir,true);
+    await start(candidate,restored.data,restored.dir,reference);
     const after = await snapshot(candidate,restored.data,restored.dir);
-    // Le redémarrage avance la date du relevé. Le YAML et la stack restent identiques.
-    const config = raw=>JSON.parse(raw).files.split('\n').find(line=>line.endsWith('  ./config.yaml'));
-    check(config(after) === config(original) && JSON.stringify(JSON.parse(after).stack) === JSON.stringify(JSON.parse(original).stack));
+    // Seule la base SQLite peut évoluer à la collecte suivante.
+    const stable = raw=>JSON.parse(raw).files.split('\n').filter(line=>!line.endsWith('  ./portail.sqlite3')).join('\n');
+    check(stable(after) === stable(original) && JSON.stringify(JSON.parse(after).stack) === JSON.stringify(JSON.parse(original).stack));
   }
   phase = 'retour arrière 0.1.0';
   const rollback = await restore(old,'rollback');

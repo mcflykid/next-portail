@@ -16,6 +16,52 @@ const historicalIds = [...historicalPriority,'c411','dockhand','dsm','freebox-de
   'raid','ram','releases','seerr','storage','tautulli','weather'].sort();
 const marker = '.next-portal-rust';
 
+// Contrat de la démo, indépendant du code de la grille mesurée.
+const reference=['cpu','ram','raid','settings','storage','dockhand',null,'beszel','freebox-delta',
+  null,'homebridge','myelectricaldata','weather','freetv',null,'dsm','tautulli','releases','clock',
+  'plex','seerr','bookorbit','agregarr','freshrss','posterizarr','radarr','sonarr','c411',null,
+  'prowlarr','deemix','github',null,'cloudflare','airvpn','c411-site','alerts'];
+const natives=['clock','weather','alerts','settings'];
+const positionsPath='/api/positions';
+
+function readCatalog(text) {
+  const [header,...lines]=text.trimEnd().split('\n');
+  assert.equal(header,'catalog-v1');
+  const catalog=new Map(lines.map(line=>{
+    const [id,encoded]=line.split(' ');
+    return [id,JSON.parse(Buffer.from(encoded,'base64'))];
+  }));
+  assert.equal(catalog.size,lines.length,'Module en double');
+  return catalog;
+}
+
+function themeImage(name) {
+  const file=path.join(__dirname,'..','site','themes',name);
+  assert(fs.lstatSync(file).isFile() && fs.realpathSync(file)===file,'Décor de démo non régulier');
+  return fs.readFileSync(file);
+}
+
+// Le rang public compte les null. Le rang dans le manifeste réserve les
+// cinq premières images aux cases libres, puis les suivantes aux absences.
+function gridService(catalog,read=themeImage) {
+  const positions=reference.map(id=>natives.includes(id) || catalog.has(id)?id:null);
+  const files=new Map([[positionsPath,Buffer.from(JSON.stringify({positions}))]]);
+  const {theme_decor:theme='espace'}=catalog.get('clock')?.interface?.apparence ?? {};
+  assert(theme===null || ['espace','nature'].includes(theme),'Collection de démo inconnue');
+  if (theme) {
+    let rank=0,free=0,reserved=5;
+    const number=i=>String(i).padStart(2,'0')+'.webp';
+    for (const [i,id] of positions.entries()) if (!id) {
+      const image=reference[i]===null?++free:++reserved;
+      files.set('/decors/'+theme+'/'+number(++rank),read(theme+'/'+number(image)));
+    }
+  }
+  return {positions,files,resolve(url) {
+    const name=new URL(url).pathname;
+    if (url===origin+name) return files.get(name);
+  }};
+}
+
 function prepare(input, output, compare) {
   const root = fs.realpathSync(input);
   const destination = path.join(fs.realpathSync(path.dirname(path.resolve(output))), path.basename(path.resolve(output)));
@@ -41,10 +87,15 @@ function prepare(input, output, compare) {
   }
   collect(root);
   // Séparer le code, les styles et les ressources des relevés JSON rejoués.
+  for (const [name,file] of files) {
+    assert(!/^\/(?:api|decors|themes)\//.test(name),'Ressource hors projection');
+    files.set(name,fs.readFileSync(file));
+  }
+  const grid=files.has('/portal/grille.js') && gridService(readCatalog(files.get('/portal/modules.txt').toString()));
+  if (grid) for (const [name,bytes] of grid.files) files.set(name,bytes);
   const assets = createHash('sha256');
   for (const name of [...files.keys()].sort()) {
-    const bytes = fs.readFileSync(files.get(name));
-    files.set(name,bytes);
+    const bytes = files.get(name);
     assets.update(name + '\0' + bytes.length + '\0').update(bytes);
   }
   const application = {files:files.size, sha256:assets.digest('hex')};
@@ -80,9 +131,10 @@ function prepare(input, output, compare) {
   }
   function resolve(url) {
     const target = new URL(url);
+    if (grid && grid.files.has(target.pathname) && !grid.resolve(url)) return;
     if (target.origin === origin) return files.get(target.pathname === '/' ? '/index.html' : target.pathname);
   }
-  return {resolve, fixtures, application, destination, previous};
+  return {resolve, fixtures, application, destination, previous, grid};
 }
 
 function provenance({application, previous}, protocol, playwright) {
@@ -124,18 +176,16 @@ function alertProjection(demo) {
   const hash = createHash('sha256');
   for (const name of spec.assets) hash.update(read('modules/alerts/' + name));
   assert.equal(spec.revision,hash.digest('hex').slice(0,16),'Ressources Alertes incohérentes');
-  const [header,...lines] = read('portal/modules.txt').trimEnd().split('\n');
-  assert.equal(header,'catalog-v1');
-  const catalog = new Map(lines.map(line => {
-    const [id,encoded] = line.split(' ');
-    return [id, JSON.parse(Buffer.from(encoded,'base64'))];
-  }));
-  assert.equal(catalog.size,lines.length,'Module en double');
+  const catalog = readCatalog(read('portal/modules.txt'));
   assert.deepEqual(catalog.get('alerts'),spec,'Manifeste Alertes incohérent');
   // Le module commun des ajouts ne crée pas de cadran. L’horloge ne s’ouvre pas.
   const keys = [...catalog.keys()].filter(id => id !== 'additions').sort();
   const ids = keys.filter(id => id !== 'clock' && catalog.get(id).assets.includes('widget.js'));
-  assert.equal(keys.length,31);
+  if (demo.grid) {
+    keys.push('settings');
+    keys.sort();
+    assert.deepEqual(keys,demo.grid.positions.filter(Boolean).sort(),'Catalogue et cases actives incohérents');
+  } else assert.equal(keys.length,31);
   assert.equal(ids.length,20);
   assert.deepEqual(ids,[...historicalIds,'alerts'].sort(),'Fenêtres natives inattendues');
   const {alerts} = JSON.parse(read('cadrans.json'));
@@ -159,7 +209,7 @@ function measurement(demo, version, alerts = false) {
   const metadata = provenance(demo, alerts ? 'alerts/2' : 2, version);
   const priority = alerts ? [...historicalPriority,'alerts'] : historicalPriority;
   if (demo.previous) assert.deepEqual(priority, demo.previous.priority, 'Séquence de fenêtres incompatible');
-  const mode = {metadata, priority, expected:alerts ? alertProjection(demo) : null};
+  const mode = {metadata, priority, expected:alerts ? alertProjection(demo) : null, positions:demo.grid?.positions};
   if (demo.previous) {
     // Un profil identique ne garantit pas que la passe a parcouru toutes les fenêtres.
     const {results} = demo.previous;
@@ -180,31 +230,50 @@ function measurement(demo, version, alerts = false) {
 }
 
 // Observer les positions peintes une fois la grille stabilisée, avant tout survol.
-function alertGrid() {
+function alertGrid(modern) {
   const rows = [...document.querySelectorAll('nav > div:not([hidden])')];
-  const keys = row => [...row.children].map(node => node.dataset.key);
+  const keys = row => [...row.children].map(node => node.dataset.key ?? null);
   const position = id => {
     const box = document.querySelector('nav [data-key="' + id + '"] .bubble').getBoundingClientRect();
     return {x:box.x+box.width/2, y:box.y+box.height/2, size:box.width};
   };
   const dial = document.querySelector('nav button[data-key=alerts][aria-haspopup=dialog]');
+  const positions=rows.flatMap(keys);
   return {
-    keys:rows.flatMap(keys), center:keys(rows[Math.floor(rows.length/2)]),
+    keys:modern?positions.filter(Boolean):positions, center:keys(rows[Math.floor(rows.length/2)]),
+    ...(modern && {positions,height:innerHeight,
+      inert:rows.flatMap(row=>[...row.children]).every((n,i)=>n.dataset.position===String(i) && (n.dataset.key ||
+        (n.matches('span.hex-decor[aria-hidden=true]') && n.tabIndex<0 && getComputedStyle(n).pointerEvents==='none' &&
+          !n.querySelector('a,button,[tabindex],.caption,.orbit-edge,.grid-glint'))))}),
     clock:position('clock'), plex:position('plex'), width:innerWidth,
     active:document.documentElement.dataset.motion !== 'off' && dial?.dataset.level === 'ok' &&
       dial.querySelector('.caption')?.innerText === 'Alertes' && !dial.hasAttribute('href')
   };
 }
 
-function phases({motion, dials, ids, grid}, {expected, priority}, errors) {
+function phases({motion, dials, ids, grid}, {expected, priority, positions}, errors) {
   assert(motion, 'Animations désactivées');
-  if (dials !== (expected ? 31 : 30) || ids.length !== (expected ? 20 : 19)) errors.push('Grille de démo incomplète');
+  if (positions) {
+    assert.equal(dials,37,'Grille de démo incomplète');
+    assert.deepEqual(ids,[...historicalIds,'alerts','settings'].sort(),'Fenêtres de démo inattendues');
+    assert.deepEqual(positions,positions.includes('github')?reference:reference.with(31,null),'Réservations de démo incorrectes');
+    assert.deepEqual(grid.positions,positions,'Ordre des 37 cases incorrect');
+    assert.deepEqual(grid.keys,positions.filter(Boolean),'Cadrans visibles incorrects');
+    assert(grid.inert,'Décor actif ou case déplacée');
+    assert(Math.abs(grid.clock.y-grid.height/2)<=1,'Horloge décentrée');
+    // Conserver les séries comparables. L’accès privé de Réglages n’est
+    // jamais sollicité, ni le repli Alertes sans bilan dans la série T1.
+    ids=ids.filter(id=>id!=='settings' && (expected || id!=='alerts'));
+  }
+  if ((!positions && dials !== (expected ? 31 : 30)) || ids.length !== (expected ? 20 : 19)) errors.push('Grille de démo incomplète');
   else if (!expected) assert.deepEqual(ids,historicalIds,'Fenêtres historiques incompatibles');
   assert(ids.every(id => /^[a-z0-9-]+$/.test(id)), 'Identifiant de fenêtre invalide');
   if (expected) {
     assert.deepEqual(ids,expected.ids,'Fenêtres de la projection Alertes incorrectes');
     assert.deepEqual([...grid.keys].sort(),expected.keys,'Cadrans visibles incorrects');
-    assert(grid.active && grid.keys.at(-1) === 'alerts','Alertes doit être actif en 31e position');
+    assert(grid.active && grid.keys.at(-1) === 'alerts','Alertes doit être actif en dernière position');
+  }
+  if (expected || positions) {
     const {center,clock,plex,width} = grid;
     const index = Math.floor((center.length-1)/2);
     assert.deepEqual(center.slice(index,index+2),['clock','plex'],'Couple central déplacé');
@@ -283,7 +352,16 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
   };
 }
 
-module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage,
+// Les lignes d'encre représentent les centres des pixels, d'où les deux
+// demi-pixels. Décider avant de diviser, puis convertir pour le diagnostic.
+function clockAlignment({edgeTop,edgeBottom,faceHeight},h,[first,last]) {
+  const offset=(first+last+1)*faceHeight-(edgeTop+edgeBottom)*h;
+  const scale=2*faceHeight;
+  return {withinPixel:scale>0 && Math.abs(offset)<=scale,delta:offset/scale};
+}
+
+module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage, gridService, readCatalog,
+  clockAlignment,
   measurement, phases, defects, gestureRelay, parseOptions, actionProfile, actionCounts, actionResult};
 
 // Exécuté dans le navigateur. Les dates de navigation, de clic et de rendu utilisent
@@ -590,6 +668,10 @@ async function snapshot(cdp) {
 }
 
 async function localPage(browser, demo, viewport, errors, requestStarted, deviceScaleFactor=1) {
+  // Les essais grille et fenêtres emploient directement la démo, sans
+  // répertoire de mesures. Seules les mêmes routes publiques sont ouvertes.
+  const service=demo.grid ?? (demo.resolve(origin+'/portal/grille.js') &&
+    gridService(readCatalog(fs.readFileSync(demo.resolve(origin+'/portal/modules.txt'),'utf8'))));
   const [width,height] = viewports[viewport];
   const touch = viewport !== 'desktop';
   const context = await browser.newContext({
@@ -604,14 +686,21 @@ async function localPage(browser, demo, viewport, errors, requestStarted, device
     const clock = new Date(demo.fixtures.timestamp*1000);
     await context.route('**/*', async route => {
       const request = route.request();
-      const file = request.method() === 'GET' && demo.resolve(request.url());
-      if (!file) {
+      const url=request.url(),name=new URL(url).pathname;
+      const get=request.method()==='GET';
+      const publicRoute=/^\/(?:api|decors|themes)\//.test(name);
+      const body=get && publicRoute && service && service.resolve(url);
+      const file=get && !publicRoute && demo.resolve(url);
+      if (!file && !body) {
         errors.push('Requête bloquée ou fichier absent');
         return route.abort();
       }
-      const delay = requestStarted(new URL(request.url()).pathname, fs.statSync(file).size);
+      const delay = requestStarted(name,body?body.length:fs.statSync(file).size);
       if (delay) await delay;
-      return route.fulfill({path:file, headers:{Date:clock.toUTCString()}});
+      const headers={Date:clock.toUTCString()};
+      if (body) return route.fulfill({body,contentType:name===positionsPath?'application/json':'image/webp',
+        headers:{...headers,'Cache-Control':'no-store'}});
+      return route.fulfill({path:file,headers});
     });
     const page = await context.newPage();
     page.setDefaultTimeout(4500);
@@ -674,7 +763,7 @@ async function run(browser, demo, result, mode) {
         ids:[...document.querySelectorAll('nav [aria-haspopup]')].map(e => e.dataset.key).sort()
       };
     });
-    if (mode.expected) result.startup.grid = await page.evaluate(alertGrid);
+    if (mode.expected || mode.positions) result.startup.grid = await page.evaluate(alertGrid,!!mode.positions);
     await screenshot('initial');
     const sequences = phases(result.startup,mode,errors);
     metrics.startup = await snapshot(cdp);
@@ -775,7 +864,8 @@ async function main() {
     ]
   };
   if(mode.compatibility)report.notes.push('Les appuis rapides suivent le mouvement à mi-vitesse. Les durées murales sont diagnostiques.');
-  if (mode.expected) report.notes.push('Projection native de 31 cadrans avec Alertes. Voix et notifications système neutralisées.');
+  if (mode.expected) report.notes.push('Projection de '+mode.expected.keys.length+
+    ' cadrans avec Alertes. Voix et notifications système neutralisées.');
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
     try {

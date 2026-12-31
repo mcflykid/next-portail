@@ -1,0 +1,176 @@
+export const reference=Object.freeze([
+  "cpu", "ram", "raid", "settings",
+  "storage", "dockhand", null, "beszel", "freebox-delta",
+  null, "homebridge", "myelectricaldata", "weather", "freetv", null,
+  "dsm", "tautulli", "releases", "clock", "plex", "seerr", "bookorbit",
+  "agregarr", "freshrss", "posterizarr", "radarr", "sonarr", "c411",
+  null, "prowlarr", "deemix", "github", null,
+  "cloudflare", "airvpn", "c411-site", "alerts"
+]
+);
+export const longueurs=Object.freeze([4,5,6,7,6,5,4]);
+const natifs=['clock','settings','alerts','weather'];
+let positions=reference;
+const disponibles=new Map(),retires=new Set();
+
+// Le manifeste numérote les cases libres de la projection publique dans
+// l’ordre de lecture. Les réservations des modules restent inchangées.
+let decor='espace', ordre=null;
+// Après une permutation, une même adresse peut désigner une autre image.
+// Les navigateurs réutilisent les pixels déjà décodés dans le document,
+// même avec Cache-Control: no-store. Seuls ces rangs exigent une relecture.
+const reaffectes=new Set();
+async function relire(image,frame,url) {
+  try {
+    const r=await fetch(url,{cache:'no-store',credentials:'omit',redirect:'error'});
+    if(r.status!==200 || r.headers.get('content-type')!=='image/webp')throw Error();
+    const blob=await r.blob();
+    if(!blob.size || blob.size>600*1024)throw Error();
+    if(frame.firstElementChild!==image || !frame.isConnected)return;
+    const src=URL.createObjectURL(blob);
+    image.onload=()=>{URL.revokeObjectURL(src);image.hidden=false};
+    image.onerror=()=>{URL.revokeObjectURL(src);image.remove()};
+    image.src=src;
+  } catch {image.remove()}
+}
+export function numeroDecor(index,plan=disponibles.size?disposition(disponibles):positions) {
+  if(!Number.isInteger(index) || index<0 || index>36 || index===18 || plan[index]!==null)return null;
+  if(ordre?.[index])return String(ordre[index]).padStart(2,'0');
+  let rang=0;
+  for(let i=0;i<=index;i++)if(i!==18 && plan[i]===null)rang++;
+  return String(rang).padStart(2,'0');
+}
+function illustrer(box,index,plan) {
+  const motif=numeroDecor(index,plan),frame=box.querySelector('.orbit');
+  const url=decor && motif ? '/decors/'+decor+'/'+motif+'.webp' : null;
+  if((frame.firstElementChild?.dataset.decor??null)===url)return;
+  frame.replaceChildren();
+  if(!url)return;
+  const image=new Image();
+  image.dataset.decor=url;
+  image.alt='';
+  image.hidden=true;
+  image.draggable=false;
+  image.onload=()=>{image.hidden=false};
+  image.onerror=()=>image.remove();
+  frame.append(image);
+  if(reaffectes.has(motif))void relire(image,frame,url);
+  else image.src=url;
+}
+export function appliquerDecor(nom) {
+  const valide=nom===null || (typeof nom==='string' && /^[a-z][a-z0-9-]{0,31}$/.test(nom));
+  const choix=valide?nom:null;
+  if(choix===decor)return valide;
+  decor=choix;
+  if(typeof document!=='undefined'){
+    const plan=disposition(disponibles);
+    for(const slot of document.querySelectorAll('nav .hex-decor[data-position]'))illustrer(slot,+slot.dataset.position,plan);
+  }
+  return valide;
+}
+function decoration(index,plan) {
+  const box=document.createElement('span');
+  box.className='hex-decor';
+  box.setAttribute('aria-hidden','true');
+  box.innerHTML='<span class="bubble"><span class="orbit"></span></span>';
+  illustrer(box,index,plan);
+  return box;
+}
+
+export function disposition(ids) {
+  return positions.map(id=>id!==null && ids.has(id)?id:null);
+}
+function placer(node,i,source) {
+  node.dataset.position=String(i);
+  if(source && node!==source) {
+    node.style.translate=source.style.translate;
+    node.style.clipPath=source.style.clipPath;
+  }
+  return node;
+}
+function selection() {
+  return disposition(disponibles).map((id,i,plan)=>placer(id?disponibles.get(id):decoration(i,plan),i));
+}
+
+export function construire(links,dials,centre) {
+  disponibles.clear();
+  for(const node of [...dials,...links,centre]){
+    if(!node || node.hidden || retires.has(node.dataset.key)) continue;
+    disponibles.set(node.dataset.key,node);
+  }
+  const slots=selection();
+  return [{key:'hexagone',name:'Applications',rows:longueurs.map(n=>slots.splice(0,n))}];
+}
+
+export function remplacer(previous,node) {
+  const id=node.dataset.key;
+  if(!retires.has(id))disponibles.set(id,node);
+  if(!previous?.isConnected || !previous.hasAttribute('data-position'))return;
+  previous.replaceWith(placer(node,previous.dataset.position,previous));
+}
+
+function redistribuer() {
+  if(typeof document==='undefined')return;
+  const slots=[...document.querySelectorAll('nav > div > [data-position]')];
+  if(slots.length!==37)return;
+  const focused=document.activeElement;
+  const plan=disposition(disponibles);
+  const moved=[];
+  for(const [i,old] of slots.entries()){
+    if((old.dataset.key??null)===plan[i]){
+      if(plan[i]===null)illustrer(old,i,plan);
+      continue;
+    }
+    const mark=document.createComment('');
+    const css={style:{translate:old.style.translate,clipPath:old.style.clipPath}};
+    old.replaceWith(mark);
+    moved.push({i,mark,css});
+  }
+  for(const {i,mark,css} of moved)mark.replaceWith(placer(disponibles.get(plan[i])??decoration(i,plan),i,css));
+  if(focused?.isConnected && focused!==document.activeElement)focused.focus({preventScroll:true});
+}
+
+// Une absence explicite retire seulement sa propre tuile. Les relevés en échec
+// n’entrent jamais dans la décision de placement.
+export function retirer(id) {
+  if(natifs.includes(id))return;
+  ordre=null;
+  retires.add(id);
+  disponibles.delete(id);
+  redistribuer();
+}
+
+// L’authentification et l’enregistrement appartiennent au client Réglages.
+// Ici, aucune requête, uniquement l’affichage du tableau public ou de son aperçu.
+export function appliquerPositions(value,rangs=null) {
+  if(!Array.isArray(value) || value.length!==37 || value[18]!=='clock')return false;
+  const seen=new Set();
+  for(const id of value){
+    if(id===null)continue;
+    if(!reference.includes(id) || seen.has(id))return false;
+    seen.add(id);
+  }
+  if(!natifs.every(id=>seen.has(id)))return false;
+  if(rangs!==null){
+    if(!Array.isArray(rangs) || rangs.length!==37)return false;
+    const total=value.filter(id=>id===null).length;
+    const vus=new Set();
+    for(const [i,n] of rangs.entries()){
+      if(value[i]!==null){if(n!==null)return false;continue}
+      if(!Number.isInteger(n) || n<1 || n>total || vus.has(n))return false;
+      vus.add(n);
+    }
+  }
+  if(ordre && !rangs) {
+    let rang=0;
+    for(const [i,id] of value.entries()) {
+      if(id!==null)continue;
+      rang++;
+      if(ordre[i]!==rang)reaffectes.add(String(rang).padStart(2,'0'));
+    }
+  }
+  ordre=rangs?.slice()??null;
+  positions=value.slice();
+  redistribuer();
+  return true;
+}

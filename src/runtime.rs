@@ -235,7 +235,9 @@ impl Runtime {
         let prior_points = self.history.project(&self.state, &mut public, &measures)?;
         let settings = &self.config.settings;
         let active = ctx.enabled("alerts") && settings.modules.iter().any(|m| m.id == "alerts");
-        let enabled = continuous && active && !ctx.simulated();
+        // La tuile native permet un bilan local sans donner de droits d'envoi.
+        let external = active && !settings.alertes.local_uniquement && !ctx.simulated();
+        let enabled = continuous && external;
         let mut result = if active {
             let legacy;
             let prior = if previous["_legacy"] == true {
@@ -250,7 +252,7 @@ impl Runtime {
             self.report = crate::report::Cache::default();
             Value::Null
         };
-        if active && !ctx.simulated() && previous["_report"]["postponed"].is_object() {
+        if external && previous["_report"]["postponed"].is_object() {
             result["postponed"] = previous["_report"]["postponed"].clone();
         }
         // Le bilan local suffit toujours. Une sélection éventuelle est
@@ -259,7 +261,7 @@ impl Runtime {
         let (mut ledger, notices) = if !continuous && !ctx.simulated() {
             // Le mode ponctuel ne peut pas suivre une livraison asynchrone.
             // Ne pas consommer une occurrence ou solder un essai du service.
-            let notices = if active {
+            let notices = if external {
                 previous["_notifications"].clone()
             } else {
                 Value::Null
@@ -292,7 +294,7 @@ impl Runtime {
                 result["report"]["notice"] = signal;
             }
             frame["_report"] = json!({"memory":result["memory"],"legacy":result["legacy"],"revision":result["revision"]});
-            if !continuous && !ctx.simulated() {
+            if !continuous && external {
                 let pending = crate::notifications::postpone(now, &result, settings);
                 if pending.as_object().is_some_and(|map| !map.is_empty()) {
                     frame["_report"]["postponed"] = pending;

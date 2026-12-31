@@ -1,3 +1,5 @@
+import {accueil} from './accueil.js';
+import {retirer} from './grille.js';
 import { modules, widgets, watchWidgets } from './modules.js';
 import {readPortal,readSheet,reconcileSheets,suspendSheets,portalClock} from './cache.js';
 import {readingTime} from './media.js';
@@ -277,7 +279,8 @@ function makeDial([id,name,color,shape]) {
   if(id!=='clock' && (source.icon || source.customIcon)) addLogo(button.querySelector('.dial'),source);
   if(!widgets.has(id) && source.assets?.includes('widget.js')) {
     button.dataset.key=id;
-    button.hidden=true;
+    button.disabled=true;
+    button.setAttribute('aria-label',name+' indisponible');
   } else if(passive) {
     button.dataset.key=id;
     button.setAttribute('role','img');
@@ -484,6 +487,7 @@ watchWidgets(id=>{
   } catch { console.warn('Activation du module interrompue',id) }
 },id=>{
   activeModules.delete(id);
+  retirer(id);
   if(selected?.dataset.key===id) void dismiss();
   const dial=dials.find(button=>button.dataset.key===id);
   if(dial) dial.hidden=true;
@@ -514,6 +518,7 @@ Promise.race([Promise.allSettled(initial),new Promise(resolve=>{deadline=setTime
     requestAnimationFrame(()=>{
       settle();
       grid.classList.replace('loading','ready');
+      accueil(grid);
     });
   });
 function syncVisibility(hidden=document.hidden) {

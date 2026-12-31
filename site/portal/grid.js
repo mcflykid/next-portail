@@ -1,5 +1,6 @@
+import {repartirTelephone} from './verticale.js';
 import {widgets} from './modules.js';
-import { arrangePages } from './layout.js';
+import {construire,remplacer} from './grille.js';
 import {cellOutline} from './backdrop.js';
 import {nav,motion,panel} from './ui.js';
 import {links, services} from './catalog.js';
@@ -62,7 +63,7 @@ function trackPointer(blocked) {
   }
   nav.addEventListener('pointermove',event=>{
     if(event.pointerType!=='mouse' || !fine.matches || !motion.matches) return;
-    target=event.target.closest('button[data-key],a[data-key]');
+    target=event.target.closest('[data-key]');
     if(!target) return clear();
     x=event.clientX;
     y=event.clientY;
@@ -71,7 +72,16 @@ function trackPointer(blocked) {
   nav.addEventListener('pointerleave',clear);
   nav.addEventListener('pointercancel',clear);
   document.addEventListener('focusin',event=>{
-    if(!nav.contains(event.target) || event.target.matches(':focus-visible')) clear();
+    if(!nav.contains(event.target)) return clear();
+    if(!event.target.matches(':focus-visible')) return;
+    clear();
+    // WebKit peut rétablir :focus-visible après une fermeture au toucher.
+    if(document.body.classList.contains('pointer-open')) return;
+    if(blocked() || !motion.matches || matchMedia('(forced-colors:active)').matches) return;
+    const border=event.target.querySelector('.orbit svg');
+    if(!border) return;
+    border.append(glint);
+    rotation=requestAnimationFrame(rotate);
   });
   fine.addEventListener('change',clear);
   document.addEventListener('visibilitychange',clear);
@@ -130,6 +140,8 @@ export function initGrid(dials) {
     pending=0;
     const row=pages[page]?.rows[0];
     if(!row) return;
+    // Le pas s’applique aux centres de la trame d’origine avant la projection.
+    for(const slot of nav.querySelectorAll('[data-position]'))slot.style.removeProperty('translate');
     const box=row.firstElementChild.getBoundingClientRect();
     const pitch=row.getBoundingClientRect().height;
     if(!box.width || !pitch) return;
@@ -152,7 +164,7 @@ export function initGrid(dials) {
     const maxHeight=(height-margin)/((rows.length-1)*Math.sqrt(3)/2+2/Math.sqrt(3));
     const cap=columns<=3 && rows.length<=3 ? 208 : 154;
     // Réserver un défilement uniquement aux fenêtres exceptionnellement basses.
-    const step=Math.min(cap,maxWidth,Math.max(56,maxHeight));
+    const step=Math.min(cap,maxWidth,Math.max(44,maxHeight));
     nav.style.setProperty('--columns',columns);
     nav.style.setProperty('--step',step+'px');
     nav.style.setProperty('--pitch',(step*Math.sqrt(3)/2)+'px');
@@ -205,20 +217,14 @@ export function initGrid(dials) {
       dial=dials.find(b=>b.dataset.key===id);
       center=shortcut || dial;
     }
-    const mode = short.matches ? 'short' : portrait.matches ? 'portrait' : 'order';
-    pages=arrangePages(mode, services, links, dials.filter(b=>!b.hidden), center);
-    if(!pages.length) pager.hidden=true;
+    pages=construire(links,dials,center);
     for(const group of pages) {
-      const {rows}=group;
-      const mid=Math.floor(rows.length/2);
-      group.columns=0;
-      group.rows=rows.map((nodes,i)=>{
+      if(portrait.matches) {
+        group.rows=repartirTelephone(group.rows);
+        group.columns=5;
+      } else group.columns=7;
+      group.rows=group.rows.map(nodes=>{
         const row=document.createElement('div');
-        // Une ligne de même parité que sa voisine doit être décalée.
-        // La rangée centrale conserve l’axe de l’horloge et de Plex.
-        const offset=(nodes.length-rows[mid].length+i-mid)%2!==0;
-        if(offset) row.classList.add('offset');
-        group.columns=Math.max(group.columns,nodes.length+Number(offset));
         row.append(...nodes);
         return row;
       });
@@ -300,7 +306,7 @@ export function initGrid(dials) {
     const next = active ? dial : shortcut;
     if (!next || next === center) return;
     const focused = document.activeElement === center;
-    center.replaceWith(next);
+    remplacer(center,next);
     center = next;
     if (focused) next.focus({ preventScroll: true });
   }

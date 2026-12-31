@@ -8,7 +8,7 @@ Sachez ce qui a changé, ce qui fonctionne encore et ce qui reste à vérifier. 
 
 ## Sur la grille
 
-Le rouge signale un incident critique actuel et confirmé. L’orange indique une dégradation. Le gris marque le manque d’observations et le vert des mesures récentes sans anomalie détectée. Clic, toucher, Entrée ou Espace ouvrent le rapport daté.
+La bordure jaune identifie une tuile native. La couleur de la cloche indique l’état du bilan. Le rouge signale un incident critique actuel et confirmé. L’orange indique une dégradation. Le gris marque le manque d’observations et le vert des mesures récentes sans anomalie détectée. Clic, toucher, Entrée ou Espace ouvrent le rapport daté.
 
 Le bilan présente les incidents en cours. Selon les données disponibles, choisissez **Points à vérifier**, **Rétablissements**, **Services vérifiés** ou **Ressources du serveur**. Les flèches permettent de parcourir les éléments d’une rubrique. **Retour** ramène au bilan. **Voir la fiche** ouvre le détail du module concerné quand celui-ci est disponible.
 
@@ -16,7 +16,7 @@ La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L�
 
 ## Accès et données
 
-Le collecteur produit le bilan à partir des seules données publiques des modules actifs, sans clé ni service tiers requis. Le navigateur relit normalement l’index toutes les 5 s avec ce cadran. Le bilan dépend des prochaines publications et des délais de confirmation, avec une validité maximale de trois minutes.
+La tuile reste présente. Ajoutez `alerts` à `modules` pour produire le bilan. Si l’ancienne configuration masquait ce module, la migration conserve ses réglages et limite le traitement au bilan local avec `alertes.local_uniquement`. Le collecteur produit le bilan à partir des seules données publiques des modules actifs, sans clé ni service tiers requis. Le navigateur relit normalement l’index toutes les 5 s avec ce cadran. Le bilan dépend des prochaines publications et des délais de confirmation, avec une validité maximale de trois minutes.
 
 Sans relevé exploitable, hors connexion ou après expiration, la cloche reste grise. Une collecte impossible ne prouve pas une panne. Ajoutez une source de mesures pour obtenir un diagnostic. Les seuils de l’exemple sont laissés vides et les canaux désactivés.
 

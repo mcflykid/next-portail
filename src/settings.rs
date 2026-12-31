@@ -6,6 +6,8 @@ use serde_saphyr::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod grid;
+
 pub const EXAMPLE: &str = include_str!("../config.example.yaml");
 pub const MAX_BYTES: usize = 128 * 1024;
 
@@ -22,6 +24,18 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 pub struct Settings {
     pub version: u8,
     pub apparence: Appearance,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub positions: Option<Vec<Option<String>>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub libres: Option<[usize; 5]>,
     pub categories: Vec<Category>,
     pub modules: Vec<Module>,
     pub raccourcis: Vec<Shortcut>,
@@ -45,6 +59,10 @@ pub struct Appearance {
     pub animation_fond: Background,
     #[serde(default, deserialize_with = "background_material")]
     pub matiere_fond: BackgroundMaterial,
+    #[serde(default, skip_serializing_if = "grid::default_choice")]
+    pub couleur_lueur: grid::Glow,
+    #[serde(default, skip_serializing_if = "grid::default_choice")]
+    pub theme_decor: grid::DecorTheme,
     #[serde(
         default,
         deserialize_with = "present",
@@ -57,7 +75,7 @@ pub struct Appearance {
     pub animations: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Background {
     #[default]
@@ -65,6 +83,8 @@ pub enum Background {
     Balayage,
     BalayageLibre,
     Fixe,
+    Circuit,
+    Interieur,
 }
 
 fn background_mode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Background, D::Error> {
@@ -72,11 +92,13 @@ fn background_mode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Background
         Some("balayage") => Background::Balayage,
         Some("balayage_libre") => Background::BalayageLibre,
         Some("fixe") => Background::Fixe,
+        Some("circuit") => Background::Circuit,
+        Some("interieur") => Background::Interieur,
         _ => Background::Pulse,
     })
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundMaterial {
     #[default]
@@ -286,6 +308,9 @@ impl BookOrbit {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alerts {
+    /// L'ancien module masqué reste sans sorties externes après migration.
+    #[serde(default, skip_serializing_if = "grid::default_choice")]
+    pub local_uniquement: bool,
     pub seuils: Vec<Threshold>,
     pub confirmation_s: u32,
     pub retablissement_s: u32,
@@ -372,6 +397,10 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "theme",
         "fond",
         "animation_fond",
+        "couleur_lueur",
+        "theme_decor",
+        "positions",
+        "libres",
         "matiere_fond",
         "image_fond",
         "accent",
@@ -472,7 +501,7 @@ impl Settings {
                 max_nodes: 16384, max_anchors: 0, max_aliases: 0,
             },
         };
-        let (settings, paths) =
+        let (mut settings, paths) =
             serde_saphyr::with_deserializer_from_str_with_options(text, options, |de| {
                 de.deserialize_with_path_map::<Self>()
             })
@@ -500,7 +529,7 @@ impl Settings {
         Ok(text)
     }
 
-    fn validate(&self, catalog: &BTreeSet<String>, paths: &PathMap) -> Result<(), Diagnostic> {
+    fn validate(&mut self, catalog: &BTreeSet<String>, paths: &PathMap) -> Result<(), Diagnostic> {
         let root = PathKey::new();
         let check = |ok: bool, path: &PathKey, field: &'static str| {
             if ok {
@@ -516,6 +545,13 @@ impl Settings {
             })
         };
         check(self.version == 1, &root, "version")?;
+        // Les copies du premier prototype ne portaient pas l'identité des décors.
+        // La fixer dans la forme canonique sans réécrire le document original.
+        match self.grid() {
+            Ok(grid) if self.positions.is_some() => self.libres = Some(grid.free()),
+            Ok(_) => {}
+            Err(field) => check(false, &root, field)?,
+        }
         let appearance = PathKey::from("apparence");
         let a = &self.apparence;
         check(label(&a.titre), &appearance, "titre")?;
@@ -572,7 +608,9 @@ impl Settings {
                 "id",
             )?;
             check(
-                m.afficher || !matches!(m.id.as_str(), "clock" | "weather"),
+                m.afficher
+                    || !(matches!(m.id.as_str(), "clock" | "weather")
+                        || (self.positions.is_some() && grid::native(&m.id))),
                 &p,
                 "afficher",
             )?;
@@ -588,7 +626,11 @@ impl Settings {
         for (i, s) in self.raccourcis.iter().enumerate() {
             let p = PathKey::from("raccourcis").join_index(i);
             check(
-                id(&s.id) && s.id != "additions" && !known(&s.id) && names.insert(s.id.as_str()),
+                id(&s.id)
+                    && s.id != "additions"
+                    && (self.positions.is_none() || !grid::native(&s.id))
+                    && !known(&s.id)
+                    && names.insert(s.id.as_str()),
                 &p,
                 "id",
             )?;

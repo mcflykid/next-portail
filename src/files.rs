@@ -26,8 +26,16 @@ pub(crate) fn temporary(root: &Path, purpose: &str) -> Result<PathBuf> {
 // Ni une destination apparue en concurrence, ni un arrêt entre deux noms
 // d’un même inode ne doivent compromettre la reprise. La fonction standard
 // rename_noreplace n’est pas encore stable avec le compilateur de ce projet.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    rename_mode(source, destination, false)
+}
+
+pub(crate) fn exchange(source: &Path, destination: &Path) -> std::io::Result<()> {
+    rename_mode(source, destination, true)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_mode(source: &Path, destination: &Path, swap: bool) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
     let source = path(source)?;
@@ -45,12 +53,24 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
                 source.as_ptr(),
                 libc::AT_FDCWD,
                 destination.as_ptr(),
-                libc::RENAME_NOREPLACE,
+                if swap {
+                    libc::RENAME_EXCHANGE
+                } else {
+                    libc::RENAME_NOREPLACE
+                },
             )
         }
         #[cfg(target_os = "macos")]
         {
-            libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL)
+            libc::renamex_np(
+                source.as_ptr(),
+                destination.as_ptr(),
+                if swap {
+                    libc::RENAME_SWAP
+                } else {
+                    libc::RENAME_EXCL
+                },
+            )
         }
     };
     if status != 0 {
@@ -60,7 +80,7 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn publish_new(_: &Path, _: &Path) -> std::io::Result<()> {
+fn rename_mode(_: &Path, _: &Path, _: bool) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 

@@ -60,6 +60,16 @@ test('Rotation Plex, les quatorze étapes anonymes passent et la sonde est synta
   assert.equal(syntax.status,0,syntax.stderr);
 });
 
+test('Rotation Plex, la socket privée appartient au collecteur arrêté avant sa suppression',()=>{
+  const start = probe.slice(probe.indexOf('start() {'),probe.indexOf('stop() {'));
+  const stop = probe.slice(probe.indexOf('stop() {'),probe.indexOf('absent() {'));
+  assert.match(start,/test ! -e "\$socket"[\s\S]*test ! -L "\$socket"[\s\S]*next-portal --network/);
+  assert.match(probe,/socket=\/tmp\/next-portail\.sock\ncheck_socket\(\) \{[\s\S]*test -S "\$socket"[\s\S]*test ! -L "\$socket"[\s\S]*1000:1000:700/);
+  assert.match(stop,/kill "\$app"\n  wait "\$app".*\n  check_socket\n  rm "\$socket"/);
+  assert.equal(probe.match(/rm "\$socket"/g)?.length,1);
+  assert.match(probe,/observe\(\) \{[\s\S]*\n  check_socket\n/);
+});
+
 for (const [name,phase,mutate] of [
   ['titre de la première source',1,(d,r)=>{r[0].title='Film-Jonquille';}],
   ['titre de la seconde source',6,(d,r)=>{r[1].title='Film-Iris';}],

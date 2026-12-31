@@ -38,6 +38,10 @@ html[data-theme=clair] #portal-backdrop {background:#9da4ae}
   transform:scale(1.25);
   opacity:.64;
 }
+/* La teinte agit uniquement sur la lumière. Le jaune conserve le dégradé d’origine. */
+#portal-backdrop[data-glow=bleu]::before {filter:hue-rotate(184deg) saturate(1.8)}
+#portal-backdrop[data-glow=rouge]::before {filter:hue-rotate(-43deg) saturate(2.6)}
+#portal-backdrop[data-glow=vert]::before {filter:hue-rotate(77deg)}
 @media (prefers-reduced-motion:no-preference) {
   html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=pulse]::before {
     animation:portal-pulse 7s ease-in-out infinite;

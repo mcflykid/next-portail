@@ -122,6 +122,76 @@ function traces(report,protocol,ids) {
   return rows;
 }
 
+// Compter les scénarios, sans confondre une seconde lecture ou une confirmation
+// locale avec un nouvel essai. Les détails et les messages restent hors du bilan.
+function engineVerdicts(group,code,report) {
+  const [,protocol,ids]=reports[group];
+  const motion=protocol==='motion/2', t8=group==='t8', dismiss=group==='dismiss';
+  const results=report?.results??[], rows=motion?[...results,...(report?.delayed??[])]:results;
+  const local=report?.profile==='local', allowed=ids.split(' ');
+  function tally(engine) {
+    // Croix : 24 cibles + 4 retards. Fond/Échap : 16. T8 : 4 formats.
+    // Appuis et mises à jour : 16 souris + 12 tactiles sur Chromium.
+    const expected=motion?28:dismiss?16:t8?4:engine==='chromium'?28:16;
+    const seen=new Set();
+    let observed=0, failed=0, incomplete=Boolean(report?.errors?.length);
+    for(const [index,entry] of rows.entries()) {
+      const row=motion?entry?.functional??entry?.real:entry;
+      if(row?.engine!==engine) continue;
+      observed++;
+      const {viewport,id}=row;
+      if(!['desktop','portrait','landscape','compact'].includes(viewport) ||
+         (!t8 && !allowed.includes(id))) incomplete=true;
+      let key=[viewport,id], refused=entry.passed===false || !!entry.errors?.length;
+      if(motion) {
+        const delayed=index>=results.length;
+        key.push(row.frames,delayed);
+        if(![1,2].includes(row.frames) || delayed!==row.delayed ||
+           (delayed && (id!=='deemix' || !['desktop','portrait'].includes(viewport))) ||
+           typeof entry.passed!=='boolean' || typeof entry.functional?.passed!=='boolean' ||
+           (local && (entry.real?.engine!==engine || typeof entry.real?.passed!=='boolean')) ||
+           (entry.confirmation && entry.confirmation.engine!==engine)) incomplete=true;
+        refused ||= entry.functional?.passed===false || entry.confirmation?.passed===false ||
+          (entry.real?.passed===false && entry.confirmation?.passed!==true);
+      } else if(t8) {
+        key=[viewport];
+        // Un format complet regroupe 20 ouvertures, 16 retours et 8 appuis précoces.
+        if(!Array.isArray(row.samples) || row.samples.length!==44 ||
+           row.samples.some(s=>typeof s?.passed!=='boolean') ||
+           ['first','reopen','early'].some((phase,i)=>
+             row.samples.filter(s=>s?.phase===phase).length!==[20,16,8][i])) incomplete=true;
+        if(Array.isArray(row.samples) && row.samples.some(s=>s?.passed===false)) refused=true;
+      } else if(dismiss) {
+        const proof=report.proofs?.find(p=>p?.index===index);
+        if(local && row.early && (proof?.check?.engine!==engine ||
+           typeof proof.check.passed!=='boolean')) incomplete=true;
+        if(local && proof?.check?.passed && proof.confirmation?.passed && proof.confirmation.engine===engine)
+          refused=false;
+        if(proof?.check?.passed===false || proof?.confirmation?.passed===false) refused=true;
+      } else {
+        const touch=engine==='chromium' && viewport!=='desktop';
+        if(row.input!=='mouse' && !(touch && row.input==='touch')) incomplete=true;
+        key.push(row.input);
+        if(group==='updates' && id==='plex') {
+          if(![1,2].includes(row.from)) incomplete=true;
+          key.push(row.from);
+        }
+      }
+      if(!motion && !Array.isArray(row.errors)) incomplete=true;
+      if(refused) failed++;
+      if(key.every(v=>['string','number','boolean'].includes(typeof v))) seen.add(key.join('/'));
+      else incomplete=true;
+    }
+    const complete=!incomplete && observed===expected && seen.size===expected;
+    return {expected,observed,failed,verdict:!complete?'incomplete':failed?'failed':'passed'};
+  }
+  const engines={chromium:tally('chromium'),webkit:tally('webkit')};
+  // Ne pas attribuer aux deux moteurs un succès si un refus reste inexpliqué.
+  if(code && Object.values(engines).every(s=>s.verdict==='passed'))
+    for(const s of Object.values(engines)) s.verdict='incomplete';
+  return engines;
+}
+
 function summary(group,code) {
   const profile=suite==='actions' && !actions.has(group)?'compatibility':suite;
   const base={group,code};
@@ -154,13 +224,17 @@ function summary(group,code) {
       const summary=fields(report.summary,'attempts repliesDuringPress renderedDuringPress peakDriftPx');
       const counts=fields(report.counts,'attempts passed real controlled early rest wallLate confirmations');
       if(profile==='local') Object.assign(counts,fields(report.counts,'performancePassed'));
-      console.log('NP_TIMING '+JSON.stringify({...host,...base,verdict:'diagnostic',summary,counts}));
+      const engines=engineVerdicts(group,code,report);
+      console.log('NP_TIMING '+JSON.stringify({...host,...base,verdict:'diagnostic',summary,counts,engines}));
     }
     if(!code) return;
     if(!failed.length) return emit({...base,verdict:'no-detail'});
     for(const row of failed) emit({...base,verdict:'failed',...row});
   } catch(e) {
-    if(profile) process.exitCode=1;
+    if(profile) {
+      process.exitCode=1;
+      base.engines=engineVerdicts(group,code);
+    }
     emit({...base,verdict:e.code==='ENOENT'?'missing':'invalid'});
   }
 }

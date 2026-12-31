@@ -2,6 +2,8 @@
 
 Travaillez sur une branche ciblée avec des données synthétiques. Gardez les intégrations facultatives. Le retrait d’un module doit arrêter ses appels et préserver les autres consommateurs d’une source partagée. Les identifiants de code sont en anglais et les commentaires en français.
 
+Suivez la [procédure 0.4.0](docs/procedure-04.md). Ouvrez une petite PR par changement cohérent. Indiquez le risque, le test avant et après correction, la migration éventuelle et le retour arrière. Faites revoir le code, les tests et toute évolution de seuil ou de workflow par un tiers. Un changement impose de renouveler les preuves concernées.
+
 ## Vérifier sa branche
 
 Utilisez Rust 1.101.0 avec rustfmt et Clippy, Node.js 26.15.1 comme en CI et Docker avec Compose v2 et Buildx. Depuis la racine du dépôt, sur un historique complet, préparez les dépendances verrouillées et les outils d’audit.
@@ -16,7 +18,7 @@ sh scripts/verify.sh --browser --security
 
 Sous Linux, les [tâches de vérification](.github/workflows/check.yml) indiquent les prérequis système de Playwright. Réservez les essais Docker à un banc isolé autorisé. Sélectionnez son contexte explicitement, vérifiez l’adresse du moteur et préparez les deux architectures selon [TESTS.md](TESTS.md). Un second banc x86 peut être nécessaire pour vérifier les processus Linux sans traduction.
 
-Avant tout envoi, contrôlez le [crochet](.githooks/pre-push), conservez les protections déjà en place et exécutez `sh scripts/verify.sh --release` sur un arbre propre. Cette commande utilise `NEXT_TEST_DOCKER_CONTEXT` et, si nécessaire, `NEXT_TEST_DOCKER_AMD64_CONTEXT`. Elle englobe la recette précédente, valide le Compose, construit les images et vérifie leur identité, leur inventaire, les trois profils, les rotations d’accès et la restauration.
+Avant tout envoi, contrôlez le [crochet](.githooks/pre-push), conservez les protections déjà en place et mesurez séparément les sept séries sur le banc représentatif avec `sh scripts/browser.sh benchmark`. Conservez leurs résultats par moteur. Sur un arbre propre, le crochet exécute ensuite `sh scripts/verify.sh --release`. Cette commande utilise `NEXT_TEST_DOCKER_CONTEXT` et, si nécessaire, `NEXT_TEST_DOCKER_AMD64_CONTEXT`. Elle lance la qualification fonctionnelle obligatoire des navigateurs, valide le Compose, construit les images et vérifie leur identité, leur inventaire, les trois profils, les rotations d’accès et la restauration.
 
 Pour rejouer uniquement les profils d’une image locale déjà contrôlée, exportez `DOCKER_CONTEXT` avec le contexte du banc. Définissez `image` avec sa référence locale et `identite` avec la valeur complète du champ `id` renvoyé par [attest.sh](scripts/attest.sh). Ne remplacez pas cette preuve par une nouvelle lecture du tag.
 
@@ -28,6 +30,10 @@ Décrivez le cas reproduit, le résultat et les limites. Pour un ajout graphique
 
 ## Publier une version
 
-Après revue et validation de la révision intégrée à `main`, créez le tag `vX.Y.Z` sur cette révision. La version doit correspondre à Cargo. Publiez d’abord une préversion GitHub associée au tag, avec les [sources correspondantes](THIRD_PARTY.md) dont le téléchargement anonyme et l’empreinte sont contrôlés. Laissez la précédente version stable en place.
+Appliquez le [classement des contrôles](docs/procedure-04.md#décision-de-livraison). Conservez le rapport de toute anomalie mineure qualifiée et indiquez son ticket et sa version corrective. Ne déclassez jamais une régression grave.
 
-Lancez manuellement le workflow [Image](.github/workflows/release.yml) sur `main` avec `X.Y.Z` sans préfixe. Il teste les images natives, les relit après envoi, assemble leur index dans GHCR et promeut `latest` en dernier. Vérifiez les empreintes des plateformes, de la version et du tag stable avant d’inscrire ces références dans la version GitHub et de la rendre stable. En cas d’incertitude, vérifiez les références réellement en ligne avant toute reprise. Le déploiement d’un serveur reste une opération distincte.
+La cible est la 0.4.0, sans publication intermédiaire de la 0.3.0. Utilisez 0.4.1 pour un correctif de la 0.4.0 et 1.0.0 pour la première version stable. Conservez les protections de branche et de tag. Exigez sur les SHA exacts proposé puis intégré les revues et contrôles obligatoires. Vérifiez la restauration, l’empreinte de retour et les paires BookOrbit en lecture seule avant de changer de version.
+
+Obtenez l’accord explicite de publication. Après revue et validation de la révision intégrée à `main`, créez le tag `vX.Y.Z` sur cette révision et conservez-le immuable. La version doit correspondre à Cargo. Publiez d’abord une préversion GitHub associée au tag, avec les [sources correspondantes](THIRD_PARTY.md) dont le téléchargement anonyme et l’empreinte sont contrôlés. Laissez la précédente version stable en place.
+
+Lancez manuellement le workflow [Image](.github/workflows/release.yml) sur `main` avec `X.Y.Z` sans préfixe. Il teste les images natives, les relit après envoi, assemble leur index dans GHCR et promeut `latest` en dernier. Vérifiez les empreintes des plateformes, de la version et du tag stable avant d’inscrire ces références dans la version GitHub et de la rendre stable. En cas d’incertitude, vérifiez les références réellement en ligne avant toute reprise. Le déploiement d’un serveur reste une opération distincte. Toute promotion utilise les artefacts vérifiés par empreinte, sans reconstruction. Aucune mise en production automatique.

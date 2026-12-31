@@ -90,3 +90,21 @@ test('WebKit sur écran tactile peut émettre un clic de compatibilité souris a
     {target:'voisin'},{trusted:false},{pointerType:'pen'},{pointerId:7},{type:'pointercancel'}
   ]) assert(check(contacts.with(i,{...contacts[i],...delta})).length);
 });
+
+test('WebKit tactile admet l’identifiant zéro uniquement pour une paire suivie du clic souris 1',()=>{
+  const contacts=['alerts','fermer'].flatMap(target=>contact(target,0).map(e=>
+    e.type==='click'?{...e,pointerType:'mouse',pointerId:1}:e));
+  const check=(events,engine='webkit')=>defects({...early,contacts:events},'alerts',false,{touch:true,engine});
+  assert.deepEqual(check(contacts),[]);
+  assert(check(contacts,'chromium').length);
+  assert(problems({...early,contacts},false).length);
+  for(const i of [0,1,3,4]) for(const delta of [
+    {pointerType:'mouse'},{pointerId:1},{pointerId:'0'},{trusted:false},{target:'voisin'}
+  ]) assert(check(contacts.with(i,{...contacts[i],...delta})).length);
+  for(const i of [2,5]) for(const delta of [
+    {pointerType:'touch',pointerId:0},{pointerId:0},{pointerType:undefined,pointerId:undefined},
+    {trusted:false},{target:'voisin'}
+  ]) assert(check(contacts.with(i,{...contacts[i],...delta})).length);
+  for(const pointerId of [-1,null,undefined]) assert(check(contacts.map(e=>
+    e.type==='click'?e:{...e,pointerId})).length);
+});

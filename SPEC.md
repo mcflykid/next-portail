@@ -2,7 +2,19 @@
 
 L’objectif est un tableau de bord public francophone, fluide et configurable, qui conserve les usages de l’installation 0.1.0 et s’installe avec Docker et Compose. Cette spécification décrit la cible. [ETAT](ETAT.md) distingue les preuves des travaux à faire. Les arbitrages les plus récents priment sur les anciens.
 
+## Priorité 0.4.0 · 31 décembre 2026
+
+La livraison visée passe directement de la 0.1.0 à la 0.4.0. Les critères suivants priment sur les choix historiques de la 0.3.0. Conserver les fenêtres, les gestes applicables, les collectes, les protections et les maquettes validées.
+
+- Une grille unique de 37 positions, rangées 4-5-6-7-6-5-4 et espacement radial de référence de 9,3 à 8 px. Sur téléphone en portrait, utiliser 3-4-5-4-5-4-5-4-3 dans le même ordre de lecture. Horloge fixe au centre. Horloge, Météo, Alertes et Réglages ont un liseré jaune et restent présents. Conserver les autres couleurs.
+- Les cases libres et réservées sont purement décoratives en consultation, sans cadre, halo, survol ni action. Les tuiles fonctionnelles gardent le reflet du cadre. Réutiliser les quatre matières, l’onde issue de l’horloge derrière les tuiles, Circuit et la lueur intérieure de 20 s. Proposer le jaune par défaut, le bleu, le rouge et le vert. Préserver le mouvement réduit.
+- Le décor par défaut est Espace. Proposer Nature et les [collections numérotées](docs/guide.md#installer-une-collection-de-décors) sous manifeste YAML. Seules les images reconstruites nécessaires au décor actif sont publiques.
+- Authentifier la modification de l’apparence et le déverrouillage de la grille. Autoriser les échanges de tuiles actives et des cinq décors libres, au pointeur, au toucher et au clavier. Protéger l’horloge et les réservations. Conserver la disposition au redémarrage. Vérifier la révision, le catalogue, les droits et la session avant le remplacement atomique du YAML.
+- Préserver chaque raccourci accessible et ses protections dans le menu contextuel de Réglages, sans connexion supplémentaire ni case ajoutée. Aucune liste vide. Les liens restent modifiables uniquement par le propriétaire dans le fichier privé.
+
 ## Priorité 0.3.0 · 30 décembre 2026
+
+Historique de conception. Pour les points incompatibles, appliquer les critères 0.4.0 ci-dessus.
 
 La version intermédiaire 0.2.0 ne sera ni publiée ni installée. Les critères suivants remplacent les exigences antérieures incompatibles. Les parcours transversaux et contrôles de confidentialité restent obligatoires.
 
@@ -28,21 +40,21 @@ La version intermédiaire 0.2.0 ne sera ni publiée ni installée. Les critères
 | D03 | 01 coordonne les rôles 02 à 10, répartit les fichiers et organise les revues indépendantes. |
 | D04 | Une version stable se déploie par `latest`. Conserver aussi version, commit et digest immuable. Vérifier Linux amd64 et arm64, essai vierge, mise à niveau et retour arrière sur copie. |
 | D05 | Première installation utile sans API, procédure guidée, modèles fictifs. Lors des mises à jour préserver choix, données et protections. |
-| D06 | L’application n’interroge Docker que par le relais de lecture seule `proxy-portail`. Aucun socket, privilège ou montage général. Sans relais, le reste fonctionne. |
+| D06 | L’application n’interroge Docker que par le relais de lecture seule `proxy-portail`. Aucun socket Docker, privilège ou montage général. Sans relais, le reste fonctionne. |
 | D07 | Stack limitée à `compose.yaml` et `.env`. Dans un dossier appdata dédié, conserver `config.yaml` et SQLite privé versionné. Secrets, infrastructure et autorisations restent dans `.env`. |
 
 ## Expérience et données
 
 | Décision | Critère de réception |
 |---|---|
-| D08 | Grille décalée, icônes réelles locales, raccourcis et ordre configurables. Pages horizontales, sans défilement vertical aux tailles de référence. Conserver le couple Horloge/Plex et les variantes compactes. Le zoom appartient au navigateur. Garder le pincement natif, les gestes de pagination et la taille automatique de la grille. |
-| D09 | Lecture anonyme identique pour tous. Filtrer les champs sur le serveur y compris JSON, caches, erreurs et liens. Chaque service garde ses protections. Aucun compte dans le portail. |
+| D08 | Une grille commune, horloge centrale fixe et positions persistantes. Plex est voisin par défaut. Conserver l’adaptation à l’écran, le zoom et le pincement natifs. |
+| D09 | Chaque visiteur consulte la même vue. Filtrer sur le serveur les données, JSON, caches, erreurs et liens avant publication. Préserver les protections des services. L’accès privé aux seuls Réglages exige une origine HTTPS exacte et une paire valide fournie par la pile en mode réseau. Aucun accès privé en démonstration. |
 | D10 | Identité, fond, accent, flou, espacement, thème auto/clair/sombre et animations configurables. Rendu initial fidèle. Mouvement réduit respecté. |
-| D11 | Le cœur fournit cadrans, fenêtres, état et interactions communes. Les modules apportent leurs relevés et actions autorisées. Horloge et Météo natives restent présentes. Retirer un module ou indiquer `afficher: false` sur une entrée facultative arrête ses collectes propres et retire ses données publiques. Ses dépendances encore utiles restent actives. L’absence du booléen conserve le comportement initial. |
+| D11 | Le cœur fournit cadrans, fenêtres, état et interactions communes. Les modules apportent leurs relevés et actions autorisées. Horloge, Météo, Alertes et Réglages restent présents. Retirer un module ou indiquer `afficher: false` sur une entrée facultative arrête ses collectes propres et retire ses données publiques. Ses dépendances encore utiles restent actives. L’absence du booléen conserve le comportement initial. |
 | D12 | S, M, L, XL dimensionnent uniquement la fenêtre. Textes longs, extrêmes et données absentes ne doivent masquer aucune commande. |
-| D13 | Navigation manuelle mémorisée par flèches, clavier, pavé tactile et gestes. Aucune rotation des pages principales. |
+| D13 | Conserver les gestes, boutons, flèches et pavé tactile dans les fenêtres et galeries. La grille principale tient sur une seule page. |
 | D14 | Une seule modale centrée. Préserver ouverture depuis l’icône, fermeture inverse, croix, fond, Échap, focus, orientation et clics modifiés. |
-| D15 | Menu au clic secondaire, appui long et clavier. Selon le contexte, ouvrir, actualiser la vue, rejoindre le lien public et lire les informations. Aucune commande privée. |
+| D15 | Menu au clic secondaire, appui long et clavier. Selon le contexte, ouvrir, actualiser la vue, rejoindre le lien public et lire les informations. Aucune mutation depuis le menu public. |
 | D16 | État à jour, périmé, partiel, indisponible, en attente ou non configuré. Séparer tentative, dernier succès et panne prouvée. Historique SQLite borné, comparaisons jusqu’à un an selon les sources, sans dupliquer les séries Beszel. Aucun zéro inventé. Distinguer hôte et conteneur. |
 | D17 | Regrouper incidents et retours confirmés. Seuils, temporisation, silence, agrégation et rétablissement configurables. Navigateur limité au public. Canaux privés facultatifs Telegram, Discord, ntfy, SMTP, webhooks. Aucun envoi par défaut. |
 
@@ -51,7 +63,7 @@ La version intermédiaire 0.2.0 ne sera ni publiée ni installée. Les critères
 - **D18, D19, D20, D21, D22, D23** sont retirées avec l’application musicale. Conserver les fenêtres et états existants de Plex.
 - **D24, D25, D26, D27, D28** s’appliquent ensemble à la synthèse des événements publics. Prévoir DeepSeek, OpenRouter, OpenAI, Anthropic et une option locale existante. Pour chaque tâche autorisée, indiquer modèle, ordre borné, reprise du principal et limites d’usage. Distinguer soldes, quotas, frais mesurés et estimations en privé. Solde DeepSeek réservé à un canal privé si disponible. Budgets explicites global et par fournisseur, alertes et absence d’appel payant par défaut. Aucun tiers indispensable.
 - **D29, D30, D31, D32, D33, D34, D35, D36, D37, D38, D39, D40, D41** sont retirées. Aucun lecteur, trajet audio, téléchargement ou remplacement de Deemix.
-- **D42, D43** sont retirées. Ni Administration ni éditeur visuel. Aucun module Monitoring. Deemix et son Caddy, Dockhand et Beszel restent indépendants, consultables par raccourci et par les intégrations de lecture existantes. Aucune nouvelle exposition Beszel.
+- **D42, D43** sont retirées. Aucun module Administration. Le panneau privé se limite à l’apparence et à la disposition. Aucun module Monitoring. Deemix et son Caddy, Dockhand et Beszel restent indépendants, consultables par raccourci et par les intégrations de lecture existantes. Aucune nouvelle exposition Beszel.
 
 ## Personnalisation et intégrations
 
@@ -67,11 +79,11 @@ La version intermédiaire 0.2.0 ne sera ni publiée ni installée. Les critères
 | D51 | Une fenêtre BookOrbit, quatre rubriques publiques BD, Comics, Livres, Manga. Avant toute lecture ou tout comptage, contrôler le numéro et le nom exact désigné par [la clé privée](docs/modules/bookorbit.md#accès-et-données). Refuser les ambiguïtés et toute réaffectation automatique. Exclure Livres audio, les inconnues, leurs visuels, leurs totaux et les anciens caches, y compris si seul le nom autorisé change. |
 | D52 | Deux colonnes et deux rangées sur ordinateur. Quatre onglets horizontaux sur iPhone, dans les deux orientations. Sélection, pause, teinte et commandes indépendantes. |
 | D53 | Le geste suit le doigt et appartient à sa zone initiale. La couverture change d’ouvrage, la barre change de catégorie. Conserver les états sur rotation, annulation et actualisation, respecter le pincement et les gestes natifs. |
-| D54 | README par catégorie et fiches versionnées avec usage, visuel, états, clic, fenêtre, tailles, données, droits, erreurs, raccourci, variables et YAML validé. Les modules facultatifs absents ne collectent rien. Aucun `/catalogue`, aucun écran de réglage. Garder le registre technique. |
+| D54 | README par catégorie et fiches versionnées avec usage, visuel, états, clic, fenêtre, tailles, données, droits, erreurs, raccourci, variables et YAML validé. Les modules facultatifs absents ne collectent rien. Aucun `/catalogue` public. Accès à Réglages limité selon D09. Garder le registre technique. |
 
 ## D55 · Alertes
 
-Une icône ronde activable ouvre directement le même rapport français pour chaque visiteur, avec Entrée, Espace, toucher ou clic. Symbole, anneau et nom accessible stables. Un incident critique confirmé et actuel prime en rouge. Une dégradation vaut orange. Le gris signale l’insuffisance des mesures. Le vert requiert des observations récentes sans anomalie détectée.
+Lorsque `alerts` est configuré, la tuile native à bord jaune ouvre le même rapport français pour chaque visiteur, avec Entrée, Espace, toucher ou clic. La bordure et le nom accessible restent stables. La cloche indique l’état du bilan. Un incident critique confirmé et actuel prime en rouge. Une dégradation vaut orange. Le gris signale l’insuffisance des mesures. Le vert requiert des observations récentes sans anomalie détectée.
 
 Dans la fenêtre commune, annoncer immédiatement l’essentiel et la fraîcheur. Expliquer les impacts concrets, les usages encore vérifiés et les rétablissements datés. Conseiller seulement si les faits le permettent. Corréler les dépendances établies et distinguer panne, collecte impossible, données anciennes et hypothèse. Rendre accessibles aussi les ressources serveur. Distinguer pointe et saturation, mesure et estimation, synchronisation et état SMART. Ne jamais imputer une cause sans preuve. Permettre le passage à une fiche existante sans empiler les fenêtres. Le bilan demeure écrit et navigable au clavier. Le portail ne fournit aucune commande de lecture vocale et laisse les aides du navigateur et du système disponibles.
 

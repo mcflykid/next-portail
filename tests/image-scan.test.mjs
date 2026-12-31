@@ -166,7 +166,7 @@ function embedded(text) {
 }
 
 const settings = ['DSM_PASSWORD_API','FREEBOX_TOKEN_API','AIRVPN_DEVICE_API','BESZEL_USERNAME',
-  'PORTAL_AI_DEEPSEEK_KEY','PORTAL_AI_OPENAI_KEY','NEXT_NOTIFY_WEBHOOK_URL','NEXT_NOTIFY_SMTP_FROM',
+  'PORTAL_AI_DEEPSEEK_KEY','PORTAL_AI_OPENAI_KEY','PORTAL_SETTINGS_USER','PORTAL_SETTINGS_PASSWORD','PORTAL_SETTINGS_ORIGIN','NEXT_NOTIFY_WEBHOOK_URL','NEXT_NOTIFY_SMTP_FROM',
   'NEXT_LINK_PLEX','NEXT_DOCKER_URL','TZ'];
 
 test('accepte les noms de réglages présents dans le binaire sans valeur associée', () => {
@@ -298,5 +298,41 @@ test('la commande refuse une base factice et ne divulgue ni chemin ni contenu', 
     assert.equal(stdout,'');
     assert.match(stderr,/Image refusée/);
     assert(!stderr.includes(marker) && !stderr.includes(temp));
+  }
+});
+
+test('la couche refuse les images et manifestes de thème modifiés, absents ou supplémentaires',()=>{
+  for(const path of ['site/themes/espace/theme.yaml','site/themes/nature/36.webp']) {
+    for(const [reason,alter] of [
+      ['ressource différente de la révision',(files,i)=>{files[i].data[0]^=1}],
+      ['inventaire de couche incomplet',(files,i)=>files.splice(i,1)],
+      ['fichier interdit dans une couche',(files,i)=>files.push({...files[i],name:'site/themes/personnel/01.webp'})]
+    ]) {
+      const image=fixture({files:project=>{
+        const files=project[4];
+        const i=files.findIndex(entry=>entry.name===path);
+        assert.notEqual(i,-1,path);
+        alter(files,i);
+      }});
+      assert.throws(()=>scanImage(image,{arm64:trusted}),{name:'ImageError',message:reason});
+    }
+  }
+});
+
+test('la collision TZ= dans deux flux VP8 reste liée aux seuls octets épinglés',()=>{
+  assert.equal(scanImage(fixture(),{arm64:trusted}).layers,11);
+  for(const [leaf,offset] of [['10',29905],['27',8551]]) {
+    const name='site/themes/nature/'+leaf+'.webp';
+    const original=read(name);
+    assert.equal(original.toString('latin1',offset,offset+3),'TZ=');
+    for(const tamper of [files=>{
+      const entry=files.find(f=>f.name===name);
+      entry.data[40]^=1;
+    },files=>{
+      files.find(f=>f.name==='site/themes/espace/01.webp').data=original;
+    }]) {
+      const image=fixture({files:project=>tamper(project[4])});
+      assert.throws(()=>scanImage(image,{arm64:trusted}),{name:'ImageError',message:'marqueur confidentiel'});
+    }
   }
 });

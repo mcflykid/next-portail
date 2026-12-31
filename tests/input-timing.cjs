@@ -235,7 +235,12 @@ function directGestures(events,id,input,engine,control='fermer') {
       if(e.pointerType==null && e.pointerId==null) return true;
       if(input==='touch' && e.pointerType==='mouse' && e.pointerId===1) return true;
     }
-    return e.pointerType===input && Number.isSafeInteger(e.pointerId) && e.pointerId>0 &&
+    // WebKit macOS peut numéroter le contact tactile 0 avant le clic souris 1.
+    // Le même identifiant reste obligatoire sur les deux temps de l'appui.
+    const click=events[i<3?2:5];
+    const zero=engine==='webkit' && input==='touch' && e.pointerId===0 &&
+      click?.pointerType==='mouse' && click.pointerId===1;
+    return e.pointerType===input && Number.isSafeInteger(e.pointerId) && (e.pointerId>0 || zero) &&
       e.pointerId===events[i<3?0:3].pointerId;
   });
 }

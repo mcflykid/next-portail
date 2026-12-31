@@ -120,8 +120,13 @@ const textures=new Map([
 // L’image opaque remplit le tracé existant. Les rainures, l’éclairage et
 // les cartes sont sur d’autres couches. Aucun calcul de pixels à l’ouverture.
 function nativePlate(layer,mode,material) {
-  layer.dataset.mode=['fixe','balayage','balayage_libre'].includes(mode)?mode:'pulse';
+  layer.dataset.mode=['fixe','balayage','balayage_libre','circuit','interieur'].includes(mode)?mode:'pulse';
   const file=textures.get(material);
+  // Un changement de lumière ou de mouvement conserve la matière déjà chargée.
+  if(file && layer.dataset.material===material) return;
+  layer.querySelector('#plate-cell').setAttribute('fill','url(#plate-face)');
+  layer.querySelector('#plate-material')?.remove();
+  layer.dataset.material='plastique';
   if(!file) return;
   const defs=layer.querySelector('defs');
   const tiles=[0,1,2,3].map(i=>`<pattern id="plate-tile-${i}" patternUnits="userSpaceOnUse"
@@ -147,17 +152,17 @@ function nativePlate(layer,mode,material) {
 }
 
 export let backdropReady;
-export function installBackdrop({mode,material,image}={}) {
+export function installBackdrop({mode,material,image,glow}={}) {
   const layer=document.getElementById('portal-backdrop')??makeBackdrop();
-  layer.querySelector('img')?.remove();
-  layer.querySelector('#plate-cell').setAttribute('fill','url(#plate-face)');
-  layer.querySelector('#plate-material')?.remove();
-  layer.dataset.material='plastique';
+  layer.dataset.glow=['bleu','rouge','vert'].includes(glow)?glow:'jaune';
   const native=()=>nativePlate(layer,mode,material);
   let url;
   if(typeof image==='string' && image.trim()) {
     try {url=new URL(image,document.baseURI)} catch { /* Repli sur la plaque. */ }
   }
+  const current=layer.querySelector('img');
+  if(current && !current.hidden && current.src===url?.href) return;
+  current?.remove();
   if(!url || url.origin!==location.origin || url.protocol!==location.protocol || url.username || url.password) {
     backdropReady=native();
     return;

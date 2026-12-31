@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash}=require('node:crypto');
 const playwright = require('playwright');
-const {localPage,origin} = require('./measure.cjs');
+const {localPage,origin,clockAlignment} = require('./measure.cjs');
 
 const compatibility=process.argv[3]==='--compatibility';
 assert(process.argv.length===(compatibility?4:3),'Arguments attendus pour honeycomb.cjs DEMO [--compatibility]');
@@ -26,10 +26,11 @@ const demo={fixtures:{timestamp},resolve(url) {
   if(target.origin===origin) return files.get(target.pathname==='/'?'/index.html':target.pathname);
 }};
 const [header,...catalog]=read('portal/modules.txt').trimEnd().split('\n');
-const expected=catalog.map(line=>line.split(' ')[0]).filter(id=>id!=='additions').sort();
+const published=catalog.map(line=>line.split(' ')[0]).filter(id=>id!=='additions').sort();
 assert.equal(header,'catalog-v1');
-assert.equal(expected.length,31);
-assert.equal(new Set(expected).size,31);
+assert.equal(published.length,31);
+const expected=[...published,'settings'].sort();
+assert.equal(new Set(expected).size,32);
 assert(expected.includes('alerts') && expected.includes('clock') && expected.includes('bookorbit'));
 
 // Mesurer les faces peintes. Les rectangles englobants de deux hexagones
@@ -50,7 +51,7 @@ function geometry(compact) {
   let captionY;
   const rows=[...document.querySelectorAll('nav > div:not([hidden])')].map(row=>{
     if(compact) row.querySelector('.bubble')?.scrollIntoView({block:'nearest',behavior:'instant'});
-    return [...row.querySelectorAll(':scope > [data-key]')].map(node=>{
+    return [...row.children].map(node=>{
       const id=node.dataset.key;
       const face=node.querySelector('.bubble');
       check(visible(node) && visible(face),id+' masqué');
@@ -59,12 +60,26 @@ function geometry(compact) {
       check(Math.abs(r.width/r.height-.895)<=.02,id+' · rapport largeur/hauteur '+r.width/r.height);
       check(r.left>=Math.max(0,limit.left)-1 && r.right<=Math.min(innerWidth,limit.right)+1 &&
         r.top>=Math.max(0,limit.top)-1 && r.bottom<=Math.min(innerHeight,limit.bottom)+1,id+' hors cadre');
+      const tile={id,x,y:y+main.scrollTop,w:r.width,h:r.height,slot:+node.dataset.position};
+      const orbit=node.querySelector('.orbit');
+      if(!id) {
+        check(node.matches('span.hex-decor[aria-hidden=true]') && node.tabIndex<0 &&
+          getComputedStyle(node).pointerEvents==='none' && getComputedStyle(orbit).filter==='none' &&
+          !node.matches(':hover,[data-modifiable],[role],[href]') &&
+          !node.querySelector('a,button,[tabindex],.caption,.grid-glint,svg') &&
+          !document.elementFromPoint(x,y)?.closest('[data-position]'),'Décor actif ou encadré');
+        return tile;
+      }
       check(document.elementFromPoint(x,y)?.closest('[data-key]')===node,id+' · centre inaccessible');
       const paths=node.querySelectorAll('.orbit svg path');
       check(paths[0]?.matches('path.orbit-edge'),id+' · contour sans classe dédiée');
       check(node.querySelectorAll('.orbit').length===1 && paths.length===1 &&
-        visible(paths[0]) && paths[0].getTotalLength()>0 && getComputedStyle(paths[0]).stroke!=='none',
+        getComputedStyle(orbit).opacity==='0' && paths[0].getTotalLength()>0 && getComputedStyle(paths[0]).stroke!=='none',
         id+' · contour unique absent');
+      const color=['settings','clock','weather','alerts'].includes(id)?'rgb(255, 213, 74)':
+        node.dataset.access==='server'||id==='releases'?'rgb(170, 114, 255)':
+          node.dataset.access==='lan'?'rgb(250, 88, 97)':'rgb(81, 153, 251)';
+      check(getComputedStyle(orbit).color===color,id+' · couleur du cadre');
       if(id!=='clock') {
         check(node.matches('button:enabled,a[href]') && !node.closest('[inert]'),id+' · cible inactive');
       }else{
@@ -85,36 +100,43 @@ function geometry(compact) {
       const range=document.createRange();
       range.selectNodeContents(title);
       check(new Set([...range.getClientRects()].map(line=>line.top)).size<=2,id+' · plus de deux lignes');
-      return {id,x,y:y+main.scrollTop,w:r.width,h:r.height};
+      return tile;
     }).sort((a,b)=>a.x-b.x);
   });
   main.scrollTop=start;
   const tiles=rows.flat();
-  const pair=rows.find(row=>row.length>1);
-  check(rows.length>1 && rows.every(row=>row.length) && pair,'Rangées manquantes');
-  const step=pair[1].x-pair[0].x;
+  const vertical=matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
+  const lengths=vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4];
+  check(rows.length===lengths.length && rows.every((r,i)=>r.length===lengths[i]),'Rangées incorrectes');
+  check(tiles.length===37 && tiles.every((t,i)=>t.slot===i) && tiles[18].id==='clock','Centre et indices');
+  check(tiles.filter(t=>!t.id).map(t=>t.slot).join(',')==='6,9,14,28,32','Cases libres de référence');
+  const step=document.querySelector('nav [data-key=clock]').getBoundingClientRect().width;
+  near(tiles[18].x,innerWidth/2,'Centre horizontal de l’horloge');
+  near(tiles[18].y,innerHeight/2,'Centre vertical de l’horloge');
+  // Facteurs calculés sur la référence radiale validée, arrondis au millionième.
+  // La compression est commune à la couronne et non à toute la rangée.
+  const scales=[1,.999940,.993349,.989501,.987339];
   for(const [i,row] of rows.entries()) {
+    const dy=i-Math.floor(rows.length/2);
     for(const [j,tile] of row.entries()) {
       near(tile.w,tiles[0].w,tile.id+' · largeur');
       near(tile.h,tiles[0].h,tile.id+' · hauteur');
-      near(tile.x-row[0].x,j*step,tile.id+' · pas horizontal');
-      near(tile.y,row[0].y,tile.id+' · rangée');
+      const dx=j-(row.length-1)/2;
+      const ring=Math.max(Math.abs(dy),Math.abs(dx)+Math.abs(dy)/2);
+      near(tile.x-tiles[18].x,dx*step*scales[ring],tile.slot+' · pas horizontal');
+      near(tile.y-tiles[18].y,dy*step*Math.sqrt(3)/2*scales[ring],tile.slot+' · pas vertical');
     }
-    if(!i) continue;
-    const previous=rows[i-1][0];
-    near(row[0].y-previous.y,step*Math.sqrt(3)/2,'Pas vertical');
-    near(Math.abs(row[0].x-previous.x)%step,step/2,'Décalage des rangées');
   }
   for(const [i,a] of tiles.entries()) for(const b of tiles.slice(i+1)) {
     const dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);
     const w=(a.w+b.w)/2,h=(a.h+b.h)/2;
     check(dx>=w-1 || dy>=h*(1-dx/(2*w))-1,a.id+' recouvre '+b.id);
   }
-  return tiles.map(tile=>tile.id).sort();
+  return tiles.map(tile=>tile.id).filter(Boolean).sort();
 }
 
-// Les deux pointes bleues et l'encre des chiffres sont lues dans le même PNG.
-// La boîte SVG du texte inclut des métriques de fonte invisibles à l'écran.
+// Au repos le liseré est transparent. Mesurer ses pointes sur le tracé et
+// l'encre réelle dans la capture, dans le même repère de pixels physiques.
 async function clockRows(bytes) {
   const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}));
   const canvas=document.createElement('canvas');
@@ -123,16 +145,15 @@ async function clockRows(bytes) {
   ctx.drawImage(image,0,0);
   image.close();
   const pixels=ctx.getImageData(0,0,w,h).data;
-  const border=[],digits=[],date=[];
+  const digits=[],date=[];
   for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
     const i=4*(y*w+x),r=pixels[i],g=pixels[i+1],b=pixels[i+2];
-    if(Math.abs(x-w/2)<w*.045 && b>115 && b>g*1.35 && g>r*1.35) border.push(y);
-    // Rester dans la face noire, à l'écart de l'anticrénelage des pans.
+    // Rester dans la face, à l'écart de l'anticrénelage des pans.
     if(x<w*.18 || x>w*.82 || y<h*.24 || y>h*.80 || r<80 || Math.abs(r-b)>20 || Math.abs(r-g)>15) continue;
     (y<h*.64?digits:date).push(y);
   }
   const span=rows=>[rows[0],rows.at(-1)];
-  return {h,border:span(border),digits:span(digits),date:span(date)};
+  return {h,digits:span(digits),date:span(date)};
 }
 
 async function clockCenter(page) {
@@ -146,18 +167,23 @@ async function clockCenter(page) {
       clock.resume();
     });
   };
-  const middle=([top,bottom])=>(top+bottom)/2;
   let original;
   try {
     for(const time of ['15:47','11:11','00:00','23:59']) {
       await setTime(new Date('2026-12-30T'+time+':00+01:00'));
       assert.equal(await face.locator('.dial text').textContent(),time);
-      const {h,border,digits,date}=await page.evaluate(clockRows,[...await face.screenshot()]);
-      assert(border[0]<h*.08 && border[1]>h*.92 && digits[1]-digits[0]>h*.1,'Contour ou chiffres absents');
+      const bounds=await face.evaluate(node=>{
+        const face=node.getBoundingClientRect(),edge=node.querySelector('.orbit path').getBoundingClientRect();
+        return {edgeTop:edge.top-face.top,edgeBottom:edge.bottom-face.top,faceHeight:face.height};
+      });
+      const {h,digits,date}=await page.evaluate(clockRows,[...await face.screenshot()]);
+      const {edgeTop,edgeBottom,faceHeight}=bounds;
+      assert(edgeTop*h<(h*.08+.5)*faceHeight && edgeBottom*h>(h*.92+.5)*faceHeight &&
+        digits[1]-digits[0]>h*.1,'Contour ou chiffres absents');
       assert(date[0]>digits[1]+1 && date[1]>date[0],'Date absente ou recouverte');
       assert.deepEqual(date,original??=date,'Déplacement de la date');
-      const delta=middle(digits)-middle(border);
-      assert(Math.abs(delta)<=1,time+' · écart entre encre et médiane de '+delta+' px physiques');
+      const {withinPixel,delta}=clockAlignment(bounds,h,digits);
+      assert(withinPixel,time+' · écart entre encre et médiane de '+delta+' px physiques');
     }
   } finally {await setTime(new Date(timestamp*1000))}
 }
@@ -174,6 +200,9 @@ function positions() {
 // ferait disparaître le départ prématuré du fond et la première taille peinte.
 function observeStart(compatibility) {
   let rescueCleared=false;
+  window.gridEvents=[];
+  window.addEventListener('portal-grid-ready',()=>window.gridEvents.push(
+    document.querySelectorAll('nav.ready > div > [data-position]').length));
   // En compatibilité, retenir seulement le secours visuel de la grille.
   // Une dépendance au relevé bloqué empêche alors toute révélation.
   if(compatibility) {
@@ -242,6 +271,7 @@ async function startup(browser,viewport,absent) {
     await page.waitForFunction(()=>window.startFrames.filter(f=>f.loaded).length>=2 &&
       !document.querySelector('nav').getAnimations().some(a=>a.pending || a.playState==='running'));
     const frames=await page.evaluate(()=>window.startFrames);
+    assert.deepEqual(await page.evaluate(()=>window.gridEvents),[37],'Accueil unique sur la grille prête');
     assert.equal(reads,absent?2:1);
     assert(errors.length<=Number(absent) && errors.every(e=>/^error Failed to load resource:.*503/.test(e)),
       'Erreur en dehors de la première lecture simulée');
@@ -377,7 +407,7 @@ async function proximity(page,settled) {
       const [x,y,w,h]=rect(n);
       return [n.dataset.key,{x:x+w/2,y:y+h/2,step:w,size:logo?.getBoundingClientRect().width,
         frame:[rect(n),rect(path),rect(n.querySelector('.caption')),getComputedStyle(path).strokeWidth],
-        fill:getComputedStyle(path).fill}];
+        fill:getComputedStyle(path).fill,opacity:+getComputedStyle(path.closest('.orbit')).opacity}];
     })));
   };
   await page.mouse.move(1,1);
@@ -427,24 +457,20 @@ async function proximity(page,settled) {
     assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
   }
   assert.equal(await glint.evaluate(g=>g.gradientTransform.animVal.numberOfItems),0,'Aucune rotation superposée');
-  const tint=await glint.evaluate(g=>{
-    const reference=document.createElement('span');
-    reference.style.color='color-mix(in srgb,'+getComputedStyle(g).color+' 5%,black)';
-    document.body.append(reference);
-    const fill=getComputedStyle(reference).color;
-    reference.remove();
-    return fill;
-  });
-  assert.equal(center.bookorbit.fill,tint,'Teinte centrale à 5 % de la couleur du trait sur noir');
+  assert.equal(center.bookorbit.fill,'rgba(0, 0, 0, 0)','Le survol ne recouvre pas la matière');
+  assert.equal(book.opacity,0);
+  assert.equal(center.bookorbit.opacity,1);
   const fixed=state=>{
     for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
   };
   fixed(center);
   const ratio=center.bookorbit.size/book.size;
   assert(ratio>1.05 && ratio<1.17,'Le logo survolé doit se détacher sans sortir de sa zone');
-  assert.notEqual(center.bookorbit.fill,book.fill);
+  assert.equal(center.bookorbit.fill,book.fill);
+  // BookOrbit termine le rayon de trois cases. Son voisin est sur le second anneau.
+  const adjacent=book.step*(3*.989501-2*.993349);
   const side=Object.keys(rest).find(id=>rest[id].size>0 && Math.abs(rest[id].y-book.y)<1 &&
-    Math.abs(Math.abs(rest[id].x-book.x)-book.step)<1);
+    Math.abs(Math.abs(rest[id].x-book.x)-adjacent)<1);
   assert(side && center[side].size>rest[side].size && center[side].size<rest[side].size*1.04,
     'Le voisin doit réagir beaucoup moins que la cible');
   await page.mouse.move(book.x+.38*(rest[side].x-book.x),book.y);
@@ -456,6 +482,7 @@ async function proximity(page,settled) {
     assert.equal(edge[id].size,p.size);
     assert.equal(center[id].fill,p.fill,id+' · aucun fond de survol à distance');
     assert.equal(edge[id].fill,p.fill,id+' · aucune teinte à distance après déplacement');
+    assert.equal(edge[id].opacity,0,id+' · aucun halo à distance après déplacement');
   }
   // Masquer l’onglet en pleine lecture annule volontairement les cadrans.
   // Tester le reflet entre deux relevés complets de la démo (période 5 s).
@@ -486,9 +513,18 @@ async function proximity(page,settled) {
   await glint.waitFor({state:'detached'});
   await page.mouse.move(rest.clock.x,rest.clock.y);
   const passive=await snapshot();
-  assert.equal(await glint.count(),0,'Aucun reflet sur l’horloge');
+  assert.equal(await glint.count(),1,'Un seul reflet sur le contour natif de l’horloge');
+  assert.equal(await glint.evaluate(g=>g.closest('[data-key]').dataset.key),'clock');
+  assert.equal(passive.clock.opacity,1);
   assert.equal(passive.clock.size,rest.clock.size);
   assert.equal(passive.clock.fill,rest.clock.fill);
+  const decor=page.locator('nav .hex-decor').first();
+  const box=await decor.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await settled();
+  assert.equal(await glint.count(),0,'Aucun reflet sur les cases décoratives');
+  assert(await decor.evaluate(n=>!n.matches(':hover') && !n.querySelector('.orbit-edge') &&
+    getComputedStyle(n.querySelector('.orbit')).filter==='none'));
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.mouse.move(book.x,book.y);
   const reduced=await snapshot();
@@ -496,7 +532,8 @@ async function proximity(page,settled) {
   fixed(reduced);
   assert.equal(reduced.bookorbit.size,book.size);
   assert.equal(reduced[side].size,rest[side].size);
-  assert.notEqual(reduced.bookorbit.fill,book.fill);
+  assert.equal(reduced.bookorbit.fill,book.fill);
+  assert.equal(reduced.bookorbit.opacity,1,'Le cadre reste visible en mouvement réduit');
   await page.mouse.move(1,1);
   await page.emulateMedia({reducedMotion:'no-preference'});
   assert.deepEqual(await snapshot(),rest);
@@ -542,10 +579,14 @@ async function exercise(browser,width,height) {
           const border=getComputedStyle(n.querySelector('.orbit path'));
           const caption=getComputedStyle(n.querySelector('.caption'));
           return {active:n===document.activeElement,stroke:border.stroke,category:border.color,
+            glint:!!n.querySelector('.grid-glint'),opacity:getComputedStyle(n.querySelector('.orbit')).opacity,
             mark:caption.textDecorationLine,outline:getComputedStyle(n).outlineStyle};
         });
         assert(focus.active && focus.outline==='none');
-        assert.equal(focus.stroke,focus.category,'Le focus conserve la couleur de la tuile');
+        assert.equal(focus.opacity,key?'1':'0','Le retour clavier seul conserve le cadre');
+        if(focus.glint && key) assert(focus.stroke.includes('#grid-reflection') && focus.stroke.endsWith(focus.category),
+          'Reflet du focus dans la couleur du cadre');
+        else assert.equal(focus.stroke,focus.category,'Couleur du cadre sans reflet');
         assert.equal(focus.mark,key?'underline':'none','Retour par '+(key??'pointeur'));
       }
     }
@@ -621,20 +662,18 @@ async function stableMaterial(page) {
       const mesh=document.querySelector('#plate-mesh');
       const transform=mesh.getScreenCTM();
       const points={};
-      for(const line of mesh.children) {
-        const tiles=document.querySelector(line.getAttribute('href')).children;
-        for(const cell of tiles) {
-          const x=transform.e+transform.a*(line.x.baseVal.value+cell.x.baseVal.value);
-          const y=transform.f+transform.d*line.y.baseVal.value;
-          if(x<0||y<0||x>innerWidth||y>innerHeight) continue;
-          const i=Math.round((x-box.left-box.width/2)*2/box.width);
-          const j=Math.round((y-box.top-box.height/2)/row.getBoundingClientRect().height);
-          const grain=cell.getAttribute('href');
-          const finish=cell.getAttribute('fill');
-          if(!document.querySelector(grain) || !document.querySelector(finish.slice(4,-1)))
-            throw Error('Échantillon ou reflet manquant');
-          points[i+','+j]=[grain,finish];
-        }
+      // La projection radiale aplatit les anciennes rangées en cellules.
+      for(const cell of mesh.children) {
+        const x=transform.e+transform.a*cell.x.baseVal.value;
+        const y=transform.f+transform.d*cell.y.baseVal.value;
+        if(x<0||y<0||x>innerWidth||y>innerHeight) continue;
+        const i=Math.round((x-box.left-box.width/2)*2/box.width);
+        const j=Math.round((y-box.top-box.height/2)/row.getBoundingClientRect().height);
+        const grain=cell.getAttribute('href');
+        const finish=cell.getAttribute('fill');
+        if(!document.querySelector(grain) || !document.querySelector(finish.slice(4,-1)))
+          throw Error('Échantillon ou reflet manquant');
+        points[i+','+j]=[grain,finish];
       }
       return points;
     });
@@ -751,8 +790,13 @@ async function appearance(browser) {
     await page.locator('nav.ready').waitFor();
   }
   const motion=async (names,state='running')=>{
-    const active=await layer.evaluate(n=>n.getAnimations({subtree:true})
-      .map(a=>a.animationName+' '+a.playState).sort());
+    const active=await layer.evaluate(n=>{
+      const all=n.getAnimations({subtree:true});
+      const waves=all.filter(a=>a.effect.target?.classList.contains('opening-wave'));
+      if(waves.length>1 || waves.some(a=>a.effect.getTiming().duration!==1040 ||
+         a.effect.getTiming().iterations!==1)) throw Error('Onde d’accueil multiple ou persistante');
+      return all.filter(a=>!waves.includes(a)).map(a=>a.animationName+' '+a.playState).sort();
+    });
     assert.deepEqual(active,names.map(name=>name+' '+state));
   };
   const sweep=['portal-east','portal-south'];
@@ -913,7 +957,7 @@ async function appearance(browser) {
       console.log(engine,'· mouvements et images personnelles');
       await appearance(browser);
       for(const [width,height] of [[1344,756],[1440,900],[820,1180],[1180,820],[390,844],[320,568],[844,390]]) {
-        console.log(engine,width+'×'+height,'· 31 alvéoles et BookOrbit');
+        console.log(engine,width+'×'+height,'· 37 alvéoles et BookOrbit');
         await exercise(browser,width,height);
       }
     } finally {await browser.close()}

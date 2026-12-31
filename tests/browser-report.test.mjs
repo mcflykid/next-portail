@@ -153,3 +153,92 @@ test('le relevé Ubuntu refuse un rapport de performance utilisé à la place du
   assert.deepEqual(lines.filter(x=>x.verdict!=='invalid').map(x=>x.profile),['compatibility','actions','actions','actions']);
   assert(lines.filter(x=>x.verdict!=='invalid').every(x=>x.performanceMeasured===false));
 });
+
+const formats=['desktop','portrait','landscape','compact'];
+const engines=['chromium','webkit'];
+const status=(expected,observed=expected,failed=0,verdict=failed?'failed':'passed')=>
+  ({expected,observed,failed,verdict});
+const probe={profile:'compatibility',performanceMeasured:false};
+
+function trajectory(engine,delayed) {
+  return formats.slice(0,delayed?2:4).flatMap(viewport=>
+    (delayed?['deemix']:['deemix','sonarr','bookorbit']).flatMap(id=>[1,2].map(frames=>({
+      passed:true,functional:{engine,viewport,id,frames,delayed,passed:true,private:marker}
+    }))));
+}
+
+test('les deux séries de croix distinguent le moteur en échec du moteur absent',t=>{
+  const f=fixture(t,'moving\t1\nmoving-alerts\t1\n');
+  const results=engines.flatMap(e=>trajectory(e,false)),delayed=engines.flatMap(e=>trajectory(e,true));
+  delayed[0].passed=delayed[0].functional.passed=false;
+  f.put('croix-rapide',{...probe,protocol:'motion/2',results,delayed});
+  f.put('croix-alertes',{...probe,protocol:'motion/2',results:trajectory('webkit',false),delayed:trajectory('webkit',true)});
+  const [first,second]=f.read('compatibility').filter(x=>x.verdict==='diagnostic');
+  assert.deepEqual(first.engines,{chromium:status(28,28,1),webkit:status(28)});
+  assert.deepEqual(second.engines,{chromium:status(28,0,0,'incomplete'),webkit:status(28)});
+});
+
+test('un rapport absent, une série dupliquée ou un refus global ne certifie pas les moteurs',t=>{
+  const f=fixture(t,'moving\t0\nmoving-alerts\t2\ndismiss\t1\n');
+  const results=engines.flatMap(e=>trajectory(e,false)),delayed=engines.flatMap(e=>trajectory(e,true));
+  const packet={...probe,protocol:'motion/2',results,delayed,counts:{attempts:56}};
+  f.put('croix-alertes',{...packet,errors:[marker]});
+  results[1]=results[0];
+  f.put('croix-rapide',packet);
+  const [first,second,missing]=f.read('compatibility',1).filter(x=>x.engines);
+  assert.deepEqual(first.engines,{chromium:status(28,28,0,'incomplete'),webkit:status(28)});
+  assert.deepEqual(second.engines, Object.fromEntries(engines.map(e=>[e,status(28,28,0,'incomplete')])));
+  assert.equal(missing.verdict,'missing');
+  assert.deepEqual(missing.engines,Object.fromEntries(engines.map(e=>[e,status(16,0,0,'incomplete')])));
+});
+
+test('T8 distingue les quatre formats complets d’une interruption et des erreurs sans message publiable',t=>{
+  const f=fixture(t,'t8\t1\n');
+  const samples=['first','reopen','early'].flatMap((phase,i)=>Array([20,16,8][i]).fill({phase,passed:true}));
+  const results=engines.flatMap(engine=>formats.map(viewport=>({engine,viewport,errors:[],samples})));
+  results[1].errors=[marker];
+  results[4].samples=samples.slice(0,-1);
+  f.put('mesures-alertes',{...probe,protocol:'alerts/2',results});
+  assert.deepEqual(f.read('compatibility')[0].engines,
+    {chromium:status(4,4,1),webkit:status(4,4,0,'incomplete')});
+});
+
+test('la confirmation locale complète un seul essai, la contre-épreuve refusée reste attribuée',t=>{
+  const f=fixture(t,'dismiss\t1\n');
+  const results=engines.flatMap(engine=>formats.flatMap(viewport=>
+    ['cpu','plex','bookorbit','weather'].map((id,i)=>({engine,viewport,id,early:i<2,passed:true,errors:[]}))));
+  const proofs=results.flatMap((r,index)=>r.early?[{index,check:{...r}}]:[]);
+  proofs[0].confirmation={...results[0]};
+  results[0].passed=false;
+  results[0].errors=[marker];
+  proofs[8].check.passed=false;
+  f.put('animation',{protocol:'dismiss/7',profile:'local',performanceMeasured:true,results,proofs});
+  assert.deepEqual(f.read('local')[0].engines,{chromium:status(16),webkit:status(16,16,1)});
+});
+
+test('les appuis maintenus couvrent les apports tactiles propres à Chromium et les deux transitions Plex',t=>{
+  const f=fixture(t,'early\t0\nupdates\t1\n');
+  const index=(cases)=>engines.flatMap(engine=>formats.flatMap(viewport=>
+    (engine==='chromium' && viewport!=='desktop'?['mouse','touch']:['mouse']).flatMap(input=>
+      cases.map(extra=>({engine,viewport,input,errors:[],...extra})))));
+  const cold=index(['airvpn','plex','bookorbit','weather'].map(id=>({id})));
+  const changes=index([{id:'plex',from:2},{id:'plex',from:1},{id:'bookorbit'},{id:'weather'}]);
+  changes.at(-1).errors=[marker];
+  f.put('fermeture',{...probe,protocol:'early-close/compatibility-1',results:cold,summary:{attempts:44}});
+  f.put('variations',{...probe,protocol:'updates/1',results:changes,summary:{attempts:44}});
+  const [early,updates]=f.read('actions');
+  assert.deepEqual(early.engines,{chromium:status(28),webkit:status(16)});
+  assert.deepEqual(updates.engines,{chromium:status(28),webkit:status(16,16,1)});
+});
+
+test('la preuve locale de croix conserve son couple et ne confond pas deux moteurs',t=>{
+  const f=fixture(t,'moving\t1\n');
+  const results=engines.flatMap(e=>trajectory(e,false)),delayed=engines.flatMap(e=>trajectory(e,true));
+  for (const pair of [...results,...delayed]) pair.real={...pair.functional};
+  results[0].real.passed=false;
+  results[0].confirmation={...results[0].functional};
+  delayed.at(-1).real.engine=marker;
+  f.put('croix-rapide',{profile:'local',performanceMeasured:true,protocol:'motion/2',results,delayed});
+  assert.deepEqual(f.read('local')[0].engines,
+    {chromium:status(28),webkit:status(28,28,0,'incomplete')});
+});

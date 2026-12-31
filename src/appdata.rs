@@ -14,6 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod migration;
+mod reglages;
+pub(crate) mod server;
+mod session;
+mod transport;
+
 fn invalid(field: &'static str, code: &'static str) -> Diagnostic {
     Diagnostic {
         field,
@@ -179,16 +185,21 @@ pub fn check(path: &Path) -> Result<()> {
 
 pub(crate) struct Configuration {
     path: PathBuf,
-    fingerprint: Option<[u8; 32]>,
+    pub(crate) fingerprint: Option<[u8; 32]>,
     pub settings: Arc<Settings>,
     pub normalized: Vec<u8>,
-    failed: bool,
+    pub(crate) failed: bool,
 }
 
 fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
     let mut settings = validate(bytes)?;
     let canonical = normalized(&settings)
         .map_err(|_| invalid("document", "configuration non reproductible"))?;
+    // Avant la première édition, interpréter les deux cas historiques sans
+    // réécrire le YAML ni remplacer sa forme intégrale dans la sauvegarde.
+    if settings.positions.is_none() {
+        settings = validate(&migration::prepare(bytes)?.candidate)?;
+    }
     // La sauvegarde reste complète. Tous les lecteurs du catalogue effectif
     // suivent le même parcours qu'après le retrait d'une entrée facultative.
     settings.modules.retain(|module| module.afficher);
@@ -275,6 +286,31 @@ impl Configuration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_alerts_are_local_in_memory_while_recovery_keeps_the_complete_source() {
+        let source=EXAMPLE.replace("raccourcis: []",concat!(
+            "  - {id: alerts, categorie: accueil, afficher: false}\n",
+            "  - {id: cpu, categorie: accueil, afficher: false, taille: L}\n",
+            "raccourcis: [{id: settings, nom: Aide, categorie: accueil, ordre: 1, url: 'https://example.invalid/aide'}]"
+        )).replace("  canaux: []","  canaux: [smtp]");
+        let old = validate(source.as_bytes()).unwrap();
+        let (active, backup) = checked(source.as_bytes()).unwrap();
+        assert!(active.alertes.local_uniquement);
+        assert!(active.alertes.canaux == old.alertes.canaux);
+        assert!(
+            active
+                .modules
+                .iter()
+                .any(|m| m.id == "alerts" && m.afficher)
+        );
+        assert!(!active.modules.iter().any(|m| m.id == "cpu"));
+        assert_eq!(active.raccourcis[0].id, "settings-2");
+        assert!(validate(&backup).unwrap() == old);
+        assert!(!old.alertes.local_uniquement);
+        let (again, second) = checked(&backup).unwrap();
+        assert!(again == active && second == backup);
+    }
+
     #[test]
     fn interrupted_seed_does_not_block_reuse_of_container_pid() {
         let dir = tempfile::tempdir().unwrap();

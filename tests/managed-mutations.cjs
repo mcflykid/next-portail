@@ -53,6 +53,10 @@ try {
       return 'clock '+Buffer.from(JSON.stringify(clock)).toString('base64');
     }));
   });
+  run('theme-prive',dir=>{
+    fs.mkdirSync(path.join(dir,'themes','essai'),{recursive:true});
+    fs.writeFileSync(path.join(dir,'themes','essai','theme.yaml'),'name: Essai');
+  });
   run('ressource',dir=>fs.writeFileSync(path.join(dir,'modules/bookorbit/private.json'),'{}'));
   run('historique',dir=>{
     const file=path.join(dir,'cadrans.json');

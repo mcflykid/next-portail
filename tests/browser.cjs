@@ -99,9 +99,16 @@ async function check(name) {
       for(const key of ['any','timeout']) Object.defineProperty(AbortSignal,key,{value:undefined});
       Object.defineProperty(AbortSignal.prototype,'throwIfAborted',{value:undefined});
     });
-    let testingCalendar=true;
+    let testingCalendar=true,positionsRead=0;
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
+      // Ce jeu historique ne possède aucun service de réglages. La demande
+      // publique doit tout de même partir sous WebKit sans AbortSignal.timeout.
+      if(url.origin==='https://mock.test' && route.request().method()==='GET' &&
+         ['/api/positions','/api/reglages'].includes(url.pathname)) {
+        if(url.pathname==='/api/positions') positionsRead++;
+        return route.fulfill({status:404,body:''});
+      }
       const file = path.resolve(root, url.pathname.slice(1) || 'index.html');
       if (url.origin !== 'https://mock.test' || !file.startsWith(root + path.sep) || !fs.existsSync(file)) {
         return route.abort();
@@ -143,17 +150,30 @@ async function check(name) {
         return visible;
       }));
       await q('nav.ready').waitFor();
-      assert.equal(await q('nav .bubble').count(),30);
+      assert.equal(positionsRead,1);
+      assert.equal(await q('nav .bubble').count(),37);
+      assert.deepEqual(await q('nav>div').evaluateAll(rows=>rows.map(r=>r.childElementCount)),
+        width>500?[4,5,6,7,6,5,4]:[3,4,5,4,5,4,5,4,3]);
+      assert.equal(await q('nav [data-position="18"]').getAttribute('data-key'),'clock');
+      assert.equal(await q('nav [data-key]').count(),32);
+      assert.equal(await q('nav .hex-decor').count(),5);
+      assert(await q('nav .hex-decor').evaluateAll(nodes=>nodes.every(node=>
+        node.getAttribute('aria-hidden')==='true' && node.tabIndex<0 && getComputedStyle(node).pointerEvents==='none' &&
+        !node.querySelector('a,button,[tabindex],.orbit-edge,.grid-glint') && !node.hasAttribute('data-key'))));
       for(const [id,title] of [['ram','RAM'],['freebox-delta','Freebox'],['myelectricaldata','MyElectricalData']]) {
         assert.equal(await q('nav [data-key='+id+'] .caption').textContent(),title);
       }
       const memory=q('nav [data-key=ram]');
       await memory.getByText('10 / 16 Go libres',{exact:true}).waitFor();
       assert.equal(await memory.getAttribute('aria-label'),'RAM · 10 / 16 Go libres');
-      assert.equal(await q('nav .orbit').count(),30);
-      assert.equal(await q('nav [aria-haspopup]').count(),19);
-      assert.equal(await q('nav [data-key=alerts],nav [data-key=additions]').count(),0);
-      assert(await q('nav .bubble').evaluateAll(nodes => {
+      assert.equal(await q('nav .orbit').count(),37);
+      assert.equal(await q('nav [aria-haspopup]').count(),21);
+      assert.equal(await q('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').count(),19);
+      assert.equal(await q('nav [data-key=additions]').count(),0);
+      for(const id of ['alerts','settings','clock','weather']) {
+        assert.equal(await q('nav [data-key='+id+'] .orbit').evaluate(n=>getComputedStyle(n).color),'rgb(255, 213, 74)');
+      }
+      assert(await q('nav [data-key] .bubble').evaluateAll(nodes => {
         // Tracé de référence indépendant du fond, côtés à ±50,1 et congés de rayon 11.
         const tokens=d=>d?.match(/[a-z]|-?[\d.]+/gi)?.join(' ');
         const shape=tokens('M-5.5 -54.7a11 11 0 0 1 11 0l39.1 22.575a11 11 0 0 1 5.5 9.525'+
@@ -169,11 +189,12 @@ async function check(name) {
             svg.getAttribute('viewBox')==='-52 -58 104 116' && svg.getAttribute('stroke')==='currentColor' &&
             svg.getAttribute('stroke-width')==='2.55' && Math.abs(parseFloat(style.strokeWidth)-2.55)<1e-10 &&
             tokens(face.getAttribute('d'))===shape && face.getAttribute('fill')==='#000' &&
-            painted.width>0 && painted.height>0 && face.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+            painted.width>0 && painted.height>0 && node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
             style.stroke===style.color && +style.strokeOpacity>0 && style.opacity==='1' &&
-            style.fill==='rgb(0, 0, 0)' && style.fillOpacity==='1';
+            style.fill==='rgba(0, 0, 0, 0)' && style.fillOpacity==='1' &&
+            getComputedStyle(svg.parentElement).opacity==='0';
         });
-      }),'Une face hexagonale noire et un seul contour visible par tuile');
+      }),'Un seul contour transparent au repos par tuile fonctionnelle');
       for (const dial of await q('nav [aria-haspopup]').all()) {
         const id = await dial.getAttribute('data-key');
         await dial.click();
@@ -181,8 +202,12 @@ async function check(name) {
         await page.mouse.move(1,1);
         if(id==='weather') await weatherCurve(page);
         if(id==='tautulli') await tautulliCalendar(page);
-        // La météo inscrit son heure dans sa propre illustration.
-        if(id!=='weather') {
+        // Le banc sans Alertes ni service de réglages montre les deux replis
+        // locaux. La météo inscrit son heure dans sa propre illustration.
+        if(id==='settings' || id==='alerts') {
+          await q('dialog').getByText(id==='settings'?'Accès non configuré':'Données indisponibles',{exact:true}).waitFor();
+          assert.equal(await q('dialog .readings time,dialog input').count(),0);
+        } else if(id!=='weather') {
           const footer=q('dialog > footer.readings');
           await footer.locator('time').first().waitFor();
           assert(await footer.evaluate((element,id)=>{
@@ -227,7 +252,7 @@ async function check(name) {
         await close.click();
         await q('dialog[open]').waitFor({state:'hidden'});
       }
-      console.log(name,width,'30 cadrans, 19 fenêtres');
+      console.log(name,width,'37 cases, 19 fenêtres historiques et deux replis natifs');
     }
     testingCalendar=false;
     await page.setViewportSize({width:320,height:350});
@@ -616,7 +641,9 @@ async function check(name) {
     await page.route('**/modules/additions/widget.js*',route=>route.abort());
     await page.reload({waitUntil:'commit'});
     await q('nav.ready').waitFor();
-    assert.equal(await q('nav .bubble').count(),29);
+    assert.equal(await q('nav .bubble').count(),37);
+    assert.equal(await q('nav [data-position="18"][data-key=clock]:disabled').count(),1);
+    assert.equal(await q('nav [data-key]:not(:disabled)').count(),31);
     for(const id of Object.keys(groups)) {
       const link=q('nav a[data-key="'+id+'"]');
       assert.equal((await link.locator('.caption').innerText()).toLowerCase(),id);
@@ -627,7 +654,9 @@ async function check(name) {
     await page.waitForTimeout(5100);
     await refresh();
     await q('nav [data-key=clock] text').first().waitFor();
-    assert.equal(await q('nav .bubble').count(),30);
+    assert.equal(await q('nav .bubble').count(),37);
+    assert.equal(await q('nav [data-position="18"][data-key=clock][role=img]').count(),1);
+    assert.equal(await q('nav [data-key]:not(:disabled)').count(),32);
     assert.equal(clockLoads,2);
     const mountedClock=await q('nav [data-key=clock]').elementHandle();
     releaseClock();
@@ -645,7 +674,8 @@ async function check(name) {
     // Une coupure sur la dépendance commune doit permettre la reprise des quatre vues.
     await page.unroute('**/modules/additions/widget.js*');
     await refresh();
-    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]').length===19);
+    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').length===19);
+    assert.equal(await q('nav [aria-haspopup]').count(),21);
     await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('/plex/style.css') && s.href.includes('retry=')));
     assert.equal(styleLoads,2);
     // La date de mesure de la fiche en cours survit à un échec de la suivante.
@@ -740,7 +770,8 @@ async function check(name) {
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     }
     await q('nav [data-key=clock] text').first().waitFor();
-    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]').length===19);
+    await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').length===19);
+    assert.equal(await q('nav [aria-haspopup]').count(),21);
     await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('/plex/style.css')));
     assert.equal(await q('link[href*="/plex/style.css"]').count(),1);
     assert.deepEqual([...recoveries.values()],[4,4,4]);

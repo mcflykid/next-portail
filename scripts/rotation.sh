@@ -170,15 +170,26 @@ key() {
   mv /run/secrets/changement "$PLEX_API_FILE"
 }
 remove_key() { rm "$PLEX_API_FILE"; }
+socket=/tmp/next-portail.sock
+check_socket() {
+  test -S "$socket"
+  test ! -L "$socket"
+  test "$(stat -c '%u:%g:%a' "$socket")" = 1000:1000:700
+}
 start() {
+  test ! -e "$socket"
+  test ! -L "$socket"
   read -r PORTAL_RUN </proc/sys/kernel/random/uuid
   export PORTAL_RUN
   next-portal --network /site /out </dev/null >>/tmp/journal 2>&1 &
   app=$!
 }
 stop() {
+  # Contrairement à une recréation de conteneur, ces redémarrages gardent /tmp.
   kill "$app"
   wait "$app" 2>/dev/null || test "$?" = 143
+  check_socket
+  rm "$socket"
   app=
 }
 absent() {
@@ -211,6 +222,7 @@ observe() {
     fi
     i=$((i+1)); test "$i" -lt 25; sleep 1
   done
+  check_socket
   test -s /appdata/config.yaml
   test -s /appdata/portail.sqlite3
   if ! test -f /tmp/initial; then cp /appdata/config.yaml /tmp/initial; fi

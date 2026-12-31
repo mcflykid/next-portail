@@ -31,10 +31,10 @@ for (const dir of ['src','site']) {
   assert(lstatSync(dir).isDirectory());
   visit(dir);
 }
-// Seuls les rendus 3D préparés de ces quatre supports sont distribuables.
+// Les fichiers des deux thèmes suivent la même liste fermée que les boîtiers.
 for(const [file,digest] of Object.entries(artworkDigests)) {
-  assert(expected.has(file),'Boîtier manquant');
-  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),digest,'Boîtier modifié');
+  assert(expected.has(file),'Illustration ou manifeste manquant');
+  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),digest,'Illustration ou manifeste modifié');
 }
 // Seuls les trois fichiers opaques préparés avec la distribution sont servis.
 for(const [name,digest] of [

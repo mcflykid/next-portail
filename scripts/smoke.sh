@@ -111,12 +111,13 @@ for rights in 0755 0777; do
 done
 echo 'Dossiers 0755 et 0777 refusés.'
 for mode in minimal partial demo; do
-  set -- --network
+  set -- "$candidate" --network
   modules=clock
   expected=2
   case "$mode" in
     partial) modules=clock,github,cpu; expected=4 ;;
-    demo) set -- --demo; expected=31 ;;
+    # Même une paire fictive complète ne doit pas ouvrir la gestion en démo.
+    demo) set -- -e PORTAL_SETTINGS_ORIGIN=https://essai.invalid -e PORTAL_SETTINGS_USER=demonstration -e PORTAL_SETTINGS_PASSWORD=private-sentinel-test "$candidate" --demo; expected=31 ;;
   esac
   kind=profile
   name=smoke-$owner-$mode
@@ -127,7 +128,7 @@ for mode in minimal partial demo; do
     --tmpfs /out:rw,noexec,nosuid,nodev,size=1280m,uid=1000,gid=1000,mode=0700 \
     --tmpfs /appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700 \
     -e PORTAL_APPDATA=/tmp/forbidden -e PLEX_API=private-sentinel-test \
-    -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$candidate" "$@")
+    -e PORTAL_MODULES="$modules" -e NEXT_LINK_GITHUB=https://example.org/ "$@")
   valid_id "$created"
   id=$created
   check_container "$id"
@@ -144,6 +145,9 @@ test "$uid:$gid" = 1000:1000
 for cmd in cargo rustc python python3 node; do if command -v "$cmd"; then exit 1; fi; done
 test ! -e /var/run/docker.sock
 test ! -e /tmp/forbidden
+test -S /tmp/next-portail.sock
+test ! -L /tmp/next-portail.sock
+test "$(stat -c '%u:%g:%a' /tmp/next-portail.sock)" = 1000:1000:700
 test -L /out/current
 permissions=$(stat -c '%a' /out)
 test "$permissions" = 700
@@ -155,20 +159,45 @@ for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock;
 done
 get() { wget -q -T 2 -O - "http://127.0.0.1:8080/$1"; }
 probe() {
-  printf '%s /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" "$2" |
-    nc -w 3 127.0.0.1 8080 > /tmp/response
-  awk -v status="$3" -v method="$1" '
+  case "$1:$2" in
+    POST:api/reglages/*|PATCH:api/reglages)
+      printf '%s /%s HTTP/1.1\r\nHost: essai.invalid\r\nOrigin: https://essai.invalid\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' "$1" "$2" ;;
+    *) printf '%s /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" "$2" ;;
+  esac | nc -w 3 127.0.0.1 8080 > /tmp/response
+  awk -v status="$3" -v method="$1" -v path="$2" '
     NR == 1 { ok = ($1 == "HTTP/1.1" && $2 == status) }
-    /^\r$/ { end = NR }
-    END { exit !(ok && end && (method != "HEAD" || end == NR)) }
+    /^\r$/ && !end { end = NR }
+    END { exit !(ok && end && ((method != "HEAD" && path !~ /^api\/reglages/) || end == NR)) }
   ' /tmp/response || { echo "Réponse HTTP inattendue ($1 /$2)." >&2; exit 1; }
   grep -iq '^Cache-Control: no-store[[:space:]]*$' /tmp/response
   grep -iq '^Content-Security-Policy:' /tmp/response
   grep -iq '^X-Content-Type-Options: nosniff[[:space:]]*$' /tmp/response
-  if grep -iq '^Server:' /tmp/response; then exit 1; fi
+  if grep -Eiq '^(Server:|Set-Cookie:)' /tmp/response; then exit 1; fi
+  # Un refus générique de Caddy ne prouve pas que le collecteur a répondu.
+  case "$2" in
+    api/*|decors/*) grep -iq '^Cross-Origin-Resource-Policy: same-origin[[:space:]]*$' /tmp/response ;;
+  esac
 }
 probe GET "" 200
 probe HEAD cadrans.json 200
+probe GET api/positions 200
+probe HEAD api/positions 200
+probe GET api/reglages 404
+probe PATCH api/reglages 404
+probe POST api/reglages/login 404
+probe POST api/reglages/logout 404
+probe HEAD decors/espace/01.webp 200
+grep -iq '^Content-Type: image/webp[[:space:]]*$' /tmp/response
+probe GET decors/nature/01.webp 404
+probe GET decors/espace/theme.yaml 404
+case "$2" in
+  minimal) last=33; outside=34 ;;
+  partial) last=31; outside=32 ;;
+  demo) last=05; outside=06 ;;
+esac
+get "decors/espace/$last.webp" > /tmp/served
+test -s /tmp/served
+probe GET "decors/espace/$outside.webp" 404
 for file in /out/current/portal/*.js /out/current/portal/*.css /out/current/portal/*.webp; do
   test -s "$file"
   probe HEAD "portal/${file##*/}" 200
@@ -179,6 +208,7 @@ for method in POST PUT PATCH DELETE OPTIONS TRACE; do
 done
 for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml portail.sqlite3 \
     .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 backup/manifest.json \
+    themes/espace/theme.yaml themes/espace/01.webp appdata/themes/espace/01.webp next-portail.sock \
     .public-a/site/cadrans.json .public-b/site/cadrans.json current/cadrans.json \
     icons/Next.svg portal/modules.TXT portal/debug.js portal/components.js.bak modules/clock/Module.json \
     portal/boitier-perso.webp modules/tautulli/style.css modules/additions/style.css modules/freebox-delta/style.css catalogue; do
@@ -216,9 +246,74 @@ PROBES
 const {execFileSync} = require('node:child_process');
 const [id, mode] = process.argv.slice(2);
 const run = (...args) => execFileSync('docker', args, {encoding:'utf8', stdio:['ignore','pipe','pipe']});
+const privateMarker = /private-sentinel-test|smoke-csrf-test|smoke-header-test/i;
+// Sur la démo, isoler la panne de socket sans toucher au portail en service.
+// Les deux sorties restent dans le tmpfs puis en mémoire dans le vérificateur.
+const proxy = String.raw`umask 077
+dir=$(mktemp -d /tmp/smoke-caddy.XXXXXX)
+pid=
+cleanup() {
+  status=$?
+  if test -n "$pid"; then
+    kill "$pid" || status=1
+    wait "$pid" || status=1
+  fi
+  rm -rf "$dir" || status=1
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+test ! -e /tmp/absente-smoke.sock
+test ! -L /tmp/absente-smoke.sock
+sed 's|^:8080 {$|:18080 {\
+  bind 127.0.0.1|;s|unix//tmp/next-portail\.sock|unix//tmp/absente-smoke.sock|g' \
+  /etc/caddy/Caddyfile > "$dir/Caddyfile"
+env -i PATH="$PATH" HOME="$dir" XDG_DATA_HOME="$dir" XDG_CONFIG_HOME="$dir" \
+  caddy run --config "$dir/Caddyfile" --adapter caddyfile </dev/null > "$dir/log" 2>&1 &
+pid=$!
+i=0
+until wget -T 1 -q -O /dev/null http://127.0.0.1:18080/cadrans.json; do
+  kill -0 "$pid"
+  i=$((i+1)); test "$i" -lt 10; sleep 1
+done
+printf 'PATCH /api/reglages HTTP/1.1\r\nHost: portail.invalid\r\nX-CSRF-Token: smoke-csrf-test\r\nX-Smoke: smoke-header-test\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' |
+  nc -w 3 127.0.0.1 18080 > "$dir/response"
+kill "$pid"
+wait "$pid"
+pid=
+cat "$dir/response"
+printf '\000'
+cat "$dir/log"`;
+function checkProxy(raw) {
+  const [response,log,...extra] = raw.split('\0');
+  if (extra.length || !log || !/^HTTP\/1\.1 502 /.test(response) ||
+      !response.includes('\r\n\r\n') || privateMarker.test(raw)) throw Error();
+  const entries = log.split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+  if (entries.some(item=>'request' in item || privateMarker.test(JSON.stringify(item))) ||
+      !entries.some(item=>item.level === 'error' && item.logger === 'http.log.error' &&
+        item.status === 502 && item.msg === 'dial unix /tmp/absente-smoke.sock: connect: no such file or directory')) throw Error();
+}
 try {
   const local = JSON.parse(run('exec',id,'cat','/out/cadrans.json'));
-  const page = JSON.parse(run('exec',id,'wget','-q','-O','-','http://127.0.0.1:8080/cadrans.json'));
+  const get = path => JSON.parse(run('exec',id,'wget','-q','-T','2','-O','-','http://127.0.0.1:8080/'+path));
+  const page = get('cadrans.json');
+  // Le registre des modules inclut les sources partagées. La grille ajoute
+  // les quatre natifs, même sans collecte ni accès aux Réglages.
+  const slots = [
+    'cpu','ram','raid','settings',
+    'storage','dockhand',null,'beszel','freebox-delta',
+    null,'homebridge','myelectricaldata','weather','freetv',null,
+    'dsm','tautulli','releases','clock','plex','seerr','bookorbit',
+    'agregarr','freshrss','posterizarr','radarr','sonarr','c411',
+    null,'prowlarr','deemix','github',null,
+    'cloudflare','airvpn','c411-site','alerts'
+  ];
+  const active = ['settings','clock','weather','alerts'];
+  if (mode === 'partial') active.push('cpu','github');
+  const positions = slots.map(slot=>mode === 'demo' || active.includes(slot) ? slot : null);
+  const appearance = get('modules/clock/module.json').interface.apparence;
+  if (appearance.theme_decor !== 'espace' || appearance.couleur_lueur !== 'jaune' ||
+      JSON.stringify(get('api/positions')) !== JSON.stringify({positions})) throw Error();
   const visible = 'additions airvpn docker_updates downloads dsm freebox location maintenance myelectricaldata plex raid releases requests storage system tautulli uploads vpn weather';
   const hidden = 'bookorbit disks operation services volumes waiting';
   for (const [index, keys] of [[local, visible+' '+hidden], [page, visible]]) {
@@ -229,9 +324,10 @@ try {
   if (mode === 'partial' && page.status.cpu.state !== 'unconfigured') throw Error();
   if (mode === 'demo' && (!page.weatherRevision ||
       Object.keys(page.versions).sort().join() !== 'additions,plex,releases,requests')) throw Error();
+  if (mode === 'demo') checkProxy(run('exec',id,'sh','-eu','-c',proxy));
   const logs = require('node:child_process').spawnSync('docker',['logs',id],{encoding:'utf8'});
   if (logs.error || logs.signal || logs.status !== 0 ||
-      (logs.stdout+logs.stderr).includes('private-sentinel-test')) throw Error();
+      privateMarker.test(logs.stdout+logs.stderr)) throw Error();
 } catch {
   console.error('Relevé ou journal non conforme pour le profil '+mode+'.');
   process.exitCode = 1;

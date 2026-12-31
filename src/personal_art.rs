@@ -14,6 +14,10 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+mod builtin_tests;
+pub(crate) mod collections;
+
 const ICON_LIMIT: usize = 1024 * 1024;
 const SVG_LIMIT: usize = ICON_LIMIT / 4;
 const BACKGROUND_LIMIT: usize = 4 * ICON_LIMIT;

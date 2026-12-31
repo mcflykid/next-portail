@@ -47,28 +47,51 @@ export function detailView({element,list,openDetail,signal}) {
   element(list,'button','Voir le processeur').onclick=()=>openDetail('cpu');
 }`;
 
-async function geometry(page,count) {
+async function geometry(page) {
+  // La redistribution verticale puis la projection radiale se font après
+  // l’événement de taille. Attendre leur effet, sans délai arbitraire.
+  await page.waitForFunction(()=>[...document.querySelectorAll('nav > div > [data-position]')]
+    .every(node=>node.style.translate!==''));
   const layout = await page.evaluate(()=>{
     const main=document.querySelector('main');
     const keys = {};
-    for(const node of document.querySelectorAll('nav > div:not([hidden]) > *')) {
+    const slots=[...document.querySelectorAll('nav > div:not([hidden]) > *')];
+    for(const [i,node] of slots.entries()) {
+      if(node.dataset.position!==String(i)) throw Error('Indice de case incorrect');
       const r=node.querySelector('.bubble').getBoundingClientRect();
-      keys[node.dataset.key ?? node.querySelector('.caption').textContent]={x:r.x+r.width/2,y:r.y+r.height/2,size:r.width,
-        fits:r.top>=0 && r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 &&
-          Math.abs(r.width-r.height*104/116)<1 && node.querySelector('.caption').getBoundingClientRect().bottom<=innerHeight+1};
+      const fits=r.top>=0 && r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 &&
+        Math.abs(r.width-r.height*104/116)<1;
+      if(!node.dataset.key) {
+        if(!fits || !node.matches('.hex-decor[aria-hidden=true]') || node.tabIndex>=0 ||
+           getComputedStyle(node).pointerEvents!=='none' || node.querySelector('a,button,.caption,.orbit-edge'))
+          throw Error('Décoration active ou hors cadre');
+        continue;
+      }
+      const title=node.querySelector('.caption');
+      const bounds=title.getBoundingClientRect();
+      keys[node.dataset.key]={x:r.x+r.width/2,y:r.y+r.height/2,size:r.width,
+        fits:fits && bounds.bottom<=innerHeight+1 && bounds.height<=2*parseFloat(getComputedStyle(title).lineHeight)+1 &&
+          title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1};
     }
-    return {keys,overflow:main.scrollHeight-main.clientHeight,horizontal:main.scrollWidth-main.clientWidth,
-      width:innerWidth,height:innerHeight,rows:document.querySelectorAll('nav > div:not([hidden])').length};
+    return {keys,positions:slots.map(n=>n.dataset.key??null),overflow:main.scrollHeight-main.clientHeight,
+      horizontal:main.scrollWidth-main.clientWidth,width:innerWidth,height:innerHeight,
+      vertical:matchMedia('(max-width: 600px) and (orientation: portrait)').matches,
+      rows:[...document.querySelectorAll('nav > div:not([hidden])')].map(r=>r.childElementCount)};
   });
   const size=layout.width+' × '+layout.height+', '+layout.rows+' rangées';
   assert(layout.overflow<=1,'Défilement vertical '+layout.overflow+' px à '+size);
   assert(layout.horizontal<=1,'Défilement horizontal '+layout.horizontal+' px');
-  assert.equal(Object.keys(layout.keys).length,count);
+  assert.deepEqual(layout.rows,layout.vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4]);
+  assert.equal(layout.positions.length,37);
+  assert.equal(layout.positions[18],'clock');
+  assert.equal(layout.positions.filter(v=>v===null).length,5);
+  assert.equal(Object.keys(layout.keys).length,32);
+  for(const id of ['clock','weather','alerts','settings']) assert.ok(layout.keys[id]);
+  assert(await page.locator('#pages').isHidden());
+  assert.equal(await page.locator('#pages small').textContent(),'1/1');
   for (const [id,r] of Object.entries(layout.keys)) assert(r.fits,id);
-  if (count>=30) {
-    const {clock,plex}=layout.keys;
-    assert(Math.abs(clock.y-plex.y)<1 && plex.x>clock.x && plex.x-clock.x<clock.size*2.7,'Couple central');
-  }
+  const {clock,plex}=layout.keys;
+  assert(Math.abs(clock.y-plex.y)<1 && plex.x>clock.x && plex.x-clock.x<clock.size*2.7,'Couple central');
   return layout.keys;
 }
 
@@ -237,7 +260,7 @@ async function exercise(browser,engine,viewport) {
   try {
     await ready();
     await capture('historique');
-    const baseline=await geometry(page,30);
+    const baseline=await geometry(page);
     const cdp=engine==='chromium' && viewport!=='desktop'?await context.newCDPSession(page):null;
     if(cdp) await pinchAndPan(page,cdp,viewport);
     if(engine==='webkit') await nativeZoom(page,engine);
@@ -254,9 +277,9 @@ async function exercise(browser,engine,viewport) {
     await ready();
     assert.equal(await page.title(),'Maison des sciences');
     assert.equal(await q('html').getAttribute('data-theme'),'clair');
-    const first = await geometry(page,31);
+    const first = await geometry(page);
     assert(Math.abs(first.clock.y-baseline.clock.y)<12);
-    assert.equal(Object.keys(first).indexOf('cpu'),viewport==='desktop'?1:viewport==='landscape'?2:0);
+    assert.equal(Object.keys(first).indexOf('cpu'),0,'La grille enregistrée prime sur l’ancien ordre par format');
     assert.equal(Object.keys(first).at(-1),'alerts');
     await capture('clair');
     const cpu=q('nav [data-key=cpu]');
@@ -289,37 +312,60 @@ async function exercise(browser,engine,viewport) {
     const prior=reads;
     await Promise.all([page.waitForResponse(origin+'/cadrans.json'),menu.getByText('Actualiser la vue').click()]);
     assert(reads>prior);
-    await page.keyboard.press('ArrowLeft');
-    assert(await q('#pages').isVisible());
-    assert.equal(await q('#pages small').innerText(),'1/2');
-    await page.keyboard.press('ArrowRight');
-    const links=await geometry(page,2);
-    await page.keyboard.press('ArrowRight');
-    assert(await q('#pages').isVisible());
-    assert.equal(await q('#pages small').innerText(),'2/2');
+    const settings=q('nav [data-key=settings]');
+    for(const key of ['ArrowLeft','ArrowRight','ArrowRight']) {
+      await page.keyboard.press(key);
+      assert.deepEqual(await geometry(page),first);
+    }
+    const links=menu.locator('a[role=menuitem]');
+    const openLinks=async()=>{
+      await settings.focus();
+      await page.keyboard.press('Shift+F10');
+      await menu.waitFor();
+      assert.equal(await menu.getAttribute('aria-label'),'Réglages');
+      assert.equal(await q('dialog[open],nav [data-key^="fiche-"],nav [data-key^="outil-"]').count(),0);
+    };
+    const closeLinks=async()=>{
+      await page.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      assert(await settings.evaluate(n=>document.activeElement===n));
+    };
+    await openLinks();
     const portrait=viewport==='portrait'||viewport==='compact';
-    assert.equal(links['fiche-0'].x>links['fiche-1'].x,portrait);
-    assert(await q('nav > div:not([hidden]) .caption').evaluateAll(nodes=>
-      nodes.every(node=>!node.classList.contains('extended') &&
-        node.scrollHeight<=node.clientHeight+1 &&
-        node.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(node).lineHeight)+1)),
+    const ordered=(portrait?[1,0]:[0,1]).map(i=>'https://example.invalid/'+i);
+    assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>a.href)),ordered);
+    assert(await links.evaluateAll(nodes=>nodes.every(a=>a.rel==='noopener noreferrer' && a.target==='_blank')));
+    const manual=menu.getByRole('menuitem',{name:'Manuel de référence des installations ↗',exact:true});
+    assert(await manual.evaluate(n=>{
+      const range=document.createRange();
+      range.selectNodeContents(n);
+      return n.scrollWidth<=n.clientWidth+1 && n.scrollHeight<=n.clientHeight+1 &&
+        new Set([...range.getClientRects()].map(r=>r.top)).size<=2;
+    }),
       'Le titre du manuel doit rester lisible en entier');
+    for(let i=0;i<2;i++) await page.keyboard.press('ArrowDown');
+    assert(await links.first().evaluate(n=>n===document.activeElement));
     await capture('liens');
+    await closeLinks();
     await page.reload();
     await q('nav.ready').waitFor();
-    await geometry(page,2);
+    await geometry(page);
+    await openLinks();
+    assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>a.href)),ordered);
+    await closeLinks();
     // Playwright ne fournit pas de molette matérielle sur WebKit mobile.
     if(engine==='webkit' && viewport!=='desktop') {
       await page.evaluate(()=>window.dispatchEvent(new WheelEvent('wheel',{deltaX:-120,cancelable:true})));
     } else await page.mouse.wheel(-120,0);
     await q('nav [data-key=cpu]').waitFor();
     await nativeZoom(page,engine);
-    await geometry(page,31);
+    await geometry(page);
     if(viewport!=='desktop') {
-      await q('#pages button:last-child').tap();
-      await geometry(page,2);
-      await q('#pages button:first-child').tap();
-      await geometry(page,31);
+      await openLinks();
+      await menu.getByRole('menuitem',{name:'Informations'}).tap();
+      await menu.getByRole('menuitem',{name:'Fermer'}).tap();
+      assert(await settings.evaluate(n=>document.activeElement===n));
+      await geometry(page);
     }
     if(cdp) {
       const send=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
@@ -333,21 +379,27 @@ async function exercise(browser,engine,viewport) {
       await send('touchStart',{x:w*.75,y:h*.6});
       await send('touchMove',{x:w*.25,y:h*.6});
       await send('touchEnd');
-      await geometry(page,2);
+      await geometry(page);
       await send('touchStart',{x:w*.75,y:h*.6});
       await send('touchMove',{x:w*.25,y:h*.6});
       await send('touchEnd');
-      assert(await q('#pages').isVisible());
-      assert.equal(await q('#pages small').innerText(),'2/2');
+      assert(await q('#pages').isHidden());
       await page.keyboard.press('ArrowLeft');
-      await geometry(page,31);
+      await geometry(page);
       await pinchAndPan(page,cdp,viewport);
       await send('touchStart',{x:w*.75,y:h*.6});
       await send('touchMove',{x:w*.25,y:h*.6});
       await send('touchEnd');
-      await geometry(page,2);
+      await geometry(page);
       await page.keyboard.press('ArrowLeft');
-      await geometry(page,31);
+      await geometry(page);
+      const cog=await settings.boundingBox();
+      await send('touchStart',{x:cog.x+cog.width/2,y:cog.y+cog.height/2});
+      await menu.waitFor();
+      await send('touchEnd');
+      assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>a.href)),ordered);
+      await closeLinks();
+      assert.equal(await q('dialog[open]').count(),0);
       await cdp.detach();
     }
     await q('nav [data-key=radarr]').evaluate(a=>{
@@ -361,7 +413,7 @@ async function exercise(browser,engine,viewport) {
       await page.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'});
       await ready();
       assert.equal(await q('html').getAttribute('data-theme'),'sombre');
-      assert.equal((await geometry(page,31)).cpu.size,first.cpu.size);
+      assert.equal((await geometry(page)).cpu.size,first.cpu.size);
       await cpu.click();
       const panel=q('dialog[open]');
       widths.push((await panel.boundingBox()).width);
@@ -371,7 +423,7 @@ async function exercise(browser,engine,viewport) {
     }
     if(viewport==='desktop') assert(widths.every((w,i)=>!i||w>widths[i-1]));
     if(viewport==='portrait') {
-      // La cinquième rangée existe déjà en portrait. Attendre la nouvelle
+      // La septième rangée existe déjà en portrait. Attendre la nouvelle
       // disposition, indépendamment de la hauteur que l'on va contrôler.
       const rowsReady = async count=>{
         await page.waitForFunction(n=>document.querySelectorAll('nav > div:not([hidden])').length===n,count);
@@ -380,41 +432,41 @@ async function exercise(browser,engine,viewport) {
       await q('nav [data-key=bookorbit]').click();
       await q('dialog .slide').first().waitFor();
       await page.setViewportSize({width:844,height:390});
-      await rowsReady(5);
+      await rowsReady(7);
       await q('dialog .gallery-picker').waitFor();
       await close();
       assert(await q('nav [data-key=bookorbit]').evaluate(n=>n===document.activeElement));
-      assert.equal(Object.keys(await geometry(page,31)).indexOf('cpu'),2);
+      assert.equal(Object.keys(await geometry(page)).indexOf('cpu'),0);
       await page.setViewportSize({width:390,height:844});
       await rowsReady(9);
-      assert.equal(Object.keys(await geometry(page,31)).indexOf('cpu'),0);
+      assert.equal(Object.keys(await geometry(page)).indexOf('cpu'),0);
       assert(await q('nav [data-key=bookorbit]').evaluate(n=>n===document.activeElement));
     }
     catalog=configured('auto',false,'M',true);
     await page.emulateMedia({colorScheme:'light'});
     await ready();
     assert.equal(await q('html').getAttribute('data-theme'),'clair');
-    await geometry(page,31);
+    await geometry(page);
     await page.keyboard.press('PageDown');
-    await geometry(page,6);
-    assert(await q('nav > div:not([hidden]) .caption').evaluateAll(nodes=>
-      nodes.every(node=>node.scrollWidth<=node.clientWidth+1 && node.scrollHeight<=node.clientHeight+1)));
+    await geometry(page);
+    await openLinks();
+    assert.equal(await links.count(),20);
+    assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>+new URL(a.href).pathname.split('/').at(-1))),
+      Array.from({length:20},(_,i)=>i));
+    assert(await menu.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().bottom<=innerHeight+1));
+    assert(await links.evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1 && n.scrollHeight<=n.clientHeight+1)));
     await capture('suite');
-    await page.keyboard.press('PageDown');
-    await geometry(page,14);
-    const longest=q('nav [data-key=outil-6]');
-    assert((await longest.getAttribute('aria-label')).includes('W'.repeat(120)));
-    assert(await longest.locator('.caption').evaluate(n=>{
-      const height=parseFloat(getComputedStyle(n).lineHeight);
-      const box=n.getBoundingClientRect();
-      return n.classList.contains('extended') && box.height>height &&
-        box.height<=height*2+1 && n.scrollWidth<=n.clientWidth+1;
-    }),'Titre long sur deux lignes au maximum');
-    await longest.focus();
-    await page.keyboard.press('Shift+F10');
-    assert.equal(await menu.locator('strong').innerText(),'W'.repeat(120));
-    await page.keyboard.press('Escape');
+    // Les légendes de la grille restent bornées à deux lignes. Dans le
+    // menu déroulant, le nom de 120 caractères reste entier et accessible.
+    const longest=menu.getByRole('menuitem',{name:'W'.repeat(120)+' ↗',exact:true});
+    for(let i=0;i<8;i++) await page.keyboard.press('ArrowDown');
     assert(await longest.evaluate(n=>n===document.activeElement));
+    assert.equal(await longest.textContent(),'W'.repeat(120)+' ↗');
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    assert(await links.last().evaluate(a=>a===document.activeElement &&
+      a.getBoundingClientRect().bottom<=a.parentElement.getBoundingClientRect().bottom+1));
+    await closeLinks();
     if(viewport==='desktop') {
       await page.keyboard.press('PageUp');
       await page.keyboard.press('PageUp');
@@ -488,7 +540,7 @@ async function exercise(browser,engine,viewport) {
       for(const viewport of Object.keys(viewports)) {
         try {
           await exercise(browser,name,viewport);
-          console.log(name,viewport,'30 puis 31 cadrans, pages et fenêtres');
+          console.log(name,viewport,'37 cases, menu de Réglages et fenêtres');
         } catch(e) {
           failures.push([name,viewport,e.message]);
         }

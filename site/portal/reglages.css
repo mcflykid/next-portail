@@ -1,0 +1,167 @@
+nav [data-key=settings] .dial > svg {width:38%;height:34%;top:38%}
+dialog[open][data-module=settings] {--panel-width:530px;--frame-height:min(616px,92svh);--gold:#ffd54a;--pad:26px}
+dialog[data-module=settings] h2 {display:flex;align-items:center;gap:12px}
+dialog[data-module=settings] h2:before {content:"";width:31px;height:31px;background:url("/portal/roue.svg") no-repeat center/contain}
+dialog[open][data-module=settings]>header {padding-block:18px}
+dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
+.reg-view {font:500 14px/1.35 system-ui;color:#e8eef5;display:flex;flex-direction:column;min-height:100%}
+.reg-body {flex:auto;display:grid;align-items:center}
+.reg-body[inert] {opacity:.78}
+.reg-status {min-height:24px;padding-top:5px;color:#ffe28d;text-align:center;font-size:13px}
+.reg-view .reg-btn {
+  display:flex;align-items:center;justify-content:center;height:44px;width:auto;padding:0 20px;
+  min-width:0;border-radius:14px;border:1px solid transparent;font:630 14px/1.1 system-ui;cursor:pointer
+}
+.reg-main {background:linear-gradient(#ffdc68,#ffcd41);box-shadow:inset 0 1px #fff3,0 4px 15px #10151b44;color:#27200f}
+.reg-main:enabled:hover {background:#ffe27b}
+.reg-main:disabled {background:#ffffff14;color:#b9c3cf;cursor:default;box-shadow:none}
+.reg-view .reg-logout {border:1px solid #ffffff20;background:#ffffff06;color:#d4deea}
+.reg-logout:hover {background:#ffffff13}
+.reg-view :is(input,button):focus-visible {outline:2px solid #a6d9ff;outline-offset:3px}
+.reg-appearance {display:grid;gap:16px}
+.reg-group {display:block;border:0;padding:0;margin:0;min-width:0}
+.reg-group legend {padding:0 0 9px;margin:0;color:#f8fafc;font-size:15px;font-weight:625}
+.reg-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.reg-option {
+  position:relative;display:flex;align-items:center;justify-content:center;gap:7px;
+  min-height:42px;border:1px solid #ffffff22;border-radius:12px;cursor:pointer;
+  background:#03081136;color:#d6e0e9;font-size:13px;text-align:center
+}
+.reg-option:hover {background:#ffffff0b}
+.reg-option:has(:checked) {background:#ffd54a0e;border-color:var(--gold);color:#ffe27a;box-shadow:0 0 0 .4px var(--gold)}
+.reg-option:has(:focus-visible) {outline:2px solid #a6d9ff;outline-offset:3px}
+.reg-option input {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.reg-matiere_fond .reg-option {padding:5px 5px 8px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-content:start}
+.reg-matiere_fond i {height:59px;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff18;background:linear-gradient(155deg,#415263,#202733 80%);background-size:210% 210%}
+/* Les PNG de 352 px contiennent quatre faces. Le centre (88, 88) montre le grain seul à l’échelle originale. */
+.reg-matiere_fond i:not(.reg-plastique) {
+  background-size:352px 352px;background-position:calc(50% + 88px) calc(50% + 88px);background-repeat:no-repeat
+}
+.reg-matiere_fond .reg-metal_brosse {background-image:url("/portal/metal-brosse.png")}
+.reg-matiere_fond .reg-metal_texture {background-image:url("/portal/metal-texture.png")}
+.reg-matiere_fond .reg-carbone {background-image:url("/portal/carbone.png")}
+.reg-matiere_fond :checked+i:after {
+  content:"✓";position:absolute;top:10px;right:10px;width:18px;height:18px;border-radius:50%;
+  font:800 12px/18px system-ui;color:#302805;background:var(--gold);box-shadow:0 1px 5px #0006;pointer-events:none
+}
+.reg-animation_fond {grid-template-columns:repeat(2,minmax(0,1fr))}
+.reg-animation_fond i {width:14px;height:14px;border:1.5px solid currentColor;border-radius:50%;box-sizing:border-box}
+.reg-animation_fond :checked+i {background:radial-gradient(circle,currentColor 0 43%,transparent 46%)}
+.reg-couleur_lueur i {height:14px;width:14px;border-radius:50%;background:var(--glow);box-shadow:0 0 8px color-mix(in srgb,var(--glow) 40%,transparent)}
+.reg-jaune {--glow:#ffd54a}.reg-bleu {--glow:#60abff}.reg-rouge {--glow:#ff706f}.reg-vert {--glow:#60dda1}
+.reg-motion {display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:15px;font-weight:600;min-height:32px}
+.reg-motion input {appearance:none;width:45px;height:25px;border:1px solid #ffffff22;border-radius:25px;background:#ffffff16;padding:3px;margin:0;cursor:pointer}
+.reg-motion input:before {content:"";display:block;width:17px;height:17px;border-radius:50%;background:#cbd5e1}
+.reg-motion input:checked {background:var(--gold)}
+.reg-motion input:checked:before {background:#26291f;transform:translateX(20px)}
+.reg-actions {display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #ffffff18;padding-top:18px}
+.reg-login {display:grid;gap:20px;max-width:365px;margin:0 auto;width:100%}
+.reg-intro {display:grid;justify-items:center;gap:8px;text-align:center}
+.reg-lock {position:relative;display:grid;place-items:center;
+  content:"";width:70px;height:74px;background:linear-gradient(145deg,#ffe28d25,#ffd54a05);
+  clip-path:polygon(50% 0,97% 25%,97% 75%,50% 100%,3% 75%,3% 25%);margin-bottom:3px
+}
+.reg-lock:before {content:"";position:absolute;top:21px;width:17px;height:17px;border-radius:20px 20px 0 0;border:3px solid var(--gold)}
+.reg-lock:after {content:"";position:absolute;top:34px;width:31px;height:22px;border-radius:5px;background:radial-gradient(circle,#715000 0 14%,transparent 16%),linear-gradient(#ffe383,#ffca39)}
+.reg-intro h3 {font-size:23px;letter-spacing:-.03em;color:white;margin:0}
+.reg-intro p {line-height:1.45;color:#bccbdb;font-weight:425;max-width:340px;margin:0 auto 5px}
+.reg-field {display:grid;gap:7px;color:#ebeff5}
+.reg-field input {border:1px solid #ffffff2a;border-radius:12px;width:100%;height:46px;background:#050b1580;color:white;font:16px system-ui;padding:0 13px}
+@media (max-width:515px) {
+  dialog[open][data-module=settings] {--pad:16px}
+  .reg-options {gap:5px}.reg-option {font-size:12px;gap:5px}
+  .reg-matiere_fond .reg-option {padding:4px 3px 6px}
+  .reg-matiere_fond i {height:45px}
+  .reg-matiere_fond span {min-height:34px;display:grid;align-items:center}
+  .reg-appearance {gap:16px}
+  .reg-view .reg-btn {font-size:13px;padding:0 12px}
+}
+@media (max-width:355px) {
+  .reg-couleur_lueur {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .reg-matiere_fond .reg-option {font-size:11px}
+  .reg-view .reg-btn {padding:0 7px;font-size:12px}
+}
+@media (forced-colors:active) {
+  .reg-option:has(:checked) {border:2px solid Highlight}
+  .reg-motion input {appearance:auto}
+}
+
+/* La lumière reste sous la plaque de matière et le contenu du portail. */
+#portal-backdrop[data-mode=circuit] {--trace:#ffb635;--pointe:#fff2b7}
+#portal-backdrop[data-mode=circuit][data-glow=bleu] {--trace:#479cff;--pointe:#d4f5ff}
+#portal-backdrop[data-mode=circuit][data-glow=rouge] {--trace:#ff5341;--pointe:#ffe1ce}
+#portal-backdrop[data-mode=circuit][data-glow=vert] {--trace:#37e795;--pointe:#daffed}
+#portal-backdrop[data-mode=circuit]::before {
+  background:radial-gradient(ellipse at 48% 51%,#e0872a38,#bb591623 45%,#7e330d0a 70%,transparent);
+  transform:scale(1.14);
+  opacity:.75;
+}
+#portal-backdrop #pistes {display:none;pointer-events:none}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion=off]) #portal-backdrop[data-mode=circuit] #pistes {display:block}
+  html:not([data-motion=off]) #portal-backdrop[data-mode=circuit] #pistes > g {
+    animation:circuit-parcours 12s linear var(--phase) infinite;
+  }
+  html:not([data-motion=off]) #portal-backdrop[data-mode=circuit][data-paused] #pistes > g {
+    animation-play-state:paused
+  }
+}
+@keyframes circuit-parcours {
+  from {stroke-dashoffset:0}
+  to {stroke-dashoffset:var(--longueur)}
+}
+
+/* La plaque SVG et les indicateurs gardent leur géométrie. Le sélecteur
+   d’essai ne devient actif que sur la vue de droite du comparatif. */
+#portal-backdrop[data-mode=interieur]::before {
+  inset:-35% -50%;
+  margin:0;
+  width:auto;
+  height:auto;
+  opacity:.86;
+  transform:none;
+  background:
+    radial-gradient(ellipse 20% 31% at 48% 43%,
+      #ffe7a9 0%,#ffcd68ee 19%,#fda13aba 43%,#e0802552 67%,#d9680900 100%),
+    radial-gradient(ellipse 17% 27% at 76% 74%,
+      #ffc059d9 0%,#ee922ec9 21%,#cd620a55 59%,#952f0000),
+    radial-gradient(ellipse 22% 30% at 17% 64%,
+      #ffc366df 0%,#eb7f1e96 39%,#c5540800),
+    radial-gradient(ellipse 31% 27% at 64% 12%,
+      #ffb549cc 5%,#bf561105 94%,transparent),
+    linear-gradient(128deg,#4c270bd4 0%,#875021cf 38%,#481e07be 66%,#643309c7 99%);
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion=off]):where(:has(nav.ready)) #portal-backdrop[data-mode=interieur]::before {
+    animation:portal-interieur-x 20s ease-in-out infinite,
+              portal-interieur-y 20s ease-in-out -5s infinite;
+  }
+  html:not([data-motion=off]) #portal-backdrop[data-mode=interieur][data-paused]::before {
+    animation-play-state:paused;
+  }
+}
+@keyframes portal-interieur-x {
+  0%,100% {translate:-19.5% 0}
+  50% {translate:19.5% 0}
+}
+@keyframes portal-interieur-y {
+  0%,100% {transform:translateY(-13%)}
+  50% {transform:translateY(13%)}
+}
+
+/* Formulaire authentifié uniquement. La connexion conserve ses dimensions. */
+dialog[open][data-module=settings]:has(.reg-appearance) {height:min(746px,92svh)!important}
+.reg-appearance {gap:13px}
+.reg-group legend {padding-bottom:7px}
+.reg-theme_decor {grid-template-columns:repeat(2,minmax(0,1fr))}
+.reg-theme_decor i {width:13px;height:13px;border:1.5px solid currentColor;border-radius:50%}
+.reg-theme_decor :checked+i {background:radial-gradient(circle,currentColor 0 42%,transparent 45%)}
+.reg-view .reg-unlock {
+  color:#ffe08c;background:#ffd54a0c;border-color:#ffd54a54;gap:12px;width:100%
+}
+.reg-view .reg-unlock:hover {background:#ffd54a1c}
+.reg-view .reg-unlock:before {
+  content:"";width:16px;height:16px;background:currentColor;
+  clip-path:polygon(0 0,43% 0,43% 43%,0 43%,0 0,57% 0,100% 0,100% 43%,57% 43%,57% 0,0 0,0 57%,43% 57%,43% 100%,0 100%,0 57%,57% 57%,100% 57%,100% 100%,57% 100%,57% 57%,0 57%)
+}
+.reg-actions {padding-top:13px}
