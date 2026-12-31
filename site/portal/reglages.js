@@ -315,6 +315,9 @@ async function lirePositions() {
   try {
     const response=await fetch('/api/positions',{credentials:'omit',cache:'no-store',redirect:'error',
       signal:attente.signal,headers:{Accept:'application/json'}});
+    // Les anciennes projections statiques n'ont pas de service de placement.
+    // Une indisponibilité temporaire (réseau, 5xx) conserve la prochaine tentative.
+    if(response.status===404 && !attente.signal.aborted && repere===undefined)repere=null;
     if(response.status!==200) return false;
     const data=await response.json();
     if(attente.signal.aborted || repere!==undefined || document.querySelector('dialog[open],dialog[data-placement],body[data-placement]') ||

@@ -239,6 +239,25 @@ for (const [failure,expected,last] of [
   });
 }
 
+function checkClient(script,port,request,response) {
+  // Le client attend les en-têtes de cette requête avant la demi-fermeture.
+  // Un processus timeout par sonde finit par saturer la limite de PID de la pile.
+  assert(!/timeout\s+\d+\s+nc\b/.test(script));
+  // Un délai dépassé reste une erreur, même après réception du bon statut.
+  let at=0;
+  for (const step of [
+    'mkfifo -m 600 '+request, ': >'+response,
+    'nc -w 3 127.0.0.1 '+port+' <'+request+' >'+response+' &',
+    'client=$!', 'exec 3>'+request, 'printf ', ' >&3',
+    "until awk '/^\\r$/ {ok=1;exit} END {exit !ok}' "+response+'; do',
+    'kill -0 "$client" 2>/dev/null || break', 'exec 3>&-', 'wait "$client"\n'
+  ]) {
+    const index=script.indexOf(step,at);
+    assert(index>=0,'Étape du client HTTP absente ou mal ordonnée sur le port '+port+' '+step);
+    at=index+step.length;
+  }
+}
+
 test('smoke exige la réponse de la socket Caddy même pour les refus de Réglages',()=>{
   const script = fs.readFileSync('scripts/smoke.sh','utf8');
   const probes = script.split("<<'PROBES'\n")[1].split('\nPROBES')[0];
@@ -255,6 +274,15 @@ test('smoke exige la réponse de la socket Caddy même pour les refus de Réglag
   assert(probes.includes('probe HEAD decors/espace/01.webp 200'));
   assert(probes.includes('probe GET decors/nature/01.webp 404'));
   assert.match(script,/demo\).*PORTAL_SETTINGS_ORIGIN=https:\/\/essai\.invalid.*--demo/);
+  const validation=probes.match(/awk -v status=.*? '([\s\S]*?)' \/tmp\/response/);
+  assert(validation);
+  for(const status of [200,499]){
+    const result=spawnSync('awk',['-v','status=200','-v','method=GET','-v','path=api/positions',validation[1]],
+      {input:'HTTP/1.1 '+status+' Test\r\n\r\n{}'});
+    assert.ifError(result.error);
+    assert.equal(result.status,status===200?0:1);
+  }
+  checkClient(probes,8080,'/tmp/request','/tmp/response');
 });
 
 test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les deux sorties',()=>{
@@ -275,7 +303,7 @@ test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les 
   const log = JSON.stringify(failure502);
   const packet = (reply=response,journal=log)=>reply+'\0'+journal;
   checkProxy(packet());
-  for (const broken of [packet(response.replace('502','404')),packet(response,''),packet(response,'{}'),
+  for (const broken of [packet(response.replace('502','499')),packet(response.replace('502','404')),packet(response,''),packet(response,'{}'),
     packet(response,log.replace('502','500')),packet(response,log.replace('absente-smoke','autre')),
     packet(response,JSON.stringify({...failure502,request:{}}))]) {
     assert.throws(()=>checkProxy(broken));
@@ -284,6 +312,7 @@ test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les 
     assert.throws(()=>checkProxy(packet(response+marker)));
     assert.throws(()=>checkProxy(packet(response,log+'\n'+marker)));
   }
+  checkClient(proxy,18080,'"$dir/request"','"$dir/response"');
 });
 
 for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',

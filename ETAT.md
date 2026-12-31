@@ -332,6 +332,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 **E18 · relecture favorable de 10.** Les trois scénarios de synchronisation ont échoué sur la version précédente. Les cinq scénarios HTTP en échec sont corrigés. Sur la correction, 28 tests JS ciblés et les 37 tests Rust AppData passent, ainsi que formatage, Clippy, compilation et projection gérée. Le contrôle du repère à travers Caddy et les deux architectures reste à effectuer sur le candidat. Vérifier la démo avant toute promotion.
 
+**E19 · périmètre du banc HTTP.** 02 réserve `scripts/smoke.sh` et `tests/smoke.test.mjs`. La fermeture immédiate de l’entrée de `nc` annulait les requêtes vers la socket de Caddy sur les deux architectures. Attendre la fin des en-têtes avant de fermer cette entrée, contrôler la fin du client et refuser tout 499. 01 conserve les essais Docker sur les deux architectures. Aucun changement de statut HTTP attendu ni de délai de performance.
+
+**E19 · profil historique sans serveur.** 01 réserve le traitement de `GET /api/positions` dans `site/portal/reglages.js` et son double dans `tests/catalogue-placement.test.mjs`. Le contrôle du banc Ubuntu a relevé une deuxième interrogation d’un ancien profil qui répond 404. Garder la lecture unique en absence explicite du service, les nouvelles tentatives après un échec temporaire et toutes les assertions de `tests/browser.cjs`.
+
+**E19 · essai de distribution.** Refus 499 reproduit sur les deux architectures. Conserver l’entrée jusqu’aux en-têtes rétablit les huit réponses attendues sur AMD64. Sur ARM64, le premier essai accumulait des processus auxiliaires sous la limite de 64. Avec le client direct borné, 100 requêtes gardent le compte initial, le refus des droits excessifs et les trois profils Docker passent. Le contrôle 404 permanent et la reprise 503 passent sur doubles, comme les 28 autres cas JS ciblés. La nouvelle suite HTTPS est obligatoire dans `scripts/verify.sh`. Avis favorables de 06 et 10. Les décisions de publication restent soumises à la recette complète du SHA exact.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

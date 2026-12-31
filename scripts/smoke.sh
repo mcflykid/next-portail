@@ -158,12 +158,30 @@ for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock;
   test "$permissions" = 1000:1000:600
 done
 get() { wget -q -T 2 -O - "http://127.0.0.1:8080/$1"; }
+# Une fin de tube immédiate fait annuler la requête par Caddy (499).
+# Laisser nc écrire les en-têtes entiers, puis fermer son entrée et le vérifier.
+mkfifo -m 600 /tmp/request
+trap 'rm -f /tmp/request' EXIT
 probe() {
+  : >/tmp/response
+  nc -w 3 127.0.0.1 8080 </tmp/request >/tmp/response &
+  client=$!
+  exec 3>/tmp/request
   case "$1:$2" in
     POST:api/reglages/*|PATCH:api/reglages)
       printf '%s /%s HTTP/1.1\r\nHost: essai.invalid\r\nOrigin: https://essai.invalid\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' "$1" "$2" ;;
     *) printf '%s /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" "$2" ;;
-  esac | nc -w 3 127.0.0.1 8080 > /tmp/response
+  esac >&3
+  polls=0
+  until awk '/^\r$/ {ok=1;exit} END {exit !ok}' /tmp/response; do
+    kill -0 "$client" 2>/dev/null || break
+    polls=$((polls+1))
+    if [ "$polls" -ge 500 ]; then kill "$client" 2>/dev/null || true; break; fi
+    sleep 0.01
+  done
+  exec 3>&-
+  wait "$client"
+  test "$polls" -lt 500
   awk -v status="$3" -v method="$1" -v path="$2" '
     NR == 1 { ok = ($1 == "HTTP/1.1" && $2 == status) }
     /^\r$/ && !end { end = NR }
@@ -276,8 +294,22 @@ until wget -T 1 -q -O /dev/null http://127.0.0.1:18080/cadrans.json; do
   kill -0 "$pid"
   i=$((i+1)); test "$i" -lt 10; sleep 1
 done
-printf 'PATCH /api/reglages HTTP/1.1\r\nHost: portail.invalid\r\nX-CSRF-Token: smoke-csrf-test\r\nX-Smoke: smoke-header-test\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' |
-  nc -w 3 127.0.0.1 18080 > "$dir/response"
+mkfifo -m 600 "$dir/request"
+: >"$dir/response"
+nc -w 3 127.0.0.1 18080 <"$dir/request" >"$dir/response" &
+client=$!
+exec 3>"$dir/request"
+printf 'PATCH /api/reglages HTTP/1.1\r\nHost: portail.invalid\r\nX-CSRF-Token: smoke-csrf-test\r\nX-Smoke: smoke-header-test\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' >&3
+polls=0
+until awk '/^\r$/ {ok=1;exit} END {exit !ok}' "$dir/response"; do
+  kill -0 "$client" 2>/dev/null || break
+  polls=$((polls+1))
+  if [ "$polls" -ge 500 ]; then kill "$client" 2>/dev/null || true; break; fi
+  sleep 0.01
+done
+exec 3>&-
+wait "$client"
+test "$polls" -lt 500
 kill "$pid"
 wait "$pid"
 pid=

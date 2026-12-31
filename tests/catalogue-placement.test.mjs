@@ -88,6 +88,14 @@ async function fixture(status=200,open=true) {
     cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
 }
 
+test('sans service de placement, le profil historique conserve une seule lecture',async()=>{
+  const f=await fixture(404,false);
+  await f.check();
+  await f.check();
+  assert.deepEqual(f.state.requests,[['/api/positions','GET','omit']]);
+  assert.equal(f.state.reloads,0);
+});
+
 test('un échec initial des positions est récupéré malgré un catalogue identique',async()=>{
   const f=await fixture(503,false);
   const {state}=f;
