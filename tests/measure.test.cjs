@@ -199,7 +199,7 @@ test('seules les fermetures au repos attendent la fin du fondu de la grille avan
     const start = () => { throw opened };
     let checks = 0;
     const page = {
-      goto(){}, evaluate(){},
+      goto(){}, async evaluate(){}, exposeBinding(){},
       locator:()=>({waitFor(){}, focus(){}, click:start, tap:start}),
       keyboard:{press:key=>{assert.equal(key,'Enter'); start()}},
       waitForFunction(ready) {
@@ -215,6 +215,55 @@ test('seules les fermetures au repos attendent la fin du fondu de la grille avan
     await assert.rejects(dismiss(page,{mode,early,input:'mouse'}), err => err === opened);
     assert.equal(checks,early ? 0 : 1);
   }
+});
+
+test('le relais exécute un geste du cadre principal et attend les deux commandes',async()=>{
+  const {gestureRelay} = require('./measure.cjs');
+  const frame={};
+  let post;
+  const page={
+    mainFrame:()=>frame,
+    exposeBinding:async (name,send)=>{assert.equal(name,'essai');post=send}
+  };
+  const events=[];
+  const pair=await gestureRelay(page,'essai',target=>events.push(target));
+  const open=Promise.withResolvers();
+  let finished=false;
+  const running=pair(()=>{
+    events.push('ouvrir');
+    assert.throws(()=>post({frame:{}},'hors cadre'));
+    post({frame},'fermer');
+    assert.throws(()=>post({frame},'doublon'));
+    return open.promise;
+  }).finally(()=>{finished=true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(events,['ouvrir','fermer']);
+  assert.equal(finished,false);
+  open.resolve();
+  await running;
+  await assert.rejects(pair(async()=>{post({frame},'suite');throw Error('ouverture échouée')}),/ouverture échouée/);
+  const fail=await gestureRelay(page,'essai',()=>{throw Error('geste échoué')});
+  await assert.rejects(fail(()=>post({frame},1)),/geste échoué/);
+});
+
+test('la fermeture exige trois instants distincts d’ouverture et une décroissance après le départ du retour',()=>{
+  const {dismissErrors,recordFrame}=require('./measure-interactions.cjs');
+  const sample={opening:[],closing:[],openingTimes:[],closingTimes:[],early:true,
+    action:{width:455,moving:true,trusted:true,direct:true,elapsedMs:91},
+    focusInside:true,focusReturned:true,closed:true};
+  for(const width of [0,-1,NaN,Infinity]) recordFrame(sample,false,96,width);
+  assert.deepEqual(sample.opening,[]);
+  recordFrame(sample,false,100,94);
+  recordFrame(sample,false,100,285);
+  recordFrame(sample,false,116,430);
+  assert.deepEqual(sample.opening,[94,430]);
+  recordFrame(sample,true,152,455);
+  recordFrame(sample,true,168,287);
+  assert.match(dismissErrors(sample).join(' '),/trois/);
+  recordFrame(sample,false,134,450);
+  assert.deepEqual(dismissErrors(sample),[]);
+  assert.deepEqual(sample.openingTimes,[100,116,134]);
+  assert.match(dismissErrors({...sample,closing:[455,455]}).join(' '),/fermeture animée/);
 });
 
 test('trois trames identiques ne déclenchent pas une fermeture rapide', () => {
@@ -255,7 +304,7 @@ test('le délai d’une action rapide reste inférieur à la durée d’ouvertur
 test('une animation immobile ou un clic dans la fenêtre ne valide pas le fond', () => {
   const {dismissErrors} = require('./measure-interactions.cjs');
   const sample = {mode:'backdrop', early:true, closed:true, focusReturned:true, focusInside:true,
-    action:{trusted:true, direct:true, moving:true,width:450,elapsedMs:50}, opening:[200,440], closing:[450,270,120]};
+    action:{trusted:true, direct:true, moving:true,width:450,elapsedMs:50}, opening:[200,250,440], closing:[450,270,120]};
   assert.deepEqual(dismissErrors(sample),[]);
   assert(dismissErrors({...sample,action:{...sample.action,direct:false}}).length);
   assert(dismissErrors({...sample,closing:[450,450]}).length);

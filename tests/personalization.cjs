@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {prepare,localPage,origin,viewports} = require('./measure.cjs');
+const {prepare,localPage,origin,viewports,gestureRelay} = require('./measure.cjs');
 
 const demo = prepare(process.argv[2],process.argv[3]);
 const read = file=>fs.readFileSync(demo.resolve(origin+'/'+file),'utf8');
@@ -169,6 +169,7 @@ async function pinchAndPan(page,cdp,viewport) {
 // la dernière image du retour. Observer aussi la réouverture immédiate.
 async function earlyReturn(page,engine) {
   const runs=[];
+  const pair=await gestureRelay(page,'thirdFrame',()=>page.touchscreen.tap(3,3));
   for(let i=0;i<3;i++) {
     await page.evaluate(()=>{
       const dialog=document.querySelector('dialog');
@@ -186,13 +187,14 @@ async function earlyReturn(page,engine) {
       }
       dialog.addEventListener('click',()=>{run.action=frame()},{once:true,capture:true});
       requestAnimationFrame(function tick() {
-        if(dialog.open) run.frames.push(frame());
+        if(dialog.open) {
+          run.frames.push(frame());
+          if(run.frames.length===3) window.thirdFrame();
+        }
         if(dialog.open || !run.frames.length) requestAnimationFrame(tick);
       });
     });
-    await page.locator('nav button[data-key=plex]').tap();
-    await page.waitForFunction(()=>window.early.frames.length>=3);
-    await page.touchscreen.tap(3,3);
+    await pair(()=>page.locator('nav button[data-key=plex]').tap());
     await page.locator('dialog[open]').waitFor({state:'hidden'});
     runs.push(await page.evaluate(()=>window.early));
     assert.equal(await page.evaluate(()=>document.activeElement?.dataset.key),'plex');

@@ -283,7 +283,7 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
 }
 
 module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage,
-  measurement, phases, defects};
+  measurement, phases, defects, gestureRelay};
 
 // Exécuté dans le navigateur. Les dates de navigation, de clic et de rendu utilisent
 // la même horloge monotone, indépendante des allers-retours avec Playwright.
@@ -376,12 +376,14 @@ function instrument(expected) {
       const x = dialog.offsetLeft+close.offsetLeft, y = dialog.offsetTop+close.offsetTop;
       anchor ??= {x,y};
       sample.layoutDriftPx = Math.max(sample.layoutDriftPx, Math.hypot(x-anchor.x, y-anchor.y));
-      if (sample.contentMs != null) {
-        sample.contentFrameMs ??= now-start;
-        if (sample.frames.length && !moving(dialog)) {
-          sample.stableMs = now-start;
-          return;
-        }
+      if (sample.contentMs != null) sample.contentFrameMs ??= now-start;
+      if (probe.early && sample.openMs != null && now-start>=100) {
+        window.earlyTarget(probe.aim());
+        return;
+      }
+      if (!probe.early && sample.contentMs != null && sample.frames.length && !moving(dialog)) {
+        sample.stableMs = now-start;
+        return;
       }
       requestAnimationFrame(frame);
     });
@@ -412,21 +414,54 @@ function instrument(expected) {
   };
 }
 
-async function exercise(page, id, phase, touch, screenshot) {
-  const early = phase === 'early';
+// Une commande d’ouverture peut être encore en attente côté pilote quand
+// la page est prête pour le second geste. Armer une seule réponse du cadre
+// principal et exiger le succès des deux commandes Playwright.
+async function gestureRelay(page,name,gesture) {
+  let pending;
+  await page.exposeBinding(name,({frame},value)=>{
+    assert.equal(frame,page.mainFrame());
+    assert(pending,'Signal de geste inattendu');
+    pending.resolve(value);
+    pending=null;
+  });
+  return async open=>{
+    assert(!pending);
+    const signal=pending=Promise.withResolvers();
+    const timer=setTimeout(()=>signal.reject(new Error('Signal de geste absent')),4500);
+    try {
+      await Promise.all([signal.promise.then(gesture),open()]);
+    } finally {
+      clearTimeout(timer);
+      pending=null;
+    }
+  };
+}
+
+async function earlyMeasureRelay(page,touch) {
+  const pair=await gestureRelay(page,'earlyTarget',({x,y})=>{
+    assert(Number.isFinite(x) && Number.isFinite(y));
+    return touch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+  });
+  // Uniquement les ouvertures rapides, après les mesures au repos.
+  await page.evaluate(()=>{window.measure.early=true});
+  return pair;
+}
+
+async function exercise(page, id, phase, touch, screenshot, pair) {
   const trigger = page.locator('nav [aria-haspopup][data-key="' + id + '"]');
-  if (touch) await trigger.tap();
-  else await trigger.click();
-  // Ne pas utiliser locator.click() sur la croix. Il attendrait la fin du mouvement
-  // et réessaierait les clics manqués, ce qui ferait disparaître le défaut recherché.
-  await page.waitForFunction(early => {
-    const sample = window.measure.current;
-    return sample?.openMs != null && (early ? performance.now()-sample.start >= 100 : sample.stableMs != null);
-  }, early);
-  if (phase === 'first') await screenshot(id);
-  const {x,y} = await page.evaluate(() => window.measure.aim());
-  if (touch) await page.touchscreen.tap(x,y);
-  else await page.mouse.click(x,y);
+  const open=()=>touch?trigger.tap():trigger.click();
+  // La visée appartient à la page. Fermer aux coordonnées initiales, sans
+  // locator.click() qui pourrait attendre la fin de la trajectoire.
+  if (phase === 'early') await pair(open);
+  else {
+    await open();
+    await page.waitForFunction(()=>window.measure.current?.stableMs != null);
+    if (phase === 'first') await screenshot(id);
+    const {x,y} = await page.evaluate(() => window.measure.aim());
+    if (touch) await page.touchscreen.tap(x,y);
+    else await page.mouse.click(x,y);
+  }
   const dialog = page.locator('dialog[open]');
   try {
     await dialog.waitFor({state:'hidden', timeout:900});
@@ -555,10 +590,11 @@ async function run(browser, demo, result, mode) {
     const sequences = phases(result.startup,mode,errors);
     metrics.startup = await snapshot(cdp);
     for (phase of ['first', 'reopen', 'early']) {
+      const pair=phase==='early'?await earlyMeasureRelay(page,touch):null;
       for (active of sequences[phase]) {
         const label = phase + '/' + active + ' ';
         try {
-          const sample = await exercise(page, active, phase, touch, screenshot);
+          const sample = await exercise(page, active, phase, touch, screenshot, pair);
           samples.push(sample);
           errors.push(...defects(sample,active).map(error => label + error));
         } catch (e) {

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
-const {prepare, provenance, origin, viewports, localPage} = require('./measure.cjs');
+const {prepare, provenance, origin, viewports, localPage, gestureRelay} = require('./measure.cjs');
 const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
 
 // Durée de la trajectoire aller dans portal/core.js, depuis le clic d'ouverture.
@@ -25,6 +25,7 @@ function dismissErrors(s) {
   if (s.early && !(Number.isFinite(elapsed) && elapsed > 0 && elapsed < openingMs)) {
     errors.push('délai de fermeture rapide absent ou hors ouverture');
   }
+  if (s.opening.length<3) errors.push('moins de trois trames à l’ouverture');
   // La dernière trame en mouvement peut précéder un rebond. Exiger une
   // croissance animée et la vérifier encore à l'instant de l'action.
   if (!s.opening.some(width => width-s.opening[0] > 1) || !(s.action?.width-s.opening[0] > 1)) {
@@ -35,7 +36,8 @@ function dismissErrors(s) {
   if (!s.focusInside || !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {dismiss, dismissErrors, readyToDismiss, update};
+const {readyToDismiss,recordFrame}=trackDismiss();
+module.exports = {dismiss, dismissErrors, readyToDismiss, recordFrame, update};
 
 async function update(page, demo, sample) {
   const {id, from, to, input} = sample;
@@ -95,13 +97,41 @@ async function update(page, demo, sample) {
   sample.updated = true;
 }
 
-function trackDismiss(mode) {
+// Playwright installe cette fonction dans la page. Sans paramètre, les
+// tests unitaires emploient exactement les mêmes règles de mesure.
+function trackDismiss(options) {
+  function recordFrame(probe,back,time,width) {
+    const times=back?probe.closingTimes:probe.openingTimes;
+    if (!Number.isFinite(width) || width<=0 || !Number.isFinite(time)) return;
+    if (times.length && time<=times.at(-1)) return;
+    times.push(time);
+    (back?probe.closing:probe.opening).push(width);
+  }
+  function readyToDismiss(early, probe = window.dismissProbe, dialog = document.querySelector('dialog')) {
+    const widths = probe.opening;
+    if (!dialog.open || widths.length < 3) return false;
+    const moving = dialog.getAnimations().some(a => a.pending || a.playState === 'running');
+    if (!early) return !moving;
+    // Plusieurs trames identiques peuvent précéder le premier changement visible.
+    return moving && widths.at(-1)-widths[0] > 1 && dialog.getBoundingClientRect().width-widths[0] > 1;
+  }
+  if (!options) return {recordFrame,readyToDismiss};
+  const {mode,early,openingMs}=options;
   const dialog = document.querySelector('dialog');
-  const result = window.dismissProbe = {opening:[],closing:[]};
-  const moving = () => dialog.getAnimations().some(a => a.playState === 'running' || a.pending);
-  let started;
+  const result = window.dismissProbe = {opening:[],closing:[],openingTimes:[],closingTimes:[]};
+  const moving = duration => dialog.getAnimations().some(a => a.effect.target===dialog &&
+    a.effect.getTiming().duration===duration && (a.playState==='running' || a.pending));
+  let started, deadline, sent=false;
+  function notify(ready) {
+    if (sent) return;
+    sent=true;
+    clearTimeout(deadline);
+    window.dismissReady(ready);
+  }
   document.addEventListener('click', e => {
-    if (e.isTrusted && !dialog.open && e.target.closest('nav [aria-haspopup="dialog"]')) started = performance.now();
+    if (!e.isTrusted || dialog.open || !e.target.closest('nav [aria-haspopup="dialog"]')) return;
+    started=performance.now();
+    if (early) deadline=setTimeout(()=>notify(false),openingMs);
   },{capture:true,once:true});
   document.addEventListener(mode === 'escape' ? 'keydown' : 'click', e => {
     if (!dialog.open || result.action) return;
@@ -109,25 +139,33 @@ function trackDismiss(mode) {
     result.focusInside = dialog.contains(document.activeElement);
     const r = dialog.getBoundingClientRect();
     const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    result.action = {trusted:e.isTrusted, moving:moving(), width:r.width, elapsedMs,
+    result.action = {trusted:e.isTrusted, moving:moving(openingMs), width:r.width, elapsedMs,
       direct:mode === 'escape' ? e.key === 'Escape' : e.target === dialog && outside};
   },true);
-  requestAnimationFrame(function tick() {
-    if (dialog.open && moving()) {
-      const positions = result.action ? result.closing : result.opening;
-      positions.push(dialog.getBoundingClientRect().width);
+  // Relever la pose initiale de chaque effet dès son installation. Un
+  // rappel au même instant ne compte jamais pour une deuxième trame.
+  function readFrame() {
+    if (!dialog.open) return;
+    const back=dialog.classList.contains('closing');
+    if (back!==!!result.action || !moving(back?200:openingMs)) return;
+    // Sur WebKit, synchroniser la transformation avant de lire la largeur.
+    const transform=getComputedStyle(dialog).transform;
+    if (!transform || transform==='none') return;
+    recordFrame(result,back,document.timeline.currentTime,dialog.getBoundingClientRect().width);
+    if (early && !sent && !back && readyToDismiss(true,result,dialog)) {
+      notify(performance.now()-started<openingMs);
     }
-    if (!result.action || dialog.open) requestAnimationFrame(tick);
+  }
+  const install=new MutationObserver(()=>{
+    const samples=dialog.classList.contains('closing')?result.closing:result.opening;
+    if (!samples.length) readFrame();
   });
-}
-
-function readyToDismiss(early, probe = window.dismissProbe, dialog = document.querySelector('dialog')) {
-  const widths = probe.opening;
-  if (!dialog.open || widths.length < 3) return false;
-  const moving = dialog.getAnimations().some(a => a.pending || a.playState === 'running');
-  if (!early) return !moving;
-  // Plusieurs trames identiques peuvent précéder le premier changement visible.
-  return moving && widths.at(-1)-widths[0] > 1 && dialog.getBoundingClientRect().width-widths[0] > 1;
+  install.observe(dialog,{attributes:true,attributeFilter:['class']});
+  requestAnimationFrame(function tick() {
+    readFrame();
+    if (!result.action || dialog.open) requestAnimationFrame(tick);
+    else install.disconnect();
+  });
 }
 
 async function dismiss(page, sample) {
@@ -139,27 +177,35 @@ async function dismiss(page, sample) {
   // fondu initial de la grille. Les ouvertures rapides restent à froid.
   if (!early) await page.waitForFunction((grid = document.querySelector('nav.ready')) =>
     !!grid && !grid.getAnimations().some(a => a.pending || a.playState === 'running'));
-  await page.evaluate(trackDismiss,mode);
-  if (mode === 'escape') {
-    await trigger.focus();
-    await page.keyboard.press('Enter');
-  } else if (input === 'touch') await trigger.tap();
-  else await trigger.click();
+  const close=()=>mode==='escape'?page.keyboard.press('Escape'):
+    input==='touch'?page.touchscreen.tap(3,3):page.mouse.click(3,3);
+  const pair=early && await gestureRelay(page,'dismissReady',ready=>{
+    assert.equal(ready,true,'Aucune croissance sur trois trames pendant l’ouverture');
+    return close();
+  });
+  await page.evaluate(trackDismiss,{mode,early,openingMs});
+  if (mode==='escape') await trigger.focus();
+  const open=()=>mode==='escape'?page.keyboard.press('Enter'):
+    input==='touch'?trigger.tap():trigger.click();
   try {
-    await page.waitForFunction(readyToDismiss,early,early ? {timeout:openingMs} : undefined);
+    if (early) await pair(open);
+    else {
+      await open();
+      await page.waitForFunction(readyToDismiss,false);
+      await close();
+    }
   } catch (error) {
     const state = await page.evaluate(id => {
       const dialog = document.querySelector('dialog');
+      const p=window.dismissProbe;
       return {open:dialog.open, expected:dialog.dataset.module === id,
-        focus:dialog.contains(document.activeElement), frames:window.dismissProbe.opening.length,
+        focus:dialog.contains(document.activeElement), frames:p.opening.length,
+        times:p.openingTimes, widths:p.opening,
         animations:dialog.getAnimations().map(a => a.pending ? 'pending' : a.playState)};
     },id).catch(()=>null);
     if (state) sample.errors.push('avant la fermeture '+JSON.stringify(state));
     throw error;
   }
-  if (mode === 'escape') await page.keyboard.press('Escape');
-  else if (input === 'touch') await page.touchscreen.tap(3,3);
-  else await page.mouse.click(3,3);
   try {
     await page.locator('dialog[open]').waitFor({state:'hidden',timeout:900});
   } catch (e) {
@@ -179,7 +225,7 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const protocol = suite === 'dismiss' ? 'dismiss/3' : 'updates/1';
+  const protocol = suite === 'dismiss' ? 'dismiss/4' : 'updates/1';
   const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
   if (suite === 'dismiss') {
@@ -214,7 +260,10 @@ async function main() {
             report.results.push(sample);
             if (sample.errors.length) {
               process.exitCode = 1;
-              console.error(engine,viewport,input,scenario,sample.peakDistancePx,sample.errors);
+              const trace = suite==='updates' ? sample.peakDistancePx :
+                {action:sample.action,opening:sample.opening,closing:sample.closing,
+                  openingTimes:sample.openingTimes,closingTimes:sample.closingTimes};
+              console.error(engine,viewport,input,scenario,trace,sample.errors);
             }
           }
         }
@@ -228,6 +277,7 @@ async function main() {
       }
     } finally { await browser.close(); }
   }
+  if (suite==='dismiss') assert.equal(report.results.length,32);
   console.log(suite,report.summary);
 }
 

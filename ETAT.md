@@ -46,6 +46,11 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Les sélecteurs du contour visent exclusivement le tracé de la tuile. Le ciblage, le reflet, le focus et la lisibilité ont été vérifiés dans les deux moteurs sur sept formats chacun. Le contrôle de masquage d’onglet distingue la lecture planifiée terminée de la reprise. Une annulation volontaire de lecture en cours a été reproduite sur copie.
 - La visée figée est transmise au pilote dès le dernier instant requis. Les deux gestes réels restent obligatoires. Les 26 tests de mesure et les 112 fermetures des deux jeux de données passent. Les [essais complémentaires](TESTS.md#e9--contours-et-gestes-en-mouvement) documentent deux échecs à ralentissement ×12 ainsi que la limite de la reproduction WebKit. Ne pas présumer du résultat distant.
 
+**E10 · fermetures au clavier et sur le fond.** Le [contrôle de 9fea855](https://github.com/mcflykid/next-portail/actions/runs/52903936366) a validé les sources et les gestes en mouvement du lot E9. Sur le Mac distant, trois fermetures sur 32 ont échoué. Les mesures de la largeur sous WebKit et l’attente du pilote avant un second geste ont été reproduites séparément sur copie.
+
+- Le protocole `dismiss/4` distingue les instants de mesure et contrôle les gestes réels. Les 28 tests de mesure et les 32 scénarios locaux passent. Les deux blocages volontaires restent détectés. Les [résultats et limites](TESTS.md#e10--fermetures-au-clavier-et-sur-le-fond) incluent deux échecs sous charge artificielle extrême.
+- Le portail distribué, les seuils et les workflows sont inchangés. Vérifier la concordance avec la démo, le crochet de livraison complet et les quatre contrôles distants avant toute fusion.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -57,6 +62,7 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 ## Réservations et prochaine action
 
+- E10 · 02, 06 et 10 ont relu les mesures et la transmission du geste. 02 a revu la vérification des largeurs et de la visée. 06 a revu le prélèvement du seul instant initial à l’installation de chaque effet. 01 reprend le contrôle de livraison sur la branche de développement. Aucun fichier applicatif modifié.
 - E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.
 
 - E8 · Code et scénarios relus par 02, 06 et 10. Les 112 fermetures des deux jeux ont réussi, au plus tard à 169 ms. Les 25 contrôles unitaires de la sonde, 42 parcours de galerie et trois passes comparatives par moteur ont réussi. Voir les [mesures](TESTS.md#e8--réactivité-des-galeries). Fichiers libérés. 01 conserve la recette Linux isolée, le contrôle avant envoi et le suivi de la PR nº 6.

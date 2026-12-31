@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {parseArgs} = require('node:util');
-const {prepare, localPage, origin, viewports} = require('./measure.cjs');
+const {prepare, localPage, origin, viewports, gestureRelay} = require('./measure.cjs');
 
 function instrument() {
   const dialog = document.querySelector('dialog');
@@ -123,30 +123,14 @@ function arm(button,frames) {
   },{once:true});
 }
 
-// La réponse à la première commande peut rester en attente côté pilote
-// après le clic réel. Transmettre le point depuis la page dès la dernière
-// trame demandée. Les deux commandes Playwright doivent aboutir.
 async function inputRelay(page,touch) {
-  let pending;
-  await page.exposeBinding('pressTarget',({frame},point)=>{
-    assert.equal(frame,page.mainFrame());
-    assert(pending && Number.isFinite(point.x) && Number.isFinite(point.y));
-    pending.resolve(point);
-    pending=null;
+  const pair=await gestureRelay(page,'pressTarget',({x,y})=>{
+    assert(Number.isFinite(x) && Number.isFinite(y));
+    return touch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
   });
   return async (trigger,frames)=>{
     await trigger.evaluate(arm,frames);
-    const target=pending=Promise.withResolvers();
-    const timer=setTimeout(()=>target.reject(new Error('Visée absente')),4500);
-    try {
-      await Promise.all([
-        target.promise.then(({x,y})=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y)),
-        touch?trigger.tap():trigger.click()
-      ]);
-    } finally {
-      clearTimeout(timer);
-      pending=null;
-    }
+    await pair(()=>touch?trigger.tap():trigger.click());
   };
 }
 

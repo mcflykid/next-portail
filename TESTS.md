@@ -175,7 +175,7 @@ Empreintes SHA-256 des fichiers de comparaison conservés hors dépôt
 
 ## Fermetures au repos et à froid sur la PR nº 5
 
-Sur la démo isolée décrite plus haut, exécuter `node --test tests/measure.test.cjs` puis `node tests/measure-interactions.cjs "$OUT" "$SONDE" --suite dismiss` avec un **nouveau dossier de sortie**. La [décision sur le fondu de la grille](DECISIONS.md) décrit le passage à `dismiss/3`. Ne pas comparer des rapports de protocoles différents.
+Sur la démo isolée décrite plus haut, exécuter `node --test tests/measure.test.cjs` puis `node tests/measure-interactions.cjs "$OUT" "$SONDE" --suite dismiss` avec un **nouveau dossier de sortie**. La [décision sur le fondu de la grille](DECISIONS.md) décrit le protocole historique `dismiss/3`. La [mesure E10](#e10--fermetures-au-clavier-et-sur-le-fond) emploie désormais `dismiss/4`. Ne pas comparer des rapports de protocoles différents.
 
 L’incident de `a783497` a été reproduit localement sans pause ajoutée. Sur WebKit de bureau, après Entrée, le focus était dans BookOrbit. La sonde a relevé deux trames identiques et le navigateur a espacé deux rendus de 1 914 ms. Échap n’a pas été envoyé. Cette trace locale explique comment le délai peut être atteint. La première trace Linux ne contenait pas le détail des trames.
 
@@ -332,3 +332,20 @@ La [vérification de 2c722f2](https://github.com/mcflykid/next-portail/actions/r
 | Chromium, processeur ralenti ×12 | 26/28 | 529 ms |
 
 Les trois dernières lignes sont des diagnostics locaux sur les mêmes données, en temps réel. À ×12, Deemix a reçu un premier appui à 529 ms sur ordinateur. Au petit format, l’animation était déjà terminée à 239 ms. Les deux appuis restent en échec. La sonde WebKit a montré une largeur croissante malgré une variable d’arrivée ponctuellement stable. La stagnation simultanée des deux valeurs observée sur la forge n’a pas été reproduite localement.
+
+## E10 · Fermetures au clavier et sur le fond
+
+Sur [9fea855](https://github.com/mcflykid/next-portail/actions/runs/52903936366), le Mac distant a validé 44 fermetures précoces, les 48 gestes en mouvement et leurs huit témoins, puis 44 actualisations. Dans la suite `dismiss`, 29 scénarios sur 32 passent. WebKit ne voit pas le retour CPU et compte seulement deux instants sur Météo. Le toucher Chromium sur le fond de Plex arrive après l’ouverture.
+
+Rejouer les tests de `tests/measure.test.cjs` puis la suite `dismiss` sur une démo neuve selon la procédure ci-dessus. Comparer uniquement des rapports `dismiss/4` de même provenance. Vérifier les dates strictement croissantes de `openingTimes` et `closingTimes` ainsi que les largeurs positives correspondantes. Un rapport `dismiss/3` est refusé.
+
+| Contrôle isolé sur données fictives | Observation |
+| --- | --- |
+| Confirmation du pilote décalée de 265 ms | Auparavant aucun second geste à temps malgré 14 et 15 poses. Après correction, Échap CPU à 40 ms et toucher Plex à 53 ms. |
+| Même retard sur les commandes voisines | Le premier toucher de Plex dépassait 240 ms et le retour de personnalisation manquait l’animation. Sur Chromium et WebKit, visée à 133 et 101 ms et trois retours réussis par moteur. |
+| Météo, occupation de 95 ms par image sur WebKit | Deux instants puis expiration avant correction. Trois instants distincts observés ensuite, avec croissance de 94 à 586 px. |
+| CPU, occupation de 116 ms pendant le retour | L’ancienne lecture répétait la même largeur. La transformation calculée synchronise la mesure. La largeur diminue de 518 à 482 px. |
+| Blocage volontaire de 260 ms à l’ouverture puis au retour, deux essais séparés | Deux refus attendus. Un seul instant pour chaque phase bloquée. |
+| Ralentissement artificiel ×10, Chromium à froid | Un succès sur trois après correction. Météo ne fournit qu’un instant. Plex reçoit le clic à 270 ms. Les deux refus sont conservés. |
+
+À vitesse normale, 28 tests de mesure et 32 scénarios sur 32 passent sur les deux moteurs réunis. Au second relevé comparé, le dernier des 16 gestes précoces arrive à 61 ms. Au moins 13 instants sont relevés à l’ouverture des fenêtres fermées au repos et 10 au retour sur l’ensemble des cas. Ces expériences isolent des causes possibles sans attribuer une durée de blocage au Mac distant. La recette complète reste obligatoire.
