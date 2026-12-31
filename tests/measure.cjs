@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
+const {directGestures,inputTiming,compatibilityCross,counts,motionProfile}=require('./input-timing.cjs');
 
-// node tests/measure.cjs SORTIE_DEMO DOSSIER_NEUF [--alerts] [--compare AVANT/report.json]
+// node tests/measure.cjs SORTIE_DEMO DOSSIER_NEUF [--actions | --alerts [--compatibility] [--compare AVANT/report.json]]
 // La comparaison reprend les JSON de la première passe, même si la démo a été régénérée.
 const origin = 'https://mock.test';
 const viewports = {desktop:[1440,910], portrait:[390,844], landscape:[844,390], compact:[320,568]};
@@ -283,12 +284,13 @@ function summarize({samples, requests, metrics, errors, startup, shifts, longTas
 }
 
 module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage,
-  measurement, phases, defects, gestureRelay};
+  measurement, phases, defects, gestureRelay, parseOptions, actionProfile, actionCounts, actionResult};
 
 // Exécuté dans le navigateur. Les dates de navigation, de clic et de rendu utilisent
 // la même horloge monotone, indépendante des allers-retours avec Playwright.
 function instrument(expected) {
   const probe = window.measure = {startup:{}};
+  const actions=expected?.actions;
   if (expected) {
     // Conserver les commandes du bilan sans solliciter de voix ni de permission système.
     const blocked = () => { console.error('Action externe inattendue'); throw Error('Action bloquée'); };
@@ -301,7 +303,7 @@ function instrument(expected) {
     }});
     Object.defineProperty(navigator,'mediaDevices',{value:undefined});
   }
-  for (const [type, key] of [['layout-shift','shifts'], ['longtask','longTasks']]) {
+  if (!actions) for (const [type, key] of [['layout-shift','shifts'], ['longtask','longTasks']]) {
     probe[key] = null;
     if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
     probe[key] = [];
@@ -325,14 +327,27 @@ function instrument(expected) {
 
   const moving = node => node.getAnimations().some(a => a.playState === 'running' || a.pending);
   const button = () => document.querySelector('dialog header button[aria-label="Fermer"]');
+  if (actions) {
+    probe.contacts=[];
+    const record = e => {
+      const target=button()?.contains(e.target)?'fermer':e.target.closest('nav [aria-haspopup]')?.dataset.key;
+      probe.contacts.push({target,type:e.type,trusted:e.isTrusted,pointerType:e.pointerType,pointerId:e.pointerId});
+    };
+    for (const type of ['pointerdown','pointerup','pointercancel','click'])
+      document.addEventListener(type,record,true);
+  }
   let down;
   document.addEventListener('pointerdown', e => {
     down = performance.now();
     const sample = probe.current;
     if (!sample?.point) return;
     sample.closeDownMs = down-sample.start;
+    if(probe.compatibility) {
+      window.inputProbe.receive(e);
+      sample.down=window.inputProbe.pose();
+    }
     sample.moving = moving(document.querySelector('dialog'));
-    sample.downHit = button()?.contains(e.target);
+    sample.downHit = e.isTrusted && button()?.contains(e.target);
     const r = button().getBoundingClientRect();
     sample.distancePx = Math.hypot(e.clientX-r.x-r.width/2, e.clientY-r.y-r.height/2);
   }, true);
@@ -348,6 +363,10 @@ function instrument(expected) {
     const sample = probe.current = {
       start, id:trigger.dataset.key, downToClickMs:start-down, frames:[], layoutDriftPx:0
     };
+    if(probe.compatibility) {
+      if(!e.isTrusted) throw Error('Départ sans geste authentique');
+      window.inputProbe.begin(start);
+    }
     const dialog = document.querySelector('dialog');
     const section = dialog.querySelector('section');
     const changes = new MutationObserver(() => {
@@ -378,7 +397,34 @@ function instrument(expected) {
       sample.layoutDriftPx = Math.max(sample.layoutDriftPx, Math.hypot(x-anchor.x, y-anchor.y));
       if (sample.contentMs != null) sample.contentFrameMs ??= now-start;
       if (probe.early && sample.openMs != null && now-start>=100) {
-        window.earlyTarget(probe.aim());
+        // Même départ précoce en T8 fonctionnel. Attendre la croix visible,
+        // sans exiger une cadence ni corriger la visée après son émission.
+        if (actions && !close.checkVisibility({opacityProperty:true,visibilityProperty:true}))
+          return requestAnimationFrame(frame);
+        if(!probe.compatibility) {
+          window.earlyTarget(probe.aim());
+          return;
+        }
+        // Garder les coordonnées figées après 100 ms de l'effet. Une image
+        // distincte doit précéder le geste, comme dans la série à une trame.
+        const clock=window.inputProbe;
+        if(now-start<480 && clock.time()<100) return requestAnimationFrame(frame);
+        sample.aimMs=performance.now()-start;
+        sample.aimEffectMs=clock.time();
+        sample.aimTime=document.timeline.currentTime;
+        const point=probe.aim();
+        sample.aim=clock.pose();
+        sample.framesSeen=[];
+        clock.steer();
+        requestAnimationFrame(function next() {
+          const time=document.timeline.currentTime;
+          if(time>sample.aimTime)sample.framesSeen.push({time});
+          else if(performance.now()-start<480)return requestAnimationFrame(next);
+          sample.dispatchTime=time;
+          sample.dispatchMs=performance.now()-start;
+          clock.signal();
+          window.earlyTarget(point);
+        });
         return;
       }
       if (!probe.early && sample.contentMs != null && sample.frames.length && !moving(dialog)) {
@@ -398,6 +444,13 @@ function instrument(expected) {
     sample.hitTest = close.contains(document.elementFromPoint(sample.point.x, sample.point.y));
     sample.focusInside = dialog.contains(document.activeElement);
     sample.focusClose = document.activeElement === close;
+    if (actions) {
+      sample.module=dialog.dataset.module;
+      sample.visible=dialog.open && !document.hidden && width>0 && height>0 &&
+        close.checkVisibility({opacityProperty:true,visibilityProperty:true});
+      sample.content=section.childElementCount>0;
+      sample.loading=dialog.hasAttribute('data-sheet') && section.textContent==='Chargement…';
+    }
     // Les décors de fond peuvent déborder de la boîte rognée du dialogue.
     // Signaler séparément le débordement des éléments manipulables.
     const header = dialog.querySelector('header');
@@ -438,17 +491,21 @@ async function gestureRelay(page,name,gesture) {
   };
 }
 
-async function earlyMeasureRelay(page,touch) {
+async function earlyMeasureRelay(page,touch,clock) {
   const pair=await gestureRelay(page,'earlyTarget',({x,y})=>{
     assert(Number.isFinite(x) && Number.isFinite(y));
-    return touch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+    const close=()=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+    return clock?clock.issue(close):close();
   });
   // Uniquement les ouvertures rapides, après les mesures au repos.
-  await page.evaluate(()=>{window.measure.early=true});
+  await page.evaluate(compatibility=>{
+    window.measure.early=true;
+    window.measure.compatibility=compatibility;
+  },Boolean(clock));
   return pair;
 }
 
-async function exercise(page, id, phase, touch, screenshot, pair) {
+async function exercise(page, id, phase, touch, screenshot, pair, actions) {
   const trigger = page.locator('nav [aria-haspopup][data-key="' + id + '"]');
   const open=()=>touch?trigger.tap():trigger.click();
   // La visée appartient à la page. Fermer aux coordonnées initiales, sans
@@ -464,22 +521,37 @@ async function exercise(page, id, phase, touch, screenshot, pair) {
   }
   const dialog = page.locator('dialog[open]');
   try {
-    await dialog.waitFor({state:'hidden', timeout:900});
+    await dialog.waitFor({state:'hidden', timeout:actions?4500:900});
   } catch (e) {
     if (e.name !== 'TimeoutError') throw e;
   }
   const sample = await page.evaluate(() => {
     const s = window.measure.current;
     window.measure.current = null;
+    if (window.measure.contacts) s.contacts=window.measure.contacts.splice(0);
     s.closed = !document.querySelector('dialog[open]');
     s.focusReturned = document.activeElement?.dataset.key === s.id;
-    s.retainedChildren = document.querySelector('dialog section').childElementCount;
+    const section=document.querySelector('dialog section');
+    s.retainedChildren = section.childElementCount;
+    if (s.contacts) {
+      s.focusReturned &&= document.activeElement.matches('nav [aria-haspopup]');
+      s.retainedChildren=section.childNodes.length;
+    }
     return s;
   });
   return {...sample, phase};
 }
 
-function defects(s, target) {
+function actionCounts(samples) {
+  let attempts=0, rest=0;
+  for (const s of samples) {
+    if (s.phase!=='early') rest++;
+    else attempts+=s.contacts?.filter(e=>e.type==='pointerdown' && e.trusted && e.target==='fermer').length ?? 0;
+  }
+  return {attempts,rest,performancePassed:null};
+}
+
+function defects(s, target, compatibility=false, actions=null) {
   const errors = [];
   if (target && s.id !== target) errors.push('fenêtre différente de la cible');
   if (!s.hitTest || !s.downHit || !s.closeHit) errors.push('clic hors croix');
@@ -487,8 +559,20 @@ function defects(s, target) {
   if (!s.focusInside || (s.closed && !s.focusReturned)) errors.push('focus perdu');
   if (s.closed && s.retainedChildren) errors.push('contenu conservé après fermeture');
   if (s.id === 'alerts' && !s.alertsRendered) errors.push('bilan attendu absent');
+  if (actions) {
+    if (!directGestures(s.contacts,target,actions.touch?'touch':'mouse',actions.engine)) errors.push('gestes absents ou hors cible');
+    if (!s.visible || s.module!==target) errors.push('cadre ou croix absent');
+    // Une fiche peut encore être en cours de chargement lors de la fermeture précoce.
+    if (!s.content && !(s.phase==='early' && s.loading)) errors.push('fiche vide');
+    if (s.phase==='early' && s.unavailable) errors.push('contenu indisponible');
+  }
   if (s.phase === 'early') {
-    if (!s.moving) errors.push('clic rapide tardif');
+    if (actions) return errors;
+    if (!s.moving || (!compatibility && s.closeDownMs!==undefined &&
+        !(Number.isFinite(s.closeDownMs) && s.closeDownMs>0 && s.closeDownMs<240)))
+      errors.push('clic rapide tardif');
+    if(compatibility && (!compatibilityCross(s,1) || !(s.closeDownMs>s.aimMs)))
+      errors.push('croix hors mouvement maîtrisé');
   } else {
     if (s.overflowPx > 1) errors.push('débordement horizontal');
     if (s.unavailable) errors.push('contenu indisponible');
@@ -554,6 +638,7 @@ async function run(browser, demo, result, mode) {
   });
   try {
     const screenshot = async id => {
+      if (mode.actions) return;
       // Laisser notamment la courbe météo se tracer sans bloquer sur les décors en boucle.
       await page.evaluate(() => {
         const node = document.querySelector('dialog[open]') ?? document.querySelector('nav');
@@ -565,14 +650,18 @@ async function run(browser, demo, result, mode) {
       fs.writeFileSync(path.join(directory, id + '.png'), image, {mode:0o600});
       result.screenshots++;
     };
-    const cdp = engine === 'chromium' ? await context.newCDPSession(page) : null;
+    const cdp = !mode.actions && engine === 'chromium' ? await context.newCDPSession(page) : null;
     if (cdp) await cdp.send('Performance.enable');
     if (mode.expected) {
       const {title,summary} = mode.expected;
-      await page.addInitScript(instrument,{title,summary});
+      await page.addInitScript(instrument,{title,summary,actions:mode.actions});
     } else await page.addInitScript(instrument);
     await page.goto(origin + '/', {timeout:15000});
     await page.waitForFunction(() => window.measure.startup.stableMs != null);
+    // nav.ready signale la géométrie. Le premier index est lu séparément.
+    // Attendre son rendu, puis contrôler le niveau exact dans alertGrid.
+    if (mode.expected) await page.waitForFunction(() =>
+      Boolean(document.querySelector('nav.ready button[data-key=alerts][data-level]:not([data-level=unknown])')));
     result.startup = await page.evaluate(() => {
       const navigation = performance.getEntriesByType('navigation')[0];
       return {
@@ -590,16 +679,26 @@ async function run(browser, demo, result, mode) {
     const sequences = phases(result.startup,mode,errors);
     metrics.startup = await snapshot(cdp);
     for (phase of ['first', 'reopen', 'early']) {
-      const pair=phase==='early'?await earlyMeasureRelay(page,touch):null;
+      const clock=phase==='early' && mode.compatibility?await inputTiming(page,true,true):null;
+      const pair=phase==='early'?await earlyMeasureRelay(page,touch,clock):null;
       for (active of sequences[phase]) {
         const label = phase + '/' + active + ' ';
         try {
-          const sample = await exercise(page, active, phase, touch, screenshot, pair);
+          const sample = await exercise(page, active, phase, touch, screenshot, pair, mode.actions);
+          if(clock) {
+            sample.engine=engine;
+            sample.timing=await clock.read();
+          }
           samples.push(sample);
-          errors.push(...defects(sample,active).map(error => label + error));
+          const problems=defects(sample,active,mode.compatibility,mode.actions?{touch,engine}:null);
+          sample.passed=!problems.length;
+          errors.push(...problems.map(error => label + error));
         } catch (e) {
           errors.push(label + e.message);
-          await page.evaluate(() => { window.measure.current = null; });
+          await page.evaluate(() => {
+            window.measure.current = null;
+            window.measure.contacts?.splice(0);
+          });
         }
         // Le résultat est enregistré avant toute récupération.
         if (await page.locator('dialog[open]').count()) {
@@ -619,30 +718,63 @@ async function run(browser, demo, result, mode) {
   }
 }
 
-async function main() {
-  const {values, positionals} = parseArgs({allowPositionals:true, options:{
-    compare:{type:'string'}, engine:{type:'string'}, viewport:{type:'string'}, alerts:{type:'boolean'}
+// Un passage fonctionnel n'est jamais un rapport chronométré de référence.
+function actionResult(result) {
+  const pick=(row,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
+  const startup=result.startup && pick(result.startup,['motion','dials','ids','grid']);
+  const samples=result.samples.map(s=>pick(s,['id','phase','point','hitTest','downHit','closeHit',
+    'contacts','module','visible','content','loading','unavailable','alertsRendered','overflowPx',
+    'focusInside','focusClose','focusReturned','closed','retainedChildren','passed']));
+  return {...result,startup,samples};
+}
+
+function parseOptions(args) {
+  const {values, positionals} = parseArgs({args,allowPositionals:true, options:{
+    actions:{type:'boolean',default:false},
+    compare:{type:'string'}, engine:{type:'string'}, viewport:{type:'string'}, alerts:{type:'boolean'},
+    compatibility:{type:'boolean',default:false}
   }});
+  if (values.actions) {
+    assert(!values.compatibility && values.compare===undefined,'--actions exclut --compatibility et --compare');
+    values.alerts=true;
+  }
+  return {values,positionals};
+}
+
+function actionProfile(values,previous) {
+  return values.actions?{profile:'actions',performanceMeasured:false}:motionProfile(values.compatibility,previous);
+}
+
+async function main() {
+  const {values, positionals} = parseOptions(process.argv.slice(2));
   const engines = values.engine ? [values.engine] : ['webkit','chromium'];
   const sizes = values.viewport ? [values.viewport] : Object.keys(viewports);
   assert(positionals.length === 2 && engines.every(e => ['webkit','chromium'].includes(e)) &&
     sizes.every(v => Object.hasOwn(viewports, v)),
-  'node tests/measure.cjs DEMO SORTIE [--alerts] [--compare RAPPORT] [--engine webkit|chromium] [--viewport desktop|portrait|landscape|compact]');
+  'node tests/measure.cjs DEMO SORTIE [--actions | --alerts [--compatibility] [--compare RAPPORT]] [--engine webkit|chromium] [--viewport desktop|portrait|landscape|compact]');
   const playwright = require('playwright');
   const demo = prepare(...positionals, values.compare);
   const mode = measurement(demo,require('playwright/package.json').version,values.alerts);
+  mode.compatibility=values.compatibility;
+  mode.actions=values.actions;
   const report = {
-    ...mode.metadata,
+    ...mode.metadata,...actionProfile(values,demo.previous),
     fixtures:demo.fixtures, priority:mode.priority, results:[],
-    notes:[
+    notes:mode.actions?[
+      'T8 fonctionnel sur démo locale. Deux réouvertures puis fermeture précoce à coordonnées fixes.',
+      'Aucune conclusion sur la cadence, la vitesse du geste ou les délais. WebKit ne mesure pas Safari.'
+    ]:[
       'Playwright WebKit ne mesure pas Safari. Les formats mobiles émulent le tactile à DPR 1.',
       'Démo locale interceptée, cache HTTP désactivé, octets des corps de fichiers sans compression.',
       'Les durées partent du clic. Le premier rAF précède la peinture. Les délais réseau réels sont exclus.',
-      'Deux tours de réouverture puis un clic vers 100 ms. Les échecs sont relevés avant toute récupération.',
+      mode.compatibility
+        ? 'Deux tours de réouverture puis une visée après 100 ms d’effet et un appui pendant le mouvement.'
+        : 'Deux tours de réouverture puis un clic vers 100 ms. Les échecs sont relevés avant toute récupération.',
       'Les écarts sont après moins avant. Les métriques indisponibles valent null.',
       'Chromium mesure le temps CPU du thread principal et le tas après GC pendant les deux tours de réouverture.'
     ]
   };
+  if(mode.compatibility)report.notes.push('Les appuis rapides suivent le mouvement à mi-vitesse. Les durées murales sont diagnostiques.');
   if (mode.expected) report.notes.push('Projection native de 31 cadrans avec Alertes. Voix et notifications système neutralisées.');
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
@@ -658,9 +790,15 @@ async function main() {
         } catch (e) {
           result.errors.push(e.message);
         }
-        result.summary = summarize(result);
+        result.summary = mode.actions ?
+          {samples:result.samples.length,errors:result.errors.length} : summarize(result);
         if (previous) result.delta = differences(summarize(previous), result.summary);
-        report.results.push(result);
+        report.results.push(mode.actions?actionResult(result):result);
+        const rapid=report.results.flatMap(r=>r.samples.filter(s=>s.phase==='early'));
+        report.counts=mode.actions?actionCounts(report.results.flatMap(r=>r.samples)):
+          {...counts(rapid,mode.compatibility),real:mode.compatibility?0:rapid.length,
+          controlled:mode.compatibility?rapid.length:0,
+          rest:report.results.reduce((n,r)=>n+r.samples.length,0)-rapid.length};
         fs.writeFileSync(path.join(demo.destination, 'report.json'), JSON.stringify(report, null, 2), {mode:0o600});
         console.log(engine, viewport, JSON.stringify(result.summary));
         if (result.errors.length) {
@@ -672,6 +810,8 @@ async function main() {
       await browser.close();
     }
   }
+  assert.equal(report.counts.attempts,engines.length*sizes.length*mode.priority.length);
+  console.log(report.profile,report.counts);
 }
 
 if (require.main === module) main().catch(e => {

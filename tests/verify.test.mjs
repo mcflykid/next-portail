@@ -148,7 +148,7 @@ case "$name $1" in
     release_step exemples 57 ;;
   'node tests/moving-close.cjs')
     out=$(demo_root)
-    test "$#" = 3
+    test "$#" = 3 || { test "$#" = 4 && test "$4" = --compatibility || test "$4" = --actions; }
     case "$2:$3" in
       "$out/site:$out/croix-rapide") release_step moving 58 ;;
       "$out/public-alerts:$out/croix-alertes") release_step moving-alerts 59 ;;
@@ -156,7 +156,7 @@ case "$name $1" in
     esac ;;
   'node tests/measure.cjs')
     out=$(demo_root)
-    test "$#" = 4
+    test "$#" = 4 || { test "$#" = 5 && test "$5" = --compatibility || test "$5" = --actions; }
     test "$2" = "$out/public-alerts"
     test "$3" = "$out/mesures-alertes"
     test "$4" = --alerts
@@ -218,8 +218,11 @@ case "$name $1" in
   'node tests/interaction-reliability.cjs')
     if test "$FAILURE" = interactions; then exit 28; fi ;;
   'node scripts/browser-report.mjs')
-    test "$#" = 2 && test "$2" = "$(demo_root)"
-    sed 's/^/code /' "$2/codes.tsv" >> "$TRACE" ;;
+    test "$#" = 3
+    test "$2" = "$(demo_root)"
+    case "$3" in local|compatibility|actions) ;; *) exit 88 ;; esac
+    sed 's/^/code /' "$2/codes.tsv" >> "$TRACE"
+    if test "$FAILURE" = report; then exit 87; fi ;;
   'node tests/early-close.cjs')
     case "$FAILURE" in early|multiple) exit 29 ;; esac ;;
   'node tests/measure-interactions.cjs')
@@ -248,7 +251,7 @@ case "$name $1" in
     esac ;;
   'node tests/honeycomb.cjs')
     out=$(demo_root)
-    test "$#" = 2
+    test "$#" = 2 || { test "$#" = 3 && test "$3" = --compatibility; }
     test "$2" = "$out/public-alerts"
     release_step honeycomb 89 ;;
   'node tests/windows.cjs')
@@ -405,7 +408,7 @@ for (const [failure, code] of [
   });
 }
 
-test('les deux tâches navigateur réunies exécutent exactement la recette locale',t=>{
+test('Ubuntu reprend tous les parcours locaux et réserve les mesures au banc',t=>{
   function calls(result) {
     assert.equal(result.code,0,result.err);
     assert.deepEqual(result.files,['sentinelle']);
@@ -415,9 +418,15 @@ test('les deux tâches navigateur réunies exécutent exactement la recette loca
   }
   const reference=calls(fixture(t)('--browser'));
   const linux=calls(fixture(t,'',{browsers:true})('source'));
-  const mac=calls(fixture(t,'',{browsers:true})('animations'));
+  const local=calls(fixture(t,'',{browsers:true})('animations'));
+  const compatibility=calls(fixture(t,'',{browsers:true})('compatibility'));
   assert.deepEqual(linux,['node tests/browser.cjs OUT/site','node tests/interaction-reliability.cjs OUT/site']);
-  assert.deepEqual([...linux,...mac],reference);
+  assert.deepEqual([...linux,...local],reference);
+  assert(!reference.some(line=>line.includes('--compatibility')));
+  const timed=/^node tests\/(early-close|moving-close|measure-interactions|honeycomb|measure)\.cjs /;
+  assert.equal(local.filter(line=>timed.test(line)).length,7);
+  const actions=/^node tests\/(moving-close|measure)\.cjs | --suite dismiss$/;
+  assert.deepEqual(compatibility,local.map(line=>line+(actions.test(line)?' --actions':timed.test(line)?' --compatibility':'')));
   assert.deepEqual(reference.map(line=>line.split(' ')[1].slice(6,-4)),[
     'browser','interaction-reliability','early-close','moving-close','measure-interactions','measure-interactions',
     'personalization','galleries','managed','managed-mutations','browser','galleries','comparisons',
@@ -427,7 +436,8 @@ test('les deux tâches navigateur réunies exécutent exactement la recette loca
 
 test('chaque tâche navigateur refuse les échecs et nettoie sa démonstration',t=>{
   for (const [part,failure,code] of [
-    ['source','interactions',28],['animations','dismiss',30],['animations','honeycomb',89],['animations','windows',90],['animations','t8',60],['inconnu','',2]
+    ['source','interactions',28],['animations','dismiss',30],['animations','honeycomb',89],['animations','windows',90],['animations','t8',60],
+    ['compatibility','report',1],['animations','report',1],['inconnu','',2]
   ]) {
     const result=fixture(t,failure,{browsers:true})(part);
     assert.equal(result.code,code,result.err);
@@ -438,15 +448,98 @@ test('chaque tâche navigateur refuse les échecs et nettoie sa démonstration',
 const codes=result=>Object.fromEntries([...result.trace.matchAll(/^code ([a-z0-9-]+)\t(\d+)$/gm)]
   .map(([,name,value])=>[name,Number(value)]));
 
+test('la mesure Ubuntu conserve son propre refus et n’exécute que les séries chronométrées et leurs prérequis',t=>{
+  for (const [failure,code] of [['',0],['moving',58],['moving-alerts',59],['t8',60],['dismiss',30],['report',1]]) {
+    const result=fixture(t,failure,{browsers:true})('diagnostics');
+    assert.equal(result.code,code,result.err);
+    assert.deepEqual(result.files,['sentinelle']);
+    assert.equal(result.trace.match(/ --compatibility$/gm)?.length,4);
+    assert.doesNotMatch(result.trace,/--actions|tests\/(?:personalization|galleries|windows|browser|early-close|alerts|honeycomb)\.cjs/);
+    const steps=codes(result);
+    assert.deepEqual(Object.keys(steps),['generation','moving','dismiss','managed-generation','activate','check-config',
+      'alerts-generation','managed-alerts','moving-alerts','t8']);
+    if(code && failure!=='report') assert.equal(steps[failure],code);
+    if(failure==='moving') assert.equal(steps.t8,0);
+  }
+  const blocked=fixture(t,'activate',{browsers:true})('diagnostics');
+  assert.equal(blocked.code,36);
+  assert(!Object.hasOwn(codes(blocked),'moving-alerts'));
+  assert(!Object.hasOwn(codes(blocked),'t8'));
+});
+
+test('une interruption du diagnostic restitue les groupes achevés sans valider le groupe en cours',t=>{
+  const result=fixture(t,'t8-TERM',{browsers:true})('diagnostics');
+  assert.equal(result.code,143,result.err);
+  const steps=codes(result);
+  assert.equal(steps.moving,0);
+  assert.equal(steps.dismiss,0);
+  assert.equal(steps['moving-alerts'],0);
+  assert(!Object.hasOwn(steps,'t8'));
+  assert.deepEqual(result.files,['sentinelle']);
+});
+
+test('la livraison exige tous les parcours Ubuntu et sépare les sept séries de référence',t=>{
+  const result=fixture(t,'',{dual:true})('--release');
+  assert.equal(result.code,0,result.err);
+  const names=r=>{
+    const dir=r.trace.match(/^cargo run --locked --quiet -- --demo site (.+)\/site --once$/m)[1];
+    return r.trace.replaceAll(dir,'OUT').split('\n').filter(line=>
+      line.startsWith('node tests/') && !line.startsWith('node tests/examples.cjs '));
+  };
+  const linux=fixture(t,'',{browsers:true})('source');
+  const ci=fixture(t,'',{browsers:true})('compatibility');
+  assert.deepEqual(names(result),[...names(linux),...names(ci)]);
+  assert.equal(result.trace.match(/ --actions$/gm)?.length,4);
+  assert.equal(result.trace.match(/ --compatibility$/gm)?.length,3);
+  assert.equal(Object.keys(codes(result)).length,25);
+  const strict=fixture(t,'',{browsers:true})('benchmark');
+  assert.equal(strict.code,0,strict.err);
+  assert.deepEqual(names(strict).filter(line=>!line.includes('activate-alerts')&&!line.includes('/managed.')),
+    names(ci).filter(line=>/ --(actions|compatibility)$/.test(line)).map(line=>line.replace(/ --\S+$/,'')));
+  assert.equal(Object.keys(codes(strict)).length,13);
+  assert.doesNotMatch(strict.trace,/ --actions| --compatibility/);
+  const late=fixture(t,'multiple',{browsers:true})('benchmark');
+  assert.equal(late.code,29);
+  assert.equal(codes(late).dismiss,30);
+  assert.equal(codes(late).t8,0);
+  assert.equal(fixture(t,'t8',{browsers:true})('benchmark').code,60);
+});
+
+test('la CI fonctionnelle refuse toute défaillance de geste ou de données indépendamment du diagnostic',t=>{
+  for(const [name,code] of [['moving',58],['moving-alerts',59],['t8',60],['dismiss',30],['updates',30],['early',29]]) {
+    const result=fixture(t,name,{browsers:true})('compatibility');
+    assert.equal(result.code,code,result.err);
+    assert.equal(codes(result)[name],code);
+    assert.equal(result.trace.match(/ --actions$/gm)?.length,4);
+    assert.equal(result.trace.match(/ --compatibility$/gm)?.length,3);
+  }
+});
+
 test('trois échecs indépendants laissent trois preuves, un refus final et aucune image',t=>{
   const result=fixture(t,'multiple',{dual:true})('--release');
   assert.equal(result.code,29,result.err);
+  assert.equal(result.trace.match(/ --actions$/gm)?.length,4);
+  assert.equal(result.trace.match(/ --compatibility$/gm)?.length,3);
   const steps=codes(result);
   assert.equal(Object.keys(steps).length,25);
   assert.deepEqual(Object.entries(steps).filter(([,n])=>n),[['early',29],['dismiss',30],['windows',90]]);
   assert.equal(steps.t8,0);
   assert.doesNotMatch(result.trace,/docker buildx build |docker push|imagetools create/);
   assert.deepEqual(result.files,['sentinelle']);
+});
+
+test('Ubuntu refuse les trois échecs indépendants et bloque les consommateurs d’une projection absente',t=>{
+  const result=fixture(t,'multiple',{browsers:true})('compatibility');
+  assert.equal(result.code,29,result.err);
+  const steps=codes(result);
+  assert.equal(Object.keys(steps).length,23);
+  assert.deepEqual(Object.entries(steps).filter(([,n])=>n),[['early',29],['dismiss',30],['windows',90]]);
+  assert.equal(steps.t8,0);
+  const lost=fixture(t,'managed-alerts',{browsers:true})('compatibility');
+  assert.equal(lost.code,38);
+  assert.equal(codes(lost)['mutations-alerts'],0);
+  for(const name of ['alerts','honeycomb','windows','moving-alerts','t8']) assert(!Object.hasOwn(codes(lost),name));
+  for(const r of [result,lost]) assert.deepEqual(r.files,['sentinelle']);
 });
 
 test('la perte d’une projection ne bloque que ses consommateurs',t=>{
@@ -660,15 +753,38 @@ function inOrder(source,steps) {
     index=found+step.length;
   }
 }
+function diagnosticBlock(workflow) {
+  // Seule la commande de mesure isolée peut produire une étape non bloquante.
+  const allowed=/^      - name: Mesurer les trajectoires sur le runner \(diagnostic temporaire nº 7\)\n        id: timings\n        if: \$\{\{ !cancelled\(\) && steps\.browsers\.outcome == 'success' \}\}\n        timeout-minutes: 7\n        continue-on-error: true\n        run: sh scripts\/browser\.sh diagnostics$/gm;
+  assert.equal(workflow.match(allowed)?.length,1);
+  assert.doesNotMatch(workflow.replace(allowed,''),/continue-on-error/);
+  const part=job(workflow,'animations');
+  inOrder(part,['id: browsers','sh scripts/browser.sh compatibility','id: timings','sh scripts/browser.sh diagnostics',
+    'steps.timings.outcome','::warning::','NP_TIMING','NP_TRACE','GITHUB_SHA','GITHUB_STEP_SUMMARY']);
+  return part.slice(0,part.indexOf('      - name: Mesurer les trajectoires'));
+}
+test('aucune exception sur un parcours obligatoire ou sur la fabrication des images',()=>{
+  const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
+  diagnosticBlock(workflow);
+  for(const mutated of [
+    workflow.replace('run: sh scripts/browser.sh compatibility','continue-on-error: true\n        run: sh scripts/browser.sh compatibility'),
+    workflow.replace('run: sh scripts/browser.sh diagnostics','run: sh scripts/browser.sh compatibility'),
+    workflow.replace('steps.timings.outcome','steps.timings.conclusion'),
+    workflow.replace('  distribution:\n','  distribution:\n    continue-on-error: true\n')
+  ]) assert.throws(()=>diagnosticBlock(mutated));
+});
+
 test('la distribution et la publication exigent les deux contrôles navigateur',()=>{
   const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
-  const linux=job(workflow,'source'),mac=job(workflow,'animations');
-  for (const part of [linux,mac]) {
+  const linux=job(workflow,'source'),compatibility=diagnosticBlock(workflow);
+  for (const part of [linux,compatibility]) {
     assert.doesNotMatch(part,/^\s*if:|continue-on-error|\|\|/m);
-    inOrder(part,['rustup toolchain install 1.101.0','npm ci --ignore-scripts','playwright install','chromium webkit']);
+    inOrder(part,['runs-on: ubuntu-24.04','rustup toolchain install 1.101.0','npm ci --ignore-scripts','playwright install --with-deps chromium webkit']);
   }
   inOrder(linux,['runs-on: ubuntu-24.04','sh scripts/verify.sh --security','sh scripts/browser.sh source']);
-  inOrder(mac,['runs-on: macos-26','sh scripts/browser.sh animations']);
+  assert.match(compatibility,/^      WEBKIT_SKIA_ENABLE_CPU_RENDERING: "1"$/m);
+  assert.match(compatibility,/^      GALLIVM_PERF: nopt$/m);
+  assert.match(compatibility,/^        run: sh scripts\/browser\.sh compatibility$/m);
   assert.match(job(workflow,'distribution'),/^    needs: \[source, animations\]$/m);
   const release=fs.readFileSync('.github/workflows/release.yml','utf8');
   inOrder(job(release,'checks'),['uses: ./.github/workflows/check.yml','release: true']);
@@ -679,7 +795,9 @@ for (const [file,task] of [['check','distribution'],['release','native']]) {
   test('CI native · épreuve et inventaire de la même image · '+file,()=>{
     const workflow=fs.readFileSync('.github/workflows/'+file+'.yml','utf8');
     assert.match(workflow,/^defaults:\n  run:\n    shell: bash$/m);
-    assert.doesNotMatch(workflow,/continue-on-error|pull_request_target/);
+    if(file==='check') diagnosticBlock(workflow);
+    else assert.doesNotMatch(workflow,/continue-on-error/);
+    assert.doesNotMatch(workflow,/pull_request_target/);
     const native=job(workflow,task);
     for(const arch of ['amd64','arm64']) assert(native.includes('arch: '+arch));
     assert.equal(native.match(/docker buildx build/g)?.length,1);

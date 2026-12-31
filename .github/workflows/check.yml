@@ -50,9 +50,11 @@ jobs:
           sh scripts/browser.sh source
 
   animations:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      WEBKIT_SKIA_ENABLE_CPU_RENDERING: "1"
+      GALLIVM_PERF: nopt
       CARGO_BUILD_JOBS: "2"
       TZ: Europe/Paris
     steps:
@@ -64,13 +66,32 @@ jobs:
           node-version: '26.15.1'
           package-manager-cache: false
       - name: Préparer les démonstrations et les deux moteurs
+        id: browsers
         run: |
           rustup toolchain install 1.101.0 --profile minimal
           rustup override set 1.101.0
           npm ci --ignore-scripts --no-audit --no-fund
-          ./node_modules/.bin/playwright install chromium webkit
-      - name: Vérifier les animations et les parcours sur WebKit et Chromium
-        run: sh scripts/browser.sh animations
+          ./node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Vérifier les gestes, les données et le focus sur WebKit et Chromium
+        run: sh scripts/browser.sh compatibility
+      - name: Mesurer les trajectoires sur le runner (diagnostic temporaire nº 7)
+        id: timings
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        timeout-minutes: 7
+        continue-on-error: true
+        run: sh scripts/browser.sh diagnostics
+      - name: Consigner le verdict de mesure indépendamment des contrôles requis
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          OUTCOME: ${{ steps.timings.outcome }}
+        run: |
+          case "$OUTCOME" in
+            success) result="mesures réussies" ;;
+            failure) result="mesures échouées ou incomplètes"
+                     echo "::warning::Diagnostic nº 7 en échec. Examiner les traces avant livraison." ;;
+            *) exit 1 ;;
+          esac
+          printf '### Diagnostic temporaire des animations\n\n%s sur **%s**. Voir les traces NP_TIMING et NP_TRACE et le [suivi nº 7](https://github.com/mcflykid/next-portail/issues/7).\n' "$result" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   distribution:
     if: ${{ !inputs.release }}

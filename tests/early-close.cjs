@@ -5,8 +5,9 @@ const path = require('node:path');
 const {parseArgs} = require('node:util');
 const {prepare, provenance, quantile, localPage, origin, viewports} = require('./measure.cjs');
 
-// node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]
-// La réponse arrive pendant un appui immobile de 120 ms, après le zoom initial.
+// node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json] [--compatibility]
+// En local, la réponse arrive pendant un appui immobile de 120 ms après le zoom initial.
+// En compatibilité, l’appui encadre la réception et le rendu, sans mesure de performance.
 // Chaque essai repart sans fiche en cache. AirVPN charge la carte au lieu d'une fiche.
 const resources = {
   airvpn:'/icons/vpn-map.svg', plex:'/details-plex.json',
@@ -93,7 +94,7 @@ function atRest(id) {
   rest.times.push(time);
   return rest.times.length===3;
 }
-module.exports = {atRest, assessHold, clickTarget, coldSummary, holdClose, holdMs, touchReceipt};
+module.exports = {atRest, assessHold, clickTarget, coldSummary, holdClose, holdMs, touchReceipt, watchTarget};
 
 // La position finale seule masque un déplacement suivi d'un retour en place.
 // Mesurer chaque rendu pendant l'appui et le dernier point au relâchement.
@@ -166,7 +167,127 @@ async function holdClose(page, cdp, id, duringPress) {
   return {result, pressedAt, releasedAt};
 }
 
-async function exercise(browser, demo, sample) {
+// En compatibilité, l'ordre causal est exigé dans chaque horloge.
+// Le réseau ne peut avancer qu'après le vrai pointerdown, et le pilote
+// ne relâche qu'après la fin du GET attendu puis l'observation du rendu.
+const guardMs = 4500;
+function targetInPage({selector,image,arm}) {
+  const track=window.closeTrack;
+  const [down]=track.events;
+  if(track.events.length!==1 || down.type!=='pointerdown' || !down.hit) throw Error('Appui absent');
+  const node=document.querySelector(selector);
+  if(arm) {
+    // Conserver l’identité dans la page, sans sérialiser le nœud dans le rapport.
+    Object.defineProperty(track,'candidate',{value:null,writable:true});
+    track.targetFrames=[];
+    if(image) {
+      track.candidate=node;
+      // La balise SVG existe avant la réponse. Sa seule présence ne suffit pas.
+      node.addEventListener('load',event=>{
+        if(event.isTrusted && document.querySelector(selector)===node && track.events.length===1)
+          track.mapLoaded=true;
+      },{once:true});
+    } else if(node) throw Error('Vue déjà présente');
+    track.armedAt=performance.now();
+    return true;
+  }
+  // Le premier sondage de waitForFunction peut encore appartenir à la
+  // trame de la réponse. Exiger deux trames suivantes avec le même nœud.
+  const at=document.timeline.currentTime;
+  if(!Number.isFinite(at)) return false;
+  track.afterResponse??=at;
+  if(at<=track.afterResponse) return false;
+  const rect=node?.getBoundingClientRect();
+  if(!node?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) ||
+      !(rect.width>0 && rect.height>0) || (image && (!track.mapLoaded || track.candidate!==node))) {
+    track.targetFrames=[];
+    return false;
+  }
+  if(track.candidate!==node) {
+    track.candidate=node;
+    track.targetFrames=[];
+  }
+  if(at<=track.targetFrames.at(-1)) return false;
+  track.targetFrames.push(at);
+  if(track.targetFrames.length!==2) return false;
+  track.renderAt=performance.now();
+  return true;
+}
+
+function watchTarget(page,id,index,updating) {
+  const image=id==='airvpn';
+  const suffix={airvpn:'.exit-map svg image[href="icons/vpn-map.svg"]',weather:'.weather-now',
+    bookorbit:'.slide',plex:index.plex?.length===1?'.plex-single .player':'.plex-carousel .player'}[id];
+  const selector='dialog[open][data-module="'+id+'"] section '+suffix;
+  let url=origin+resources[id];
+  if(id==='plex' || id==='bookorbit') {
+    const version=index.versions[id==='plex'?'plex':'additions'];
+    assert(/^[a-f0-9]{20}$/.test(version),'Révision de démonstration absente');
+    url+='?v='+version;
+  }
+  const done=Promise.withResolvers();
+  let request, responded=false, finishedAt, armed=false, invalid=false;
+  const fail=()=>{invalid=true;done.resolve(false)};
+  page.on('request',r=>{
+    if(r.url()!==url) {
+      if(armed && new URL(r.url()).pathname===resources[id]) fail();
+      return;
+    }
+    if(request || r.method()!=='GET' || armed!==updating) return fail();
+    request=r;
+  });
+  page.on('response',r=>{
+    const q=r.request();
+    if(q.url()!==url) return;
+    if(!armed || request!==q || responded || r.status()!==200) return fail();
+    responded=true;
+  });
+  page.on('requestfailed',q=>{if(q.url()===url) fail()});
+  page.on('requestfinished',q=>{
+    if(q.url()!==url) return;
+    if(!armed || q!==request || !responded || finishedAt!=null) return fail();
+    finishedAt=performance.now();
+    done.resolve(true);
+  });
+
+  return async (cdp,sample,deliver)=>{
+    let rendered=false;
+    const {result,pressedAt,releasedAt}=await holdClose(page,cdp,id,async()=>{
+      const limit=performance.now()+guardMs;
+      // La même échéance couvre le déclenchement, le réseau et le rendu.
+      const timeout=Promise.withResolvers();
+      const timer=setTimeout(()=>timeout.reject(Error('Garde expirée')),guardMs);
+      const wait=operation=>Promise.race([operation,timeout.promise]);
+      try {
+        await wait(page.evaluate(targetInPage,{selector,image,arm:true}));
+        armed=true;
+        await wait(deliver());
+        if(!await wait(done.promise) || invalid || performance.now()>=limit) return;
+        await wait(page.waitForFunction(targetInPage,{selector,image},{timeout:Math.max(1,limit-performance.now())}));
+        rendered=performance.now()<=limit;
+      } catch {
+        sample.errors.push('Rendu sous appui non confirmé');
+      } finally {
+        clearTimeout(timer);
+        armed=false;
+      }
+    });
+    const [down,up,click]=result.events;
+    const sequence=result.events.length===3 && down.type==='pointerdown' && down.hit &&
+      up.type==='pointerup' && up.hit && click.type==='click' && click.hit &&
+      down.time<=result.armedAt && result.armedAt<=up.time && up.time<=click.time;
+    const received=sequence && !invalid && finishedAt>=pressedAt && finishedAt<=releasedAt;
+    const [first,last]=result.targetFrames ?? [];
+    const stable=[result.afterResponse,first,last].every(Number.isFinite) && result.afterResponse<first && first<last;
+    Object.assign(sample,result,{received,responseClock:'requestfinished',
+      responseAfterPressMs:finishedAt==null?null:finishedAt-pressedAt,
+      renderedDuringPress:received && rendered && stable && result.armedAt<=result.renderAt && result.renderAt<=up.time});
+    sample.errors.push(...assessHold(sample));
+    if(!sample.renderedDuringPress) sample.errors.push('Rendu cible non confirmé pendant l’appui');
+  };
+}
+
+async function exercise(browser, demo, sample, compatibility) {
   const {id, viewport, input, errors} = sample;
   const gate = Promise.withResolvers();
   let requestedAt, finishedAt, timing, response;
@@ -177,10 +298,11 @@ async function exercise(browser, demo, sample) {
     return gate.promise;
   });
   try {
-    page.on('response', r => {
+    const observe=compatibility && watchTarget(page,id,JSON.parse(fs.readFileSync(demo.resolve(origin+'/cadrans.json'))),false);
+    if (!compatibility) page.on('response', r => {
       if (new URL(r.url()).pathname === resources[id]) response = r;
     });
-    page.on('requestfinished', request => {
+    if (!compatibility) page.on('requestfinished', request => {
       if (new URL(request.url()).pathname !== resources[id]) return;
       finishedAt ??= performance.now();
       count++;
@@ -195,6 +317,10 @@ async function exercise(browser, demo, sample) {
     await page.locator(close).waitFor();
     await page.waitForFunction(atRest,id);
     assert(requestedAt != null, 'La ressource attendue n’a pas été demandée');
+    if (observe) {
+      await observe(cdp,sample,()=>gate.resolve());
+      return;
+    }
     const {result, pressedAt, releasedAt} = await holdClose(page,cdp,id,async () => {
       gate.resolve();
       await page.waitForTimeout(holdMs);
@@ -214,14 +340,18 @@ async function exercise(browser, demo, sample) {
 }
 
 async function main() {
-  const {values, positionals} = parseArgs({allowPositionals:true, options:{compare:{type:'string'}}});
-  assert.equal(positionals.length, 2, 'node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json]');
+  const {values, positionals} = parseArgs({allowPositionals:true, options:{compare:{type:'string'},compatibility:{type:'boolean',default:false}}});
+  assert.equal(positionals.length, 2, 'node tests/early-close.cjs DEMO SORTIE [--compare AVANT/report.json] [--compatibility]');
   const playwright = require('playwright');
   const demo = prepare(...positionals, values.compare);
-  const report = {...provenance(demo,'early-close/2',require('playwright/package.json').version),
-    fixtures:demo.fixtures, resources, holdMs, results:[],
+  const compatibility=values.compatibility;
+  const report = {...provenance(demo,compatibility?'early-close/compatibility-1':'early-close/2',require('playwright/package.json').version),
+    fixtures:demo.fixtures, resources, holdMs:compatibility?null:holdMs, results:[],
+    profile:compatibility?'compatibility':'local', performanceMeasured:!compatibility,
+    ...(compatibility?{guardMs}:{}),
     note:'Souris sur les deux moteurs, appui tactile séparé via CDP sur Chromium mobile. WebKit ne mesure pas Safari.'};
   if (demo.previous) {
+    if (compatibility) assert.equal(demo.previous.guardMs,guardMs);
     for (const key of ['holdMs','resources']) assert.deepEqual(report[key], demo.previous[key]);
     report.reference.summary = coldSummary(demo.previous.results);
   }
@@ -237,7 +367,7 @@ async function main() {
             r.engine === engine && r.viewport === viewport && r.input === input && r.id === id);
           if (demo.previous) assert.equal(previous?.version, sample.version, 'Moteur de référence incompatible');
           try {
-            await exercise(browser, demo, sample);
+            await exercise(browser, demo, sample, compatibility);
           } catch (e) {
             sample.errors.push(e.message);
           }
@@ -255,6 +385,7 @@ async function main() {
       await browser.close();
     }
   }
+  assert.equal(report.results.length,44);
 }
 
 if (require.main === module) main().catch(e => {

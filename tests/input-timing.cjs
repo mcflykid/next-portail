@@ -5,18 +5,37 @@ const {loadavg}=require('node:os');
 // Cet observateur ne modifie rien pendant la mesure réelle. Dans la preuve
 // fonctionnelle indépendante, la dernière partie de l’aller est lue à
 // mi-vitesse. L'effet reste actif. Aucun arrêt ni saut de pose.
-function observeInput(controlled) {
+function observeInput({controlled,compatibility}) {
   const panel=document.querySelector('dialog');
   const opening=()=>panel.getAnimations().find(a=>a.effect.target===panel && a.effect.getTiming().duration===240);
   const position=a=>a ? {time:a.currentTime,rate:a.playbackRate,running:a.playState==='running',
     duration:a.effect.getTiming().duration} : null;
   let flight,trace,frame,observer;
+  function visible() {
+    if(!panel.open || !panel.classList.contains('moving') || panel.classList.contains('closing'))return false;
+    const r=panel.getBoundingClientRect(), style=getComputedStyle(panel);
+    return style.visibility==='visible' && Number(style.opacity)>0 && r.width>0 && r.height>0 &&
+      r.bottom>0 && r.top<innerHeight && r.right>0 && r.left<innerWidth;
+  }
+  function follow(animation) {
+    flight=animation;
+    const log=trace;
+    for (const type of ['finish','cancel']) flight?.addEventListener(type,()=>{
+      log[type+'Ms']=performance.now()-log.start;
+    },{once:true});
+    if (controlled && flight?.playState==='running' && flight.playbackRate===1) flight.playbackRate=.5;
+  }
   window.inputProbe={
-    controlled,
+    controlled,compatibility,
+    pose() {
+      const style=getComputedStyle(panel),arrival=style.getPropertyValue('--arrival').trim();
+      return {width:panel.getBoundingClientRect().width,arrival:arrival?Number(arrival):null,transform:style.transform};
+    },
     time:()=>opening()?.currentTime,
     begin(start) {
       flight=null;
       trace={controlled,start,frames:[],longTasks:null};
+      if(compatibility) trace.compatibility=true;
       frame=requestAnimationFrame(function tick() {
         trace.frames.push(performance.now()-trace.start);
         if (trace.frames.at(-1)<480) frame=requestAnimationFrame(tick);
@@ -30,21 +49,22 @@ function observeInput(controlled) {
       }
     },
     steer() {
-      flight=opening();
-      const log=trace;
-      for (const type of ['finish','cancel']) flight?.addEventListener(type,()=>{
-        log[type+'Ms']=performance.now()-log.start;
-      },{once:true});
-      if (controlled && flight?.playState==='running' && flight.playbackRate===1) flight.playbackRate=.5;
+      follow(opening());
     },
     signal() {
+      if(compatibility) trace.visible=visible();
       trace.send=flight===opening()?position(flight):null;
       trace.signalMs=performance.now()-trace.start;
     },
     receive(e) {
       trace.receivedMs=performance.now()-trace.start;
       trace.eventMs=e.timeStamp-trace.start;
-      trace.receipt=position(flight);
+      trace.receipt=compatibility && flight!==opening()?null:position(flight);
+      if(compatibility) {
+        trace.visible=trace.visible && visible();
+        trace.id=panel.dataset.module;
+        trace.trusted=e.isTrusted;
+      }
       cancelAnimationFrame(frame);
     },
     read() {
@@ -68,8 +88,9 @@ async function calibrate(page) {
   return {lo,hi};
 }
 
-async function inputTiming(page,controlled) {
-  await page.evaluate(observeInput,controlled);
+async function inputTiming(page,controlled,compatibility=false) {
+  assert(!compatibility || controlled===true);
+  await page.evaluate(observeInput,{controlled,compatibility});
   const before=await calibrate(page);
   let bridge,command,end,loop;
   return {
@@ -100,9 +121,71 @@ function sent(t) {
 // visible depuis la visée reste contrôlée séparément par chaque scénario.
 function controlledMotion(t) {
   const b=t?.receipt;
-  return sent(t) && t.controlled===true && Number.isFinite(t.receivedMs) &&
+  return sent(t) && !t.compatibility && t.controlled===true && Number.isFinite(t.receivedMs) &&
     Number.isFinite(t.signalMs) && t.receivedMs>=t.signalMs && t.receivedMs<240 && b?.duration===240 && b.rate===.5 && b.running===true &&
     Number.isFinite(b.time) && b.time>=t.send.time && b.time<240;
+}
+
+// La pose de core.js combine seulement une translation et une échelle
+// uniforme de 0,16 à 1. Les translations ne prouvent aucune croissance.
+function panelScale(transform) {
+  const matrix = typeof transform==='string' && /^matrix\(([^()]*)\)$/.exec(transform);
+  if (!matrix) return NaN;
+  const values = matrix[1].split(',').map(value=>value.trim());
+  const number = /^[+-]?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/;
+  if (values.length!==6 || !values.every(v=>number.test(v) && Number.isFinite(Number(v)))) return NaN;
+  const [a,b,c,d] = values.map(Number);
+  return b===0 && c===0 && a===d && a>=.16 && a<=1 ? a : NaN;
+}
+
+function growth(result) {
+  const {aim,down}=result;
+  // La croix peut rester au même endroit pendant que la fenêtre grandit.
+  const wider = Number.isFinite(aim?.width) && aim.width > 0 &&
+    Number.isFinite(down?.width) && down.width > aim.width;
+  const advanced = Number.isFinite(aim?.arrival) && aim.arrival >= 0 &&
+    Number.isFinite(down?.arrival) && down.arrival > aim.arrival && down.arrival <= 1;
+  // WebKit peut figer ces deux lectures alors que le calque grandit.
+  const scaled = result.engine==='webkit' &&
+    Number.isFinite(aim?.width) && aim.width > 0 && down?.width===aim.width &&
+    Number.isFinite(aim.arrival) && aim.arrival >= 0 && aim.arrival <= 1 && down.arrival===aim.arrival &&
+    panelScale(down.transform) > panelScale(aim.transform);
+  return wider || advanced || scaled;
+}
+
+// Profil fonctionnel explicite. Les temps de transport sont conservés sans
+// jamais être présentés comme une validation de performance à vitesse réelle.
+function motionProfile(compatibility=false,previous) {
+  const profile=compatibility?'compatibility':'local';
+  if(previous)assert.equal(previous.profile??'local',profile,'Profil de référence incompatible');
+  return {profile,performanceMeasured:!compatibility};
+}
+function counts(rows,compatibility=false) {
+  const elapsed=s=>s.down?.ms??s.action?.elapsedMs??s.closeDownMs;
+  return {attempts:rows.length,wallLate:rows.filter(s=>elapsed(s)>=240).length,
+    performancePassed:compatibility?null:rows.filter(s=>s.passed && elapsed(s)>0 && elapsed(s)<240).length};
+}
+function compatibilityMotion(t,id) {
+  const b=t?.receipt;
+  return sent(t) && t.controlled===true && t.compatibility===true &&
+    t.trusted===true && t.visible===true && t.id===id && typeof id==='string' &&
+    [t.signalMs,t.eventMs,t.receivedMs].every(Number.isFinite) && t.signalMs>0 &&
+    t.eventMs>=0 && t.receivedMs>=t.signalMs && t.send.time>=t.send.duration/3 &&
+    b?.duration===240 && b.rate===.5 && b.running===true &&
+    Number.isFinite(b.time) && b.time>=t.send.time && b.time<240;
+}
+function compatibilityCross(s,frames) {
+  if(!compatibilityMotion(s.timing,s.id) || ![1,2].includes(frames) ||
+     !Array.isArray(s.framesSeen) || s.framesSeen.length!==frames ||
+     ![s.aimMs,s.aimEffectMs,s.aimTime,s.dispatchMs,s.dispatchTime].every(Number.isFinite) ||
+     s.aimMs<100 || s.aimEffectMs<100 || s.timing.send.time<=s.aimEffectMs ||
+     s.dispatchMs<s.aimMs || s.dispatchMs>s.timing.signalMs || !growth(s))return false;
+  let previous=s.aimTime;
+  for(const frame of s.framesSeen){
+    if(!Number.isFinite(frame?.time) || frame.time<=previous)return false;
+    previous=frame.time;
+  }
+  return previous===s.dispatchTime;
 }
 
 // Un événement déjà créé à temps mais traité en retard concerne le rendu.
@@ -139,4 +222,23 @@ async function pairTrials(real,functional,qualify,confirm) {
   }
   return pair;
 }
-module.exports={inputTiming,controlledMotion,transportGap,pairTrials};
+// Deux gestes de confiance sur les cibles attendues. Pour le dernier
+// événement de chaque triplet seulement, WebKit livre parfois un MouseEvent
+// ou un clic de compatibilité souris après les deux PointerEvent tactiles.
+function directGestures(events,id,input,engine,control='fermer') {
+  if(!Array.isArray(events) || events.length!==6 || !['touch','mouse'].includes(input)) return false;
+  const types=['pointerdown','pointerup','click'];
+  return [0,1,2,3,4,5].every(i=>{
+    const e=events[i];
+    if(e?.type!==types[i%3] || e.trusted!==true || e.target!==(i<3?id:control)) return false;
+    if(engine==='webkit' && e.type==='click') {
+      if(e.pointerType==null && e.pointerId==null) return true;
+      if(input==='touch' && e.pointerType==='mouse' && e.pointerId===1) return true;
+    }
+    return e.pointerType===input && Number.isSafeInteger(e.pointerId) && e.pointerId>0 &&
+      e.pointerId===events[i<3?0:3].pointerId;
+  });
+}
+
+module.exports={directGestures,inputTiming,controlledMotion,transportGap,pairTrials,panelScale,growth,motionProfile,counts,
+  compatibilityMotion,compatibilityCross};

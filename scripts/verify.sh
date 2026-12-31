@@ -38,7 +38,8 @@ if [ "$release" = 1 ]; then
 fi
 
 for suite in scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs tests/browser-report.test.mjs \
-  tests/promotion.test.mjs tests/measure.test.cjs tests/browser.cjs tests/early-close.cjs \
+  tests/promotion.test.mjs tests/measure.test.cjs tests/motion.test.cjs tests/press.test.cjs tests/browser.cjs tests/early-close.cjs \
+  tests/actions-cross.test.cjs tests/actions-dismiss.test.cjs tests/actions-t8.test.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
@@ -79,7 +80,10 @@ trap - EXIT HUP INT TERM
 if [ "$security" = 1 ]; then
   sh scripts/security.sh
 fi
-if [ "$browser" = 1 ]; then
+if [ "$release" = 1 ]; then
+  # Les performances sont mesurées à part avec scripts/browser.sh benchmark.
+  sh scripts/browser.sh qualification
+elif [ "$browser" = 1 ]; then
   sh scripts/browser.sh
 fi
 if [ "$release" = 1 ]; then

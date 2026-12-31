@@ -15,6 +15,8 @@ const reports={
   t8:['mesures-alertes','alerts/2','cpu plex airvpn bookorbit radarr deemix sonarr c411 dockhand dsm freebox-delta myelectricaldata raid ram releases seerr storage tautulli weather alerts']
 };
 const root=process.argv[2] && path.resolve(process.argv[2]);
+const suite=process.argv[3];
+const actions=new Set(['moving','moving-alerts','dismiss','t8']);
 const host={os:process.platform,arch:process.arch,sha:null};
 function git(...args) {
   return execFileSync('git',args,{stdio:['ignore','pipe','ignore'],encoding:'utf8',timeout:2000,maxBuffer:65536});
@@ -57,11 +59,15 @@ function detail(row,ids,attempt) {
   const data={attempt,engine,viewport,id,version:typeof version==='string' && format.test(version)?version:null};
   if(['touch','mouse','keyboard'].includes(row.input)) data.input=row.input;
   if(['escape','backdrop'].includes(row.mode)) data.mode=row.mode;
-  for(const key of ['early','delayed','closed','clicked','focusReturned','moving'])
+  for(const key of ['early','delayed','closed','clicked','focusReturned','moving','received','renderedDuringPress'])
     if(typeof row[key]==='boolean') data[key]=row[key];
+  if(typeof row.returned==='string') data.focusReturned=row.returned===id;
   Object.assign(data,fields(row,'aimMs aimEffectMs dispatchMs eventMs signalMs heldMs delayMs peakDistancePx responseAfterPressMs openMs closeDownMs closeMs'));
   if(row.frames===1 || row.frames===2) data.frames=row.frames;
-  if(row.down) data.down=fields(row.down,'ms width arrival distance');
+  if(row.down) {
+    data.down=fields(row.down,'ms width arrival distance');
+    for(const k of ['moving','hit']) if(typeof row.down[k]==='boolean') data.down[k]=row.down[k];
+  }
   if(Array.isArray(row.framesSeen)) data.framesSeen=row.framesSeen.length;
   if(Array.isArray(row.contacts) && row.contacts[3]?.type==='pointerdown')
     data.contact=fields(row.contacts[3],'eventMs elapsedMs');
@@ -106,7 +112,9 @@ function traces(report,protocol,ids) {
         continue;
       }
       const proof=protocol==='dismiss/7'?proofs.find(p=>p.index===index):null;
-      if((row.passed===false || errors) && proof?.confirmation?.passed!==true) add(row,'real');
+      const attempt=report.profile==='actions'?'direct':report.profile!=='compatibility'?'real':
+        protocol==='dismiss/7' && !row.early?'rest':'functional';
+      if((row.passed===false || errors) && proof?.confirmation?.passed!==true) add(row,attempt);
       if(proof?.check?.passed===false) add(proof.check,'functional');
       if(proof?.confirmation?.passed===false) add(proof.confirmation,'confirmation');
     }
@@ -115,18 +123,50 @@ function traces(report,protocol,ids) {
 }
 
 function summary(group,code) {
+  const profile=suite==='actions' && !actions.has(group)?'compatibility':suite;
   const base={group,code};
   if(!reports[group]) return emit({...base,verdict:'failed'});
-  const [folder,protocol,ids]=reports[group];
+  const [folder,standard,ids]=reports[group];
+  const protocol=group==='early' && profile==='compatibility'?'early-close/compatibility-1':standard;
   try {
     const report=JSON.parse(read(path.join(root,folder),'report.json',2*1024*1024));
     const failed=traces(report,protocol,ids.split(' '));
+    if(profile) {
+      requireValid(report.profile===profile && report.performanceMeasured===(profile==='local'));
+      Object.assign(base,{profile,performanceMeasured:report.performanceMeasured});
+      if(!code) {
+        // Ne pas certifier une suite vide ou contredite par ses mesures.
+        // Une confirmation de transport admise par dismiss complète la
+        // ligne initiale uniquement sur le banc à vitesse réelle.
+        const {results,proofs=[],delayed=[]}=report;
+        requireValid(results.length>0 && !failed.length && !report.errors?.length);
+        requireValid(results.every((r,i)=>(r.passed!==false && !r.errors?.length) ||
+          (protocol==='dismiss/7' && profile==='local' && proofs.some(p=>p.index===i &&
+            p.check?.passed===true && p.confirmation?.passed===true))));
+        if(protocol==='motion/2') {
+          requireValid([...results,...delayed].every(r=>r.passed===true) &&
+            report.counts?.attempts===results.length+delayed.length);
+        } else if(protocol==='alerts/2') {
+          requireValid(results.every(r=>r.samples?.length>0) &&
+            report.counts?.attempts===results.flatMap(r=>r.samples).filter(s=>s.phase==='early').length);
+        } else requireValid(report.summary?.attempts===results.length);
+      }
+      const summary=fields(report.summary,'attempts repliesDuringPress renderedDuringPress peakDriftPx');
+      const counts=fields(report.counts,'attempts passed real controlled early rest wallLate confirmations');
+      if(profile==='local') Object.assign(counts,fields(report.counts,'performancePassed'));
+      console.log('NP_TIMING '+JSON.stringify({...host,...base,verdict:'diagnostic',summary,counts}));
+    }
+    if(!code) return;
     if(!failed.length) return emit({...base,verdict:'no-detail'});
     for(const row of failed) emit({...base,verdict:'failed',...row});
-  } catch(e) { emit({...base,verdict:e.code==='ENOENT'?'missing':'invalid'}); }
+  } catch(e) {
+    if(profile) process.exitCode=1;
+    emit({...base,verdict:e.code==='ENOENT'?'missing':'invalid'});
+  }
 }
 
 try {
+  requireValid([undefined,'local','actions','compatibility'].includes(suite));
   const codes=new Map();
   for(const line of read(root,'codes.tsv',2048).replace(/\n$/,'').split('\n')) {
     const [group,code,...extra]=line.split('\t');
@@ -134,5 +174,8 @@ try {
       /^(0|[1-9]\d{0,2})$/.test(code) && Number(code)<=255);
     codes.set(group,Number(code));
   }
-  for(const [group,code] of codes) if(code) summary(group,code);
-} catch { emit({verdict:'invalid-codes'}); }
+  for(const [group,code] of codes) if(code || (suite && reports[group])) summary(group,code);
+} catch {
+  if(suite) process.exitCode=1;
+  emit({verdict:'invalid-codes'});
+}

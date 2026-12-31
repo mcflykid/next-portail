@@ -705,13 +705,14 @@ test('WebKit peut agrandir le calque de BookOrbit malgré deux lectures figées 
   assert.equal(check({transform:down.transform},{transform:aim.transform}),false);
 });
 
-test('le pilote tactile Chromium ne remplace que la liste de fonctions par son surensemble', () => {
+test('le pilote tactile Chromium conserve les clics natifs sous Linux et le surensemble testé sur Mac', () => {
   const {inputOptions} = require('./moving-close.cjs');
   for(const legacy of [false,true]) {
     const features=(legacy?'':'CDPScreenshotNewSurface,')+'SkipListAccountsWithoutGaiaCookies';
     const original='--enable-features='+features;
-    assert.deepEqual(inputOptions('webkit',legacy),{});
-    assert.deepEqual(inputOptions('chromium',legacy),{
+    for(const platform of ['darwin','linux']) assert.deepEqual(inputOptions('webkit',legacy,platform),{});
+    assert.deepEqual(inputOptions('chromium',legacy,'linux'),{});
+    assert.deepEqual(inputOptions('chromium',legacy,'darwin'),{
       ignoreDefaultArgs:[original],args:[original+',SyntheticPointerActions']
     });
   }
