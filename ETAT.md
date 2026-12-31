@@ -57,6 +57,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Seule la consigne de préparation de la couche de la fenêtre change dans l’application. Les 112 parcours ciblés ont réussi localement. Les [mesures de dessin et les différences de pixels](TESTS.md#e11--mesure-et-dessin-du-trajet) sont conservées. Les délais des gestes et des animations restent identiques. Le travail de validation macOS dispose de 30 minutes pour exécuter la suite entière.
 - Avant l’envoi, vérifier l’image de développement sur sa pile Linux isolée et exécuter le crochet complet. Les quatre contrôles de la forge restent indispensables avant fusion.
 
+**E12 · gestes Chromium et contrôle des contacts.** Le [contrôle de 3fbbf32](https://github.com/mcflykid/next-portail/actions/runs/52917282002) a réussi sur les sources, puis refusé deux fermetures tardives sur 48. La distribution a été ignorée en conséquence. Le crochet local avait réussi sur les deux architectures, avec 536 tests Rust, 870 tests Node et 32 contrôles complémentaires.
+
+- La même application a été vérifiée sur la pile de développement Linux isolée. Les 55 scripts et styles servis correspondent, les six réponses JSON sont lisibles et les chemins privés sont refusés. Les tests de la démo emploient des données synthétiques.
+- Seul le test de fermeture en mouvement change. Les deux séries locales passent et le contrôle rejette encore les retards réels et provoqués. Voir [les mesures de transmission](TESTS.md#e12--transmission-des-gestes-tactiles). Le code distribué reste identique à `3fbbf32`.
+- Exiger le crochet complet et les quatre contrôles de la forge sur la nouvelle révision avant la fusion.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -69,6 +75,7 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 ## Réservations et prochaine action
 
 - E11 · 06 a corrigé la lecture de la transformation, 01 a préparé le calque et vérifié la durée du contrôle distant. 02 et 10 ont relu les changements et les preuves. 01 reprend la livraison de la branche. Préserver la démo et la référence de retour.
+- E12 · 01 a vérifié la transmission des gestes Chromium. 02 a confirmé la conservation des options et critères, 10 a relu les tests et les résultats des deux séries. 01 reprend le suivi de la livraison sans réassembler le portail inchangé.
 
 - E10 · 02, 06 et 10 ont relu les mesures et la transmission du geste. 02 a revu la vérification des largeurs et de la visée. 06 a revu le prélèvement du seul instant initial à l’installation de chaque effet. 01 reprend le contrôle de livraison sur la branche de développement. Aucun fichier applicatif modifié.
 - E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.

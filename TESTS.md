@@ -369,3 +369,22 @@ Le [second essai sur le même commit](https://github.com/mcflykid/next-portail/a
 Sur le diagnostic ×10 avec traçage, la première ouverture avant correction arrive au repos à 234 ms et reste refusée. La variante sur copie passe avec un premier appui à 227 ms. Ne pas généraliser ces mesures locales à la machine de la forge.
 
 Les 12 comparaisons de fenêtres stabilisées sur les deux moteurs, en portrait et sur ordinateur, retrouvent les mêmes dimensions, les mêmes pixels sources des couvertures et les mêmes teintes. La comparaison stricte des captures intérieures est identique pour neuf images sur douze. Sur 3 549 644 pixels, 112 diffèrent, dont deux de deux niveaux sur 255, les autres d’un seul niveau.
+
+## E12 · Transmission des gestes tactiles
+
+Sur [la vérification de 3fbbf32](https://github.com/mcflykid/next-portail/actions/runs/52917282002), Chromium a transmis les coordonnées de Deemix à 156 ms en portrait et de BookOrbit à 134 ms en format compact. Les deux appuis ont atteint la cible à 271 et 278 ms. La fermeture et le retour du focus ont réussi après la fin du mouvement. Ces deux retards restent des échecs. Le journal distant ne permet pas de localiser à lui seul les 115 et 144 ms entre le signal de la page et la réception du geste.
+
+Dans `tests/moving-close.cjs`, garder les commandes Playwright. Demander à Chromium d’utiliser [sa file de gestes tactiles](https://chromium.googlesource.com/chromium/src/+/main/content/browser/devtools/protocol/input_handler.cc#1782) pour l’entrée déjà transmise par `Input.dispatchTouchEvent`. Le chemin classique demande une confirmation du compositeur avant de livrer le geste. Le rapport indique le mécanisme demandé. Les deux contacts doivent se traduire par deux triplets ordonnés `pointerdown`, `pointerup` et `click` avec `isTrusted` vrai, type tactile et identifiants distincts. Vérifier la commande d’ouverture, puis la croix. Ne pas modifier le trajet, les lectures de la chronologie ni les exigences de [visée en mouvement](tests/moving-close.cjs).
+
+Pour isoler le transport sur copie, comparer les six appuis en portrait avec processeur Chromium ralenti ×8 et les six en format compact à ×10, sur les mêmes données. Relever le signal dans la page, la réception et l’appel tactile dans Node, l’horodatage de l’événement et l’entrée dans le gestionnaire. Étalonner les deux horloges avant et après. Les temps entre machines ne sont pas directement comparables.
+
+| Mesure locale en ms sur les douze appuis | Chemin initial | File de gestes |
+| --- | ---: | ---: |
+| Médiane du signal à la commande du pilote | 1,23 | 1,34 |
+| Médiane de la commande à l’événement | 32,25 | 22,90 |
+| Médiane de la décision à la réception en page | 33,5 | 25 |
+| Maximum de la décision à la réception en page | 46 | 31 |
+
+Les deux jeux de 56 parcours ont réussi par `--compare` face aux jeux de 3fbbf32. Réception au plus tard à 167 ms. Les 40 parcours mobiles Chromium ont fourni 80 contacts distincts. La relecture refuse les deux retards de la forge et 960 modifications isolées des contacts. Avec un blocage volontaire de 125 ms côté pilote puis côté rendu, les deux derniers appuis ont été refusés à 300 et 258 ms. Les cinq témoins précédents de chaque groupe passent. Les deux nouveaux tests unitaires ont d’abord échoué, puis les 31 tests de mesure ont réussi.
+
+Sur le navigateur de diagnostic isolé, relire la liste de démarrage avant et après avec `Browser.getBrowserCommandLine` et `--enable-automation`. Vérifier un seul argument `--enable-features` et uniquement l’ajout de `SyntheticPointerActions` avec les valeurs de Playwright 1.65.1. L’option de diagnostic reste limitée à cette vérification locale.

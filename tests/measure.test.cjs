@@ -663,3 +663,35 @@ test('WebKit peut agrandir le calque de BookOrbit malgré deux lectures figées 
   assert.equal(check({},{transform:'matrix(0.985289,0,0,0.985289,2,1)'}),false);
   assert.equal(check({transform:down.transform},{transform:aim.transform}),false);
 });
+
+test('le pilote tactile Chromium ne remplace que la liste de fonctions par son surensemble', () => {
+  const {inputOptions} = require('./moving-close.cjs');
+  for(const legacy of [false,true]) {
+    const features=(legacy?'':'CDPScreenshotNewSurface,')+'SkipListAccountsWithoutGaiaCookies';
+    const original='--enable-features='+features;
+    assert.deepEqual(inputOptions('webkit',legacy),{});
+    assert.deepEqual(inputOptions('chromium',legacy),{
+      ignoreDefaultArgs:[original],args:[original+',SyntheticPointerActions']
+    });
+  }
+});
+
+test('la fermeture mobile exige deux contacts tactiles distincts, complets et authentiques', () => {
+  const {touchSequence} = require('./moving-close.cjs');
+  const contact=(pointerId,target)=>['pointerdown','pointerup','click'].map(type=>({
+    type,pointerId,target,pointerType:'touch',trusted:true
+  }));
+  const events=[...contact(2,'deemix'),...contact(3,'fermer')];
+  const check=seq=>touchSequence(seq,'deemix');
+  assert.equal(check(events),true);
+  assert.equal(check(undefined),false);
+  assert.equal(check(events.concat(events[5])),false);
+  assert.equal(check(events.slice(1)),false);
+  assert.equal(check([...contact(2,'deemix'),...contact(2,'fermer')]),false);
+  for(let n=0;n<events.length;n++) {
+    for(const patch of [{type:'pointercancel'},{trusted:false},{pointerType:'mouse'},
+      {pointerId:0},{pointerId:8},{target:'sonarr'}]) {
+      assert.equal(check(events.with(n,{...events[n],...patch})),false);
+    }
+  }
+});

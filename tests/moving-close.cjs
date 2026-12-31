@@ -8,9 +8,36 @@ const path = require('node:path');
 const {parseArgs} = require('node:util');
 const {prepare, localPage, origin, viewports, gestureRelay} = require('./measure.cjs');
 
-function instrument() {
+// Playwright 1.65.1 fournit déjà ces fonctions dans un seul argument.
+// Les conserver et demander à Chromium de mettre le toucher dans la file
+// des gestes, sans attendre une présentation de plus avant de l’envoyer.
+function inputOptions(engine,legacy=Boolean(process.env.PLAYWRIGHT_LEGACY_SCREENSHOT)) {
+  if(engine!=='chromium') return {};
+  const features=(legacy?'':'CDPScreenshotNewSurface,')+'SkipListAccountsWithoutGaiaCookies';
+  const original='--enable-features='+features;
+  return {ignoreDefaultArgs:[original],args:[original+',SyntheticPointerActions']};
+}
+
+function touchSequence(events,id) {
+  if(!Array.isArray(events) || events.length!==6) return false;
+  const types=['pointerdown','pointerup','click'];
+  return events[0].pointerId!==events[3].pointerId && events.every((e,i)=>
+    e.trusted===true && e.pointerType==='touch' && e.type===types[i%3] &&
+    Number.isSafeInteger(e.pointerId) && e.pointerId>0 &&
+    e.pointerId===events[i<3?0:3].pointerId && e.target===(i<3?id:'fermer'));
+}
+
+function instrument(auditTouch) {
   const dialog = document.querySelector('dialog');
   const close = dialog.querySelector('header button[aria-label="Fermer"]');
+  if(auditTouch) {
+    const record = e=>{
+      const target=close.contains(e.target)?'fermer':e.target.closest('nav [aria-haspopup]')?.dataset.key;
+      window.touchLog.push({type:e.type,pointerId:e.pointerId,pointerType:e.pointerType,trusted:e.isTrusted,target});
+    };
+    for(const type of ['pointerdown','pointerup','pointercancel','click'])
+      document.addEventListener(type,record,true);
+  }
   const contains = ({x,y}, node) => node.contains(document.elementFromPoint(x,y));
   function center(node) {
     const r = node.getBoundingClientRect();
@@ -134,6 +161,7 @@ function movingHit(result,id) {
 // perdre les premières images lorsque le navigateur est chargé.
 function arm(button,frames) {
   window.aimed=null;
+  window.touchLog=[];
   button.addEventListener('click',event=>{
     if(!event.isTrusted) return;
     window.aimed=window.aim(frames);
@@ -158,7 +186,7 @@ async function exercise(page,start,id,frames,engine) {
   const dialog = page.locator('dialog[open]');
   try { await dialog.waitFor({state:'hidden',timeout:900}); }
   catch (error) { if (error.name!=='TimeoutError') throw error; }
-  const result = await page.evaluate(()=>({...window.attempt,
+  const result = await page.evaluate(()=>({...window.attempt,contacts:window.touchLog,
     closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key,
     afterChange:getComputedStyle(document.querySelector('dialog')).willChange}));
   const passed = movingHit({...result,engine},id) && result.framesSeen.length===frames;
@@ -173,16 +201,17 @@ async function main() {
   const {values,positionals} = parseArgs({allowPositionals:true,options:{compare:{type:'string'}}});
   assert.equal(positionals.length,2,'node tests/moving-close.cjs DEMO DOSSIER_NEUF [--compare RAPPORT]');
   const demo = prepare(...positionals,values.compare);
-  const report = {application:demo.application,fixtures:demo.fixtures,results:[],delayed:[],errors:[]};
+  const report = {application:demo.application,fixtures:demo.fixtures,results:[],delayed:[],errors:[],
+    chromiumTouch:'SyntheticPointerActions'};
   for (const engine of ['chromium','webkit']) {
-    const browser = await require('playwright')[engine].launch();
+    const browser = await require('playwright')[engine].launch(inputOptions(engine));
     try {
       for (const viewport of Object.keys(viewports)) {
         const {page,context,touch} = await localPage(browser,demo,viewport,report.errors,()=>{});
         try {
           await page.goto(origin+'/');
           await page.locator('nav.ready').waitFor();
-          await page.evaluate(instrument);
+          await page.evaluate(instrument,engine==='chromium' && touch);
           const start=await inputRelay(page,touch);
           for (const id of ['deemix','sonarr','bookorbit']) {
             for (const frames of [1,2]) {
@@ -214,10 +243,12 @@ async function main() {
   console.log(delayed+'/'+report.delayed.length,'fermetures avec retard initial');
   assert.equal(delayed,report.delayed.length);
   for (const sample of [...report.results,...report.delayed]) {
+    if(sample.engine==='chromium' && sample.viewport!=='desktop')
+      assert(touchSequence(sample.contacts,sample.id),'Ouverture et fermeture par deux gestes tactiles distincts');
     assert(sample.aim.willChange.split(',').some(k=>k.trim()==='transform'),
       'Le calque doit être préparé pendant le trajet');
     assert.equal(sample.afterChange,'auto','Libérer le calque après la fermeture');
   }
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
-module.exports = {movingHit,instrument,arm,inputRelay};
+module.exports = {movingHit,instrument,arm,inputRelay,inputOptions,touchSequence};
