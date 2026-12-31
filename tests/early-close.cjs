@@ -54,7 +54,21 @@ function assessHold(s) {
   if (s.closed && !s.focusReturned) errors.push('focus perdu');
   return errors;
 }
-module.exports = {assessHold, clickTarget, coldSummary, holdClose, holdMs};
+// Le dernier octet et la notification de Playwright peuvent être séparés
+// de plus de 100 ms sur Chromium tactile. requestfinished reste obligatoire.
+// request.timing().startTime est en ms UTC, responseEnd est relatif à ce début.
+function touchReceipt({timing, finishedAt, count, ok}, pressedAt, releasedAt) {
+  const {startTime, responseStart, responseEnd} = timing ?? {};
+  if (count !== 1 || !ok || !Number.isFinite(finishedAt) || finishedAt < pressedAt ||
+      ![startTime, responseStart, responseEnd].every(Number.isFinite) ||
+      startTime <= 0 || responseStart < 0 || responseEnd < responseStart)
+    return {received:false, responseAfterPressMs:null};
+  const end = startTime - performance.timeOrigin + responseEnd;
+  const responseAfterPressMs = end - pressedAt;
+  return {received:responseAfterPressMs >= 0 && responseAfterPressMs <= holdMs && end <= releasedAt,
+    responseAfterPressMs};
+}
+module.exports = {assessHold, clickTarget, coldSummary, holdClose, holdMs, touchReceipt};
 
 // La position finale seule masque un déplacement suivi d'un retour en place.
 // Mesurer chaque rendu pendant l'appui et le dernier point au relâchement.
@@ -127,15 +141,23 @@ async function holdClose(page, cdp, id, duringPress) {
 async function exercise(browser, demo, sample) {
   const {id, viewport, input, errors} = sample;
   const gate = Promise.withResolvers();
-  let requestedAt, finishedAt;
+  let requestedAt, finishedAt, timing, response;
+  let count = 0;
   const {page, context} = await localPage(browser, demo, viewport, errors, pathname => {
     if (pathname !== resources[id]) return;
     requestedAt ??= performance.now();
     return gate.promise;
   });
   try {
+    page.on('response', r => {
+      if (new URL(r.url()).pathname === resources[id]) response = r;
+    });
     page.on('requestfinished', request => {
-      if (new URL(request.url()).pathname === resources[id]) finishedAt ??= performance.now();
+      if (new URL(request.url()).pathname !== resources[id]) return;
+      finishedAt ??= performance.now();
+      count++;
+      if (input === 'touch' && response?.request() === request && response.status() === 200)
+        timing = request.timing();
     });
     await page.goto(origin + '/', {waitUntil:'domcontentloaded'});
     const trigger = page.locator('nav.ready [aria-haspopup][data-key="' + id + '"]');
@@ -150,11 +172,13 @@ async function exercise(browser, demo, sample) {
       gate.resolve();
       await page.waitForTimeout(holdMs);
     });
-    Object.assign(sample, result, {
-      delayMs:pressedAt-requestedAt,
-      responseAfterPressMs:finishedAt == null ? null : finishedAt-pressedAt,
-      received:finishedAt >= pressedAt && finishedAt <= releasedAt
-    });
+    const notificationAfterPressMs = finishedAt == null ? null : finishedAt-pressedAt;
+    const receipt = cdp
+      ? touchReceipt({timing, finishedAt, count, ok:response?.ok()}, pressedAt, releasedAt)
+      : {received:finishedAt >= pressedAt && finishedAt <= releasedAt,
+        responseAfterPressMs:notificationAfterPressMs};
+    Object.assign(sample, result, receipt, {delayMs:pressedAt-requestedAt, notificationAfterPressMs,
+      responseClock:cdp ? 'responseEnd' : 'requestfinished'});
     errors.push(...assessHold(sample));
   } finally {
     gate.resolve();

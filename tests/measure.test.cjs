@@ -93,6 +93,31 @@ test('une fermeture par le fond et un clic tardif ne valident pas la croix en mo
   assert.equal(result.cpuThreadMs, null);
 });
 
+test('la fin du corps reçu en tactile est indépendante du retard de la notification Node', () => {
+  const {touchReceipt, holdMs} = require('./early-close.cjs');
+  assert.equal(holdMs, 120);
+  const down = 500, up = down + holdMs;
+  const timing = {startTime:performance.timeOrigin+150, responseStart:350, responseEnd:351};
+  const observed = {timing, finishedAt:down+267, count:1, ok:true};
+  assert.deepEqual(touchReceipt(observed, down, up), {received:true,responseAfterPressMs:1});
+  assert.equal(touchReceipt({...observed, timing:{...timing, responseEnd:521}}, down, up).received, false);
+  assert.equal(touchReceipt({...observed, timing:{...timing, responseEnd:471}}, down, up+5).received, false);
+  assert.equal(touchReceipt(observed, down, down+0.5).received, false);
+});
+
+test('la réception tactile exige une unique réponse réussie et datée dans le créneau', () => {
+  const {touchReceipt} = require('./early-close.cjs');
+  const timing = {startTime:performance.timeOrigin+150, responseStart:350, responseEnd:351};
+  const base = {timing, finishedAt:601, count:1, ok:true};
+  const during = change => touchReceipt({...base,...change}, 500, 620).received;
+  assert.equal(during({}), true);
+  for (const change of [{finishedAt:undefined},{finishedAt:499},{count:0},{count:2},{ok:false},{timing:null}])
+    assert.equal(during(change), false);
+  for (const change of [{responseStart:349,responseEnd:349.9},{responseStart:355},{responseStart:-1},
+      {responseEnd:NaN},{responseEnd:Infinity},{responseEnd:null},{responseEnd:-1},{startTime:undefined}])
+    assert.equal(during({timing:{...timing,...change}}), false);
+});
+
 test('distingue la fermeture effective du clic perdu et du scénario non exercé', () => {
   const result = {pressed:true, clicked:true, released:true, received:true, closed:true, focusReturned:true,
     distancePx:1, peakDistancePx:1, frameSamples:4, events:[{type:'click', hit:true}]};
