@@ -7,7 +7,8 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {parseArgs} = require('node:util');
 const {prepare, provenance, origin, viewports, localPage, gestureRelay} = require('./measure.cjs');
-const {holdClose, assessHold, coldSummary} = require('./early-close.cjs');
+const {atRest, holdClose, assessHold, coldSummary} = require('./early-close.cjs');
+const {inputTiming,controlledMotion,transportGap,pairTrials}=require('./input-timing.cjs');
 const {panelScale,touchSequence} = require('./moving-close.cjs');
 
 // Durée de la trajectoire aller dans portal/core.js, depuis le clic d'ouverture.
@@ -42,17 +43,26 @@ function layerShrinks({engine,closing,closingTimes,closingStyles}) {
   return Math.abs(first-closing[0])<=1 && first-previous>1 && closingStyles[0].opacity>alpha;
 }
 
+const phaseError='action hors de la phase attendue';
+const lateError='délai de fermeture rapide absent ou hors ouverture';
+function qualifyLate(s) {
+  return s.early && s.engine==='chromium' && s.input==='touch' && s.action?.elapsedMs>=openingMs &&
+    s.errors.includes(lateError) && s.errors.every(message=>message===phaseError || message===lateError) &&
+    s.contacts?.[3]?.type==='pointerdown' && transportGap(s.timing,s.contacts[3]);
+}
+
 function dismissErrors(s) {
   const errors = [];
   if (s.engine==='chromium' && s.input==='touch' && !touchSequence(s.contacts,s.id,'fond')) {
     errors.push('contacts tactiles incomplets ou incorrects');
   }
   if (!s.action?.trusted || !s.action.direct) errors.push('action absente ou mauvaise cible');
-  if (s.action?.moving !== s.early) errors.push('action hors de la phase attendue');
+  if (s.action?.moving !== s.early) errors.push(phaseError);
   const elapsed = s.action?.elapsedMs;
   if (s.early && !(Number.isFinite(elapsed) && elapsed > 0 && elapsed < openingMs)) {
-    errors.push('délai de fermeture rapide absent ou hors ouverture');
+    errors.push(lateError);
   }
+  if (s.timing?.controlled && !controlledMotion(s.timing)) errors.push('effet maîtrisé hors mouvement');
   if (s.opening.length<3) errors.push('moins de trois trames à l’ouverture');
   // La dernière trame en mouvement peut précéder un rebond. Exiger une
   // croissance animée et la vérifier encore à l'instant de l'action.
@@ -106,8 +116,7 @@ async function update(page, demo, sample) {
   await open();
   if (id === 'plex') await view(from).waitFor();
   else await page.locator('dialog section').filter({hasText:/indisponible/i}).waitFor();
-  await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
-    a.pending || a.playState === 'running'));
+  await page.waitForFunction(atRest,id);
   assert(!await expected.isVisible(),'rendu cible déjà présent avant l’appui');
   const {result,pressedAt,releasedAt} = await holdClose(page,cdp,id,async () => {
     changed = true;
@@ -156,7 +165,8 @@ function trackDismiss(options) {
     const record=e=>{
       const target=e.target===dialog?'fond':e.target.closest('nav [aria-haspopup]')?.dataset.key;
       result.contacts.push({target,type:e.type,trusted:e.isTrusted,pointerType:e.pointerType,
-        pointerId:e.pointerId,elapsedMs:started==null?null:performance.now()-started});
+        pointerId:e.pointerId,eventMs:started==null?null:e.timeStamp-started,
+        elapsedMs:started==null?null:performance.now()-started});
     };
     for (const type of ['pointerdown','pointerup','pointercancel','click']) {
       document.addEventListener(type,record,true);
@@ -166,17 +176,21 @@ function trackDismiss(options) {
     if (sent) return;
     sent=true;
     clearTimeout(deadline);
+    window.inputProbe?.steer();
+    window.inputProbe?.signal();
     result.signalMs=performance.now()-started;
     window.dismissReady(ready);
   }
   document.addEventListener('click', e => {
     if (!e.isTrusted || dialog.open || !e.target.closest('nav [aria-haspopup="dialog"]')) return;
     started=performance.now();
+    window.inputProbe?.begin(started);
     if (early) deadline=setTimeout(()=>notify(false),openingMs);
   },{capture:true,once:true});
   document.addEventListener(mode === 'escape' ? 'keydown' : 'click', e => {
     if (!dialog.open || result.action) return;
     const elapsedMs = started == null ? null : performance.now()-started;
+    window.inputProbe?.receive(e);
     result.focusInside = dialog.contains(document.activeElement);
     const r = dialog.getBoundingClientRect();
     const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
@@ -212,7 +226,7 @@ function trackDismiss(options) {
   });
 }
 
-async function dismiss(page, sample) {
+async function dismiss(page, sample, controlled=false) {
   const {id,mode,early,input} = sample;
   await page.goto(origin+'/');
   const trigger = page.locator('nav.ready [aria-haspopup][data-key="'+id+'"]');
@@ -223,9 +237,10 @@ async function dismiss(page, sample) {
     !!grid && !grid.getAnimations().some(a => a.pending || a.playState === 'running'));
   const close=()=>mode==='escape'?page.keyboard.press('Escape'):
     input==='touch'?page.touchscreen.tap(3,3):page.mouse.click(3,3);
+  const clock=early && await inputTiming(page,controlled);
   const pair=early && await gestureRelay(page,'dismissReady',ready=>{
     assert.equal(ready,true,'Aucune croissance sur trois trames pendant l’ouverture');
-    return close();
+    return clock.issue(close);
   });
   await page.evaluate(trackDismiss,{mode,early,openingMs,auditTouch:sample.engine==='chromium' && input==='touch'});
   if (mode==='escape') await trigger.focus();
@@ -259,6 +274,7 @@ async function dismiss(page, sample) {
     ...window.dismissProbe, closed:!document.querySelector('dialog[open]'),
     focusReturned:document.activeElement?.dataset.key === id
   }),id));
+  if (early) sample.timing=await clock.read();
   sample.errors.push(...dismissErrors(sample));
 }
 
@@ -269,10 +285,11 @@ async function main() {
     'node tests/measure-interactions.cjs DEMO SORTIE --suite updates|dismiss [--compare AVANT/report.json]');
   const playwright = require('playwright');
   const demo = prepare(...positionals,values.compare);
-  const protocol = suite === 'dismiss' ? 'dismiss/6' : 'updates/1';
+  const protocol = suite === 'dismiss' ? 'dismiss/7' : 'updates/1';
   const report = {...provenance(demo,protocol,require('playwright/package.json').version),
     fixtures:demo.fixtures, scenarios:suites[suite], results:[]};
   if (suite === 'dismiss') {
+    report.proofs=[];
     report.openingMs = openingMs;
     report.chromiumTouch='Playwright tap';
     if (demo.previous) assert.equal(demo.previous.openingMs,openingMs,'Durée d’ouverture incompatible');
@@ -295,20 +312,33 @@ async function main() {
               }
               sample.before = {peakDistancePx:previous.peakDistancePx, closed:previous.closed, errors:previous.errors};
             }
-            const {page,context} = await localPage(browser,demo,viewport,sample.errors,()=>{});
-            try {
-              if (suite === 'updates') await update(page,demo,sample);
-              else await dismiss(page,sample);
-            } catch (e) {
-              sample.errors.push(e.message);
-            } finally { await context.close(); }
-            report.results.push(sample);
-            if (sample.errors.length) {
-              process.exitCode = 1;
-              const trace = suite==='updates' ? sample.peakDistancePx :
-                {action:sample.action,signalMs:sample.signalMs,contacts:sample.contacts,opening:sample.opening,closing:sample.closing,
-                  openingTimes:sample.openingTimes,closingTimes:sample.closingTimes,closingStyles:sample.closingStyles};
-              console.error(engine,viewport,input,scenario,trace,sample.errors);
+            async function capture(controlled) {
+              const row={...sample,errors:[]};
+              const {page,context}=await localPage(browser,demo,viewport,row.errors,()=>{});
+              try {
+                if (suite==='updates') await update(page,demo,row);
+                else await dismiss(page,row,controlled);
+              } catch (e) {
+                row.errors.push(e.message);
+              } finally { await context.close(); }
+              row.passed=row.errors.length===0;
+              return row;
+            }
+            const real=await capture(false);
+            report.results.push(real);
+            if (sample.early) {
+              const check=await capture(true);
+              if (!real.timing || !check.timing) {
+                console.error('Observation de fermeture absente',real,check);
+                throw Error('Chronométrage incomplet');
+              }
+              const pair=await pairTrials(real,check,qualifyLate,()=>capture(false));
+              report.proofs.push({index:report.results.length-1,check,confirmation:pair.confirmation});
+              if (!pair.passed) process.exitCode=1;
+              if (!real.passed || !pair.passed) console.error(engine,viewport,input,scenario,pair);
+            } else if (!real.passed) {
+              process.exitCode=1;
+              console.error(engine,viewport,input,scenario,real);
             }
           }
         }
@@ -318,11 +348,22 @@ async function main() {
           report.summary.renderedDuringPress = checked.length ? checked.filter(s => s.renderedDuringPress).length : null;
         }
         report.summary.passed = report.results.filter(s => !s.errors.length).length;
+        if (suite==='dismiss') {
+          report.summary.initial=report.summary.passed;
+          report.summary.controlled=report.proofs.filter(p=>p.check.passed).length;
+          report.summary.confirmed=report.proofs.filter(p=>p.confirmation?.passed).length;
+          report.summary.passed+=report.summary.confirmed;
+        }
         fs.writeFileSync(path.join(demo.destination,'report.json'),JSON.stringify(report,null,2),{mode:0o600});
       }
     } finally { await browser.close(); }
   }
-  if (suite==='dismiss') assert.equal(report.results.length,32);
+  if (suite==='dismiss') {
+    assert.equal(report.results.length,32);
+    assert.equal(report.proofs.length,16);
+    assert.equal(report.summary.controlled,16);
+    assert.equal(report.summary.passed,32);
+  }
   console.log(suite,report.summary);
 }
 

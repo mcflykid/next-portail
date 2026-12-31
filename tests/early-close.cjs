@@ -68,14 +68,42 @@ function touchReceipt({timing, finishedAt, count, ok}, pressedAt, releasedAt) {
   return {received:responseAfterPressMs >= 0 && responseAfterPressMs <= holdMs && end <= releasedAt,
     responseAfterPressMs};
 }
-module.exports = {assessHold, clickTarget, coldSummary, holdClose, holdMs, touchReceipt};
+// WebKit peut signaler la fin avant le retrait de l'effet par le cœur.
+// La ressource reste bloquée pendant les trois poses de référence.
+// Mesurer en pixels CSS, sans arrondir ni appliquer le facteur de densité.
+function atRest(id) {
+  const panel=document.querySelector('dialog');
+  const button=panel?.querySelector('header button[aria-label="Fermer"]');
+  const style=panel && getComputedStyle(panel);
+  if (!button || !panel.open || panel.dataset.module!==id || panel.classList.contains('moving') ||
+      panel.classList.contains('closing') || panel.getAnimations().some(a=>a.pending || a.playState==='running') ||
+      style.transform!=='none' || style.opacity!=='1') {
+    window.closeRest=null;
+    return false;
+  }
+  const time=document.timeline.currentTime;
+  const {x,y,width,height}=button.getBoundingClientRect();
+  if (![time,x,y,width,height].every(Number.isFinite) || width<=0 || height<=0) return false;
+  const rest=window.closeRest??={times:[],dpr:window.devicePixelRatio};
+  if (time<=rest.times.at(-1)) return false;
+  const transform=getComputedStyle(button).transform;
+  if (x!==rest.x || y!==rest.y || width!==rest.width || height!==rest.height || transform!==rest.transform) {
+    Object.assign(rest,{x,y,width,height,transform,times:[]});
+  }
+  rest.times.push(time);
+  return rest.times.length===3;
+}
+module.exports = {atRest, assessHold, clickTarget, coldSummary, holdClose, holdMs, touchReceipt};
 
 // La position finale seule masque un déplacement suivi d'un retour en place.
 // Mesurer chaque rendu pendant l'appui et le dernier point au relâchement.
 function trackButton(selector) {
   const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
   const point = {x:x+width/2, y:y+height/2};
-  const track = window.closeTrack = {events:[], frameSamples:0, peakDistancePx:0};
+  const rest=window.closeRest;
+  if (rest?.times.length!==3 || rest.x!==x || rest.y!==y || rest.width!==width || rest.height!==height)
+    throw Error('Croix déplacée entre les poses de référence et la visée');
+  const track = window.closeTrack = {rest, events:[], frameSamples:0, peakDistancePx:0};
   let frame;
   const measure = () => {
     const button = document.querySelector(selector);
@@ -95,7 +123,7 @@ function trackButton(selector) {
   const signal = new AbortController();
   for (const type of ['pointerdown','pointerup','pointercancel','click']) {
     document.addEventListener(type, event => {
-      track.events.push({type, time:performance.now(), pointer:event.pointerType,
+      track.events.push({type, time:performance.now(), stamp:event.timeStamp, pointer:event.pointerType,
         hit:event.isTrusted && !!event.target.closest(selector)});
       if (type === 'pointerdown') {
         measure();
@@ -165,8 +193,7 @@ async function exercise(browser, demo, sample) {
     if (cdp) await trigger.tap();
     else await trigger.click();
     await page.locator(close).waitFor();
-    await page.waitForFunction(() => !document.querySelector('dialog').getAnimations().some(a =>
-      a.pending || a.playState === 'running'));
+    await page.waitForFunction(atRest,id);
     assert(requestedAt != null, 'La ressource attendue n’a pas été demandée');
     const {result, pressedAt, releasedAt} = await holdClose(page,cdp,id,async () => {
       gate.resolve();

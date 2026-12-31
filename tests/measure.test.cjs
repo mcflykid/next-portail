@@ -736,3 +736,143 @@ test('la fermeture mobile exige deux contacts tactiles distincts, complets et au
     }
   }
 });
+
+test('le repos exige trois instants distincts et les coordonnées CSS sans arrondi',()=>{
+  const {atRest}=require('./early-close.cjs');
+  const dialog={dataset:{module:'airvpn'},open:true,classList:{contains:()=>false},
+    getAnimations:()=>[{playState:'finished',pending:false}]};
+  const idle={opacity:'1',transform:'none'};
+  const probe=(patch={},css={})=>{
+    const window={devicePixelRatio:2};
+    const timeline={};
+    const panel={...dialog,querySelector:()=>({getBoundingClientRect:()=>rect}),...patch};
+    const rect={x:22.25,y:10,width:32,height:32};
+    const check=require('node:vm').runInNewContext('('+atRest.toString()+')',{
+      window,document:{timeline,querySelector:()=>panel},getComputedStyle:()=>({...idle,...css})
+    });
+    return (at,x=22.25)=>{
+      timeline.currentTime=at;
+      rect.x=x;
+      return check('airvpn');
+    };
+  };
+  const check=probe();
+  assert.equal(check(1),false);
+  assert.equal(check(1),false);
+  assert.equal(check(2),false);
+  assert.equal(check(3,22.26),false);
+  assert.equal(check(4,22.26),false);
+  assert.equal(check(5,22.26),true);
+  const refused=(...args)=>{
+    const call=probe(...args);
+    assert.deepEqual([call(1),call(2),call(3)],[false,false,false]);
+  };
+  for(const name of ['moving','closing']) refused({classList:{contains:n=>n===name}});
+  for(const a of [{pending:true},{playState:'running'}]) refused({getAnimations:()=>[a]});
+  refused({}, {transform:'matrix(1,0,0,1,1.25,0)'});
+  refused({}, {opacity:'.99'});
+  refused({open:false});
+  refused({dataset:{module:'plex'}});
+});
+
+test('aucune réception tardive ne devient une fermeture valide, même à mi-vitesse',()=>{
+  const {controlledMotion,transportGap}=require('./input-timing.cjs');
+  const real={controlled:false,signalMs:168,eventMs:250,receivedMs:250,commandMs:170,bridgeMs:169,
+    endMs:285,precisionMs:1,frames:[12,29,46,63,80,97,114,131,147,164,173,190,206,222,239],longTasks:[],
+    send:{duration:240,running:true,time:165,rate:1},receipt:null};
+  const action={...real,controlled:true,send:{...real.send,rate:.5,time:132},
+    receipt:{duration:240,running:true,time:174,rate:.5}};
+  assert.equal(transportGap(real),true);
+  assert.equal(controlledMotion(real),false);
+  assert.equal(controlledMotion(action),false);
+  for(const ms of [null,NaN,167,240,250]) assert(!controlledMotion({...action,receivedMs:ms}));
+  const good={...action,receivedMs:197,eventMs:196};
+  assert.equal(controlledMotion(good),true);
+  assert.equal(transportGap(good),false);
+  assert(controlledMotion({...good,receivedMs:168,eventMs:168}));
+  for(const field of [{duration:241},{running:false},{time:131},{time:240},{time:NaN},{rate:0},{rate:1}])
+    assert.equal(controlledMotion({...good,receipt:{...good.receipt,...field}}),false);
+  for(const patch of [{signalMs:240},{eventMs:230},{precisionMs:NaN},{bridgeMs:null},{longTasks:[{at:169,ms:128}]},
+    {frames:[]},{frames:[171,172,236]},{frames:[168,168]},{commandMs:159},{send:null},{receivedMs:283},{endMs:200},{commandMs:239},{longTasks:[{at:250,ms:69}],receivedMs:251}])
+    assert.equal(transportGap({...real,...patch}),false);
+});
+
+test('la confirmation exige une preuve neuve en temps réel sur le même scénario',async()=>{
+  const {pairTrials}=require('./input-timing.cjs');
+  const run=async(flags,qualify)=>{
+    const calls=[];
+    const next=controlled=>{
+      calls.push(controlled);
+      return {passed:flags.shift(),timing:{controlled}};
+    };
+    const result=await pairTrials(next(false),next(true),()=>qualify,()=>next(false));
+    return {calls,result};
+  };
+  const ok=await run([true,true],false);
+  assert.deepEqual(ok.calls,[false,true]);
+  assert(ok.result.passed && !ok.result.confirmation);
+  const late=await run([false,true,true],true);
+  assert.deepEqual(late.calls,[false,true,false]);
+  assert(!late.result.real.passed && late.result.functional.passed && late.result.confirmation.passed);
+  assert(late.result.passed);
+  for(const [flags,eligible] of [[[false,true],false],[[true,false],false],[[false,false],true],[[false,true,false],true]]){
+    const failure=await run(flags,eligible);
+    assert(!failure.result.passed);
+    assert(failure.calls.length<=3);
+  }
+});
+
+test('la pose à la réception peut être celle de l’envoi mais doit dépasser celle de la visée',()=>{
+  const {controlledHit,eligible}=require('./moving-close.cjs');
+  const pose={duration:240,running:true,time:133,rate:.5};
+  const sample={engine:'chromium',viewport:'compact',id:'deemix',visible:true,siblings:true,focus:true,
+    down:{ms:149,hit:true,moving:true,width:282,arrival:.989},clicked:true,closed:true,returned:'deemix',
+    aimMs:103,aimEffectMs:100,aim:{width:280,arrival:.98},
+    timing:{controlled:true,signalMs:129,receivedMs:149,eventMs:149,send:pose,receipt:{...pose,rate:.5}}};
+  const check=(patch={},down={})=>controlledHit({...sample,...patch,down:{...sample.down,...down}},'deemix');
+  assert.equal(check(),true);
+  assert(!check({},{width:280,arrival:.98}));
+  assert(!check({},{moving:false}));
+  assert(!check({},{ms:240}));
+  assert(!check({},{hit:false}));
+  for(const field of [{aimEffectMs:133},{aimEffectMs:99},{returned:'plex'},{visible:false},{focus:false},
+    {closed:false},{clicked:false},{timing:{...sample.timing,receipt:{...pose,rate:.5,time:240}}}])
+    assert(!check(field));
+  assert(!eligible({...sample,frames:1,framesSeen:[{}]}));
+});
+
+test('le fond à cadence maîtrisée conserve les deux bornes et le contrôle de croissance',()=>{
+  const {dismissErrors}=require('./measure-interactions.cjs');
+  const pose={duration:240,running:true,time:65,rate:.5};
+  const sample={opening:[60,172,251],closing:[253,182,50],early:true,
+    action:{width:253,moving:true,trusted:true,direct:true,elapsedMs:91},
+    focusInside:true,focusReturned:true,closed:true,timing:{controlled:true,
+      send:pose,receipt:{...pose,time:70},signalMs:70,receivedMs:91}};
+  assert.deepEqual(dismissErrors(sample),[]);
+  for(const patch of [{receivedMs:240},{receipt:null},{receipt:{...pose,running:false}},
+    {receipt:{...pose,rate:1}},{receipt:{...pose,time:240}}]) {
+    assert(dismissErrors({...sample,timing:{...sample.timing,...patch}}).length);
+  }
+  for(const patch of [{elapsedMs:240},{moving:false},{trusted:false},{direct:false},{width:60}])
+    assert(dismissErrors({...sample,action:{...sample.action,...patch}}).length);
+});
+
+test('une ouverture saccadée ou un contact déjà reçu à temps excluent une confirmation',()=>{
+  const {transportGap}=require('./input-timing.cjs');
+  const times=[12,29,46,63,80,97,114,131,148,165,182,199,216,233,249,266];
+  const timing={controlled:false,send:{duration:240,running:true,time:166,rate:1},
+    signalMs:167,bridgeMs:169,commandMs:170,precisionMs:1,eventMs:272,receivedMs:273,
+    endMs:275,frames:times,longTasks:[]};
+  const down={eventMs:251,elapsedMs:252};
+  assert(transportGap(timing,down));
+  assert(!transportGap({...timing,frames:times.slice(6)},down));
+  assert(!transportGap({...timing,longTasks:[{at:4,ms:86}]},down));
+  assert(!transportGap({...timing,frames:times.filter(t=>t<45 || t>117)},down));
+  assert(!transportGap({...timing,signalMs:228,bridgeMs:229,commandMs:230,eventMs:242,
+    receivedMs:242,frames:[230,239],longTasks:[{at:2,ms:205}]}));
+  assert(!transportGap({...timing,signalMs:228,bridgeMs:229,commandMs:230,eventMs:242,
+    receivedMs:242,frames:times.slice(0,-2)}));
+  for (const contact of [{eventMs:210,elapsedMs:210},{eventMs:236,elapsedMs:244},
+      {eventMs:250,elapsedMs:210},{eventMs:251,elapsedMs:270+25},{eventMs:300,elapsedMs:300},{}])
+    assert(!transportGap(timing,contact));
+});
