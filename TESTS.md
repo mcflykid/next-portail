@@ -30,6 +30,10 @@ Pour les deux séries de `tests/moving-close.cjs`, une ou deux images signifient
 
 Les 48 visées initiales de chaque série sont complétées par huit visées de Deemix avec une première pose en retard. Le banc retarde de 140 ms le départ de l’effet, puis lève ce retard après avoir figé la cible. Les critères restent communs à tous les essais, y compris le déplacement réel, l’appui avant 240 ms, la fermeture et la restitution du focus. Pour comparer à données identiques, passer `--compare CHEMIN_DU_RAPPORT_INITIAL` à `tests/moving-close.cjs`. Le jeu d’essai du correctif a conservé les 48 réussites et résolu les huit pertes de cible.
 
+Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel déclenche la visée après le gestionnaire qui ouvre la fenêtre. Attendre la réponse du pilote avant de lancer cette étape raccourcirait artificiellement le temps disponible. Aucun geste synthétique, réessai ou report de la borne de 240 ms n’est admis.
+
+Les essais `firstRender` de `tests/galleries.cjs` contrôlent dans les deux moteurs les couvertures visibles, la mise en attente des onglets masqués et la finition des teintes. Ils incluent la perte de la notification de fin d’animation. La première couverture doit apparaître sans attendre sa couleur. La lecture des pixels pour la teinte attend la fin de l’ouverture, même quand le mécanisme de secours prend le relais.
+
 Le test `cargo test --locked --test transport` vérifie aussi le refus d’inventaire suivi d’un diagnostic supérieur au tampon de lecture. En cas de refus HTTP 403, le client se déconnecte sans lire ce diagnostic. Une fin ordonnée et une réinitialisation constituent toutes deux une fermeture sur ce seul refus, après écriture complète. Toute donnée reçue ensuite, tout délai dépassé et toute réinitialisation sur un succès font échouer le contrôle. Le banc vérifie les cinq requêtes et l’absence du témoin privé dans le JSON et les deux sorties du processus.
 
 ## T2 · Sécurité et chaîne de livraison

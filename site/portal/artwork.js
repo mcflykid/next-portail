@@ -65,11 +65,15 @@ export function printCover(canvas,image) {
 // La clé contient la révision de la fiche et la place du visuel, jamais l’image.
 const tints=new Map();
 
-function sample(image) {
+function swatch(image) {
   const tile=document.createElement('canvas');
   tile.width=tile.height=12;
   const ctx=tile.getContext('2d');
   ctx.drawImage(image,0,0,12,12);
+  return ctx;
+}
+
+function sample(ctx) {
   const pixels=ctx.getImageData(0,0,12,12).data;
   const bins=new Map();
   for(let i=0;i<pixels.length;i+=4) {
@@ -87,19 +91,29 @@ function sample(image) {
   return 'rgb('+rgb.join(' ')+')';
 }
 
-export function artworkColor(image,key) {
+// Garder seulement la miniature avant la libération du bitmap. La lecture
+// synchrone des pixels peut attendre la fin du mouvement de la fenêtre.
+export function prepareColor(image,key) {
   const cacheable=typeof key==='string' && key.length>0 && key.length<=96;
   if(cacheable && tints.has(key)) {
     const color=tints.get(key);
     tints.delete(key);
     tints.set(key,color);
+    return ()=>color;
+  }
+  let ctx;
+  try {ctx=swatch(image)} catch {return ()=>null}
+  return ()=>{
+    let color;
+    try {color=sample(ctx)} catch {return null}
+    if(cacheable) {
+      if(tints.size>=64) tints.delete(tints.keys().next().value);
+      tints.set(key,color);
+    }
     return color;
-  }
-  let color;
-  try {color=sample(image)} catch {return null}
-  if(cacheable) {
-    if(tints.size>=64) tints.delete(tints.keys().next().value);
-    tints.set(key,color);
-  }
-  return color;
+  };
+}
+
+export function artworkColor(image,key) {
+  return prepareColor(image,key)();
 }

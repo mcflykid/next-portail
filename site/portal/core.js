@@ -211,6 +211,8 @@ function transition(reverse,startTime,openedAt) {
       panel.classList.remove('moving');
       animation.cancel();
       flight=null;
+      // Les finitions de la vue utilisent aussi le secours de WebKit.
+      panel.dispatchEvent(new Event('portal:opened'));
     }
   });
 }

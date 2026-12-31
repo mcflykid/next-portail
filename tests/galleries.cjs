@@ -758,6 +758,51 @@ async function malformed({items,refresh,q,card,close},field) {
 const missingTitle=scene=>malformed(scene,'title');
 const invalidStamp=scene=>malformed(scene,'stamp');
 
+async function firstRender({page,viewport,q,close}) {
+  await page.evaluate(hold=>{
+    if(hold) {
+      // Même perte de notification WebKit que le test de fiabilité.
+      const dialog=document.querySelector('dialog');
+      const animate=dialog.animate.bind(dialog);
+      dialog.animate=(frames,options)=>{
+        delete dialog.animate;
+        const animation=animate(frames,options);
+        animation.finished.catch(()=>{});
+        Object.defineProperty(animation,'finished',{value:new Promise(()=>{})});
+        return animation;
+      };
+    }
+    const read=CanvasRenderingContext2D.prototype.getImageData;
+    window.samples={opening:0,colors:0};
+    CanvasRenderingContext2D.prototype.getImageData=function(...args) {
+      if(this.canvas.width===12 && this.canvas.height===12) {
+        window.samples.colors++;
+        const panel=document.querySelector('dialog');
+        if(panel.getAnimations().some(a=>a.effect.target===panel && !a.effect.pseudoElement &&
+          a.playState==='running' && a.effect.getTiming().duration===240)) window.samples.opening++;
+      }
+      return read.apply(this,args);
+    };
+  },viewport==='portrait');
+  await q('nav.ready [data-key=bookorbit]').click();
+  await q('dialog[open]:not(.moving)').waitFor();
+  const expected=viewport==='desktop'?4:1;
+  const ready=n=>page.waitForFunction(count=>document.querySelectorAll(
+    'dialog article canvas.cover:not([hidden])').length>=count && window.samples.colors>=count,n);
+  await ready(expected);
+  assert.equal(await q('dialog article[hidden] canvas.cover').count(),0,'Illustration cachée décodée');
+  assert.deepEqual(await page.evaluate(()=>window.samples),{opening:0,colors:expected});
+  if(expected===1) {
+    for(let i=1;i<books.length;i++) {
+      await q('.gallery-picker button').nth(i).click();
+      await ready(i+1);
+      assert.equal(await q('dialog article:visible canvas.cover:not([hidden])').count(),1);
+    }
+  }
+  assert.deepEqual(await page.evaluate(()=>window.samples),{opening:0,colors:4});
+  await close();
+}
+
 async function palette({page}) {
   const values=await page.evaluate(async()=>{
     const {artworkColor}=await import('/portal/artwork.js');
@@ -866,7 +911,7 @@ async function replacement({page,items,streams,q,card,open,close,refresh,snap}) 
       for(const [viewport,run] of [['desktop',withoutAdditions],['desktop',status],['desktop',palette],['desktop',replacement],['desktop',selection],
         ['desktop',rotation],['desktop',filtering],['desktop',sizes],['portrait',gestures],
         ['portrait',permissions],['desktop',interrupted],['desktop',missingTitle],['desktop',invalidStamp],['portrait',cancelTabs],
-        ['desktop',configuredSubset],
+        ['desktop',configuredSubset],['desktop',firstRender],['portrait',firstRender],
         ...['portrait','compact','landscape'].map(v=>[v,inventory])]) {
         try {
           await scene(browser,engine,viewport,run);

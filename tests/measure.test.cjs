@@ -467,6 +467,30 @@ test('la croix rapide doit rester en mouvement et la fenêtre doit afficher le b
   assert.match(defects({...early,moving:false}).join(' '),/tardif/);
 });
 
+test('la visée démarre sur le clic réel avant le retour de la commande de pilotage',async()=>{
+  const {arm} = require('./moving-close.cjs');
+  for(const trusted of [true,false]) {
+    let handler;
+    const calls=[];
+    const button={addEventListener(type,callback,options) {
+      assert.equal(type,'click');
+      assert.equal(options.once,true);
+      handler=callback;
+    }};
+    const window={aimed:Promise.resolve('ancienne visée'),aim:n=>{
+      calls.push(n);
+      return Promise.resolve('visée courante');
+    }};
+    const install=require('node:vm').runInNewContext('('+arm.toString()+')',{window});
+    install(button,2);
+    assert.equal(window.aimed,null);
+    assert.deepEqual(calls,[]);
+    handler({isTrusted:trusted});
+    assert.deepEqual(calls,trusted?[2]:[]);
+    assert.equal(await window.aimed,trusted?'visée courante':null);
+  }
+});
+
 test('une ou deux images correspondent à des instants distincts sans déplacer la visée', async () => {
   const {instrument} = require('./moving-close.cjs');
   async function simulate(frames, ticks) {

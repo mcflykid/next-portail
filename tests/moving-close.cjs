@@ -103,11 +103,22 @@ function movingHit(result,id) {
     (wider || advanced));
 }
 
+// Commencer sur le clic dans la page, après le gestionnaire d'ouverture.
+// Attendre l'acquittement du pilote avant d'armer la visée peut faire
+// perdre les premières images lorsque le navigateur est chargé.
+function arm(button,frames) {
+  window.aimed=null;
+  button.addEventListener('click',event=>{
+    if(event.isTrusted) window.aimed=window.aim(frames);
+  },{once:true});
+}
+
 async function exercise(page,touch,id,frames) {
   const trigger = page.locator('nav.ready [data-key="'+id+'"][aria-haspopup]');
+  await trigger.evaluate(arm,frames);
   if (touch) await trigger.tap();
   else await trigger.click();
-  const {x,y} = await page.evaluate(n=>window.aim(n),frames);
+  const {x,y} = await page.evaluate(()=>window.aimed);
   if (touch) await page.touchscreen.tap(x,y);
   else await page.mouse.click(x,y);
   const dialog = page.locator('dialog[open]');
@@ -167,4 +178,4 @@ async function main() {
   assert.equal(delayed,report.delayed.length);
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
-module.exports = {movingHit,instrument};
+module.exports = {movingHit,instrument,arm};

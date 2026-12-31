@@ -1,7 +1,7 @@
 import {content,panel,fit,motion,element,picture} from '/portal/ui.js';
 import {importShared} from '/portal/cache.js';
 
-const [{artworkColor,jacket,jacketStyles,printCover},{swipe}]=await Promise.all([
+const [{prepareColor,jacket,jacketStyles,printCover},{swipe}]=await Promise.all([
   importShared('/portal/artwork.js'),importShared('/portal/swipe.js')
 ]);
 jacketStyles('additions');
@@ -127,7 +127,7 @@ function createCard(parent,name,support,index,signal,describe,activate) {
     node.onclick=action;
     return node;
   }
-  let entries=[],current=0,version,paused=false,busy=false,pressed=false,away=false,timer;
+  let entries=[],current=0,version,paused=false,busy=false,pressed=false,away=false,timer,drawCover;
   button('Précédent',()=>move(-1));
   const play=button('Pause',()=>{paused=!paused;schedule()});
   button('Suivant',()=>move(1));
@@ -139,6 +139,13 @@ function createCard(parent,name,support,index,signal,describe,activate) {
   }
   function schedule() {
     clearTimeout(timer);
+    // Les onglets masqués gardent leur place et leur légende. Ne décoder
+    // leur couverture qu'à la première présentation, même sans rotation.
+    if(drawCover && !card.hidden && !signal.aborted) {
+      const draw=drawCover;
+      drawCover=null;
+      draw();
+    }
     play.disabled=!motion.matches;
     const label=play.disabled?'Défilement automatique désactivé':paused?'Reprendre':'Pause';
     play.setAttribute('aria-label',label+' · '+name);
@@ -179,6 +186,7 @@ function createCard(parent,name,support,index,signal,describe,activate) {
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
 
   function clear() {
+    drawCover=null;
     slide.querySelectorAll('strong,p,time').forEach(field=>fit.unobserve(field));
     slide.replaceChildren();
     card.style.removeProperty('--gallery-tint');
@@ -189,7 +197,8 @@ function createCard(parent,name,support,index,signal,describe,activate) {
     count.textContent=(current+1)+' / '+entries.length;
     clear();
     const key=version && name+':'+version+':'+i;
-    illustrate(slide,card,entry,key,signal);
+    const frame=jacket(slide,support);
+    drawCover=()=>illustrate(frame,card,entry,key,signal);
     caption(slide,describe(entry,name));
     enter(slide,step);
     schedule();
@@ -254,14 +263,22 @@ function caption(slide,{title,subtitle,kind,time}) {
   label('time',time);
 }
 
-function illustrate(slide,card,entry,key,signal) {
-  const support=jacket(slide,card.dataset.support);
-  picture(support,entry,'◇',(canvas,image)=>{
+function illustrate(frame,card,entry,key,signal) {
+  picture(frame,entry,'◇',(canvas,image)=>{
     if(signal.aborted || !canvas.isConnected) return;
-    const color=artworkColor(image,key);
-    if(color) card.style.setProperty('--gallery-tint',color);
+    const color=prepareColor(image,key);
     if(card.dataset.support==='manga') mangaSpine(canvas,image);
     else printCover(canvas,image);
+    function tint() {
+      if(signal.aborted || !canvas.isConnected) return;
+      const value=color();
+      if(value) card.style.setProperty('--gallery-tint',value);
+    }
+    // La jaquette est visible dès le décodage. Seule sa teinte attend
+    // l'arrivée du dialogue. Une fermeture annule la vue et sa lecture.
+    if(panel.classList.contains('moving'))
+      panel.addEventListener('portal:opened',tint,{once:true,signal});
+    else tint();
   });
 }
 
