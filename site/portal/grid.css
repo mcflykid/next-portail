@@ -161,15 +161,15 @@ nav .caption.extended {
   left:50%;translate:-50% 0;width:clamp(31%,calc(116% - 7.5em),54%);text-wrap:wrap
 }
 @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
-  nav :is(a,button):hover .orbit path {fill:color-mix(in srgb,currentColor 5%,#000)}
+  nav :is(a,button):hover path.orbit-edge {fill:color-mix(in srgb,currentColor 5%,#000)}
   nav :is(a,button):hover .caption {color:white}
 }
 nav .grid-glint {pointer-events:none}
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
-  html:not([data-motion=off]) nav :is(a,button):is(:not(:focus-visible),.pointer-open *) .orbit path:has(+ .grid-glint) {
+  html:not([data-motion=off]) nav :is(a,button):is(:not(:focus-visible),.pointer-open *) path.orbit-edge:has(+ .grid-glint) {
     stroke:url(#grid-reflection) currentColor
   }
-  html:not([data-motion=off]) nav :is(a,button) .orbit path {
+  html:not([data-motion=off]) nav :is(a,button) path.orbit-edge {
     fill:color-mix(in srgb,currentColor calc(var(--proximity,0)*5%),#000);
     transition:fill .16s ease-out
   }
@@ -179,14 +179,14 @@ nav .grid-glint {pointer-events:none}
   }
   html:not([data-motion=off]) body:not(.pointer-open) nav :is(a,button):focus-visible {--proximity:.7}
 }
-body:not(.pointer-open) nav [data-key]:focus-visible .orbit path {
+body:not(.pointer-open) nav [data-key]:focus-visible path.orbit-edge {
   fill:color-mix(in srgb,currentColor 32%,#05070a)
 }
-nav [data-key]:active .orbit path {fill:#182334}
+nav [data-key]:active path.orbit-edge {fill:#182334}
 body:not(.pointer-open) nav [data-key]:focus-visible .caption {color:white;text-decoration:underline;text-underline-offset:.14em}
 @media (forced-colors:active) {
-  nav [data-key] .orbit path {fill:Canvas;stroke:CanvasText}
-  body:not(.pointer-open) nav [data-key]:focus-visible .orbit path {stroke:Highlight;fill:Canvas}
+  nav [data-key] path.orbit-edge {fill:Canvas;stroke:CanvasText}
+  body:not(.pointer-open) nav [data-key]:focus-visible path.orbit-edge {stroke:Highlight;fill:Canvas}
 }
 @property --hi {syntax:"<color>";inherits:true;initial-value:#92a0b0}
 body:has(dialog[open]) > :is(#pages,main) {opacity:0}

@@ -85,7 +85,7 @@ export function initGrid(dials) {
     const orbit=document.createElement('span');
     orbit.className='orbit';
     orbit.innerHTML='<svg viewBox="-52 -58 104 116" stroke="currentColor" stroke-width="2.55" aria-hidden="true">'+
-      '<path fill="#000" d="'+cellOutline+'"/></svg>';
+      '<path class="orbit-edge" fill="#000" d="'+cellOutline+'"/></svg>';
     bubble.append(orbit,item.querySelector('.caption'));
   }
   for(const item of [...dials,...links]) frame(item);

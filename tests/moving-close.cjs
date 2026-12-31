@@ -19,12 +19,17 @@ function instrument() {
   const opening = () => dialog.getAnimations().some(a=>
     a.effect.getTiming().duration===240 && a.playState==='running');
   function progress() {
-    const arrival = getComputedStyle(dialog).getPropertyValue('--arrival').trim();
-    return {width:dialog.getBoundingClientRect().width, arrival:arrival ? Number(arrival) : null};
+    // Lire aussi la transformation animée. WebKit peut fournir une variable
+    // CSS de l’image précédente alors que le calque a déjà grandi.
+    const style = getComputedStyle(dialog);
+    const transform = style.transform;
+    const arrival = style.getPropertyValue('--arrival').trim();
+    return {transform,width:dialog.getBoundingClientRect().width,arrival:arrival ? Number(arrival) : null};
   }
   document.addEventListener('pointerdown', e=>{
     const s = window.attempt;
     if (!s?.point || s.down) return;
+    s.eventMs=e.timeStamp-s.start;
     const p = center(close);
     s.down = {hit:e.isTrusted && close.contains(e.target),moving:opening(),
       ms:performance.now()-s.start, distance:Math.hypot(p.x-s.point.x,p.y-s.point.y), ...progress()};
@@ -53,6 +58,7 @@ function instrument() {
       s.focus = dialog.contains(document.activeElement);
       // Deux rappels peuvent partager le même instant de la chronologie.
       // Compter les images distinctes sans consulter la position de la croix.
+      s.framesSeen=[];
       let previous = s.aimTime = document.timeline.currentTime;
       requestAnimationFrame(function wait() {
         if (window.delayedOpening) {
@@ -63,12 +69,14 @@ function instrument() {
         }
         const time = document.timeline.currentTime;
         if (time > previous) {
+          s.framesSeen.push({time,...progress()});
           previous = time;
           --latency;
         }
         // Au terme des 240 ms, l'appui tardif échoue toujours dans movingHit.
         if (latency && performance.now()-s.start < 240) return requestAnimationFrame(wait);
         s.dispatchTime = time;
+        s.dispatchMs = performance.now()-s.start;
         resolve(s.point);
       });
     });
@@ -109,24 +117,48 @@ function movingHit(result,id) {
 function arm(button,frames) {
   window.aimed=null;
   button.addEventListener('click',event=>{
-    if(event.isTrusted) window.aimed=window.aim(frames);
+    if(!event.isTrusted) return;
+    window.aimed=window.aim(frames);
+    window.aimed.then(window.pressTarget);
   },{once:true});
 }
 
-async function exercise(page,touch,id,frames) {
+// La réponse à la première commande peut rester en attente côté pilote
+// après le clic réel. Transmettre le point depuis la page dès la dernière
+// trame demandée. Les deux commandes Playwright doivent aboutir.
+async function inputRelay(page,touch) {
+  let pending;
+  await page.exposeBinding('pressTarget',({frame},point)=>{
+    assert.equal(frame,page.mainFrame());
+    assert(pending && Number.isFinite(point.x) && Number.isFinite(point.y));
+    pending.resolve(point);
+    pending=null;
+  });
+  return async (trigger,frames)=>{
+    await trigger.evaluate(arm,frames);
+    const target=pending=Promise.withResolvers();
+    const timer=setTimeout(()=>target.reject(new Error('Visée absente')),4500);
+    try {
+      await Promise.all([
+        target.promise.then(({x,y})=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y)),
+        touch?trigger.tap():trigger.click()
+      ]);
+    } finally {
+      clearTimeout(timer);
+      pending=null;
+    }
+  };
+}
+
+async function exercise(page,start,id,frames) {
   const trigger = page.locator('nav.ready [data-key="'+id+'"][aria-haspopup]');
-  await trigger.evaluate(arm,frames);
-  if (touch) await trigger.tap();
-  else await trigger.click();
-  const {x,y} = await page.evaluate(()=>window.aimed);
-  if (touch) await page.touchscreen.tap(x,y);
-  else await page.mouse.click(x,y);
+  await start(trigger,frames);
   const dialog = page.locator('dialog[open]');
   try { await dialog.waitFor({state:'hidden',timeout:900}); }
   catch (error) { if (error.name!=='TimeoutError') throw error; }
   const result = await page.evaluate(()=>({...window.attempt,
     closed:!document.querySelector('dialog[open]'),returned:document.activeElement?.dataset.key}));
-  const passed = movingHit(result,id);
+  const passed = movingHit(result,id) && result.framesSeen.length===frames;
   if (!result.closed) {
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
@@ -148,9 +180,10 @@ async function main() {
           await page.goto(origin+'/');
           await page.locator('nav.ready').waitFor();
           await page.evaluate(instrument);
+          const start=await inputRelay(page,touch);
           for (const id of ['deemix','sonarr','bookorbit']) {
             for (const frames of [1,2]) {
-              const sample = await exercise(page,touch,id,frames);
+              const sample = await exercise(page,start,id,frames);
               report.results.push({engine,viewport,...sample});
               if (!sample.passed) console.error(engine,viewport,id,frames,sample);
             }
@@ -158,7 +191,7 @@ async function main() {
           if (viewport==='desktop' || viewport==='portrait') {
             await page.evaluate(delayOpening);
             for (const frames of [1,2]) {
-              const sample = await exercise(page,touch,'deemix',frames);
+              const sample = await exercise(page,start,'deemix',frames);
               report.delayed.push({engine,viewport,...sample});
               if (!sample.passed) console.error(engine,viewport,'retard',frames,sample);
             }
@@ -171,6 +204,7 @@ async function main() {
   const passed = report.results.filter(s=>s.passed).length;
   console.log(passed+'/'+report.results.length,'fermetures en mouvement');
   assert.deepEqual(report.errors,[]);
+  assert.equal(report.results.length,48);
   assert.equal(passed,report.results.length);
   assert.equal(report.delayed.length,8);
   const delayed = report.delayed.filter(s=>s.initialDelay===140 && s.passed).length;
@@ -178,4 +212,4 @@ async function main() {
   assert.equal(delayed,report.delayed.length);
 }
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1});
-module.exports = {movingHit,instrument,arm};
+module.exports = {movingHit,instrument,arm,inputRelay};

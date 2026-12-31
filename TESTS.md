@@ -30,7 +30,7 @@ Pour les deux séries de `tests/moving-close.cjs`, une ou deux images signifient
 
 Les 48 visées initiales de chaque série sont complétées par huit visées de Deemix avec une première pose en retard. Le banc retarde de 140 ms le départ de l’effet, puis lève ce retard après avoir figé la cible. Les critères restent communs à tous les essais, y compris le déplacement réel, l’appui avant 240 ms, la fermeture et la restitution du focus. Pour comparer à données identiques, passer `--compare CHEMIN_DU_RAPPORT_INITIAL` à `tests/moving-close.cjs`. Le jeu d’essai du correctif a conservé les 48 réussites et résolu les huit pertes de cible.
 
-Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel déclenche la visée après le gestionnaire qui ouvre la fenêtre. Attendre la réponse du pilote avant de lancer cette étape raccourcirait artificiellement le temps disponible. Aucun geste synthétique, réessai ou report de la borne de 240 ms n’est admis.
+Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel déclenche la visée après le gestionnaire qui ouvre la fenêtre. La page transmet au pilote les coordonnées figées dès la dernière image demandée. L’ouverture et l’appui doivent tous deux aboutir. Le rapport enregistre chaque instant, la transformation du calque, la largeur, la variable CSS d’arrivée et le moment de l’événement. Seule une croissance de la largeur ou de l’arrivée entre visée et appui prouve le mouvement. Aucun geste synthétique, réessai ou report de la borne de 240 ms n’est admis.
 
 Les essais `firstRender` de `tests/galleries.cjs` contrôlent dans les deux moteurs les couvertures visibles, la mise en attente des onglets masqués et la finition des teintes. Ils incluent la perte de la notification de fin d’animation. La première couverture doit apparaître sans attendre sa couleur. La lecture des pixels pour la teinte attend la fin de l’ouverture, même quand le mécanisme de secours prend le relais.
 
@@ -314,3 +314,21 @@ Les trois passes sur les mêmes données ont comparé le candidat à `c02fa64` d
 | WebKit bureau | 403 → 403 | 59 → 59 | 18 → 17 | 253 → 254 | 229 → 231 | 19 → 19 |
 
 Sur les 48 réouvertures de galerie du candidat, la plus longue attente du contenu atteint 12 ms dans Chromium et 24 ms dans WebKit. Pour Chromium, le démarrage varie entre 371 et 449 ms. L’écart médian de 49 ms approche le seuil de réexamen de 50 ms. Le temps processeur du fil principal sur les deux tours passe de 769 à 864 ms, soit 12,4 % de plus. Le tas augmente de 129 Ko sur le candidat. Conserver ces mesures pour les prochaines comparaisons.
+
+## E9 · Contours et gestes en mouvement
+
+La [vérification de 2c722f2](https://github.com/mcflykid/next-portail/actions/runs/52896418848) a accepté les 44 fermetures précoces. Six appuis tactiles Chromium sont arrivés entre 245 et 359 ms. Sur neuf visées WebKit, l’appui a eu lieu en 124 à 184 ms mais ni la largeur ni la variable d’arrivée n’avaient progressé. La fermeture et le focus étaient corrects dans les quinze cas. Le contrôle a refusé les quinze.
+
+- Les deux contrôles du relais et des lectures intermédiaires ont échoué avant correction. `node --test tests/measure.test.cjs` a ensuite réussi 26 tests. La cible reste celle du premier instant à partir de 100 ms. Le pilote attend exactement une ou deux avancées de la chronologie. Chacune des deux séries doit fournir 48 résultats et huit départs retardés sans erreur. Aucune lecture intermédiaire ne choisit le moment d’envoi.
+- Le contrôle de classe a échoué sur la copie précédente. `path.orbit-edge` garde la spécificité du sélecteur d’origine. La trace Chromium avec ralentissement ×6 passe de 1 017 à 331 invalidations de style. Le changement de focus ne sollicite plus les tracés décoratifs du fond.
+- Le passage de l’onglet en arrière-plan peut interrompre le deuxième relevé de la démo. Avec 900 ms de retard sur ce relevé, WebKit l’a annulé puis a chargé le suivant au retour. Pour tester le reflet sans interrompre une lecture normale, `tests/honeycomb.cjs` impose une réponse 200 terminée avant masquage et une seconde à la reprise. La même simulation a réussi avec ces deux contrôles. Les erreurs réseau restent bloquantes.
+
+| Essai du candidat | Parcours acceptés | Appui le plus tardif |
+|---|---:|---:|
+| Chromium, deux jeux de données | 56/56 | 171 ms |
+| WebKit, deux jeux de données | 56/56 | 147 ms |
+| WebKit, tâche de 22 ms par image | 28/28 | 197 ms |
+| Chromium, processeur ralenti ×10 | 28/28 | 233 ms |
+| Chromium, processeur ralenti ×12 | 26/28 | 529 ms |
+
+Les trois dernières lignes sont des diagnostics locaux sur les mêmes données, en temps réel. À ×12, Deemix a reçu un premier appui à 529 ms sur ordinateur. Au petit format, l’animation était déjà terminée à 239 ms. Les deux appuis restent en échec. La sonde WebKit a montré une largeur croissante malgré une variable d’arrivée ponctuellement stable. La stagnation simultanée des deux valeurs observée sur la forge n’a pas été reproduite localement.

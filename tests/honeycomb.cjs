@@ -59,6 +59,7 @@ function geometry(compact) {
         r.top>=Math.max(0,limit.top)-1 && r.bottom<=Math.min(innerHeight,limit.bottom)+1,id+' hors cadre');
       check(document.elementFromPoint(x,y)?.closest('[data-key]')===node,id+' · centre inaccessible');
       const paths=node.querySelectorAll('.orbit svg path');
+      check(paths[0]?.matches('path.orbit-edge'),id+' · contour sans classe dédiée');
       check(node.querySelectorAll('.orbit').length===1 && paths.length===1 &&
         visible(paths[0]) && paths[0].getTotalLength()>0 && getComputedStyle(paths[0]).stroke!=='none',
         id+' · contour unique absent');
@@ -431,15 +432,22 @@ async function proximity(page,settled) {
     assert.equal(center[id].fill,p.fill,id+' · aucun fond de survol à distance');
     assert.equal(edge[id].fill,p.fill,id+' · aucune teinte à distance après déplacement');
   }
+  // Masquer l’onglet en pleine lecture annule volontairement les cadrans.
+  // Tester le reflet entre deux relevés complets de la démo (période 5 s).
+  const poll=await page.waitForResponse(origin+'/cadrans.json',{timeout:10_000});
+  assert.equal(poll.status(),200);
+  assert.equal(await poll.finished(),null);
   await page.evaluate(()=>{
     Object.defineProperty(document,'hidden',{value:true,configurable:true});
     document.dispatchEvent(new Event('visibilitychange'));
   });
   assert.equal(await glint.count(),0,'Reflet arrêté quand l’onglet est masqué');
-  await Promise.all([page.waitForResponse(origin+'/cadrans.json'),page.evaluate(()=>{
+  const [resumed]=await Promise.all([page.waitForResponse(origin+'/cadrans.json'),page.evaluate(()=>{
     delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
   })]);
+  assert.equal(resumed.status(),200);
+  assert.equal(await resumed.finished(),null);
   await page.mouse.move(book.x,book.y);
   await glint.waitFor({state:'attached'});
   // Le menu peut s'ouvrir et prendre le focus sans que la souris quitte la tuile.

@@ -491,10 +491,43 @@ test('la visée démarre sur le clic réel avant le retour de la commande de pil
   }
 });
 
+test('le geste part aux coordonnées figées même si le pilote tarde à confirmer l’ouverture', async () => {
+  const {inputRelay} = require('./moving-close.cjs');
+  for(const touch of [false,true]) {
+    const opening=Promise.withResolvers(), pressed=Promise.withResolvers();
+    const events=[];
+    let send;
+    const input=touch?'tap':'click';
+    const frame={};
+    const page={
+      exposeBinding:async(name,fn)=>{assert.equal(name,'pressTarget');send=fn},
+      mainFrame:()=>frame,
+      [touch?'touchscreen':'mouse']:{
+        [input](x,y) {events.push([input,x,y]); pressed.resolve()}
+      }
+    };
+    const start=await inputRelay(page,touch);
+    const trigger={
+      async evaluate(fn,n) {assert.equal(n,2);events.push('armé')},
+      [input]() {
+        events.push('ouverture');
+        send({frame},{x:31.25,y:42.5});
+        return opening.promise;
+      }
+    };
+    const complete=start(trigger,2);
+    await pressed.promise;
+    assert.deepEqual(events,['armé','ouverture',[input,31.25,42.5]]);
+    opening.resolve();
+    await complete;
+    assert.equal(events.length,3);
+  }
+});
+
 test('une ou deux images correspondent à des instants distincts sans déplacer la visée', async () => {
   const {instrument} = require('./moving-close.cjs');
   async function simulate(frames, ticks) {
-    const queue = [];
+    const queue = [], reads=[];
     let now = 0, aims = 0;
     const timeline = {currentTime:0};
     const close = {contains:node=>node===close,
@@ -506,7 +539,10 @@ test('une ou deux images correspondent à des instants distincts sans déplacer 
     require('node:vm').runInNewContext('('+instrument.toString()+')()',{
       window, document:{timeline,querySelector:()=>dialog,addEventListener(){},elementFromPoint:()=>close},
       requestAnimationFrame:fn=>queue.push(fn),performance:{now:()=>now},
-      getComputedStyle:()=>({getPropertyValue:()=>'.98'})
+      getComputedStyle:()=>({
+        get transform(){reads.push(timeline.currentTime);return 'matrix(0.98,0,0,0.98,0,0)'},
+        getPropertyValue:()=>'.98'
+      })
     });
     const point = window.aim(frames);
     for (const [ms,time] of ticks) {
@@ -519,6 +555,8 @@ test('une ou deux images correspondent à des instants distincts sans déplacer 
     assert.equal(aims,1);
     const {x,y} = await point;
     assert.deepEqual([x,y],[6,12]);
+    assert.deepEqual(reads,[...new Set(ticks.map(t=>t[1]))]);
+    assert.equal(window.attempt.framesSeen.length,reads.length-1);
   }
   const first = [[114,270.898],[129,270.898],[131,287.6]];
   await simulate(1,first);

@@ -41,6 +41,11 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Le cadre évite une lecture de couleur inutilisée sur les fonds fixes. Les galeries demandent leur fiche au clic. Si la préparation du cadre dépasse 25 ms, elles laissent le trajet se terminer avant de calculer la mise en page. Les droits et la fenêtre active sont à nouveau contrôlés à cet instant. Une première variante déclenchait ce report dès 16,67 ms et a retardé trois réouvertures WebKit en cache sur 24.
 - Le nouveau scénario `openingBudget` a échoué avant correction puis réussi dans les deux moteurs, avec révocation en cours d’ouverture et mise en page immédiate à chaud. Sur les mêmes octets fictifs avec le ralentissement ×10, les 28 appuis ont réussi contre 22 sur le témoin. Le dernier est arrivé à 232 ms, et le dernier appui tactile à 207 ms. Aucun changement de la durée du trajet, de la sonde de mouvement ou du workflow.
 
+**E9 · progression et transmission du geste.** Sur `2c722f2`, les contrôles de source et les 44 fermetures précoces ont réussi. La [forge](https://github.com/mcflykid/next-portail/actions/runs/52896418848) a refusé six appuis tardifs dans Chromium tactile et neuf mesures de progression dans WebKit. La distribution reste conditionnée à la réussite de la recette entière.
+
+- Les sélecteurs du contour visent exclusivement le tracé de la tuile. Le ciblage, le reflet, le focus et la lisibilité ont été vérifiés dans les deux moteurs sur sept formats chacun. Le contrôle de masquage d’onglet distingue la lecture planifiée terminée de la reprise. Une annulation volontaire de lecture en cours a été reproduite sur copie.
+- La visée figée est transmise au pilote dès le dernier instant requis. Les deux gestes réels restent obligatoires. Les 26 tests de mesure et les 112 fermetures des deux jeux de données passent. Les [essais complémentaires](TESTS.md#e9--contours-et-gestes-en-mouvement) documentent deux échecs à ralentissement ×12 ainsi que la limite de la reproduction WebKit. Ne pas présumer du résultat distant.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -51,6 +56,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E9 · 02, 06 et 10 ont relu les mesures et la modification des sélecteurs. 10 a revu le décompte strict. 06 a revu le contrôle des lectures sur changement de visibilité. Fichiers libérés. 01 conserve la vérification Linux isolée et la recette complète avant envoi.
 
 - E8 · Code et scénarios relus par 02, 06 et 10. Les 112 fermetures des deux jeux ont réussi, au plus tard à 169 ms. Les 25 contrôles unitaires de la sonde, 42 parcours de galerie et trois passes comparatives par moteur ont réussi. Voir les [mesures](TESTS.md#e8--réactivité-des-galeries). Fichiers libérés. 01 conserve la recette Linux isolée, le contrôle avant envoi et le suivi de la PR nº 6.
 
