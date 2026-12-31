@@ -8,6 +8,7 @@ const materials = {plastique:'Plastique', metal_brosse:'Métal brossé', metal_t
 const lights = {pulse:'Pulse', balayage:'Balayage', balayage_libre:'Balayage libre', circuit:'Circuit', interieur:'Lueur intérieure', fixe:'Fixe'};
 const glows = {jaune:'Jaune', bleu:'Bleu', rouge:'Rouge', vert:'Vert'};
 const base = '/api/reglages';
+const https = () => location.protocol === 'https:';
 const opaque = s => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
 // Sur les anciens WebKit, AbortSignal.timeout et AbortSignal.any manquent.
 // Comme readPortal, garder le délai actif jusqu'à la fin du corps JSON.
@@ -78,6 +79,11 @@ export function detailView({list, signal, content}) {
     clear();
     const card = node(body,'div','reg-intro');
     node(card,'div','reg-lock').setAttribute('aria-hidden','true');
+    if (!disabled && !https()) {
+      node(card,'h3','','HTTPS requis');
+      node(card,'p','','Ouvrez le portail en HTTPS pour accéder aux réglages.');
+      return;
+    }
     node(card,'h3','',disabled ? 'Accès non configuré' : 'Réglages indisponibles');
     node(card,'p','',disabled ? 'Demandez au propriétaire du portail de configurer l’accès aux réglages.' :
       'Impossible de vérifier l’accès. Réessayez dans un instant.');
@@ -200,6 +206,9 @@ export function detailView({list, signal, content}) {
 
   async function request(method, route = '', payload, csrf, notice = '') {
     if (busy || signal.aborted) return;
+    // En HTTP, seul le GET anonyme du diagnostic « accès non configuré » est utile.
+    const secure = https();
+    if (!secure && (location.protocol !== 'http:' || method !== 'GET' || route || payload || csrf)) return help(false);
     busy = true;
     body.inert = true;
     status.textContent = method === 'PATCH' ? 'Enregistrement…' : 'Vérification…';
@@ -211,10 +220,11 @@ export function detailView({list, signal, content}) {
     const attente=limite(10000,signal);
     try {
       result = await fetch(base + route, {
-        method, headers, body:payload, credentials:'same-origin', cache:'no-store',
+        method, headers, body:payload, cache:'no-store',
+        ...(secure ? {credentials:'same-origin'} : {credentials:'omit',referrerPolicy:'no-referrer'}),
         redirect:'error', signal:attente.signal
       });
-      if (result.status === 200 && route !== '/logout') data = validate(await result.json());
+      if (secure && result.status === 200 && route !== '/logout') data = validate(await result.json());
     } catch {
       result = null;
     } finally {
@@ -224,6 +234,7 @@ export function detailView({list, signal, content}) {
     }
     if (!live()) return;
     if (result?.status === 404) return help(true);
+    if (!secure) return help(false);
     if (result?.status === 429) {
       if (!body.children.length) help(false);
       status.textContent = 'Trop de tentatives. Réessayez plus tard.';
@@ -251,8 +262,16 @@ export function delai(duree,debut) {
   return Math.max(0,Math.floor(duree-age));
 }
 
+// undefined tant que l'ordre public n'a pas été chargé. Une démo statique
+// peut avoir une projection valide sans fournir le repère du service.
+let repere;
+function reperePublic(response) {
+  const value=response.headers?.get('X-Portal-Grid');
+  return /^[a-f0-9]{64}$/.test(value) ? value : null;
+}
+
 export async function enregistrer(plan,{csrf,signal}) {
-  if(!valide(plan) || !opaque(plan.revision) || !opaque(csrf) || signal.aborted) throw new Error();
+  if(!https() || !valide(plan) || !opaque(plan.revision) || !opaque(csrf) || signal.aborted) throw new Error();
   const positions=plan.positions.slice(),libres=plan.libres.slice();
   const attente=limite(10000,signal);
   try {
@@ -265,6 +284,7 @@ export async function enregistrer(plan,{csrf,signal}) {
     const saved=validate(await response.json());
     if(attente.signal.aborted || positions.some((v,i)=>v!==saved.positions[i]) ||
        libres.some((v,i)=>v!==saved.libres[i])) throw new Error();
+    repere=reperePublic(response);
     return {positions:saved.positions,libres:saved.libres};
   } finally {attente.fin()}
 }
@@ -287,13 +307,38 @@ export async function initialise() {
     window.addEventListener('portal-appearance',refreshCircuit);
     refreshCircuit();
   },{once:true});
+  return lirePositions();
+}
+
+async function lirePositions() {
   const attente=limite(2500);
   try {
     const response=await fetch('/api/positions',{credentials:'omit',cache:'no-store',redirect:'error',
       signal:attente.signal,headers:{Accept:'application/json'}});
     if(response.status!==200) return false;
     const data=await response.json();
-    return !attente.signal.aborted && !!data && Object.keys(data).length===1 && appliquerPositions(data.positions);
+    if(attente.signal.aborted || repere!==undefined || document.querySelector('dialog[open],dialog[data-placement],body[data-placement]') ||
+       !data || Object.keys(data).length!==1 || !appliquerPositions(data.positions))return false;
+    repere=reperePublic(response);
+    return true;
   } catch {return false} // L'ordre de référence demeure utilisable sans projection publique.
+  finally {attente.fin()}
+}
+
+export async function grilleModifiee() {
+  if(repere===undefined) {
+    await lirePositions();
+    return false;
+  }
+  if(!repere || document.querySelector('dialog[data-placement],body[data-placement]'))return false;
+  const courant=repere;
+  const attente=limite(2500);
+  try {
+    const response=await fetch('/api/positions',{method:'HEAD',credentials:'omit',cache:'no-store',
+      redirect:'error',signal:attente.signal});
+    const next=reperePublic(response);
+    return !attente.signal.aborted && response.status===200 && !!next && repere===courant &&
+      next!==courant && !document.querySelector('dialog[data-placement],body[data-placement]');
+  } catch {return false}
   finally {attente.fin()}
 }

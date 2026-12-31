@@ -159,15 +159,31 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-pub(super) fn send(
-    output: impl Write,
-    status: u16,
-    mime: &str,
-    body: &[u8],
-    cookie: Option<&str>,
-    retry: Option<u64>,
-    head: bool,
-) -> io::Result<()> {
+pub(super) struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+    pub mime: &'static str,
+    pub cookie: Option<String>,
+    pub retry: Option<u64>,
+    pub grid: Option<String>,
+}
+
+impl Answer {
+    pub fn empty(status: u16) -> Self {
+        Self {
+            status,
+            body: vec![],
+            mime: "application/json",
+            cookie: None,
+            retry: None,
+            grid: None,
+        }
+    }
+}
+
+pub(super) fn send(output: impl Write, answer: &Answer, head: bool) -> io::Result<()> {
+    let (status, mime, body) = (answer.status, answer.mime, &answer.body);
+    let cookie = answer.cookie.as_deref();
     if !(200..=599).contains(&status)
         || !matches!(
             mime,
@@ -175,6 +191,14 @@ pub(super) fn send(
         )
         || cookie
             .is_some_and(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+        || answer.grid.as_ref().is_some_and(|tag| {
+            status != 200
+                || mime != "application/json"
+                || tag.len() != 64
+                || !tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        })
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -184,8 +208,11 @@ pub(super) fn send(
     if let Some(value) = cookie {
         write!(out, "Set-Cookie: {value}\r\n")?;
     }
-    if let Some(seconds) = retry {
+    if let Some(seconds) = answer.retry {
         write!(out, "Retry-After: {seconds}\r\n")?;
+    }
+    if let Some(tag) = &answer.grid {
+        write!(out, "X-Portal-Grid: {tag}\r\n")?;
     }
     if status != 204 {
         write!(
@@ -331,7 +358,12 @@ mod tests {
     #[test]
     fn sends_private_json_and_retry_without_reflecting_input() {
         let mut bytes = Vec::new();
-        send(&mut bytes, 429, JSON, b"{}", None, Some(13), false).unwrap();
+        let response = Answer {
+            body: b"{}".to_vec(),
+            retry: Some(13),
+            ..Answer::empty(429)
+        };
+        send(&mut bytes, &response, false).unwrap();
         let reply = std::str::from_utf8(&bytes).unwrap();
         assert!(reply.starts_with("HTTP/1.1 429 "));
         for field in [
@@ -353,7 +385,12 @@ mod tests {
         let data = b"RIFF\x00\xff";
         for head in [true, false] {
             let mut bytes = Vec::new();
-            send(&mut bytes, 200, "image/webp", data, None, None, head).unwrap();
+            let response = Answer {
+                mime: "image/webp",
+                body: data.to_vec(),
+                ..Answer::empty(200)
+            };
+            send(&mut bytes, &response, head).unwrap();
             let end = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
             let fields = std::str::from_utf8(&bytes[..end]).unwrap();
             assert!(fields.contains("Content-Type: image/webp\r\n"));
@@ -362,7 +399,12 @@ mod tests {
             assert_eq!(&bytes[end..], if head { &[][..] } else { &data[..] });
         }
         let mut bytes = Vec::new();
-        send(&mut bytes, 204, JSON, b"null", Some(CLEAR), None, false).unwrap();
+        let response = Answer {
+            body: b"null".to_vec(),
+            cookie: Some(CLEAR.to_owned()),
+            ..Answer::empty(204)
+        };
+        send(&mut bytes, &response, false).unwrap();
         let reply = std::str::from_utf8(&bytes).unwrap();
         assert!(reply.starts_with("HTTP/1.1 204 "));
         assert!(reply.contains(&format!("Set-Cookie: {CLEAR}\r\n")));
@@ -380,7 +422,29 @@ mod tests {
             (JSON, Some("a=b\0")),
         ] {
             let mut bytes = Vec::new();
-            assert!(send(&mut bytes, 200, mime, b"{}", cookie, None, false).is_err());
+            let response = Answer {
+                mime,
+                body: b"{}".to_vec(),
+                cookie: cookie.map(str::to_owned),
+                ..Answer::empty(200)
+            };
+            assert!(send(&mut bytes, &response, false).is_err());
+            assert!(bytes.is_empty());
+        }
+        for (status, mime, grid) in [
+            (200, JSON, "a".repeat(63)),
+            (200, JSON, "A".repeat(64)),
+            (200, JSON, format!("{}\r\n", "a".repeat(62))),
+            (200, "image/webp", "a".repeat(64)),
+            (409, JSON, "a".repeat(64)),
+        ] {
+            let mut bytes = Vec::new();
+            let response = Answer {
+                mime,
+                grid: Some(grid),
+                ..Answer::empty(status)
+            };
+            assert!(send(&mut bytes, &response, false).is_err());
             assert!(bytes.is_empty());
         }
     }

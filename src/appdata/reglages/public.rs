@@ -4,6 +4,7 @@ use super::{Catalog, DecorTheme, View};
 #[cfg(test)]
 use super::{Value, json};
 use crate::personal_art::collections::Collections;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 impl Catalog {
@@ -18,6 +19,32 @@ impl Catalog {
     }
 }
 impl View {
+    /// Seules les empreintes des WebP réencodées, dans leur ordre public,
+    /// suivent le JSON servi. Les empreintes des fichiers sources restent privées.
+    pub fn public_grid(&self, packs: &Collections) -> (Vec<u8>, String) {
+        let body = self.public_positions().to_string().into_bytes();
+        let mut hash = Sha256::new();
+        hash.update(&body);
+        if self.catalog.images == packs.revision()
+            && let Some(slug) = packs.selected(&self.settings.apparence.theme_decor)
+            && let Ok(id) = DecorTheme::try_from(slug.to_owned())
+        {
+            let projection = self
+                .settings
+                .grid()
+                .expect("grille validée")
+                .project(&self.catalog.active);
+            let mut rank = 1;
+            while let Some(index) = projection.manifest_rank(rank) {
+                if let Some(webp) = packs.image(&id, index) {
+                    hash.update(Sha256::digest(webp));
+                }
+                rank += 1;
+            }
+        }
+        (body, format!("{:x}", hash.finalize()))
+    }
+
     /// Ces liens sont ceux de la projection du catalogue public existant.
     #[cfg(test)]
     pub fn public_links(&self) -> Value {

@@ -3,7 +3,7 @@
 use super::{
     reglages::{Catalog, View, api::Endpoint},
     session::{Credentials, SessionStore},
-    transport::{self, Message},
+    transport::{self, Answer, Message},
 };
 use crate::{Context, Result, personal_art::collections::Collections};
 use std::{
@@ -32,42 +32,50 @@ impl Access {
         })
     }
 }
-const JSON: &str = "application/json";
-struct Answer {
-    status: u16,
-    body: Vec<u8>,
-    mime: &'static str,
-    cookie: Option<String>,
-    retry: Option<u64>,
+struct Published {
+    catalog: Catalog,
+    view: View,
+    packs: Collections,
+    positions: Vec<u8>,
+    grid: String,
 }
-impl Answer {
-    fn empty(status: u16) -> Self {
+impl Published {
+    fn new(catalog: Catalog, view: View, packs: Collections) -> Self {
+        let (positions, grid) = view.public_grid(&packs);
         Self {
-            status,
-            body: vec![],
-            mime: JSON,
-            cookie: None,
-            retry: None,
+            catalog,
+            view,
+            packs,
+            positions,
+            grid,
         }
     }
 }
 struct Handler {
     root: PathBuf,
     key: [u8; 32],
-    published: Option<(Catalog, View, Collections)>,
+    published: Option<Published>,
     access: Option<Access>,
     edits: u64,
 }
 impl Handler {
     fn route(&mut self, message: &Message) -> Answer {
-        let Some((catalog, view, packs)) = &mut self.published else {
+        let Some(Published {
+            catalog,
+            view,
+            packs,
+            positions,
+            grid,
+        }) = &mut self.published
+        else {
             return Answer::empty(503);
         };
         let read = matches!(message.method.as_str(), "GET" | "HEAD");
         if read && message.body.is_empty() {
             if message.path == "/api/positions" {
                 return Answer {
-                    body: view.public_positions().to_string().into_bytes(),
+                    body: positions.clone(),
+                    grid: Some(grid.clone()),
                     ..Answer::empty(200)
                 };
             }
@@ -112,11 +120,13 @@ impl Handler {
                 })
             },
         );
-        if let Some(saved) = reply.confirmed {
+        let confirmed = reply.confirmed.map(|saved| {
             catalog.source = Some(saved.source);
             *view = *saved;
+            (*positions, *grid) = view.public_grid(packs);
             self.edits = self.edits.wrapping_add(1);
-        }
+            grid.clone()
+        });
         Answer {
             body: if reply.body.is_null() {
                 Vec::new()
@@ -125,6 +135,7 @@ impl Handler {
             },
             cookie: reply.cookie,
             retry: reply.retry,
+            grid: confirmed,
             ..Answer::empty(reply.status)
         }
     }
@@ -144,15 +155,7 @@ fn exchange(stream: UnixStream, state: &Mutex<Handler>) -> std::io::Result<()> {
         }
         Err(code) => (Answer::empty(code), false),
     };
-    transport::send(
-        stream,
-        answer.status,
-        answer.mime,
-        &answer.body,
-        answer.cookie.as_deref(),
-        answer.retry,
-        head,
-    )
+    transport::send(stream, &answer, head)
 }
 
 pub(crate) struct Service {
@@ -259,14 +262,21 @@ impl Service {
         if state
             .published
             .as_ref()
-            .is_none_or(|(prior, _, _)| prior.active != *active)
+            .is_none_or(|prior| prior.catalog.active != *active)
         {
             self.generation = self.generation.wrapping_add(1);
         }
         let mut catalog = Catalog::capture(active.clone(), self.generation, &self.packs);
         catalog.source = source;
         let view = View::read(document, &catalog, &state.key).map_err(|_| "configuration")?;
-        state.published = Some((catalog, view, self.packs.clone()));
+        // Un nouveau relevé ne change généralement ni la grille ni ses images.
+        if state
+            .published
+            .as_ref()
+            .is_none_or(|prior| prior.catalog != catalog || prior.view.source != view.source)
+        {
+            state.published = Some(Published::new(catalog, view, self.packs.clone()));
+        }
         self.changed = false;
         Ok(())
     }
@@ -278,6 +288,7 @@ mod tests {
     use crate::settings::EXAMPLE;
     use sha2::Digest;
     use std::{collections::BTreeSet, fs};
+    const JSON: &str = "application/json";
     fn request(method: &str, path: &str) -> Message {
         Message {
             method: method.into(),
@@ -286,6 +297,29 @@ mod tests {
             body: Vec::new(),
         }
     }
+
+    fn grid_header(answer: &Answer, head: bool) -> Option<String> {
+        let mut bytes = Vec::new();
+        transport::send(&mut bytes, answer, head).unwrap();
+        let end = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        if head {
+            assert_eq!(end, bytes.len());
+        }
+        let fields = std::str::from_utf8(&bytes[..end]).unwrap();
+        let mut values = fields
+            .lines()
+            .filter_map(|line| line.strip_prefix("X-Portal-Grid: "));
+        let tag = values.next()?;
+        assert!(values.next().is_none());
+        assert!(
+            tag.len() == 64
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        );
+        Some(tag.to_owned())
+    }
+
     #[test]
     fn only_published_positions_are_public_and_missing_access_stays_closed() {
         let folder = tempfile::tempdir().unwrap();
@@ -302,9 +336,13 @@ mod tests {
         };
         let positions = request("GET", "/api/positions");
         assert_eq!(handler.route(&positions).status, 503);
-        handler.published = Some((catalog, view, packs));
+        assert!(grid_header(&handler.route(&positions), false).is_none());
+        handler.published = Some(Published::new(catalog, view, packs));
         let answer = handler.route(&positions);
         assert_eq!(answer.status, 200);
+        let tag = grid_header(&answer, false).expect("repère même sans thème");
+        let head = handler.route(&request("HEAD", "/api/positions"));
+        assert_eq!(grid_header(&head, true), Some(tag));
         let data: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
         assert_eq!(data.as_object().unwrap().len(), 1);
         assert_eq!(data["positions"].as_array().unwrap().len(), 37);
@@ -331,6 +369,7 @@ mod tests {
             let reply = handler.route(&request(method, path));
             assert_eq!(reply.status, 404);
             assert!(reply.body.is_empty());
+            assert!(grid_header(&reply, false).is_none());
         }
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
     }
@@ -367,12 +406,15 @@ mod tests {
         let mut handler = Handler {
             root: root.to_path_buf(),
             key: [1; 32],
-            published: Some((catalog, view, packs)),
+            published: Some(Published::new(catalog, view, packs)),
             access: Some(access),
             edits: 0,
         };
         let response = handler.route(&login);
         assert_eq!(response.status, 200);
+        assert!(grid_header(&response, false).is_none());
+        let positions_get = request("GET", "/api/positions");
+        let initial = grid_header(&handler.route(&positions_get), false).unwrap();
         let mut session: Value = serde_json::from_slice(&response.body).unwrap();
         let mut patch = request("PATCH", "/api/reglages");
         patch.headers = login.headers.clone();
@@ -386,7 +428,9 @@ mod tests {
             json!({"revision":session["revision"],"positions":positions,"libres":[1,9,14,28,32]})
                 .to_string()
                 .into_bytes();
-        assert_eq!(handler.route(&patch).status, 403);
+        let refused = handler.route(&patch);
+        assert_eq!(refused.status, 403);
+        assert!(grid_header(&refused, false).is_none());
         assert_eq!(handler.edits, 0);
         patch.headers.push((
             "X-CSRF-Token".into(),
@@ -409,11 +453,20 @@ mod tests {
         assert_eq!(handler.route(&patch).status, 409);
         assert_eq!(fs::read(&document).unwrap(), hidden.as_bytes());
         fs::write(&document, EXAMPLE).unwrap();
-        assert_eq!(handler.route(&patch).status, 200);
-        assert_eq!(handler.route(&patch).status, 409);
+        let confirmed = handler.route(&patch);
+        assert_eq!(confirmed.status, 200);
+        let saved = grid_header(&confirmed, false).expect("repère après confirmation");
+        assert_ne!(saved, initial);
+        let stale = handler.route(&patch);
+        assert_eq!(stale.status, 409);
+        assert!(grid_header(&stale, false).is_none());
+        let private = handler.route(&get);
+        assert_eq!(private.status, 200);
+        assert!(grid_header(&private, false).is_none());
         assert_eq!(handler.edits, 1);
         let public = handler.route(&request("GET", "/api/positions"));
         assert_eq!(public.status, 200);
+        assert_eq!(grid_header(&public, false), Some(saved));
         assert!(public.cookie.is_none());
         let published: Value = serde_json::from_slice(&public.body).unwrap();
         assert_eq!(published.as_object().unwrap().len(), 1);
@@ -424,13 +477,13 @@ mod tests {
             EXAMPLE.as_bytes()
         );
         let data = fs::read(&document).unwrap();
-        let (catalog, _, _) = handler.published.as_ref().unwrap();
+        let catalog = &handler.published.as_ref().unwrap().catalog;
         let reopened = View::read(&data, catalog, &[2; 32]).unwrap();
         assert_eq!(reopened.public_positions(), published);
         assert_eq!(reopened.private()["positions"], positions);
         // Une relecture impossible interdit les réglages, mais une session
         // valide doit toujours pouvoir être révoquée pendant le repli SQLite.
-        let prior = handler.published.as_mut().unwrap().0.source.take();
+        let prior = handler.published.as_mut().unwrap().catalog.source.take();
         assert_eq!(handler.route(&get).status, 503);
         let mut logout = request("POST", "/api/reglages/logout");
         logout.headers = patch.headers.clone();
@@ -442,8 +495,9 @@ mod tests {
         logout.headers = patch.headers.clone();
         let response = handler.route(&logout);
         assert_eq!(response.status, 204);
+        assert!(grid_header(&response, false).is_none());
         assert!(response.cookie.unwrap().contains("Max-Age=0"));
-        handler.published.as_mut().unwrap().0.source = prior;
+        handler.published.as_mut().unwrap().catalog.source = prior;
         assert_eq!(handler.route(&get).status, 401);
     }
 

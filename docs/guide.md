@@ -54,7 +54,7 @@ Les trois variables facultatives du modèle restent vides par défaut. Pour modi
 | `PORTAL_SETTINGS_USER` | 3 à 64 caractères. Commencez par une lettre ou un chiffre. Les signes `.`, `_`, `@` et `-` sont aussi permis ensuite. |
 | `PORTAL_SETTINGS_PASSWORD` | 12 à 128 caractères, au moins six distincts. Utilisez un mot de passe unique généré, sans l’identifiant, suite banale, caractère de contrôle ou espace aux extrémités. |
 
-Préservez l’hôte et l’origine sur le proxy HTTPS. Après tout changement de ces variables, [recréez le conteneur](#changer-un-accès). Un accès incomplet ou invalide laisse l’édition fermée. La démo et l’exécution ponctuelle ne l’activent jamais.
+Préservez l’hôte et l’origine sur le proxy HTTPS. La saisie et l’envoi des identifiants sont désactivés en HTTP. Après tout changement de ces variables, [recréez le conteneur](#changer-un-accès). Un accès incomplet ou invalide laisse l’édition fermée. La démo et l’exécution ponctuelle ne l’activent jamais.
 
 Ouvrez **Réglages** et choisissez **Se connecter**. Une nouvelle connexion remplace la précédente. La session expire après cinq minutes sans accès privé réussi ou dix minutes au total. Après cinq échecs en une minute, attendez une minute avant de réessayer. Terminez par **Se déconnecter**.
 
@@ -107,7 +107,7 @@ La commande `mv` s’exécute sur l’hôte, avec les droits du propriétaire du
 
 - Utilisez un fichier ordinaire en UTF-8 de 128 Kio au plus, un seul document de version 1 et une ligne finale contenant uniquement `...`.
 - Évitez les clés inconnues, doublons, ancres et alias. Conservez `clock`, `weather`, les catégories référencées et les positions déjà enregistrées.
-- Le collecteur relit le fichier toutes les 2 s. La grille vérifie normalement les changements toutes les 30 s tant que la page est visible. Fermez la fenêtre en cours pour voir la nouvelle disposition.
+- Le collecteur relit le fichier toutes les 2 s. La grille vérifie normalement les changements toutes les 30 s tant que la page est visible. Fermez la fenêtre en cours pour voir la nouvelle disposition. Pour synchroniser les déplacements entre onglets, laissez passer `GET` et `HEAD` sur `/api/positions` et l’en-tête de réponse `X-Portal-Grid`. Ce repère dépend uniquement des positions et des images publiques affichables.
 - Un document invalide reste intact. Le dernier réglage valide s’applique, même après redémarrage. Sans version valide au premier lancement, le démarrage échoue. Consultez le diagnostic local pour le champ et la ligne disponibles, corrigez puis validez à nouveau.
 
 ### Rétablir la configuration d’origine

@@ -326,6 +326,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - E16 · La recette Ubuntu a reproduit la troncature du nom d’un raccourci de 37 caractères dans Chromium. 01 réserve le seul calcul du nombre de lignes des raccourcis dans `site/portal/grid.js` et, si indispensable pour les métriques de la police, la règle de titre de `site/portal/grid.css`. 06 prépare une proposition sur copie. Le test de lecture intégrale et la limite à deux lignes restent obligatoires.
 
+**E17 · revue de `2caecd5`.** 06 réserve `site/portal/reglages.js` et `tests/reglages-https.test.mjs` pour interdire la saisie et l’envoi hors HTTPS après le diagnostic anonyme, avec cas 401, 200 et 404. 02 vérifie en lecture seule la réception des permutations depuis un second onglet. 01 réserve le raccord du catalogue, le contrôle du chargement initial et les tests associés. 10 vérifie les sondes Safari. Reproduire sur doubles, corriger la cause, puis vérifier les deux moteurs, le chargement à chaud et le candidat Docker avant envoi. Aucun changement de fonctionnalité ni de seuil.
+
+**E17 · périmètre du rechargement.** `modules.txt` reste identique après une permutation seule, et un premier échec de lecture des positions persistait jusqu’à l’actualisation. 02 réserve `src/appdata/{server,transport}.rs` et `src/appdata/reglages/public.rs` + `public/tests.rs` pour l’en-tête `X-Portal-Grid` limité à la projection observable. 01 reprend `site/portal/reglages.js` après 06, `site/portal/modules.js` et les doubles de `tests/catalogue-placement.test.mjs`. Vérifier échange distant seul, récupération après indisponibilité, préservation de l’édition en cours et absence de données privées dans le repère.
+
+**E18 · relecture favorable de 10.** Les trois scénarios de synchronisation ont échoué sur la version précédente. Les cinq scénarios HTTP en échec sont corrigés. Sur la correction, 28 tests JS ciblés et les 37 tests Rust AppData passent, ainsi que formatage, Clippy, compilation et projection gérée. Le contrôle du repère à travers Caddy et les deux architectures reste à effectuer sur le candidat. Vérifier la démo avant toute promotion.
+
 ## Historique de la préparation 0.2.0
 
 ### Complément de reprise

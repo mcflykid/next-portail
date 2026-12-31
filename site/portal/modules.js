@@ -1,4 +1,4 @@
-import {detailView,initialise} from './reglages.js';
+import {detailView,initialise,grilleModifiee} from './reglages.js';
 import {completer} from './natifs.js';
 import {readPortal,loadStyle,retryAssets} from './cache.js';
 import {configure} from './preferences.js';
@@ -119,7 +119,7 @@ async function checkModules(scheduled=false) {
   checking=true;
   try {
     const next=await readCatalog();
-    changed=initial!==next || retired.size>0;
+    changed=initial!==next || retired.size>0 || await grilleModifiee();
     const active=new Set(next.split('\n').slice(1).map(line=>line.split(' ')[0]));
     retryAssets(active,scheduled);
     if(changed) {
