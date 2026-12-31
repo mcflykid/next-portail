@@ -61,6 +61,7 @@ export function cards(...requested) {
     updateGallery(items,data,saved);
     return true;
   };
+  view.deferLayout=true;
   view.prepareReload=(data,signal)=>{
     const saved=gallery?.view===view?gallery.positions():bookmarks.get(signal);
     if(!saved) return;

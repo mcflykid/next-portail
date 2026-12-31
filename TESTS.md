@@ -34,6 +34,10 @@ Armer la mesure sur le bouton avant l’ouverture. Le clic ou le toucher réel d
 
 Les essais `firstRender` de `tests/galleries.cjs` contrôlent dans les deux moteurs les couvertures visibles, la mise en attente des onglets masqués et la finition des teintes. Ils incluent la perte de la notification de fin d’animation. La première couverture doit apparaître sans attendre sa couleur. La lecture des pixels pour la teinte attend la fin de l’ouverture, même quand le mécanisme de secours prend le relais.
 
+La scène `openingBudget` de `tests/galleries.cjs` simule deux coûts de construction du cadre. À 32 ms, la lecture doit commencer au clic. Tant que la fenêtre se déplace, aucune galerie ne doit forcer le calcul des légendes. Retirer ensuite le droit sur une bibliothèque pendant le trajet, laisser l’empreinte de la fiche inchangée et suspendre la réponse suivante. Après l’ouverture, aucune ancienne couverture ne doit apparaître. À 17 ms, la galerie en cache doit déjà être visible avant la notification de fin. Les deux valeurs encadrent les 25 ms de réexamen des intervalles d’image. Seule cette scène simule le coût du cadre et retient la notification. Les mesures de la croix utilisent les horloges et les gestes réels.
+
+Pour le contrôle en charge, comparer à données égales sur la démo historique. Relever séparément le coût du clic, l’instant de la visée, la demande du geste et la réception de `pointerdown`. La chronologie du document indique une trame. Sa valeur ne mesure pas à elle seule le temps de transport de la commande. Rejouer les trois passes comparatives du protocole T1 sur Chromium portrait et WebKit bureau et examiner séparément les huit réouvertures de galeries par moteur et par passe.
+
 Le test `cargo test --locked --test transport` vérifie aussi le refus d’inventaire suivi d’un diagnostic supérieur au tampon de lecture. En cas de refus HTTP 403, le client se déconnecte sans lire ce diagnostic. Une fin ordonnée et une réinitialisation constituent toutes deux une fermeture sur ce seul refus, après écriture complète. Toute donnée reçue ensuite, tout délai dépassé et toute réinitialisation sur un succès font échouer le contrôle. Le banc vérifie les cinq requêtes et l’absence du témoin privé dans le JSON et les deux sorties du processus.
 
 ## T2 · Sécurité et chaîne de livraison
@@ -299,3 +303,14 @@ Dans WebKit mobile, ouvrir CPU au toucher puis le fermer à la croix, vérifier 
 - Avant installation, vérifier l’ancien état, les sauvegardes, les paires autorisées, les volumes, la sélection du seul service et le retour arrière sur copie. Relire le tag, l’index multiarchitecture, ses deux plateformes, la référence stable et les étiquettes de l’image.
 - Après installation, comparer la révision réellement servie et les ressources au code livré. Vérifier chaque fiche active, les navigations, les états dégradés, la fraîcheur sur deux générations de relevés et le refus des chemins privés. Distinguer une valeur recoupée à sa source d’une valeur uniquement comparée à sa projection. Ne conserver ni contenu privé ni capture réelle. Vérifier que le bilan des alertes est commun aux visiteurs sans activer de fournisseur payant.
 - Redémarrer uniquement le portail autorisé puis comparer à nouveau les montages, les droits, la configuration, les données persistantes, les ressources personnelles, les collectes et la santé. Consigner ce qui reste impossible à observer sans provoquer une panne. Tester chaque correction confirmée sur un banc isolé, faire relire le lot et publier un nouveau numéro de version si nécessaire.
+
+## E8 · Réactivité des galeries
+
+Les trois passes sur les mêmes données ont comparé le candidat à `c02fa64` dans Chromium en portrait et WebKit sur ordinateur. Les 480 interactions des deux révisions ont rendu le focus sans perte de cible ni nouvelle demande de fiche en cache. Temps en millisecondes, médianes de trois passes.
+
+| Moteur et format | Grille stable | Premier contenu p95 | Réouverture médiane | Ouverture stable | Fermeture p95 | Intervalle d’image p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| Chromium portrait | 369 → 418 | 30 → 33 | 8 → 9 | 256 → 255 | 219 → 220 | 17 → 18 |
+| WebKit bureau | 403 → 403 | 59 → 59 | 18 → 17 | 253 → 254 | 229 → 231 | 19 → 19 |
+
+Sur les 48 réouvertures de galerie du candidat, la plus longue attente du contenu atteint 12 ms dans Chromium et 24 ms dans WebKit. Pour Chromium, le démarrage varie entre 371 et 449 ms. L’écart médian de 49 ms approche le seuil de réexamen de 50 ms. Le temps processeur du fil principal sur les deux tours passe de 769 à 864 ms, soit 12,4 % de plus. Le tas augmente de 129 Ko sur le candidat. Conserver ces mesures pour les prochaines comparaisons.

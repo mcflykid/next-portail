@@ -42,12 +42,12 @@ async function scene(browser,engine,viewport,run) {
   const q=s=>page.locator(s);
   const card=name=>q('dialog article[aria-label="'+name+'"]');
   const index=read('cadrans.json');
-  // Les trois simulations de changement de droits ont besoin du protocole
+  // Les simulations de changement de droits ont besoin du protocole
   // public initial, puis fournissent leurs propres versions successives.
   // Le jeu historique n’a ni ce jeton ni le statut. Le second passage,
   // obligatoire, exige les deux champs du collecteur sans adaptation.
   if(!managed && Array.isArray(index.catalogScopes.additions) &&
-    [permissions,interrupted,configuredSubset].includes(run)) {
+    [permissions,interrupted,configuredSubset,openingBudget].includes(run)) {
     assert.equal(index.status,undefined);
     index.catalogScopes.additions=revision(index.catalogScopes.additions).slice(0,16);
     index.status={bookorbit:{state:'fresh',attempt:index.timestamp,lastSuccess:index.timestamp}};
@@ -758,6 +758,92 @@ async function malformed({items,refresh,q,card,close},field) {
 const missingTitle=scene=>malformed(scene,'title');
 const invalidStamp=scene=>malformed(scene,'stamp');
 
+// Simuler le coût synchrone de l’ouverture dans cette seule scène. Garder la
+// notification de fin en attente pour séparer arrivée des octets et montage.
+async function openingBudget({page,q,card,index,items,close}) {
+  await page.evaluate(()=>{
+    const schedule=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>{
+      if(fn.name==='refresh' && ms>=5000) {
+        window.nextPoll=fn;
+        return;
+      }
+      return schedule(fn,ms,...args);
+    };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(()=>window.nextPoll);
+  const trigger=q('nav.ready [data-key=bookorbit]');
+  async function start(cost) {
+    await trigger.evaluate((button,cost)=>{
+      const click=button.onclick;
+      button.onclick=function(event) {
+        button.onclick=click;
+        const dialog=document.querySelector('dialog');
+        const animate=dialog.animate.bind(dialog);
+        const arrived=new Promise(resolve=>window.releaseOpening=resolve);
+        const schedule=window.setTimeout, now=performance.now, start=performance.now();
+        let elapsed=0;
+        try {
+          performance.now=()=>start+elapsed;
+          window.setTimeout=(fn,ms,...args)=>ms===480?
+            schedule(()=>arrived.then(fn),ms):schedule(fn,ms,...args);
+          dialog.animate=(frames,options)=>{
+            const animation=animate(frames,options);
+            if(options.duration===240) {
+              elapsed=cost;
+              const finished=Promise.all([animation.finished,arrived]);
+              Object.defineProperty(animation,'finished',{value:finished});
+            }
+            return animation;
+          };
+          click.call(this,event);
+        } finally {
+          performance.now=now;
+          window.setTimeout=schedule;
+          delete dialog.animate;
+        }
+      };
+    },cost);
+    await trigger.click();
+  }
+  const moving=q('dialog[open].moving');
+  const release=async()=>{
+    await page.evaluate(()=>window.releaseOpening());
+    await q('dialog[open]:not(.moving)').waitFor();
+  };
+  const path=origin+'/nouveautes.json?*';
+  await Promise.all([page.waitForRequest(path),start(32)]);
+  await page.evaluate(async version=>{
+    const {readSheet}=await import('/portal/cache.js');
+    await readSheet('additions',version,'nouveautes');
+  },index.versions.additions);
+  assert.equal(await moving.count(),1);
+  assert.equal(await q('dialog .galleries').count(),0,'Montage lourd pendant une ouverture lente');
+  // Une même fiche perd son autorisation avant l’arrivée de la fenêtre.
+  // Déclencher le relevé normal, sans cacher la page ni annuler sa lecture.
+  delete index.galleryStatus.BD;
+  index.catalogScopes.additions='778899aabbccddff';
+  const gate=Promise.withResolvers();
+  await page.route(path,async route=>{await gate.promise;await route.fulfill({json:items})});
+  try {
+    await Promise.all([page.waitForRequest(path),page.evaluate(()=>window.nextPoll())]);
+    await release();
+    assert.equal(await q('dialog .galleries').count(),0,'Ancienne autorisation réutilisée');
+  } finally {gate.resolve()}
+  const visible=card('Livres').getByText('Horizon 0',{exact:true});
+  await visible.waitFor();
+  assert.equal(await card('BD').locator('.slide').count(),0);
+  await close();
+  // Une ouverture de 17 ms peut encore présenter la fiche en cache sans
+  // attendre la fin du trajet. Vérifier ce cas courant sur WebKit.
+  await start(17);
+  await visible.waitFor();
+  assert.equal(await moving.count(),1);
+  await release();
+  await close();
+}
+
 async function firstRender({page,viewport,q,close}) {
   await page.evaluate(hold=>{
     if(hold) {
@@ -911,7 +997,7 @@ async function replacement({page,items,streams,q,card,open,close,refresh,snap}) 
       for(const [viewport,run] of [['desktop',withoutAdditions],['desktop',status],['desktop',palette],['desktop',replacement],['desktop',selection],
         ['desktop',rotation],['desktop',filtering],['desktop',sizes],['portrait',gestures],
         ['portrait',permissions],['desktop',interrupted],['desktop',missingTitle],['desktop',invalidStamp],['portrait',cancelTabs],
-        ['desktop',configuredSubset],['desktop',firstRender],['portrait',firstRender],
+        ['desktop',configuredSubset],['desktop',firstRender],['portrait',firstRender],['desktop',openingBudget],
         ...['portrait','compact','landscape'].map(v=>[v,inventory])]) {
         try {
           await scene(browser,engine,viewport,run);

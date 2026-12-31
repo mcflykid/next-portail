@@ -35,6 +35,12 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - En retenant les deux onglets derrière le même verrou, les traces ont montré deux lectures de l’ancien état suivies de deux écritures pour le même avis. Sur 24 arrivées successives après un rétablissement, le témoin a produit 37 avis fictifs. L’acquittement dans une transaction IndexedDB en produit 25, dont le rétablissement, sans doublon. Aucune permission ni notification réelle.
 - Le retrait est enregistré avant d’actualiser le bouton. Si l’enregistrement d’un nouvel accord échoue, l’accord provisoire est effacé. Les contre-épreuves de lecture retardée et de retrait interrompu reproduisent les deux défauts dans WebKit et Chromium. Les 32 scénarios Alertes passent après correction. Les revues de 02 et 10 ont levé les réserves sur le retrait et la réactivation.
 
+**E8 · disponibilité de la croix pendant l’ouverture.** La recette locale sur `c02fa64` a réussi avec 536 tests Rust, 866 tests Node et 32 contrôles complémentaires. Sur la [forge](https://github.com/mcflykid/next-portail/actions/runs/52887165407), les 44 fermetures précoces ont réussi. Trois des 48 appuis en mouvement et un des huit avec retard initial sont arrivés entre 255 et 368 ms dans Chromium tactile. Les quatre ont atteint la bonne cible et restitué le focus, après la limite de 240 ms.
+
+- Sur le banc local avec Chromium ralenti dix fois, une tâche de 158 ms comprenait 111 ms de calcul de style et de disposition à la première ouverture de Deemix. Transmettre directement la visée au pilote ou reporter seulement la mesure des légendes laissait subsister le retard.
+- Le cadre évite une lecture de couleur inutilisée sur les fonds fixes. Les galeries demandent leur fiche au clic. Si la préparation du cadre dépasse 25 ms, elles laissent le trajet se terminer avant de calculer la mise en page. Les droits et la fenêtre active sont à nouveau contrôlés à cet instant. Une première variante déclenchait ce report dès 16,67 ms et a retardé trois réouvertures WebKit en cache sur 24.
+- Le nouveau scénario `openingBudget` a échoué avant correction puis réussi dans les deux moteurs, avec révocation en cours d’ouverture et mise en page immédiate à chaud. Sur les mêmes octets fictifs avec le ralentissement ×10, les 28 appuis ont réussi contre 22 sur le témoin. Le dernier est arrivé à 232 ms, et le dernier appui tactile à 207 ms. Aucun changement de la durée du trajet, de la sonde de mouvement ou du workflow.
+
 ## Résultats effectivement obtenus
 
 - P0-A, dépôt propre au départ, un worktree, origine et tag concordants, sauvegarde Git locale vérifiée. Les trois références publiques 0.1.0, sha-eacf1db… et latest correspondent à l’index amd64 et arm64 de [previous-release.json](scripts/previous-release.json). Outillage de référence Rust 1.101.0, Node 26.15.1, Playwright 1.65.1.
@@ -45,6 +51,8 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 - Banc isolé disponible sur le Mac. La référence publique arm64 passe les trois modes Docker. Sous Rosetta, la version amd64 démarre et publie le relevé, mais sa sonde historique assimile l’interpréteur vu dans /proc à un processus étranger. Lever cette limite sur un banc adapté sans affaiblir la vérification d’identité. Aucune preuve iPhone physique à cette étape.
 
 ## Réservations et prochaine action
+
+- E8 · Code et scénarios relus par 02, 06 et 10. Les 112 fermetures des deux jeux ont réussi, au plus tard à 169 ms. Les 25 contrôles unitaires de la sonde, 42 parcours de galerie et trois passes comparatives par moteur ont réussi. Voir les [mesures](TESTS.md#e8--réactivité-des-galeries). Fichiers libérés. 01 conserve la recette Linux isolée, le contrôle avant envoi et le suivi de la PR nº 6.
 
 - E7 · Revue des notifications terminée par 02 et 10. Les fichiers sont libérés. 01 conserve la recette de la branche, le suivi de la PR nº 6 et les contrôles de publication.
 

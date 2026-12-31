@@ -100,6 +100,10 @@ async function display(moduleId) {
       const validate=widget?.mergeItems ? items=>Array.isArray(items) && items.length===count &&
         items.every(item=>item && typeof item==='object' && widget.validateItem?.(item)!==false) : undefined;
       const sheet=await readSheet(id,version,filename,validate);
+      // La lecture part dès le clic. Si le calcul du cadre était lent,
+      // laisser finir son trajet avant la mise en page de la galerie.
+      // Une fermeture ou un changement de droits peut survenir entre-temps.
+      if(sheetRequest===request && session?.opening) await session.opening;
       if(sheetRequest!==request || closing || selected?.dataset.key!==moduleId) return;
       currentSheet={...sheet,scope,sampledAt:sampledAt()};
       sheetRetry=null;
@@ -330,8 +334,8 @@ function present(button,id,name) {
   const heading=panel.querySelector('h2');
   heading.textContent=name;
   const link=links[services.findIndex(m=>m.id===id)];
+  const widget=widgets.get(id);
   try {
-    const widget=widgets.get(id);
     const source=widget?.detailKey ?? id;
     panel.toggleAttribute('data-sheet',!!data.versions?.[source]);
     const count=data[source]?.count;
@@ -350,7 +354,10 @@ function present(button,id,name) {
     heading.textContent=name;
   }
   panel.style.setProperty('--hi',button.style.getPropertyValue('--module-color') || button.style.getPropertyValue('--hi') || 'var(--accent,#ffbf63)');
-  panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
+  // Les autres cadres ont un fond fixe dans panels.css. Éviter d’y
+  // forcer un recalcul de style de la grille avant showModal().
+  if(id==='weather' || id==='plex' || id==='releases')
+    panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
   display(id);
   const replacing=panel.open;
   if(replacing) panel.querySelector('header button').focus({preventScroll:true});
@@ -360,7 +367,13 @@ function present(button,id,name) {
   }
   sizePanel();
   content.scrollTop = 0;
-  if(!replacing) transition(false,startTime,openedAt).catch(()=>{});
+  if(!replacing) {
+    const opening=transition(false,startTime,openedAt).catch(()=>{});
+    // Budget de fluidité du protocole T1, en ms de travail synchrone.
+    // Une réouverture rapide utilise la fiche en cache sans attendre.
+    if(flight && widget?.detailView?.deferLayout && performance.now()-openedAt>25)
+      session.opening=opening;
+  }
 }
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
