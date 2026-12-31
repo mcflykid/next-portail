@@ -1,4 +1,10 @@
-# Point de reprise · recette de la 0.3.0
+# Point de reprise · passage direct à la 0.4.0
+
+**31 décembre 2026 · E16a.** La base de la PR nº 6 reste au commit `3b4da1a`. La 0.3.0 est une étape de développement. Ne pas la fusionner ni la publier. La livraison visée est la 0.4.0 avec migration et retour vers la 0.1.0 réellement installée. Les validations de conception sont acquises. La qualification de la version intégrée, la publication et la bascule restent à faire.
+
+01 réserve la livraison et les contrôles de distribution. 02 a relu le démarrage découplé du premier relevé et le correctif des raccourcis. Le nom de 37 caractères tient à nouveau en deux lignes sur Chromium Ubuntu, le nom de 120 caractères reste accessible dans le menu. Les huit parcours de personnalisation réussissent sur Ubuntu ARM64 et sur Mac avec les deux moteurs. Sur Mac, les huit démarrages avec un index retenu ou indisponible et les quatorze contrôles de grille réussissent aussi. Les mesures de rendu du conteneur logiciel et les essais hors ligne sont conservés à part. La recette intégrée devra exercer les nouveaux parcours de réglages et de grille.
+
+## Historique du développement de la 0.3.0
 
 **D8 validé le 30 décembre 2026.** Les 138 ouvertures et changements de vue de la démo `5ca0442` ont conservé un cadre sans défilement dans les sept configurations essayées. L’accord final couvre les quatre habillages, l’icône MyElectricalData, le reflet et sa teinte de 5 % ainsi que le fondu Plex. L’horloge, l’identité, les fonds et les dimensions de Plex sont également validés. Voir les [composants](docs/composants.md) et les [retraits vérifiés](docs/audit-0.3.md).
 
@@ -299,6 +305,10 @@ La [PR nº 5](https://github.com/mcflykid/next-portail/pull/5) a été fermée s
 
 - **Recette intégrée du 30 décembre sur `e8af6e2`.** 528 tests Rust, 862 tests Node et 32 contrôles complémentaires réussis. Vérification des 31 fiches, 34 exemples de configuration, 32 manifestes et 224 fichiers du contexte. 205 commits et fichiers de travail examinés sans fuite détectée. WebKit et Chromium ont vérifié 14 parcours de grille, 17 fenêtres dans huit configurations, 96 fermetures en mouvement et 352 restitutions du focus. Intervalles entre images au 95ᵉ centile de 17 à 19 ms, sans déplacement de grille mesuré. Les simulations mobiles sont distinctes de la session native Safari sur Mac.
 - **Images locales Linux amd64 et arm64.** Onze couches et 182 entrées d’inventaire par image. Trois profils d’installation, refus des deux permissions de dossier excessives, rotation des accès Plex, panne temporaire, redémarrage, migration depuis la 0.1.0, deux restaurations et retour arrière réussis sur chaque plateforme. L’empreinte SHA-256 du binaire amd64 correspond à celle du binaire de la démo `5ca0442`. Vérifier séparément les empreintes des futures images de distribution.
+
+- E16 · 01 réserve `.github/workflows/check.yml`, `scripts/browser.sh`, `scripts/browser-report.mjs`, `scripts/verify.sh`, `tests/verify.test.mjs`, `tests/browser-report.test.mjs`, `tests/personalization.cjs` et les documents de procédure. 02 prépare la synchronisation des requêtes dans `tests/early-close.cjs` et la partie actualisation de `tests/measure-interactions.cjs`, avec `tests/press.test.cjs`. 06 prépare le démarrage dans `site/portal/core.js` et `tests/honeycomb.cjs`. 10 prépare les gestes sous `tests/input-timing.cjs`, `tests/moving-close.cjs`, `tests/measure.cjs`, le bloc de fermeture de `tests/measure-interactions.cjs` et `tests/motion.test.cjs`. Chaque agent produit ses fichiers sur copie privée. 01 seul modifie le dépôt et rapproche les deux modifications disjointes du fichier commun. Revues croisées obligatoires avant intégration.
+
+- E16 · La recette Ubuntu a reproduit la troncature du nom d’un raccourci de 37 caractères dans Chromium. 01 réserve le seul calcul du nombre de lignes des raccourcis dans `site/portal/grid.js` et, si indispensable pour les métriques de la police, la règle de titre de `site/portal/grid.css`. 06 prépare une proposition sur copie. Le test de lecture intégrale et la limite à deux lignes restent obligatoires.
 
 ## Historique de la préparation 0.2.0
 

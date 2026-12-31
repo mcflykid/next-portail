@@ -153,7 +153,8 @@ nav [data-key=clock] .caption {
   white-space:nowrap;letter-spacing:-.04em
 }
 nav .bubble:has(.monogram) .caption {
-  font-size:clamp(7px,calc(var(--size)*.086),13px);
+  /* Laisser les jambages des polices système dans la deuxième ligne. */
+  font-size:clamp(7px,calc(var(--size)*.086),13px);line-height:1.1;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
 }
 /* Le nom complet reste accessible dans le menu, le titre et le libellé vocal. */

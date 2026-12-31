@@ -1,5 +1,5 @@
 'use strict';
-// node tests/honeycomb.cjs DEMO_PUBLIQUE_AVEC_ALERTES
+// node tests/honeycomb.cjs DEMO_PUBLIQUE_AVEC_ALERTES [--compatibility]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,6 +7,8 @@ const {createHash}=require('node:crypto');
 const playwright = require('playwright');
 const {localPage,origin} = require('./measure.cjs');
 
+const compatibility=process.argv[3]==='--compatibility';
+assert(process.argv.length===(compatibility?4:3),'Arguments attendus pour honeycomb.cjs DEMO [--compatibility]');
 const root=fs.realpathSync(process.argv[2]);
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 assert.equal(read('.next-portal-rust'),'isolated');
@@ -170,7 +172,25 @@ function positions() {
 
 // Installer la sonde avant les scripts du portail. Attendre nav.ready ici
 // ferait disparaître le départ prématuré du fond et la première taille peinte.
-function observeStart() {
+function observeStart(compatibility) {
+  let rescueCleared=false;
+  // En compatibilité, retenir seulement le secours visuel de la grille.
+  // Une dépendance au relevé bloqué empêche alors toute révélation.
+  if(compatibility) {
+    const schedule=window.setTimeout,cancel=window.clearTimeout;
+    const held=-1;
+    window.setTimeout=function(callback,delay,...args) {
+      if(delay!==320 || !document.querySelector('nav.loading [data-key] .bubble'))
+        return schedule.call(window,callback,delay,...args);
+      window.setTimeout=schedule;
+      window.clearTimeout=function(id) {
+        if(id!==held) return cancel.call(window,id);
+        window.clearTimeout=cancel;
+        rescueCleared=true;
+      };
+      return held;
+    };
+  }
   const frames=window.startFrames=[];
   const visible=node=>node?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
   requestAnimationFrame(function tick(at) {
@@ -190,7 +210,8 @@ function observeStart() {
       }
       const loaded=!!document.querySelector('nav [data-key=alerts][data-level=ok]');
       const memory=document.querySelector('nav [data-key=ram] b')?.textContent;
-      frames.push({at,mounted:faces.length>0,moving,plate,boxes,loaded,memory});
+      const ready=!!document.querySelector('nav.ready');
+      frames.push({at,mounted:faces.length>0,ready,rescueCleared,moving,plate,boxes,loaded,memory});
     }
     requestAnimationFrame(tick);
   });
@@ -202,7 +223,7 @@ async function startup(browser,viewport,absent) {
   const gate=Promise.withResolvers();
   let reads=0;
   try {
-    await page.addInitScript(observeStart);
+    await page.addInitScript(observeStart,compatibility);
     await page.route(origin+'/cadrans.json',async route=>{
       if(++reads===1) {
         if(absent) return route.fulfill({status:503,body:''});
@@ -227,6 +248,9 @@ async function startup(browser,viewport,absent) {
     const mounted=frames.find(f=>f.mounted);
     const first=frames.findIndex(f=>Object.keys(f.boxes).length);
     const final=frames.at(-1);
+    assert(frames[first].ready && final.ready,'Grille prête dès son apparition et après reprise');
+    if(compatibility) assert(frames[first].rescueCleared,
+      'La grille doit désarmer son secours sans attendre les données');
     assert(!frames[first].loaded && final.loaded && final.moving,'Révélation sans données puis reprise');
     assert.equal(frames[first].memory,'Inconnu');
     assert.equal(final.memory,'10 / 16 Go libres');
@@ -237,10 +261,11 @@ async function startup(browser,viewport,absent) {
       assert(Math.abs(frame.plate-final.plate)<=1,
         'Hauteur des alvéoles du fond passée de '+frame.plate+' à '+final.plate+' px');
     }
-    // Hors délai réseau et imports. La grille ne doit pas attendre le délai
-    // de secours de 1 200 ms quand le relevé reste en suspens.
-    const wait=frames[first].at-mounted.at;
-    assert(wait<=500,'Grille masquée pendant '+Math.round(wait)+' ms après insertion');
+    // Sur le banc local, mesurer l’apparition réelle avec le secours de 320 ms actif.
+    if(!compatibility) {
+      const wait=frames[first].at-mounted.at;
+      assert(wait<=500,'Grille masquée pendant '+Math.round(wait)+' ms après insertion');
+    }
     assert.deepEqual(Object.keys(final.boxes).sort(),expected);
     for(const frame of frames.slice(first)) for(const id of expected) {
       assert(frame.boxes[id]?.every((v,i)=>Math.abs(v-final.boxes[id][i])<=1),

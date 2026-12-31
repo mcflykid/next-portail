@@ -503,8 +503,10 @@ const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
     link.addEventListener('error',resolve,{once:true});
   }));
 const grid=document.querySelector('nav');
-// Une source lente continue sa lecture après l’apparition des cartes.
-const initial=[refresh(),backdropReady,...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
+// Une lecture déjà terminée nourrit la première trame. Seules les
+// ressources visuelles conditionnent l’apparition de la grille.
+void refresh();
+const initial=[backdropReady,...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
 let deadline;
 Promise.race([Promise.allSettled(initial),new Promise(resolve=>{deadline=setTimeout(resolve,320)})])
   .then(()=>{

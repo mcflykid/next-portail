@@ -230,6 +230,9 @@ async function exercise(browser,engine,viewport) {
     await page.goto(origin+'/');
     await q('nav.ready').waitFor();
     await q('nav').evaluate(n=>Promise.all(n.getAnimations().map(a=>a.finished)));
+    // La grille peut précéder le premier index. Le compteur de lectures de
+    // cette démo confirme son application avant toute consultation du menu.
+    await q('nav [data-key=plex] b').first().waitFor({state:'attached'});
   };
   try {
     await ready();
@@ -297,7 +300,8 @@ async function exercise(browser,engine,viewport) {
     const portrait=viewport==='portrait'||viewport==='compact';
     assert.equal(links['fiche-0'].x>links['fiche-1'].x,portrait);
     assert(await q('nav > div:not([hidden]) .caption').evaluateAll(nodes=>
-      nodes.every(node=>node.scrollHeight<=node.clientHeight+1 &&
+      nodes.every(node=>!node.classList.contains('extended') &&
+        node.scrollHeight<=node.clientHeight+1 &&
         node.getBoundingClientRect().height<=2*parseFloat(getComputedStyle(node).lineHeight)+1)),
       'Le titre du manuel doit rester lisible en entier');
     await capture('liens');
@@ -403,7 +407,8 @@ async function exercise(browser,engine,viewport) {
     assert(await longest.locator('.caption').evaluate(n=>{
       const height=parseFloat(getComputedStyle(n).lineHeight);
       const box=n.getBoundingClientRect();
-      return box.height>height && box.height<=height*2+1 && n.scrollWidth<=n.clientWidth+1;
+      return n.classList.contains('extended') && box.height>height &&
+        box.height<=height*2+1 && n.scrollWidth<=n.clientWidth+1;
     }),'Titre long sur deux lignes au maximum');
     await longest.focus();
     await page.keyboard.press('Shift+F10');
@@ -448,7 +453,16 @@ async function exercise(browser,engine,viewport) {
         await menu.getByText('Informations').click();
         assert(await menu.getByText(label,{exact:true}).isVisible(),state);
         await page.keyboard.press('Escape');
-        await book.click();
+        // Dans ces deux états les livres restent consultables. La fraîcheur
+        // peut apparaître avant l’image CSS. Une nouvelle navigation à cet
+        // instant annulerait la requête du scénario précédent.
+        if (partial || state==='waiting') {
+          const [image]=await Promise.all([
+            page.waitForEvent('requestfinished',r=>r.url()===origin+'/portal/boitier-livre.webp'),
+            book.click()
+          ]);
+          assert((await image.response())?.ok());
+        } else await book.click();
         await q('dialog .freshness').filter({hasText:label}).waitFor();
         if(!partial) assert.equal(await q('dialog .readings time').count(),0);
         await close();
