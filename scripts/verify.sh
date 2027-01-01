@@ -64,7 +64,7 @@ for suite in tests/grid_contract.rs tests/grid_migration.rs tests/ressources-gri
   tests/media.test.mjs tests/sbom.test.mjs tests/inventory.test.mjs tests/ownership.rs tests/provenance.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs tests/visibility.rs \
   tests/personal_assets.rs tests/complications.test.mjs tests/honeycomb.cjs tests/windows.cjs tests/components.test.mjs tests/rotation.test.mjs \
-  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
+  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs sonde/tests.rs sonde/stack.test.mjs; do
   test -f "$suite" && test ! -L "$suite" && test -s "$suite" || {
     echo "Suite obligatoire absente ou invalide · $suite" >&2
     exit 1
@@ -75,6 +75,7 @@ done
 # concerne aussi l’ancien chemin. Un chemin inattendu élargit la recette.
 all=1
 rust=0
+sonde=0
 guides=0
 process=0
 images=0
@@ -98,6 +99,7 @@ if [ "$push" = 1 ]; then
         .githooks/pre-push|scripts/verify.sh|tests/verify.test.mjs) process=1 ;;
         scripts/attest.sh|scripts/inventory.mjs|scripts/image-scan.mjs|scripts/evidence.mjs|scripts/sbom.mjs|\
         tests/inventory.test.mjs|tests/image-scan.test.mjs|tests/evidence.test.mjs|tests/sbom.test.mjs) images=1 ;;
+        src/smart_wire.rs|src/monitoring/physical.rs) rust=1; sonde=1 ;;
         src/*.rs|tests/*.rs) rust=1 ;;
         *) all=1 ;;
       esac
@@ -113,13 +115,20 @@ if [ "$all" = 1 ] || [ "$rust" = 1 ]; then
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked
 fi
+# Le binaire séparé partage le protocole et la validation des montages.
+if [ "$all" = 1 ] || [ "$sonde" = 1 ]; then
+  cargo fmt --manifest-path sonde/Cargo.toml -- --check
+  cargo clippy --manifest-path sonde/Cargo.toml --locked --all-targets -- -D warnings
+  cargo test --manifest-path sonde/Cargo.toml --locked
+fi
 if [ "$all" = 1 ]; then
-  node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
+  node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs sonde/stack.test.mjs
 else
   set -- tests/examples.test.mjs tests/assets.test.mjs
   if [ "$rust" = 1 ]; then
     set -- "$@" scripts/test_portal_cache.mjs tests/complications.test.mjs tests/components.test.mjs
   fi
+  if [ "$sonde" = 1 ]; then set -- "$@" sonde/stack.test.mjs; fi
   if [ "$process" = 1 ] || [ "$images" = 1 ]; then set -- "$@" tests/verify.test.mjs; fi
   if [ "$images" = 1 ]; then
     set -- "$@" tests/inventory.test.mjs tests/image-scan.test.mjs tests/evidence.test.mjs \

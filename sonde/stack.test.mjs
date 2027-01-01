@@ -9,10 +9,13 @@ const root=new URL('../',import.meta.url);
 function config(t,files,vars={}){
   const dir=mkdtempSync(join(tmpdir(),'sonde-config-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  return spawnSync('docker-compose',['--env-file','.env.example','-f','compose.yaml',
-    ...files.flatMap(f=>['-f',f]),'--profile','sonde','config','--format','json'],{
+  const args=['--env-file','.env.example','-f','compose.yaml',
+    ...files.flatMap(f=>['-f',f]),'--profile','sonde','config','--format','json'];
+  const options={
     cwd:root,env:{PATH:process.env.PATH,HOME:dir,DOCKER_HOST:'unix://'+dir+'/absent.sock',...vars},
-    timeout:10000,encoding:'utf8'});
+    timeout:10000,encoding:'utf8'};
+  const result=spawnSync('docker-compose',args,options);
+  return result.error?.code==='ENOENT' ? spawnSync('docker',['compose',...args],options) : result;
 }
 const fixture={PORTAL_PROBE_KEY:'012a'.repeat(16),
   PORTAL_SONDE_IMAGE:'example.invalid/local/sonde@sha256:'+'4'.repeat(64),

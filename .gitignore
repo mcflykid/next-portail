@@ -1,4 +1,5 @@
 /target/
+/sonde/target/
 /out/
 /data/
 /config/

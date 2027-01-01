@@ -21,13 +21,14 @@ docker compose up -d
 docker compose ps
 ```
 
-Attendez l’état sain, puis ouvrez [le portail sur la machine hôte](http://127.0.0.1:8080). Sans API, la grille présente l’heure, la météo sans prévision, Alertes et Réglages. Rust et Caddy partagent un conteneur. Aucun agent, outil de compilation ou serveur de base de données à ajouter.
+Attendez l’état sain, puis ouvrez [le portail sur la machine hôte](http://127.0.0.1:8080). Sans API, la grille présente l’heure, les cadrans météo et célestes, Alertes, Réglages, la tuile commune CPU et RAM et Stockage. Les relevés absents apparaissent sans valeur. RAID exige une déclaration dans la configuration. Rust et Caddy partagent un conteneur. [Next Sonde](sonde.md) est facultative.
 
 | Emplacement | Rôle |
 | --- | --- |
 | `compose.yaml` et `.env` | Image, port, mode, fuseau, adresses d’API, droits et secrets |
 | `/appdata/config.yaml` | Réglages privés de la grille, des collectes et des alertes, modifiables à chaud |
 | `/appdata/portail.sqlite3` | Dernière configuration valide, relevés, historique et fiches conservés par le collecteur |
+| `/appdata/monitoring.sqlite3` | Historique privé neuf, limité à 60 jours, sans import de Beszel |
 | `/out` | Travail temporaire en mémoire. Caddy sert les fichiers publics de `/out/current` et relaie les routes autorisées au collecteur sur un socket privé |
 
 Le dossier indiqué par `PORTAL_APPDATA_DIR` est monté sur `/appdata`. Compose ne le crée pas. Le lanceur refuse les permissions trop ouvertes et les anciens montages persistants sur `/out`. Gardez un dossier par mode, compte et périmètre d’accès. Un seul collecteur peut l’utiliser.

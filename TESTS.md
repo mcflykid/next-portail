@@ -2,6 +2,12 @@
 
 Les résultats et limites datés sont dans [ETAT](ETAT.md). Ici les procédures décrivent ce qu’il faut prouver. Une étape sans résultat n’est pas acquise. Utiliser uniquement des fixtures synthétiques sur un banc local ou isolé. Aucune charge de test en production. Conserver références, échantillons et captures hors Git.
 
+## Vérifications de la préparation 0.5.0
+
+Le contrôle complet inclut les deux manifestes Rust et la [validation hors ligne de Next Sonde](docs/sonde.md). Toute modification du contrat partagé ou de la lecture des montages doit aussi passer le formatage, Clippy, les tests de sonde et la validation Compose. Cette dernière utilise des variables factices et une socket absente.
+
+Sur la grille gérée, contrôler la tuile commune CPU et RAM et les trois cadrans Soleil, Lune et Ce soir, y compris après restauration d’une liste de positions libres réordonnée. La démo garde sa grille historique. En réseau interne de banc sans périphérique, vérifier le refus anonyme, la lecture signée, la révocation de session et la perte des valeurs de la sonde après coupure. Aucun de ces essais ne valide les droits ou les mesures du matériel réel.
+
 ## Commandes
 
 Depuis la racine, utiliser Rust 1.101.0, rustfmt et Clippy, Node avec le lock npm, puis `npm ci --ignore-scripts --no-fund --no-audit`. Sur le banc, préparer les navigateurs de Playwright par `./node_modules/.bin/playwright install webkit chromium` si les binaires associés sont absents. Aucune installation sur le serveur de production.

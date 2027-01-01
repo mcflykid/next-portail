@@ -53,14 +53,20 @@ proof_id() {
 }
 case "$name $1" in
   'cargo fmt')
-    test "$*" = 'fmt --all -- --check'
-    release_step format 73 ;;
+    case "$*" in
+      'fmt --all -- --check') release_step format 73 ;;
+      'fmt --manifest-path sonde/Cargo.toml -- --check') release_step format-sonde 73 ;;
+      *) exit 98 ;;
+    esac ;;
   'cargo check')
     test "$*" = 'check --locked --all-targets'
     release_step contrôle 74 ;;
   'cargo test')
-    test "$*" = 'test --locked'
-    release_step rust 75 ;;
+    case "$*" in
+      'test --locked') release_step rust 75 ;;
+      'test --manifest-path sonde/Cargo.toml --locked') release_step rust-sonde 75 ;;
+      *) exit 98 ;;
+    esac ;;
   'cargo metadata')
     test "$*" = 'metadata --format-version 1 --locked'
     echo metadata
@@ -71,7 +77,7 @@ case "$name $1" in
     release_step compilation 51 ;;
   'node --test')
     original="$*"
-    set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
+    set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs sonde/stack.test.mjs
     if test -z "$PATHS"; then test "$original" = "$*"; fi
     release_step node 52 ;;
   'node scripts/check-assets.mjs') release_step ressources 76 ;;
@@ -270,8 +276,11 @@ case "$name $1" in
   'node tests/activate-alerts.cjs')
     if test "$FAILURE" = activate; then exit 36; fi ;;
   'cargo clippy')
-    test "$*" = 'clippy --locked --all-targets -- -D warnings'
-    release_step clippy 26 ;;
+    case "$*" in
+      'clippy --locked --all-targets -- -D warnings') release_step clippy 26 ;;
+      'clippy --manifest-path sonde/Cargo.toml --locked --all-targets -- -D warnings') release_step clippy-sonde 26 ;;
+      *) exit 98 ;;
+    esac ;;
   'git status')
     if test "$FAILURE" = status; then exit 77; fi
     if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
@@ -646,7 +655,8 @@ test('les trois filières exigent la référence publique avant la restauration'
 });
 
 const checks = [
-  ['format',73],['contrôle',74],['clippy',26],['rust',75],['node',52],['ressources',76],
+  ['format',73],['contrôle',74],['clippy',26],['rust',75],
+  ['format-sonde',73],['clippy-sonde',26],['rust-sonde',75],['node',52],['ressources',76],
   ['metadata',50],['notices',53],['compilation',51],['binary',54],
   ['exemples',57],['version',55],['security',62],['moving',58],['honeycomb',89],['windows',90],['moving-alerts',59],['t8',60],
   ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
@@ -725,6 +735,9 @@ test('pré-envoi · les vrais exemples des guides passent par le binaire',t=>{
 
 for (const [paths,rust,tests] of [
   ['CONTRIBUTING.md',false,'tests/examples.test.mjs'],
+  ['src/smart_wire.rs',true,'sonde/stack.test.mjs'],
+  ['src/monitoring/physical.rs',true,'sonde/stack.test.mjs'],
+  ['sonde/host.rs',true,'sonde/stack.test.mjs'],
   ['.githooks/pre-push\nscripts/verify.sh\ntests/verify.test.mjs',false,'tests/verify.test.mjs'],
   ['scripts/inventory.mjs',false,'tests/inventory.test.mjs'],
   ['src/modules/volumes.rs\nsrc/runtime.rs',true,'tests/complications.test.mjs'],
@@ -742,6 +755,9 @@ for (const [paths,rust,tests] of [
     assert.ok(result.trace.includes('git diff --name-only --no-renames '+old+' '+'a'.repeat(40)+' --'));
     const command=result.trace.split('\n').find(line=>line.startsWith('node --test '));
     assert.ok(command.includes(tests));
+    for (const control of ['format-sonde','clippy-sonde','rust-sonde']) {
+      assert.equal(controls(result).includes(control),command.includes('sonde/stack.test.mjs'));
+    }
     if (paths.includes('pre-push')) assert.ok(command.includes('tests/verify.test.mjs'));
     if (!rust) assert.ok(!command.includes('scripts/test_portal_cache.mjs'));
     assert.doesNotMatch(result.trace,/docker |sh scripts\/browser|--release/);
@@ -796,6 +812,10 @@ for (const kind of ['répertoire','lien','vide','absent']) {
     t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
     for (const dir of ['scripts','tests','.githooks']) fs.cpSync(dir,path.join(cwd,dir),{recursive:true});
     fs.copyFileSync('portal-start',path.join(cwd,'portal-start'));
+    fs.mkdirSync(path.join(cwd,'sonde'));
+    for (const name of ['stack.test.mjs','tests.rs']) {
+      fs.copyFileSync(path.join('sonde',name),path.join(cwd,'sonde',name));
+    }
     const target=path.join(cwd,'tests','journal.rs');
     fs.unlinkSync(target);
     if (kind==='répertoire') fs.mkdirSync(target);
@@ -823,6 +843,7 @@ test('la recette exige chaque suite de la révision, même si le fichier manque 
   const files=[
     ...fs.readdirSync('scripts').filter(file=>/^test.*\.mjs$/.test(file)).map(file=>'scripts/'+file),
     ...fs.readdirSync('tests').filter(file=>/\.(rs|cjs|mjs)$/.test(file)).map(file=>'tests/'+file),
+    ...fs.readdirSync('sonde').filter(file=>file==='tests.rs'||file.endsWith('.test.mjs')).map(file=>'sonde/'+file),
   ];
   assert.deepEqual(required.sort(),files.sort());
 });
