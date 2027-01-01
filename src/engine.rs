@@ -206,7 +206,7 @@ impl Engine {
         capture: impl FnOnce(&Context) -> origins::Inputs,
     ) -> Result<()> {
         if let Some(portal) = &mut self.portal {
-            portal.begin()?;
+            self.dirty |= portal.begin()?;
         }
         let old_inputs = self.ctx.inputs.clone();
         let mut access_changed = false;

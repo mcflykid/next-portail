@@ -37,11 +37,11 @@
 	}
 	@readSettings {
 		method GET
-		path /api/reglages
+		path /api/reglages /api/alertes
 	}
 	@writeSettings {
 		method PATCH
-		path /api/reglages
+		path /api/reglages /api/alertes
 	}
 	@session {
 		method POST

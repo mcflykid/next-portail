@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(crate) mod alertes;
 pub mod migration;
 mod reglages;
 pub(crate) mod server;

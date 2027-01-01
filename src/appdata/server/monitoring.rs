@@ -425,6 +425,7 @@ mod tests {
             access: Some(Access {
                 user,
                 password,
+                alerts: Arc::default(),
                 store: SessionStore::new(ORIGIN).unwrap(),
             }),
             edits: 0,
@@ -440,6 +441,70 @@ mod tests {
             json["csrf"].as_str().unwrap().to_owned(),
         )
     }
+    #[test]
+    fn private_alerts_require_current_policy_owner_and_real_occurrence() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, state, cookie, csrf) = fixture();
+        let root = dir.path();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut handler = state.lock().unwrap();
+        let catalog = &mut handler.published.as_mut().unwrap().catalog;
+        catalog.active.insert("alerts".into());
+        let source = catalog.source;
+        let now = jiff::Timestamp::now().as_second();
+        let mut report = json!({"report":{"updatedAt":now,"validUntil":now+120,"incidents":[
+            {"title":"Volume du NAS","level":"critical","at":now,"text":"Proche du seuil"}]},
+            "memory":{"nas_free":{"policy":[60,60,85,95],"since":now-60,"active":"critical"}},
+            "_incidentCodes":["nas_free"]});
+        let shared = handler.access.as_ref().unwrap().alerts.clone();
+        let mut display = crate::appdata::alertes::Display::open(root).unwrap();
+        display.project(root, source, &mut report);
+        *shared.lock().unwrap() = Some(display);
+        let mut get = request("GET", "/api/alertes");
+        get.headers.push(("Cookie".into(), cookie));
+        let answer = handler.route(&get);
+        assert_eq!(answer.status, 200);
+        let mut raw = Vec::new();
+        transport::send(&mut raw, &answer, false).unwrap();
+        let public_headers = String::from_utf8(raw).unwrap().to_lowercase();
+        assert!(public_headers.contains("cache-control: no-store"));
+        let view: Value = serde_json::from_slice(&answer.body).unwrap();
+        assert!(view["csrf"] == csrf && view["alertes"][0]["masquee"] == false);
+        assert!(!view.to_string().contains("nas_free"));
+        let mut patch = request("PATCH", "/api/alertes");
+        patch.headers = get.headers.clone();
+        patch.headers.extend([
+            ("Origin".into(), ORIGIN.into()),
+            ("Content-Type".into(), "application/json".into()),
+            ("X-Csrf-Token".into(), csrf),
+        ]);
+        let payload = |id: &Value| json!({"id":id,"masquer":true}).to_string().into_bytes();
+        patch.body = payload(&json!("obsolete"));
+        assert_eq!(handler.route(&patch).status, 409);
+        patch.body = payload(&view["alertes"][0]["id"]);
+        let config = root.join("config.yaml");
+        std::fs::write(&config, format!("{EXAMPLE}\n")).unwrap();
+        assert_eq!(handler.route(&patch).status, 409);
+        std::fs::write(&config, EXAMPLE).unwrap();
+        let saved = handler.route(&patch);
+        assert_eq!(saved.status, 200);
+        assert!(
+            serde_json::from_slice::<Value>(&saved.body).unwrap()["alertes"][0]["masquee"] == true
+        );
+        assert_eq!(handler.route(&patch).status, 409);
+        assert_eq!(std::fs::read(config).unwrap(), EXAMPLE.as_bytes());
+        assert_eq!(handler.edits, 0);
+        let mut logout = request("POST", "/api/reglages/logout");
+        logout.headers = patch.headers.clone();
+        logout.body = b"{}".to_vec();
+        assert_eq!(handler.route(&logout).status, 204);
+        for request in [get, patch] {
+            let answer = handler.route(&request);
+            assert_eq!(answer.status, 401);
+            assert!(answer.body.is_empty());
+        }
+    }
+
     #[test]
     fn private_monitoring_only_authorizes_the_declared_volumes() {
         let scope = Scope {

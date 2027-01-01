@@ -223,6 +223,7 @@
 !site/themes/nature/36.webp
 !site/themes/nature/theme.yaml
 !src/appdata.rs
+!src/appdata/alertes.rs
 !src/appdata/migration.rs
 !src/appdata/reglages.rs
 !src/appdata/reglages/api.rs

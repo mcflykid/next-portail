@@ -276,6 +276,7 @@ test('smoke exige la réponse de la socket Caddy même pour les refus de Réglag
   for (const [method,path] of [['GET',''],['PATCH',''],['POST','/login'],['POST','/logout']]) {
     assert(probes.includes('probe '+method+' api/reglages'+path+' 404'));
   }
+  for(const method of ['GET','PATCH']) assert(probes.includes('probe '+method+' api/alertes 404'));
   assert(probes.includes('probe GET api/positions 200'));
   for(const path of ['monitoring','monitoring/app.js','monitoring/app.css','api/monitoring/cpu','api/monitoring/raid/synced/60d']){
     assert(probes.includes('probe GET '+path+' 404'));

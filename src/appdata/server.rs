@@ -18,20 +18,88 @@ mod monitoring;
 
 struct Access {
     store: SessionStore,
+    alerts: super::alertes::Shared,
     user: String,
     password: String,
 }
 impl Access {
-    fn from_env() -> Option<Self> {
+    fn from_env(ctx: &Context) -> Option<Self> {
         let origin = std::env::var("PORTAL_SETTINGS_ORIGIN").ok()?;
         let store = SessionStore::new(&origin).ok()?;
         let user = std::env::var("PORTAL_SETTINGS_USER").ok()?;
         let password = std::env::var("PORTAL_SETTINGS_PASSWORD").ok()?;
+        let alerts = ctx.alert_display.clone();
+        *alerts.lock().ok()? = super::alertes::Display::open(ctx.appdata.as_deref()?);
         Some(Self {
+            alerts,
             store,
             user,
             password,
         })
+    }
+
+    fn alerts_request(
+        &mut self,
+        root: &Path,
+        catalog: &Catalog,
+        message: &Message,
+        headers: &[(&str, &str)],
+    ) -> Answer {
+        use super::{
+            alertes::Change,
+            reglages::api::{Reply, check_json},
+            session::Request,
+        };
+        let mut run = || -> std::result::Result<Answer, Reply> {
+            self.store.sync(Some(Credentials {
+                user: &self.user,
+                password: &self.password,
+            }))?;
+            let req = Request::from_headers(headers.iter().copied())?;
+            let change: Option<Change> = match message.method.as_str() {
+                "GET" if message.body.is_empty() => {
+                    self.store.check_read(req)?;
+                    None
+                }
+                "PATCH" => {
+                    self.store.check_patch(req)?;
+                    check_json(headers, &message.body)?;
+                    Some(serde_json::from_slice(&message.body).map_err(|_| Reply::empty(400))?)
+                }
+                "GET" => return Err(Reply::empty(400)),
+                _ => return Err(Reply::empty(405)),
+            };
+            if !catalog.active.contains("alerts") {
+                return Err(Reply::empty(404));
+            }
+            // Le YAML peut avoir changé depuis le dernier scan du moteur.
+            let bytes =
+                super::read_once(&root.join("config.yaml")).map_err(|_| Reply::empty(503))?;
+            let fingerprint: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(&bytes).into();
+            if catalog.source != Some(fingerprint) {
+                return Err(Reply::empty(409));
+            }
+            let mut display = self.alerts.lock().map_err(|_| Reply::empty(503))?;
+            let display = display.as_mut().ok_or_else(|| Reply::empty(503))?;
+            let now = jiff::Timestamp::now().as_second();
+            display.current(catalog.source, now)?;
+            let session = if let Some(change) = change {
+                let permit = self.store.check_patch(req)?;
+                display.apply(root, change)?;
+                permit.finish()?
+            } else {
+                self.store.read(req)?
+            };
+            let mut view = display.view();
+            view["csrf"] = session.csrf.into();
+            view["reste_ms"] = session.reste_ms.into();
+            view["maintenant"] = now.into();
+            Ok(Answer {
+                body: view.to_string().into_bytes(),
+                ..Answer::empty(200)
+            })
+        };
+        run().unwrap_or_else(|reply| Answer::empty(reply.status))
     }
 }
 struct Published {
@@ -105,6 +173,9 @@ impl Handler {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
+        if message.path == "/api/alertes" {
+            return access.alerts_request(&self.root, catalog, message, &headers);
+        }
         let mut endpoint = Endpoint {
             root: &self.root,
             catalog,
@@ -201,7 +272,7 @@ impl Service {
             access: if ctx.simulated() {
                 None
             } else {
-                Access::from_env()
+                Access::from_env(ctx)
             },
             edits: 0,
         }));
@@ -259,9 +330,16 @@ impl Service {
         ctx.decor = selected;
         Ok(change || self.changed)
     }
-    pub(crate) fn begin(&mut self) -> Result<()> {
-        self.epoch = self.state.lock().map_err(|_| "settings")?.edits;
-        Ok(())
+    pub(crate) fn begin(&mut self) -> Result<bool> {
+        let state = self.state.lock().map_err(|_| "settings")?;
+        self.epoch = state.edits;
+        // Rééditer le seul index au prochain passage. Aucun scan de module supplémentaire.
+        Ok(state.access.as_ref().is_some_and(|access| {
+            access
+                .alerts
+                .lock()
+                .is_ok_and(|v| v.as_ref().is_some_and(|d| d.changed))
+        }))
     }
     pub(crate) fn publish(
         &mut self,
@@ -466,6 +544,7 @@ mod tests {
         let access = Access {
             user,
             password,
+            alerts: Arc::default(),
             store: SessionStore::new(SITE).unwrap(),
         };
         let mut handler = Handler {
@@ -478,6 +557,22 @@ mod tests {
         let response = handler.route(&login);
         assert_eq!(response.status, 200);
         assert!(grid_header(&response, false).is_none());
+        assert_eq!(handler.route(&request("GET", "/api/alertes")).status, 401);
+        let mut forbidden = request("PATCH", "/api/alertes");
+        forbidden.headers = login.headers.clone();
+        forbidden.headers.push((
+            "Cookie".into(),
+            response
+                .cookie
+                .as_ref()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .into(),
+        ));
+        forbidden.body = b"{}".to_vec();
+        assert_eq!(handler.route(&forbidden).status, 403);
         let positions_get = request("GET", "/api/positions");
         let initial = grid_header(&handler.route(&positions_get), false).unwrap();
         let mut session: Value = serde_json::from_slice(&response.body).unwrap();

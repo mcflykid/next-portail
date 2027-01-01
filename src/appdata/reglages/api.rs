@@ -23,7 +23,7 @@ pub(in crate::appdata) struct Reply {
     pub body: Value,
 }
 impl Reply {
-    fn empty(status: u16) -> Self {
+    pub(in crate::appdata) fn empty(status: u16) -> Self {
         Self {
             status,
             cookie: None,
@@ -89,7 +89,7 @@ fn response(view: &View, session: SessionInfo<'_>) -> Reply {
         ..Reply::empty(200)
     }
 }
-fn check_json(headers: &[(&str, &str)], body: &[u8]) -> Result<(), Reply> {
+pub(in crate::appdata) fn check_json(headers: &[(&str, &str)], body: &[u8]) -> Result<(), Reply> {
     if body.len() > 2048 {
         return Err(Reply::empty(413));
     }

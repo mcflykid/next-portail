@@ -170,7 +170,7 @@ probe() {
   client=$!
   exec 3>/tmp/request
   case "$1:$2" in
-    POST:api/reglages/*|PATCH:api/reglages)
+    POST:api/reglages/*|PATCH:api/reglages|PATCH:api/alertes)
       printf '%s /%s HTTP/1.1\r\nHost: essai.invalid\r\nOrigin: https://essai.invalid\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}' "$1" "$2" ;;
     *) printf '%s /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" "$2" ;;
   esac >&3
@@ -203,6 +203,8 @@ probe HEAD cadrans.json 200
 probe GET api/positions 200
 probe HEAD api/positions 200
 probe GET api/reglages 404
+probe GET api/alertes 404
+probe PATCH api/alertes 404
 probe GET monitoring 404
 probe GET monitoring/app.js 404
 probe GET monitoring/app.css 404

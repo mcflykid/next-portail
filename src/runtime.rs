@@ -300,6 +300,18 @@ impl Runtime {
                     frame["_report"]["postponed"] = pending;
                 }
             }
+            if continuous
+                && let Some(root) = ctx.appdata.as_deref()
+                && let Ok(mut display) = ctx.alert_display.lock()
+                && let Some(display) = display.as_mut()
+            {
+                let source = if self.config.failed {
+                    None
+                } else {
+                    self.config.fingerprint
+                };
+                display.project(root, source, &mut result);
+            }
             public["alerts"] = result["report"].take();
         }
         if !ledger.is_null() && (active || !previous["_providers"].is_null()) {

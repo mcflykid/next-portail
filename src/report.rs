@@ -718,5 +718,6 @@ pub(crate) fn update(
     // indépendamment de la dernière reformulation de la synthèse.
     report["summary"] = json!(cache.summary);
     json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,
-        "occurrences":occurrences,"legacy":legacy})
+        "occurrences":occurrences,"legacy":legacy,
+        "_incidentCodes":problems.iter().map(|r|r.code).collect::<Vec<_>>()})
 }

@@ -60,8 +60,8 @@ test('le frontal limite les routes dynamiques au canal local et aux méthodes pr
   const expected=[
     ['readGrid','GET HEAD','/api/positions /decors/*'],
     ['readMonitoring','GET','/monitoring /monitoring/app.js /monitoring/app.css /api/monitoring/*'],
-    ['readSettings','GET','/api/reglages'],
-    ['writeSettings','PATCH','/api/reglages'],
+    ['readSettings','GET','/api/reglages /api/alertes'],
+    ['writeSettings','PATCH','/api/reglages /api/alertes'],
     ['session','POST','/api/reglages/login /api/reglages/logout']
   ];
   const rules=[...text.matchAll(/^\s*reverse_proxy\s+(\S+)\s+(\S+)\s*$/gm)];

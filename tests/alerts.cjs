@@ -330,6 +330,10 @@ async function reportPages(browser,name) {
     assert((await item.innerText()).includes(report.resources[1].text));
     await fixed();
     await capture(page,name+'-'+viewport+'-ressources');
+    const dates=await item.locator('time').elementHandles();
+    assert(dates.length);
+    await refresh(page);
+    for(const date of dates) assert(await date.evaluate(n=>n.isConnected),'Date intacte sur un relevé identique');
     const [held]=report.resources.splice(1,1);
     report.resources.unshift(held);
     held.text='La mesure mémoire a été renouvelée.';
