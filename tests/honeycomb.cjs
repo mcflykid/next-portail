@@ -792,6 +792,33 @@ async function roundLogos(browser) {
   } finally {await context.close()}
 }
 
+// Une zone de contenu peut changer de taille après le traitement des rAF,
+// avant la peinture. Mesurer à la notification, sans attendre la trame suivante.
+async function contentResize(page) {
+  const offset=await page.evaluate(()=>new Promise(resolve=>{
+    const main=document.querySelector('main'),width=main.clientWidth;
+    const original=main.style.marginRight;
+    const observer=new ResizeObserver(()=>{
+      if(main.clientWidth===width)return;
+      observer.disconnect();
+      const mesh=document.querySelector('#plate-mesh'),m=mesh.getScreenCTM();
+      const box=document.querySelector('nav [data-key=clock]').getBoundingClientRect();
+      let error=Infinity;
+      for(const cell of mesh.children){
+        const x=m.e+m.a*cell.x.baseVal.value,y=m.f+m.d*cell.y.baseVal.value;
+        error=Math.min(error,Math.hypot(x-box.left-box.width/2,y-box.top-box.height/2));
+      }
+      requestAnimationFrame(()=>{
+        main.style.marginRight=original;
+        requestAnimationFrame(()=>resolve(error));
+      });
+    });
+    observer.observe(main);
+    requestAnimationFrame(()=>{main.style.marginRight='42px'});
+  }));
+  assert(offset<=.5,'Décalage de la plaque avant peinture de '+offset+' px');
+}
+
 // Seules les réponses de la démo en mémoire changent. Les noms simulés
 // respectent le format versionné des deux ressources publiées par Rust.
 async function appearance(browser) {
@@ -947,6 +974,7 @@ async function appearance(browser) {
     // l’échantillon doit appartenir à la plaque et survivre au retrait des pistes.
     await visit('circuit','plastique');
     await layer.locator('#pistes').waitFor({state:'attached'});
+    await contentResize(page);
     for(const animation_fond of ['circuit','pulse']) {
       const current=await page.evaluate(async animation_fond=>{
         const backdrop=await import('/portal/backdrop.js');

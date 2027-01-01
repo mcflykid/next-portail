@@ -218,12 +218,15 @@ export function initGrid(dials) {
     }
   }
   portrait.onchange = short.onchange = arrange;
-  // La notification de taille peut suivre le même resize avant composition.
+  const changed=()=>viewport.clientWidth!==measuredWidth || viewport.clientHeight!==measuredHeight;
+  // La notification peut précéder resize, après les rAF de la trame en cours.
+  // Aligner la plaque avant peinture et ignorer la seconde notification.
   new ResizeObserver(()=>{
-    if(viewport.clientWidth!==measuredWidth || viewport.clientHeight!==measuredHeight) resize();
+    if(changed()) resize();
+    if(pending) finishPlate();
   }).observe(viewport);
   viewport.addEventListener('scroll',alignPlate,{passive:true});
-  window.addEventListener('resize',resize);
+  window.addEventListener('resize',()=>{if(changed()) resize()});
   arrange();
 
   // Normaliser le dessin de chaque pictogramme sans l’étirer.
@@ -299,10 +302,13 @@ export function initGrid(dials) {
     align(button);
   }
   // Calculer les deux couches dans la même trame avant de les rendre visibles.
-  function settle() {
-    resize();
+  function finishPlate() {
     cancelAnimationFrame(pending);
     geometry();
+  }
+  function settle() {
+    resize();
+    finishPlate();
   }
   return {syncCenter,replaceDial,reveal,settle};
 }
