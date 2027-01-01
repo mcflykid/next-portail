@@ -2,7 +2,7 @@ import { modules, widgets } from './modules.js';
 import { panel, content, element, format, rate, picture, clock } from './ui.js';
 import {makeChart,comparisons} from './media.js';
 import {bar} from './components.js';
-import {mountPages} from './navigation.js';
+import {mountPages,forgetPages} from './navigation.js';
 
 let ticker;
 export function stopTicker() { clearInterval(ticker) }
@@ -55,6 +55,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session,
       try {
         const result = widget.detailView({ ...view, id, x, items, view, detail, highlight,
           source:modules.find(m=>m.id===moduleId),now,
+          paginate:rows=>rows ? mountPages(panel,rows,session) : forgetPages(session),
           signal:session?.signal,openDetail:session?.openDetail,canOpenDetail:session?.canOpenDetail,
           chart: makeChart(id, view, refreshSeconds),
           compare: (parent,options)=>comparisons(parent,data,source,options),
@@ -69,7 +70,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session,
   if(retained) return;
   const y = content.scrollTop;
   content.replaceChildren(list);
-  if(!['weather','plex','releases','additions','alerts'].includes(id)) mountPages(panel,content,session,priorFocus);
+  if(!['weather','plex','releases','additions','alerts','settings'].includes(id)) mountPages(panel,content,session,priorFocus);
   else content.scrollTop = y;
   for(const {metric,selected,focused} of charts) {
     const canvas=content.querySelector('[data-metric="'+metric+'"] canvas');

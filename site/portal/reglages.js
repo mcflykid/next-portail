@@ -2,7 +2,7 @@
 import {appliquerPositions} from './grille.js';
 import {deverrouiller,valide} from './placement.js';
 import {circuit} from './circuit.js';
-import {node,action} from './components.js';
+import {node,action,title as sectionTitle} from './components.js';
 
 const materials = {plastique:'Plastique', metal_brosse:'Métal brossé', metal_texture:'Métal texturé', carbone:'Carbone'};
 const lights = {pulse:'Pulse', balayage:'Balayage', balayage_libre:'Balayage libre', circuit:'Circuit', interieur:'Lueur intérieure', fixe:'Fixe'};
@@ -90,7 +90,7 @@ function apply(valeurs) {
   window.dispatchEvent(new CustomEvent('portal-appearance',{detail}));
 }
 
-export function detailView({list, signal, content}) {
+export function detailView({list, signal, panel, content, paginate}) {
   const view = node(list, 'div', 'reg-view');
   const body = node(view, 'div', 'reg-body');
   const status = node(view, 'div', 'reg-status');
@@ -100,6 +100,7 @@ export function detailView({list, signal, content}) {
   let busy = false;
 
   function clear(message = '') {
+    paginate?.();
     body.replaceChildren();
     content.scrollTop = 0;
     status.textContent = message;
@@ -163,12 +164,15 @@ export function detailView({list, signal, content}) {
   function appearance({valeurs,themes,positions,libres,thresholds,csrf,revision,reste_ms}, message, debut) {
     clear(message);
     const form = node(body,'form','reg-appearance');
-    const appearanceSection = node(form,'section');
-    node(appearanceSection,'h3','','Apparence');
+    const rows = node(form,'div','reg-rows');
+    rows.tabIndex = -1;
+    rows.setAttribute('role','group');
+    rows.setAttribute('aria-label','Paramètres du portail');
+    sectionTitle(rows,'Apparence');
     const next = {...valeurs};
     let choixExplicite=false;
     function choices(key,title,options) {
-      const field = node(appearanceSection,'fieldset','reg-group');
+      const field = node(rows,'fieldset','reg-group');
       node(field,'legend','',title);
       const group = node(field,'div','reg-options reg-'+key);
       for (const [value,name] of Object.entries(options)) {
@@ -184,7 +188,7 @@ export function detailView({list, signal, content}) {
       }
     }
     if (Object.hasOwn(next,'titre')) {
-      const field = node(appearanceSection,'label','reg-field','Titre du portail');
+      const field = node(rows,'label','reg-field','Titre du portail');
       const title = node(field,'input','reg-btn');
       title.type = 'text';
       title.name = 'titre';
@@ -196,55 +200,7 @@ export function detailView({list, signal, content}) {
         updateSave();
       };
     }
-    choices('matiere_fond','Matière du fond',materials);
-    if (themes.length) {
-      const field = node(appearanceSection,'label','reg-field','Décor des cases libres');
-      field.style.minWidth = '0';
-      const select = node(field,'select','reg-btn reg-logout');
-      select.name = 'theme_decor';
-      Object.assign(select.style,{display:'block',width:'100%',colorScheme:'dark'});
-      for (const {id,nom} of themes) {
-        const option = node(select,'option');
-        option.textContent = nom;
-        option.value = id;
-        option.selected = next.theme_decor === id;
-      }
-      select.onchange = () => {
-        next.theme_decor=select.value;
-        choixExplicite=select.value!==valeurs.theme_decor;
-      };
-    }
-    choices('animation_fond','Éclairage du fond',lights);
-    choices('couleur_lueur','Couleur de la lueur',glows);
-    const motion = node(appearanceSection,'label','reg-motion');
-    node(motion,'span','','Animations du portail');
-    const enabled = node(motion,'input');
-    enabled.type = 'checkbox';
-    enabled.setAttribute('role','switch');
-    enabled.checked = next.animations;
-    enabled.onchange = () => {next.animations = enabled.checked};
-    const styles = Object.hasOwn(next,'fond');
-    if (styles) {
-      function pair(type,labels) {
-        const row = node(appearanceSection,'div','reg-pair');
-        for (const [key,label] of Object.entries(labels)) {
-          const field = node(row,'label','reg-field',label);
-          const input = node(field,'input');
-          input.type = type;
-          input.name = key;
-          input.required = true;
-          if (type === 'number') Object.assign(input,{min:'0',max:'64',step:'1'});
-          input.value = String(next[key]);
-          input.oninput = () => {
-            next[key] = type === 'number' ? input.valueAsNumber : input.value;
-            updateSave();
-          };
-        }
-      }
-      pair('color',{fond:'Fond',accent:'Accent des commandes'});
-      pair('number',{flou_px:'Flou (px)',espacement_px:'Espacement (px)'});
-    }
-    const edit = action(appearanceSection,'Déverrouiller la grille',()=>{
+    const edit = action(node(rows,'div','reg-grid'),'Déverrouiller la grille',()=>{
       if(busy)return;
       if(!changes()) return updateSave();
       if(!save.disabled){
@@ -262,11 +218,58 @@ export function detailView({list, signal, content}) {
         status.textContent='La grille a changé. Rechargez la page pour la modifier.';
       } else edit.disabled=true;
     },'reg-btn reg-unlock');
-    const alerts = node(form,'section');
-    node(alerts,'h3','','Alertes');
-    if (!thresholds.length) node(alerts,'p','','Aucun seuil configuré.');
+    choices('matiere_fond','Matière du fond',materials);
+    if (themes.length) {
+      const field = node(rows,'label','reg-field','Décor des cases libres');
+      field.style.minWidth = '0';
+      const select = node(field,'select','reg-btn reg-logout');
+      select.name = 'theme_decor';
+      Object.assign(select.style,{display:'block',width:'100%',colorScheme:'dark'});
+      for (const {id,nom} of themes) {
+        const option = node(select,'option');
+        option.textContent = nom;
+        option.value = id;
+        option.selected = next.theme_decor === id;
+      }
+      select.onchange = () => {
+        next.theme_decor=select.value;
+        choixExplicite=select.value!==valeurs.theme_decor;
+      };
+    }
+    choices('animation_fond','Éclairage du fond',lights);
+    choices('couleur_lueur','Couleur de la lueur',glows);
+    const motion = node(rows,'label','reg-motion');
+    node(motion,'span','','Animations du portail');
+    const enabled = node(motion,'input');
+    enabled.type = 'checkbox';
+    enabled.setAttribute('role','switch');
+    enabled.checked = next.animations;
+    enabled.onchange = () => {next.animations = enabled.checked};
+    const styles = Object.hasOwn(next,'fond');
+    if (styles) {
+      function pair(type,labels) {
+        const row = node(rows,'div','reg-pair');
+        for (const [key,label] of Object.entries(labels)) {
+          const field = node(row,'label','reg-field',label);
+          const input = node(field,'input');
+          input.type = type;
+          input.name = key;
+          input.required = true;
+          if (type === 'number') Object.assign(input,{min:'0',max:'64',step:'1'});
+          input.value = String(next[key]);
+          input.oninput = () => {
+            next[key] = type === 'number' ? input.valueAsNumber : input.value;
+            updateSave();
+          };
+        }
+      }
+      pair('color',{fond:'Fond',accent:'Accent des commandes'});
+      pair('number',{flou_px:'Flou (px)',espacement_px:'Espacement (px)'});
+    }
+    sectionTitle(rows,'Alertes');
+    if (!thresholds.length) node(rows,'p','','Aucun seuil configuré.');
     const limits = thresholds.map(row => {
-      const group = node(alerts,'fieldset','reg-group');
+      const group = node(rows,'fieldset','reg-group');
       node(group,'legend','',measures[row.mesure]);
       const fields = node(group,'div','reg-thresholds');
       function percent(key,title) {
@@ -285,6 +288,7 @@ export function detailView({list, signal, content}) {
     });
     const buttons = node(form,'div','reg-actions');
     action(buttons,'Se déconnecter',() => request('POST','/logout','{}',csrf),'reg-btn reg-logout');
+    action(buttons,'Annuler',()=>panel.querySelector('header button').click(),'reg-btn reg-cancel');
     const save = node(buttons,'button','reg-btn reg-main','Enregistrer');
     save.type = 'submit';
     save.disabled = true;
@@ -307,9 +311,9 @@ export function detailView({list, signal, content}) {
       status.textContent = patch ? '' : Object.hasOwn(next,'titre') && !validTitle(next.titre)
         ? 'Saisissez un titre valide de 120 caractères maximum.'
         : styles && !validStyle(next) ? 'Choisissez deux couleurs et des valeurs entières de 0 à 64 px.'
-        : 'Saisissez des pourcentages entiers de 0 à 100, avec un seuil critique supérieur à l’avertissement.';
+        : 'De 0 à 100 %, seuil critique plus élevé.';
     }
-    // Un changement de lumière seul garde le formulaire et le défilement.
+    // Un changement de lumière seul garde le formulaire et la page.
     // Employer la nouvelle révision et le nouveau délai pour la suite.
     function keepLight(data,start) {
       if (next.animation_fond === valeurs.animation_fond ||
@@ -328,7 +332,9 @@ export function detailView({list, signal, content}) {
       if (!busy && !save.disabled) request('PATCH','',JSON.stringify(patch),csrf,
         '',!!patch.valeurs,patch.valeurs && !patch.seuils_alertes ? keepLight : null);
     };
-    form.querySelector('input:checked').focus({preventScroll:true});
+    // Le formulaire reste monté. Seules ses lignes changent de page.
+    paginate?.(rows);
+    if (panel && !panel.contains(document.activeElement)) panel.querySelector('header button').focus({preventScroll:true});
   }
 
   async function request(method, route = '', payload, csrf, notice = '', appearanceChanged = false, keep) {

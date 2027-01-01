@@ -60,7 +60,8 @@ async function fixture(t,protocol,...statuses) {
     return {status:typeof entry==='object'?200:entry,async json(){call.read=true;return thisPayload}};
   });
   const signal=new AbortController().signal;
-  detailView({list,signal,content:{}});
+  const pages=[];
+  detailView({list,signal,content:{},paginate:rows=>pages.push(rows)});
   await settle();
   const find=tag=>list.all().find(n=>n.tag===tag);
   async function submit(){
@@ -69,7 +70,7 @@ async function fixture(t,protocol,...statuses) {
     assert(event.defaultPrevented);
     await settle();
   }
-  return {calls,list,find,submit,signal};
+  return {calls,list,find,submit,signal,pages};
 }
 
 for(const status of [401,200,404])test('HTTP, diagnostic anonyme sans saisie après '+status,async t=>{
@@ -206,6 +207,24 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   assert(!list.all().some(n=>n.name==='theme'||n.textContent==='Thème du portail'));
   assert(!list.all().some(n=>n.tag==='img'||n.className==='reg-brand'));
   assert(!list.all().some(n=>n.type==='file'));
+});
+
+test('les pages réutilisent les mêmes champs et disparaissent à la déconnexion',async t=>{
+  const data={...session,seuils_alertes:[{mesure:'cpu',avertissement:75,critique:95}]};
+  const {list,pages}=await fixture(t,'https:',data,204);
+  const rows=pages.at(-1);
+  assert.equal(rows?.className,'reg-rows');
+  assert(rows.children.length>3);
+  assert.equal(rows.all().find(n=>n.name==='cpu-critique'),list.all().find(n=>n.name==='cpu-critique'));
+  for(const name of ['Annuler','Enregistrer','Se déconnecter']){
+    const button=list.all().find(n=>n.textContent===name);
+    assert(button);
+    assert(!rows.all().includes(button));
+  }
+  list.all().find(n=>n.textContent==='Se déconnecter').onclick();
+  await settle();
+  assert.equal(pages.at(-1),undefined);
+  assert(!list.all().includes(rows));
 });
 
 test('les couleurs et les dimensions du YAML sont bornées et appliquées en une seule fois',async t=>{

@@ -1,13 +1,13 @@
 nav [data-key=settings] .dial > svg {width:38%;height:34%;top:38%}
-dialog[open][data-module=settings] {--panel-width:530px;--frame-height:min(616px,92svh);--gold:#ffd54a;--pad:26px}
-dialog[data-module=settings] h2 {display:flex;align-items:center;gap:12px}
-dialog[data-module=settings] h2:before {content:"";width:31px;height:31px;background:url("/portal/roue.svg") no-repeat center/contain}
-dialog[open][data-module=settings]>header {padding-block:18px}
-dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
-.reg-view {font:500 14px/1.35 system-ui;color:#e8eef5;display:flex;flex-direction:column;min-height:100%}
-.reg-body {flex:auto;display:grid;align-items:center}
+/* Le cadre et son titre restent ceux du cœur, y compris à la connexion. */
+dialog[open][data-module=settings]>section {display:flex;flex-direction:column;overflow:hidden}
+.reg-view {
+  --gold:#ffd54a;font:500 14px/1.35 system-ui;color:#e8eef5;
+  display:flex;flex-direction:column;flex:1;min-height:0
+}
+.reg-body {flex:1;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr);align-items:center;min-height:0}
 .reg-body[inert] {opacity:.78}
-.reg-status {min-height:24px;padding-top:5px;color:#ffe28d;text-align:center;font-size:13px}
+.reg-status {flex:none;min-height:24px;padding-top:5px;color:#ffe28d;text-align:center;font-size:13px}
 .reg-view .reg-btn {
   display:flex;align-items:center;justify-content:center;height:44px;width:auto;padding:0 20px;
   min-width:0;border-radius:14px;border:1px solid transparent;font:630 14px/1.1 system-ui;cursor:pointer
@@ -18,9 +18,15 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
 .reg-view .reg-logout {border:1px solid #ffffff20;background:#ffffff06;color:#d4deea}
 .reg-logout:hover {background:#ffffff13}
 .reg-view :is(input,button):focus-visible {outline:2px solid #a6d9ff;outline-offset:3px}
-.reg-appearance {display:grid;gap:16px}
-.reg-group {display:block;border:0;padding:0;margin:0;min-width:0}
-.reg-group legend {padding:0 0 9px;margin:0;color:#f8fafc;font-size:15px;font-weight:625}
+.reg-appearance,.reg-rows {display:flex;flex-direction:column;min-height:0}
+.reg-appearance {align-self:stretch}
+.reg-rows {flex:1;justify-content:space-evenly;overflow:hidden}
+.reg-rows > * {flex:none;min-width:0;padding-bottom:8px}
+.reg-rows .section-title {padding:0 0 8px}
+.reg-rows .section-title h3 {color:var(--gold)}
+.reg-rows p {margin:0;color:#c1cada}
+.reg-group {display:block;border:0;padding:0 0 8px;margin:0;min-width:0}
+.reg-group legend {padding:0 0 5px;margin:0;color:#f8fafc;font-size:15px;font-weight:625}
 .reg-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .reg-option {
   position:relative;display:flex;align-items:center;justify-content:center;gap:7px;
@@ -44,7 +50,7 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
   content:"✓";position:absolute;top:10px;right:10px;width:18px;height:18px;border-radius:50%;
   font:800 12px/18px system-ui;color:#302805;background:var(--gold);box-shadow:0 1px 5px #0006;pointer-events:none
 }
-.reg-animation_fond {grid-template-columns:repeat(2,minmax(0,1fr))}
+.reg-animation_fond {grid-template-columns:repeat(3,minmax(0,1fr))}
 .reg-animation_fond i {width:14px;height:14px;border:1.5px solid currentColor;border-radius:50%;box-sizing:border-box}
 .reg-animation_fond :checked+i {background:radial-gradient(circle,currentColor 0 43%,transparent 46%)}
 .reg-couleur_lueur i {height:14px;width:14px;border-radius:50%;background:var(--glow);box-shadow:0 0 8px color-mix(in srgb,var(--glow) 40%,transparent)}
@@ -54,7 +60,10 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
 .reg-motion input:before {content:"";display:block;width:17px;height:17px;border-radius:50%;background:#cbd5e1}
 .reg-motion input:checked {background:var(--gold)}
 .reg-motion input:checked:before {background:#26291f;transform:translateX(20px)}
-.reg-actions {display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #ffffff18;padding-top:18px}
+.reg-actions {display:flex;align-items:center;gap:8px;flex:none;border-top:1px solid #ffffff18;padding-top:10px}
+.reg-actions .reg-logout {margin-inline-end:auto}
+.reg-view .reg-cancel {background:transparent;color:#ebeff5}
+.reg-view .reg-cancel:hover {background:#ffffff10}
 .reg-login {display:grid;gap:20px;max-width:365px;margin:0 auto;width:100%}
 .reg-intro {display:grid;justify-items:center;gap:8px;text-align:center}
 .reg-lock {position:relative;display:grid;place-items:center;
@@ -70,16 +79,16 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
 .reg-device input {flex:none;width:19px;height:19px;margin:0;accent-color:var(--gold)}
 .reg-field input {border:1px solid #ffffff2a;border-radius:12px;width:100%;height:46px;background:#050b1580;color:white;font:16px system-ui;padding:0 13px}
 @media (max-width:515px) {
-  dialog[open][data-module=settings] {--pad:16px}
   .reg-options {gap:5px}.reg-option {font-size:12px;gap:5px}
   .reg-matiere_fond .reg-option {padding:4px 3px 6px}
   .reg-matiere_fond i {height:45px}
   .reg-matiere_fond span {min-height:34px;display:grid;align-items:center}
-  .reg-appearance {gap:16px}
   .reg-view .reg-btn {font-size:13px;padding:0 12px}
 }
 @media (max-width:355px) {
-  .reg-couleur_lueur {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .reg-animation_fond,.reg-couleur_lueur {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .reg-rows > * {padding-bottom:6px}
+  .reg-group legend {padding-bottom:3px}
   .reg-matiere_fond .reg-option {font-size:11px}
   .reg-view .reg-btn {padding:0 7px;font-size:12px}
 }
@@ -151,13 +160,6 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
   50% {transform:translateY(13%)}
 }
 
-/* Formulaire authentifié uniquement. La connexion conserve ses dimensions. */
-dialog[open][data-module=settings]:has(.reg-appearance) {height:min(746px,92svh)!important}
-.reg-appearance {gap:13px}
-.reg-group legend {padding-bottom:7px}
-.reg-theme_decor {grid-template-columns:repeat(2,minmax(0,1fr))}
-.reg-theme_decor i {width:13px;height:13px;border:1.5px solid currentColor;border-radius:50%}
-.reg-theme_decor :checked+i {background:radial-gradient(circle,currentColor 0 42%,transparent 45%)}
 .reg-view .reg-unlock {
   color:#ffe08c;background:#ffd54a0c;border-color:#ffd54a54;gap:12px;width:100%
 }
@@ -166,12 +168,38 @@ dialog[open][data-module=settings]:has(.reg-appearance) {height:min(746px,92svh)
   content:"";width:16px;height:16px;background:currentColor;
   clip-path:polygon(0 0,43% 0,43% 43%,0 43%,0 0,57% 0,100% 0,100% 43%,57% 43%,57% 0,0 0,0 57%,43% 57%,43% 100%,0 100%,0 57%,57% 57%,100% 57%,100% 100%,57% 100%,57% 57%,0 57%)
 }
-.reg-actions {padding-top:13px}
-
-.reg-appearance section {display:grid;gap:14px;min-width:0}
-.reg-appearance h3 {margin:0;color:var(--gold);font-size:17px}
-.reg-appearance p {margin:0;color:#c1cada}
 .reg-pair,.reg-thresholds {display:grid;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .reg-pair .reg-field,.reg-thresholds .reg-field {min-width:0;font-size:13px}
 .reg-pair input[type=color] {padding:5px;cursor:pointer}
+.reg-rows .reg-field input {height:44px}
+.reg-rows .reg-field {gap:5px}
 .reg-field input {box-sizing:border-box;min-width:0}
+@media (max-width:515px) {
+  .reg-actions {gap:4px}
+  .reg-view .reg-actions .reg-btn {padding-inline:7px}
+}
+@media (max-width:355px) {
+  .reg-view .reg-actions .reg-btn {padding-inline:4px}
+  .reg-actions .reg-logout {max-width:93px}
+}
+@media (max-height:650px),(max-width:375px) {
+  .reg-login {gap:12px}
+  .reg-lock {display:none}
+}
+@media (max-height:500px) {
+  .reg-login {grid-template-columns:repeat(2,minmax(0,1fr));max-width:none;gap:8px 14px;align-items:center}
+  .reg-login .reg-intro {grid-column:1/-1}
+  .reg-login .reg-intro p {display:none}
+  .reg-intro h3 {font-size:18px}
+  .reg-login .reg-device {font-size:13px}
+  .reg-rows > * {padding-bottom:6px}
+  .reg-rows .section-title {padding-bottom:4px}
+  .reg-group legend {padding-bottom:4px;font-size:13px}
+  .reg-actions {padding-top:5px}
+  .reg-field {gap:3px}
+  .reg-matiere_fond .reg-option {padding:4px;gap:4px}
+  .reg-matiere_fond i {height:29px}
+  .reg-matiere_fond span {min-height:0}
+  .reg-animation_fond {gap:4px}
+  .reg-option {font-size:12px;min-height:36px}
+}

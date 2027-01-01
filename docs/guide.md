@@ -141,6 +141,8 @@ La signature **NEXT PORTAIL** et son abeille apparaissent par défaut en haut à
 
 **Alertes** permet d’ajuster les seuils CPU, RAM et stockage déjà déclarés. Choisissez des pourcentages entiers de 0 à 100. Le seuil critique doit dépasser l’avertissement. Les canaux et identifiants restent hors de l’écran.
 
+Dans **Réglages**, passez d’une page à l’autre avec les flèches du bas. Le nombre de pages dépend de l’espace disponible. Les changements sur toutes les pages restent en mémoire jusqu’au clic sur **Enregistrer**. **Annuler** ferme la fenêtre sans écrire. La déconnexion ferme la session privée.
+
 1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, la matière, le décor, l’éclairage et la lueur. Les autres réglages d’apparence permettent de choisir la couleur de fond, l’accent des commandes, le flou derrière les fenêtres et l’espacement des tuiles. La grille limite l’écart visible selon la taille de l’écran. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
 2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cadrans du ciel et les décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
 3. Choisissez **Verrouiller et enregistrer** pour conserver la disposition commune, ou **Annuler** pour revenir au point de départ. Après un conflit, une expiration ou une réponse incertaine, relisez la grille avant toute autre édition.
