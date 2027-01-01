@@ -256,13 +256,14 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                 expires = expires.min(s["expires"].as_i64().unwrap_or(now));
             }
             let mut last_smart = None;
-            if view["disks"].is_array() {
-                for disk in view["disks"].as_array_mut().into_iter().flatten() {
+            if let Some(disks) = view.get_mut("disks").and_then(Value::as_array_mut) {
+                // Sans grappe, la sonde suit le cycle système, indépendant des volumes.
+                let disk_at = standalone.as_ref().unwrap_or(frame)["at"].as_i64();
+                for disk in disks {
                     let has_verdict = disk["ok"].is_boolean()
                         || matches!(disk["smart"].as_str(), Some("passed" | "failed"));
                     if disk["smartAt"].as_i64().map_or(has_verdict, |t| {
-                        !crate::smart_wire::fresh(t, now)
-                            || frame["at"].as_i64().is_none_or(|at| t > at)
+                        !crate::smart_wire::fresh(t, now) || disk_at.is_none_or(|at| t > at)
                     }) {
                         disk["smart"] = json!("stale");
                         disk["temp"] = Value::Null;
@@ -620,6 +621,23 @@ mod tests {
         }
         assert_eq!(storage["raid_declare"], false);
         assert!(storage.get("raid").is_none());
+
+        // Sans RAID, les disques sont lus au cycle système, pas au cycle des volumes.
+        for at in [now - 45, now] {
+            cache.put(
+                "monitoring.live.volumes",
+                json!({"at":at,"expires":now+90,"values":{"storage.root":0}}),
+                120,
+                None,
+            );
+            let (_, body) = get("/api/monitoring/storage", &auth);
+            let mixed: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(mixed["values"]["root"], 0);
+            assert_eq!(mixed["at"], at);
+            assert_eq!(mixed["expires"], now + 60);
+            assert_eq!(mixed["disks"], storage["disks"]);
+        }
+        cache.invalidate("monitoring.live.volumes");
         cache.put(
             "monitoring.live.system",
             json!({"at":now-3,"expires":now+60,
