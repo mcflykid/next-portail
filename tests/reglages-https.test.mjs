@@ -47,10 +47,11 @@ function element(tag) {
 
 // Même hôte, réponses entièrement locales. Aucun appel n’atteint le réseau.
 async function fixture(t,protocol,...statuses) {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const calls=[],list=element('div');
   const location=new URL(protocol+'//portail.invalid/');
   const window=Object.assign(new EventTarget(),{location});
-  Object.assign(globalThis,{window,location,document:{createElement:element}});
+  Object.assign(globalThis,{window,location,document:Object.assign(new EventTarget(),{createElement:element})});
   t.after(()=>{delete globalThis.window;delete globalThis.location;delete globalThis.document});
   t.mock.method(globalThis,'fetch',async(path,options)=>{
     const call={path,...options,read:false};
@@ -225,6 +226,48 @@ test('les pages réutilisent les mêmes champs et disparaissent à la déconnexi
   await settle();
   assert.equal(pages.at(-1),undefined);
   assert(!list.all().includes(rows));
+});
+
+test('La durée privée masque les réglages sans perdre le brouillon de la même session',async t=>{
+  const data={...session,reste_ms:3000,seuils_alertes:[{mesure:'cpu',avertissement:75,critique:95}]};
+  const {list,pages,calls,find,submit}=await fixture(t,'https:',data,data,data,401);
+  const action=label=>list.all().find(n=>n.textContent===label);
+  const field=list.all().find(n=>n.name==='cpu-critique');
+  field.value='96';
+  find('form').oninput();
+  t.mock.timers.tick(2500);
+  assert(list.all().includes(field));
+  t.mock.timers.tick(500);
+  assert(!list.all().includes(field));
+  assert.equal(pages.at(-1),undefined);
+  assert.equal(calls.length,1);
+  action('Vérifier la session').onclick();
+  await settle();
+  assert.equal(calls[1].method,'GET');
+  assert.equal(pages.at(-1).all().find(n=>n.name==='cpu-critique'),field);
+  assert.equal(field.value,'96');
+  await submit();
+  assert.equal(JSON.parse(calls[2].body).seuils_alertes[0].critique,96);
+  t.mock.timers.setTime(Date.now()+3200);
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(find('form'),undefined);
+  action('Vérifier la session').onclick();
+  await settle();
+  assert.equal(find('form').className,'reg-login');
+  assert(!list.all().includes(field));
+});
+
+for(const key of ['revision','csrf'])test('La vérification de la session abandonne le brouillon après changement de '+key,async t=>{
+  const data={...session,reste_ms:5000};
+  const {list,find,calls}=await fixture(t,'https:',data,{...data,[key]:'x'.repeat(43)});
+  const form=find('form');
+  t.mock.timers.tick(5000);
+  assert.equal(find('form'),undefined);
+  list.all().find(n=>n.textContent==='Vérifier la session').onclick();
+  await settle();
+  assert.notEqual(find('form'),form);
+  assert.equal(find('form').className,'reg-appearance');
+  assert.deepEqual(calls.map(c=>c.method),['GET','GET']);
 });
 
 test('les couleurs et les dimensions du YAML sont bornées et appliquées en une seule fois',async t=>{

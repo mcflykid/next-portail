@@ -97,9 +97,14 @@ export function detailView({list, signal, panel, content, paginate}) {
   status.setAttribute('role','status');
   status.setAttribute('aria-live','polite');
   const live = () => !signal.aborted && view.isConnected;
-  let busy = false;
+  let busy = false, expiry, checkAge;
+  const checkPrivate = () => checkAge?.();
+  document.addEventListener('visibilitychange',checkPrivate,{signal});
+  window.addEventListener('pageshow',checkPrivate,{signal});
 
   function clear(message = '') {
+    clearTimeout(expiry);
+    checkAge=undefined;
     paginate?.();
     body.replaceChildren();
     content.scrollTop = 0;
@@ -211,7 +216,7 @@ export function detailView({list, signal, panel, content, paginate}) {
       // La fermeture de la fiche lance l'édition. Sa durée de vie est celle
       // de la session confirmée, distincte du signal de cette fenêtre.
       const reste=delai(reste_ms,debut);
-      if(!reste) return request('GET');
+      if(!reste) return mask();
       const session={positions,libres,revision,csrf,...limite(reste)};
       if(!deverrouiller(session,enregistrer,view.closest('dialog'))) {
         session.fin();
@@ -313,13 +318,38 @@ export function detailView({list, signal, panel, content, paginate}) {
         : styles && !validStyle(next) ? 'Choisissez deux couleurs et des valeurs entières de 0 à 64 px.'
         : 'De 0 à 100 %, seuil critique plus élevé.';
     }
+    // Le cookie peut encore être valable sur un appareil mémorisé.
+    // Ne rattacher le brouillon qu'après relecture de la même session.
+    function mask() {
+      if (!live() || body.children[0]!==form) return;
+      clear('Réglages masqués après inactivité.');
+      const card = node(body,'div','reg-intro');
+      const resume = (data,start) => {
+        if (data.csrf!==csrf || data.revision!==revision) return false;
+        clear();
+        body.append(form);
+        protect(data,start);
+        updateSave();
+        paginate?.(rows);
+        panel?.querySelector('header button').focus({preventScroll:true});
+        return true;
+      };
+      action(card,'Vérifier la session',()=>request('GET','',undefined,undefined,
+        'Vérifiez les réglages actualisés.',false,resume),'reg-btn reg-main').focus();
+    }
+    function protect(data,start) {
+      if (data) ({valeurs,revision,csrf,reste_ms}=data);
+      debut=start;
+      clearTimeout(expiry);
+      checkAge=()=>{if(!delai(reste_ms,debut)) mask()};
+      expiry=setTimeout(mask,delai(reste_ms,debut));
+    }
     // Un changement de lumière seul garde le formulaire et la page.
     // Employer la nouvelle révision et le nouveau délai pour la suite.
     function keepLight(data,start) {
-      if (next.animation_fond === valeurs.animation_fond ||
+      if (body.children[0]!==form || next.animation_fond === valeurs.animation_fond ||
           Object.keys(next).some(k=>next[k]!==data.valeurs[k] || (k!=='animation_fond' && next[k]!==valeurs[k]))) return false;
-      ({valeurs,revision,csrf,reste_ms}=data);
-      debut=start;
+      protect(data,start);
       updateSave();
       return true;
     }
@@ -332,6 +362,7 @@ export function detailView({list, signal, panel, content, paginate}) {
       if (!busy && !save.disabled) request('PATCH','',JSON.stringify(patch),csrf,
         '',!!patch.valeurs,patch.valeurs && !patch.seuils_alertes ? keepLight : null);
     };
+    protect(null,debut);
     // Le formulaire reste monté. Seules ses lignes changent de page.
     paginate?.(rows);
     if (panel && !panel.contains(document.activeElement)) panel.querySelector('header button').focus({preventScroll:true});
@@ -380,6 +411,7 @@ export function detailView({list, signal, panel, content, paginate}) {
       return request('GET','',undefined,undefined,'Les réglages ont changé. Vérifiez les valeurs actualisées.');
     }
     if (!data || !delai(data.reste_ms,debut)) return help(false);
+    if (method === 'GET' && keep?.(data,debut)) return;
     if (method === 'PATCH' && appearanceChanged) {
       const stamp=reperePublic(result);
       if(stamp)repere=stamp;
@@ -392,6 +424,8 @@ export function detailView({list, signal, panel, content, paginate}) {
     appearance(data,notice || (method === 'PATCH' ? 'Réglages enregistrés.' : ''),debut);
   }
   signal.addEventListener('abort',() => {
+    clearTimeout(expiry);
+    checkAge=undefined;
     body.querySelectorAll('input[type=text],input[type=password]').forEach(input => {input.value = ''});
     body.inert = true;
   },{once:true});
