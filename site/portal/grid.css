@@ -134,11 +134,6 @@ nav [data-key=myelectricaldata] .caption {
   font-size:clamp(6px,calc(var(--size)*.094),14px);
   white-space:nowrap;letter-spacing:-.04em
 }
-nav [data-key=clock] .caption {
-  --compact-label:clamp(6.6px,calc(var(--size)*.12),8px);
-  top:64%;
-  white-space:nowrap;letter-spacing:-.04em
-}
 nav .bubble:has(.monogram) .caption {
   /* Laisser les jambages des polices système dans la deuxième ligne. */
   font-size:clamp(7px,calc(var(--size)*.086),13px);line-height:1.1;
@@ -258,7 +253,7 @@ dialog.moving {
   nav [data-key] .bubble .orbit {color:#5199fb}
   nav :is([data-access=server],[data-key=releases]) .bubble .orbit {color:#aa72ff}
   nav [data-access=lan] .bubble .orbit {color:#fa5861}
-  nav [data-key]:is([data-key=clock],[data-key=weather],[data-key=alerts],[data-key=settings]) .bubble .orbit {color:#ffd54a}
+  nav [data-key]:is([data-key=clock],[data-key=date],[data-key=weather],[data-key=alerts],[data-key=settings]) .bubble .orbit {color:#ffd54a}
   nav [data-key] .orbit {opacity:0;clip-path:url(#halo-exterieur)}
   nav [data-key] .orbit path {fill:transparent!important;transition:none!important}
   nav .bubble :is(.caption,b,.monogram) {text-shadow:0 1px 3px #000,0 0 6px #0009}

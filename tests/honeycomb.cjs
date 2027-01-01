@@ -30,8 +30,8 @@ const [header,...catalog]=read('portal/modules.txt').trimEnd().split('\n');
 const published=catalog.map(line=>line.split(' ')[0]).filter(id=>id!=='additions').sort();
 assert.equal(header,'catalog-v1');
 assert.equal(published.length,31);
-const expected=[...published,'settings'].sort();
-assert.equal(new Set(expected).size,32);
+const expected=[...published,'settings','date'].sort();
+assert.equal(new Set(expected).size,33);
 assert(expected.includes('alerts') && expected.includes('clock') && expected.includes('bookorbit'));
 
 // Mesurer les faces peintes. Les rectangles englobants de deux hexagones
@@ -77,29 +77,38 @@ function geometry(compact) {
       check(node.querySelectorAll('.orbit').length===1 && paths.length===1 &&
         getComputedStyle(orbit).opacity==='0' && paths[0].getTotalLength()>0 && getComputedStyle(paths[0]).stroke!=='none',
         id+' · contour unique absent');
-      const color=['settings','clock','weather','alerts'].includes(id)?'rgb(255, 213, 74)':
+      const color=['settings','clock','date','weather','alerts'].includes(id)?'rgb(255, 213, 74)':
         node.dataset.access==='server'||id==='releases'?'rgb(170, 114, 255)':
           node.dataset.access==='lan'?'rgb(250, 88, 97)':'rgb(81, 153, 251)';
       check(getComputedStyle(orbit).color===color,id+' · couleur du cadre');
-      if(id!=='clock') {
-        check(node.matches('button:enabled,a[href]') && !node.closest('[inert]'),id+' · cible inactive');
-      }else{
-        check(node.matches('span[role=img][tabindex="0"]'),'Horloge accessible au clavier');
-        const time=node.querySelector('.dial text');
-        check(visible(time) && /^\d{2}:\d{2}$/.test(time.textContent),'Heure française absente');
-        check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
-          node.querySelector('.caption').textContent),'Date française sous l’heure');
+      if(id==='clock' || id==='date'){
+        check(node.matches('span[role=img][tabindex="0"]'),id+' · lecture au clavier');
+        const matrix=node.querySelector('.dial-art .matrix');
+        check(visible(matrix) && matrix.querySelectorAll('path').length===(id==='clock'?3:2),
+          id+' · matrice absente');
+        check(!visible(node.querySelector('.caption')),id+' · ancien titre visible');
+        const voice=node.getAttribute('aria-label');
+        const labels=[...node.querySelectorAll('.dial-art text')];
+        if(id==='clock') {
+          check(/^Horloge · \d{2}:\d{2}$/.test(voice) && !labels.length,'Heure française seule');
+        }else{
+          check(/^Date · [a-z]+ \d{1,2} [a-zéû]+ \d{4}$/u.test(voice),'Date française accessible');
+          check(labels.length===2 && labels.every(n=>visible(n) && n.textContent.trim()),'Jour ou mois absent');
+          const [top,bottom]=labels.map(n=>n.getBoundingClientRect());
+          const value=matrix.getBoundingClientRect();
+          check(r.top<top.top && top.bottom<value.top && value.bottom<bottom.top && bottom.bottom<r.bottom,
+            'Date coupée ou superposée');
+          for(const label of [top,bottom])near(label.left+label.width/2,x,'Date · libellé centré');
+        }
+        return tile;
       }
+      check(node.matches('button:enabled,a[href]') && !node.closest('[inert]'),id+' · cible inactive');
       const title=node.querySelector('.caption');
       check(visible(title) && title.innerText.trim(),id+' · titre absent');
       const t=title.getBoundingClientRect();
       near(t.left+t.width/2,x,id+' · centrage du titre');
-      if(id==='clock') {
-        near(t.top-r.top,r.height*.64,'Horloge · placement de la date');
-      }else{
-        check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
-        near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
-      }
+      check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
+      near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
       check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
         title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
       const range=document.createRange();
@@ -114,7 +123,7 @@ function geometry(compact) {
   const lengths=vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4];
   check(rows.length===lengths.length && rows.every((r,i)=>r.length===lengths[i]),'Rangées incorrectes');
   check(tiles.length===37 && tiles.every((t,i)=>t.slot===i) && tiles[18].id==='clock','Centre et indices');
-  check(tiles.filter(t=>!t.id).map(t=>t.slot).join(',')==='6,9,14,28,32','Cases libres de référence');
+  check(tiles.filter(t=>!t.id).map(t=>t.slot).join(',')==='6,9,28,32' && tiles[14].id==='date','Cases libres de référence');
   const step=document.querySelector('nav [data-key=clock]').getBoundingClientRect().width;
   near(tiles[18].x,innerWidth/2,'Centre horizontal de l’horloge');
   near(tiles[18].y,innerHeight/2,'Centre vertical de l’horloge');
@@ -150,19 +159,18 @@ async function clockRows(bytes) {
   ctx.drawImage(image,0,0);
   image.close();
   const pixels=ctx.getImageData(0,0,w,h).data;
-  const digits=[],date=[];
+  const digits=[];
   for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
     const i=4*(y*w+x),r=pixels[i],g=pixels[i+1],b=pixels[i+2];
-    // Rester dans la face, à l'écart de l'anticrénelage des pans.
-    if(x<w*.18 || x>w*.82 || y<h*.24 || y>h*.80 || r<80 || Math.abs(r-b)>20 || Math.abs(r-g)>15) continue;
-    (y<h*.64?digits:date).push(y);
+    // Points ivoire #f8f2df, sans le séparateur et les libellés dorés.
+    if(x<w*.08 || x>w*.92 || y<h*.3 || y>h*.7 || r<80 || Math.abs(r-b)>26 || Math.abs(r-g)>15) continue;
+    digits.push(y);
   }
-  const span=rows=>[rows[0],rows.at(-1)];
-  return {h,digits:span(digits),date:span(date)};
+  return {h,digits:[digits[0],digits.at(-1)]};
 }
 
 async function clockCenter(page) {
-  const face=page.locator('nav [data-key=clock] .bubble');
+  const hour=page.locator('nav [data-key=clock]'),date=page.locator('nav [data-key=date]');
   const setTime=async time=>{
     await page.clock.setFixedTime(time);
     await page.evaluate(async()=>{
@@ -172,24 +180,34 @@ async function clockCenter(page) {
       clock.resume();
     });
   };
-  let original;
+  async function centered(node,label){
+    const face=node.locator('.bubble');
+    const bounds=await face.evaluate(node=>{
+      const face=node.getBoundingClientRect(),edge=node.querySelector('.orbit path').getBoundingClientRect();
+      return {edgeTop:edge.top-face.top,edgeBottom:edge.bottom-face.top,faceHeight:face.height};
+    });
+    const {h,digits}=await page.evaluate(clockRows,[...await face.screenshot()]);
+    const {edgeTop,edgeBottom,faceHeight}=bounds;
+    assert(edgeTop*h<(h*.08+.5)*faceHeight && edgeBottom*h>(h*.92+.5)*faceHeight &&
+      digits[1]-digits[0]>h*.1,label+' · contour ou chiffres absents');
+    const {withinPixel,delta}=clockAlignment(bounds,h,digits);
+    assert(withinPixel,label+' · écart entre encre et médiane de '+delta+' px physiques');
+  }
   try {
+    let original;
     for(const time of ['15:47','11:11','00:00','23:59']) {
       await setTime(new Date('2026-12-30T'+time+':00+01:00'));
-      assert.equal(await face.locator('.dial text').textContent(),time);
-      const bounds=await face.evaluate(node=>{
-        const face=node.getBoundingClientRect(),edge=node.querySelector('.orbit path').getBoundingClientRect();
-        return {edgeTop:edge.top-face.top,edgeBottom:edge.bottom-face.top,faceHeight:face.height};
-      });
-      const {h,digits,date}=await page.evaluate(clockRows,[...await face.screenshot()]);
-      const {edgeTop,edgeBottom,faceHeight}=bounds;
-      assert(edgeTop*h<(h*.08+.5)*faceHeight && edgeBottom*h>(h*.92+.5)*faceHeight &&
-        digits[1]-digits[0]>h*.1,'Contour ou chiffres absents');
-      assert(date[0]>digits[1]+1 && date[1]>date[0],'Date absente ou recouverte');
-      assert.deepEqual(date,original??=date,'Déplacement de la date');
-      const {withinPixel,delta}=clockAlignment(bounds,h,digits);
-      assert(withinPixel,time+' · écart entre encre et médiane de '+delta+' px physiques');
+      assert.equal(await hour.getAttribute('aria-label'),'Horloge · '+time);
+      await centered(hour,time);
+      const points=await date.locator('.matrix path').last().getAttribute('d');
+      assert.equal(points,original??=points,'Date modifiée au cours de la journée');
     }
+    assert.deepEqual(await date.locator('.dial-art text').allTextContents(),['MER.','DÉC.']);
+    await centered(date,'30 décembre');
+    await setTime(new Date('2027-01-01T00:00:00+01:00'));
+    assert.equal(await date.getAttribute('aria-label'),'Date · vendredi 1 janvier 2027');
+    assert.notEqual(await date.locator('.matrix path').last().getAttribute('d'),original);
+    await centered(date,'1 janvier');
   } finally {await setTime(new Date(timestamp*1000))}
 }
 
@@ -640,7 +658,7 @@ async function exercise(browser,width,height) {
     assert.equal(await page.locator('nav .grid-glint').count(),0,'Reflet arrêté sous la fenêtre');
     assert(!await page.locator('#signature').isVisible(),'Signature visible sur la fenêtre');
     assert.deepEqual(await page.locator('#signature').evaluate(el=>
-      el.getAnimations({subtree:true}).map(a=>a.playState)),[],'Signature neutre immobile');
+      el.getAnimations({subtree:true}).map(a=>a.playState)),Array(4).fill('paused'),'Vol suspendu sous la fenêtre');
     assert(await dialog.evaluate(n=>n.contains(document.activeElement)),'Focus dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.locator('dialog[open]').waitFor({state:'hidden'});
@@ -887,20 +905,12 @@ async function appearance(browser) {
     await page.emulateMedia({reducedMotion:'no-preference'});
     await badge('running');
     await page.evaluate(signatureMotion);
-    const inks=await page.evaluate(()=>{
-      const root=document.documentElement;
-      const previous=root.dataset.theme;
-      const values=['clair','sombre'].map(theme=>{
-        root.dataset.theme=theme;
-        return [getComputedStyle(document.querySelector('#proprietaire [paint-order]')).fill,
-          getComputedStyle(document.querySelector('#np-lisere')).display!=='none',
-          getComputedStyle(document.querySelector('#np-monogramme')).fill];
-      });
-      root.dataset.theme=previous;
-      return values;
-    });
-    // Quel que soit le thème, la signature dispose de son propre support sombre.
-    assert.deepEqual(inks,Array(2).fill(['rgb(255, 248, 219)',true,'rgb(0, 0, 0)']));
+    const inks=await page.locator('#proprietaire').evaluate(group=>[
+      getComputedStyle(group.querySelector('[paint-order]')).fill,
+      getComputedStyle(group.querySelector('use[stroke="url(#or-metal)"]')).display!=='none',
+      getComputedStyle(group.querySelector('rect')).fill
+    ]);
+    assert.deepEqual(inks,['rgb(255, 248, 219)',true,'rgb(8, 10, 15)']);
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
     await fragment('carbone/balayage_libre');

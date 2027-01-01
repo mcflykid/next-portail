@@ -493,6 +493,7 @@ mod tests {
         for (i, id) in [
             (1, "ram"),
             (18, "clock"),
+            (14, "date"),
             (3, "settings"),
             (36, "alerts"),
             (12, "weather"),

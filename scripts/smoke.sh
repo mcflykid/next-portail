@@ -339,7 +339,7 @@ try {
   const get = path => JSON.parse(run('exec',id,'wget','-q','-T','2','-O','-','http://127.0.0.1:8080/'+path));
   const page = get('cadrans.json');
   // Le registre des modules inclut les sources partagées. La grille ajoute
-  // les quatre natifs, même sans collecte ni accès aux Réglages.
+  // les natifs, dont les deux cadrans de l’horloge, même sans collecte.
   const slots = [
     'cpu','ram','raid','settings',
     'storage','dockhand',null,'beszel','freebox-delta',
@@ -354,6 +354,7 @@ try {
   const positions = slots.map(slot=>mode === 'demo' || active.includes(slot) ? slot : null);
   // La grille privée garde son emplacement RAM. La projection gérée le
   // réutilise pour le soleil puis affecte les deux premiers emplacements libres.
+  positions[14] = 'date';
   if (mode !== 'demo') Object.assign(positions,{1:'sun',6:'moon',9:'tonight'});
   const appearance = get('modules/clock/module.json').interface.apparence;
   if (appearance.theme_decor !== 'espace' || appearance.couleur_lueur !== 'jaune' ||

@@ -5,13 +5,14 @@ import {reference,appliquerPositions,numeroDecor} from '../site/portal/grille.js
 import {edition} from '../site/portal/placement.js';
 import {completer} from '../site/portal/natifs.js';
 
-test('La projection gérée réserve trois cadrans sans perdre la RAM, le décor ni les 37 places',()=>{
+test('La projection gérée réserve les cadrans du ciel et la date sans perdre la RAM, le décor ni les 37 places',()=>{
   const plan={positions:reference.slice(),libres:[6,9,14,28,32]};
   const visible=plan.positions.slice();
   visible[2]=null;
-  Object.assign(visible,{1:'sun',6:'moon',9:'tonight'});
+  Object.assign(visible,{1:'sun',6:'moon',9:'tonight',14:'date'});
   assert.equal(appliquerPositions(visible),true);
-  assert.equal(numeroDecor(14,visible),'04');
+  assert.equal(numeroDecor(14,visible),null);
+  assert.equal(numeroDecor(28,visible),'05');
   const model=edition(plan,visible);
   assert.equal(model.movable(2),false);
   assert.equal(model.movable(18),false);
@@ -20,6 +21,8 @@ test('La projection gérée réserve trois cadrans sans perdre la RAM, le décor
   assert.equal(positions[1],'moon');
   assert.equal(positions[0],'sun');
   assert.equal(positions[14],'tonight');
+  assert.equal(positions[9],'date');
+  assert.equal(appliquerPositions(positions.with(28,'date')),false);
   assert.ok(appliquerPositions(positions,ordre));
   assert.equal(positions[18],'clock');
   const saved=model.current();
@@ -37,6 +40,8 @@ test('Les cadrans du ciel sont passifs et réservés au mode natif',()=>{
     const catalog=['cpu','ram','storage','weather','myelectricaldata'].map(id=>({id,monitoring}));
     const widgets=new Map();
     completer(catalog,widgets);
+    assert.equal(catalog.filter(m=>m.id==='date').length,1);
+    assert.equal(widgets.get('date')?.passive,true);
     for(const id of ['sun','moon','tonight']){
       assert.equal(catalog.some(m=>m.id===id),monitoring);
       if(monitoring) assert.equal(widgets.get(id)?.passive,true);
@@ -540,29 +545,45 @@ test('Ciel • composition du cadran, prévision unique et Lune nommée sans dou
   assert.deepEqual(text('sun').map(([,s])=>s),[view.progress,view.schedule]);
 });
 
-test('Horloge • un seul rendu par minute et rattrapage au retour de veille',async t=>{
-  globalThis.document={documentElement:{dataset:{zone:'Europe/Paris'}},hidden:false};
+test('Horloge • deux matrices, minuit local, édition et rattrapage sans réveils inutiles',async t=>{
+  let editing=false;
+  globalThis.document={documentElement:{dataset:{zone:'Europe/Paris'}},hidden:false,
+    body:{hasAttribute:()=>editing},createElement:()=>({setAttribute(){}})};
   t.mock.timers.enable({apis:['Date','setInterval'],now:Date.parse('2026-12-31T22:59:30Z')});
   const clock=await import('../site/modules/clock/widget.js');
   t.after(()=>{clock.suspend();delete globalThis.document});
-  const hour={},day={},dial={querySelector:()=>hour};
-  let voice,writes=0;
-  clock.dialView({button:{
-    querySelector:k=>k==='.dial'?dial:day,
-    getAttribute:()=>voice,setAttribute:(_,v)=>{voice=v;writes++}
-  }});
-  assert.equal(hour.textContent,'23:59');
-  assert.match(voice,/jeudi 31 décembre 2026/);
+  const tile=()=>({
+    dataset:{},writes:0,getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v;this.writes++},
+    firstElementChild:{querySelector(){return {getAttribute:()=> 'M0 0'}},prepend(n){this.art=n}}
+  });
+  const button=tile(),calendar=tile(),svg=n=>n.firstElementChild.art.innerHTML;
+  clock.dialView({button,calendar});
+  assert.equal(button['aria-label'],'Horloge · 23:59');
+  assert.match(calendar['aria-label'],/^Date · jeudi 31 décembre 2026$/);
+  const lastDay=svg(calendar),before=svg(button);
+  assert.match(lastDay,/>JEU\.</);
+  assert.match(lastDay,/>DÉC\.</);
+  assert.doesNotMatch(before,/<text/);
+  assert.match(before,/#ffc04c/);
   t.mock.timers.tick(29000);
-  assert.equal(writes,1);
+  assert.equal(button.writes,1);
+  assert.equal(calendar.writes,1);
+  button['aria-label']='Déplacer';
+  editing=true;
   t.mock.timers.tick(1000);
-  assert.equal(hour.textContent,'00:00');
-  assert.match(day.textContent,/1 janv/);
-  assert.match(voice,/vendredi 1 janvier 2027/);
+  assert.equal(button['aria-label'],'Déplacer');
+  assert.notEqual(svg(button),before);
+  assert.notEqual(svg(calendar),lastDay);
+  assert.match(svg(calendar),/>JANV\.</);
+  editing=false;
+  t.mock.timers.tick(1000);
+  assert.equal(button['aria-label'],'Horloge · 00:00');
+  assert.equal(calendar['aria-label'],'Date · vendredi 1 janvier 2027');
   clock.suspend();
   t.mock.timers.tick(125000);
-  assert.equal(writes,2);
+  assert.equal(button.writes,2);
   clock.resume();
-  assert.equal(hour.textContent,'00:02');
-  assert.equal(writes,3);
+  assert.equal(button['aria-label'],'Horloge · 00:02');
+  assert.equal(button.writes,3);
+  assert.equal(calendar.writes,2);
 });

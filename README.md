@@ -44,9 +44,9 @@ docker compose up -d
 docker compose ps
 ```
 
-Ouvrez [le portail local](http://127.0.0.1:8080). Les relevés et les destinations sont fictifs. La grille de démonstration compte 37 positions, dont l’horloge centrale. Horloge, Météo, Alertes et Réglages ont un liseré jaune permanent. La démo garde les modifications privées désactivées. Ajoutez [Alertes](docs/modules/alerts.md) à la liste `modules` du fichier `config.yaml` généré pour produire le bilan.
+Ouvrez [le portail local](http://127.0.0.1:8080). Les relevés et les destinations sont fictifs. La grille de démonstration compte 37 positions, dont l’horloge centrale. Horloge, Date, Météo, Alertes et Réglages ont un liseré jaune. La démo garde les modifications privées désactivées. Ajoutez [Alertes](docs/modules/alerts.md) à la liste `modules` du fichier `config.yaml` généré pour produire le bilan.
 
-Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
+Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Les cadrans Horloge, Date et Météo sont déjà présents sans API. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
 Ajoutez `afficher: false` à l’entrée d’un module facultatif dans `config.yaml` pour [le désactiver sans perdre ses réglages](docs/guide.md#désactiver-un-module).
 

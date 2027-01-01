@@ -158,13 +158,15 @@ impl View {
     pub fn public_positions(&self) -> Value {
         let grid = self.settings.grid().expect("grille validée");
         let mut layout = json!(grid.project(&self.catalog.active));
+        // Les cadrans associés suivent les cases libres, y compris après un échange.
+        let [moon, tonight, date, ..] = grid.free();
+        layout["positions"][date] = json!("date");
         if self.catalog.monitoring
             && let Some(slots) = layout["positions"].as_array_mut()
             && let Some(ram) = slots.iter().position(|v| v == "ram")
         {
             // Le YAML garde les deux propriétaires des mesures. Seul l'affichage
             // réutilise la case RAM et deux cases libres, jamais une réservation.
-            let [moon, tonight, ..] = grid.free();
             slots[ram] = json!("sun");
             slots[moon] = json!("moon");
             slots[tonight] = json!("tonight");

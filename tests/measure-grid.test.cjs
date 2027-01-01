@@ -27,10 +27,10 @@ test('Horloge, la moindre dérive mesurée au-delà de chaque limite est refusé
 
 // Projection de référence du serveur, sans le raccourci facultatif GitHub.
 const expected=['cpu','ram','raid','settings','storage','dockhand',null,'beszel','freebox-delta',
-  null,'homebridge','myelectricaldata','weather','freetv',null,'dsm','tautulli','releases','clock',
+  null,'homebridge','myelectricaldata','weather','freetv','date','dsm','tautulli','releases','clock',
   'plex','seerr','bookorbit','agregarr','freshrss','posterizarr','radarr','sonarr','c411',null,
   'prowlarr','deemix',null,null,'cloudflare','airvpn','c411-site','alerts'];
-const catalog=theme=>new Map(expected.filter(Boolean).filter(k=>k!=='settings').map(k=>[k,k==='clock'?
+const catalog=theme=>new Map(expected.filter(Boolean).filter(k=>k!=='settings' && k!=='date').map(k=>[k,k==='clock'?
   {interface:{apparence:{theme_decor:theme}}}:{}]));
 const file=name=>Buffer.from(name);
 const ids='airvpn alerts bookorbit c411 cpu deemix dockhand dsm freebox-delta myelectricaldata plex radarr raid ram releases seerr settings sonarr storage tautulli weather'.split(' ');

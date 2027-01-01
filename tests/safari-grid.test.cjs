@@ -41,7 +41,7 @@ test('Les 25 gestes historiques restent présents et deux fiches natives sont at
   assert.deepEqual(sequence.close.slice(19),['alerts','settings']);
   assert.deepEqual(sequence.escape,['cpu','plex','bookorbit']);
   assert.deepEqual(sequence.backdrop,['airvpn','weather','plex']);
-  for(const patch of [{images:false},{inert:false},{positions:p.with(31,'github')},{positions:p.with(18,null)}])
+  for(const patch of [{images:false},{inert:false},{positions:p.with(31,'github')},{positions:p.with(18,null)},{positions:p.with(14,null)}])
     assert.throws(()=>checkGrid({...startup,grid:{...startup.grid,...patch}},grid));
   assert.throws(()=>checkGrid({...startup,ids:ids.slice(1)},grid));
 });

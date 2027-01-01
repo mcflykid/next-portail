@@ -26,13 +26,17 @@ const cadrans=[
   ]
 ];
 export function completer(modules,widgets) {
-  // Les trois compléments de la météo partagent sa fiche et son horloge.
+  // Le calendrier partage le module Horloge et son minuteur.
+  function passif(id,name){
+    modules.push({id,name,dial:[id,name,'#ffd54a',''],informative:true});
+    widgets.set(id,{passive:true,refresh(){}});
+  }
+  passif('date','Date');
   const native=modules.some(m=>m.id==='cpu' && m.monitoring===true);
   if(native) {
-    for(const [id,name] of [['sun','Soleil'],['moon','Lune'],['tonight','Ce soir']]) {
-      modules.push({id,name,dial:[id,name,'#ffd54a',''],informative:true});
-      widgets.set(id,{passive:true,refresh(){}});
-    }
+    passif('sun','Soleil');
+    passif('moon','Lune');
+    passif('tonight','Ce soir');
     const energy=modules.find(m=>m.id==='myelectricaldata');
     if(energy) energy.direct=true;
   }

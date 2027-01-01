@@ -87,12 +87,17 @@ for(const line of rows){
   assert.deepEqual(decoded,JSON.parse(manifest));
   const keys=['name','url','icon','access','order','portrait','short','dial','refreshSeconds',
     'category','color','size','placement','interface','revision','assets'];
+  if(id==='clock'){
+    keys.push('brand');
+    assert.equal(decoded.brand,'next','Signature par défaut de la démo AppData');
+  }
   assert(Object.keys(decoded).every(key=>keys.includes(key)),id);
   if(decoded.url)assert.equal(decoded.url,'https://'+id+'.example.invalid/');
   const assets=[...(decoded.icon?[decoded.icon]:[]),...decoded.assets];
   assert.deepEqual(fs.readdirSync(path.join(current,prefix)).sort(),['module.json',...assets].sort());
   const digest=createHash('sha256');
   for(const file of assets)digest.update(fs.readFileSync(path.join(current,prefix,file)));
+  if(id==='clock')digest.update('portal-brand-next');
   assert.equal(decoded.revision,digest.digest('hex').slice(0,16),id);
 }
 for(const key of ['history','_report','_providers','_notifications','incidents','gallerySamples','library_count','_bookScope','operation','debug','secrets']){

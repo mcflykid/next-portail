@@ -45,9 +45,9 @@ async function readCatalog() {
 
 const [initial,decor] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
-  try { const spec=decode(line); return spec && spec.id!=='settings' ? spec : []; } catch { return []; }
+  try { const spec=decode(line); return spec && spec.id!=='settings' && spec.id!=='date' ? spec : []; } catch { return []; }
 });
-// Réserver Réglages aux composants locaux, jamais à un lien du catalogue.
+// Réserver Réglages et Date aux composants locaux, jamais à un lien du catalogue.
 const visibles=catalog.slice();
 const locaux=new Map();
 completer(visibles,locaux);

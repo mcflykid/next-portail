@@ -238,6 +238,7 @@ def verify_public():
         len(positions) == 37
         and positions[0] == "cpu"
         and positions[1] == "sun"
+        and positions[14] == "date"
         and positions[18] == "clock"
         and "raid" not in positions
         and "ram" not in positions,
@@ -425,6 +426,7 @@ def launch(image, volume, modern):
         and positions[18] == "clock"
         and "raid" not in positions
         and "github" in positions
+        and (not modern or positions[14] == "date")
         and "ram" not in positions,
         "grille ou raccourci perdu",
     )

@@ -155,8 +155,9 @@ async function check(name) {
       assert.deepEqual(await q('nav>div').evaluateAll(rows=>rows.map(r=>r.childElementCount)),
         width>500?[4,5,6,7,6,5,4]:[3,4,5,4,5,4,5,4,3]);
       assert.equal(await q('nav [data-position="18"]').getAttribute('data-key'),'clock');
-      assert.equal(await q('nav [data-key]').count(),32);
-      assert.equal(await q('nav .hex-decor').count(),5);
+      assert.equal(await q('nav [data-key]').count(),33);
+      assert.equal(await q('nav [data-position="14"]').getAttribute('data-key'),'date');
+      assert.equal(await q('nav .hex-decor').count(),4);
       assert(await q('nav .hex-decor').evaluateAll(nodes=>nodes.every(node=>
         node.getAttribute('aria-hidden')==='true' && node.tabIndex<0 && getComputedStyle(node).pointerEvents==='none' &&
         !node.querySelector('a,button,[tabindex],.orbit-edge,.grid-glint') && !node.hasAttribute('data-key'))));
@@ -170,7 +171,7 @@ async function check(name) {
       assert.equal(await q('nav [aria-haspopup]').count(),21);
       assert.equal(await q('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').count(),19);
       assert.equal(await q('nav [data-key=additions]').count(),0);
-      for(const id of ['alerts','settings','clock','weather']) {
+      for(const id of ['alerts','settings','clock','date','weather']) {
         assert.equal(await q('nav [data-key='+id+'] .orbit').evaluate(n=>getComputedStyle(n).color),'rgb(255, 213, 74)');
       }
       assert(await q('nav [data-key] .bubble').evaluateAll(nodes => {
@@ -661,7 +662,9 @@ async function check(name) {
     await q('nav.ready').waitFor();
     assert.equal(await q('nav .bubble').count(),37);
     assert.equal(await q('nav [data-position="18"][data-key=clock]:disabled').count(),1);
-    assert.equal(await q('nav [data-key]:not(:disabled)').count(),31);
+    assert.equal(await q('nav [data-key]:not(:disabled)').count(),32);
+    assert.equal(await q('nav [data-key=date][role=img]').count(),1);
+    assert.equal(await q('nav [data-key=date] .matrix').count(),0);
     for(const id of Object.keys(groups)) {
       const link=q('nav a[data-key="'+id+'"]');
       assert.equal((await link.locator('.caption').innerText()).toLowerCase(),id);
@@ -671,23 +674,23 @@ async function check(name) {
     }
     await page.waitForTimeout(5100);
     await refresh();
-    await q('nav [data-key=clock] text').first().waitFor();
+    await q('nav [data-key=clock] .matrix').waitFor();
     assert.equal(await q('nav .bubble').count(),37);
     assert.equal(await q('nav [data-position="18"][data-key=clock][role=img]').count(),1);
-    assert.equal(await q('nav [data-key]:not(:disabled)').count(),32);
+    assert.equal(await q('nav [data-key]:not(:disabled)').count(),33);
     assert.equal(clockLoads,2);
     const mountedClock=await q('nav [data-key=clock]').elementHandle();
     releaseClock();
     await page.waitForTimeout(100);
     assert(await mountedClock.evaluate(node=>node.isConnected));
     assert(await page.evaluate(()=>{
-      const face=document.querySelector('[data-key=clock] text');
+      const face=document.querySelector('[data-key=clock]');
       Object.defineProperty(document,'hidden',{value:true,configurable:true});
       document.dispatchEvent(new Event('visibilitychange'));
-      face.textContent='--';
+      face.setAttribute('aria-label','--');
       delete document.hidden;
       document.dispatchEvent(new Event('visibilitychange'));
-      return face.textContent!=='--';
+      return /^Horloge · \d\d:\d\d$/.test(face.getAttribute('aria-label'));
     }));
     // Une coupure sur la dépendance commune doit permettre la reprise des quatre vues.
     await page.unroute('**/modules/additions/widget.js*');
@@ -787,7 +790,7 @@ async function check(name) {
       await page.clock.fastForward(30000);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     }
-    await q('nav [data-key=clock] text').first().waitFor();
+    await q('nav [data-key=clock] .matrix').waitFor();
     await page.waitForFunction(()=>document.querySelectorAll('nav [aria-haspopup]:not([data-key=alerts],[data-key=settings])').length===19);
     assert.equal(await q('nav [aria-haspopup]').count(),21);
     await page.waitForFunction(()=>[...document.styleSheets].some(s=>s.href?.includes('/plex/style.css')));

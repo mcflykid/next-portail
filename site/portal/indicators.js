@@ -58,7 +58,8 @@ export function renderDials(d,dials,selected) {
     button.title=stale?'Dernier relevé à '+new Date(stale*1000).toLocaleTimeString('fr-FR',{timeZone:zone}):'';
     try {
       // L’horloge et l’expiration du rapport ont leur propre cadence.
-      if((id==='clock' || id==='alerts') && widget?.dialView) return widget.dialView({button,d});
+      if(id==='clock')return widget?.dialView?.({button,calendar:dials.find(n=>n.dataset.key==='date')});
+      if(id==='alerts' && widget?.dialView) return widget.dialView({button,d});
       if(managed.has(id))return metric(button,id,d,portalClock);
       if(id==='weather' && managed.has('cpu'))return paintForecast(forecastView(null,now,zone));
       indicate(button,id,name,d,now,zone);

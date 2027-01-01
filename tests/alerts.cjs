@@ -141,10 +141,10 @@ async function geometry(page) {
   assert.deepEqual(result.lengths,result.vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4]);
   assert(result.ordered);
   assert.equal(result.clock,'clock');
-  assert.equal(result.decor,5);
-  assert.equal(result.keys.length,32);
-  assert.equal(new Set(result.keys).size,32);
-  for(const id of ['clock','weather','alerts','settings']) assert(result.keys.includes(id));
+  assert.equal(result.decor,4);
+  assert.equal(result.keys.length,33);
+  assert.equal(new Set(result.keys).size,33);
+  for(const id of ['clock','date','weather','alerts','settings']) assert(result.keys.includes(id));
   assert.equal(result.keys.at(-1),'alerts');
   assert.match(result.pair,/\bclock plex\b/);
   assert(result.fits && result.overflow<=1,'Grille hexagonale sans débordement');

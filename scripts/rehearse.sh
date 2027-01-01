@@ -323,6 +323,7 @@ async function grid(running,get,reference) {
   positions[4] = 'storage';
   positions[3] = reference ? 'plex' : 'settings';
   positions[12] = 'weather';
+  positions[14] = 'date';
   positions[18] = 'clock';
   positions[19] = reference ? 'settings' : 'plex';
   positions[36] = 'alerts';

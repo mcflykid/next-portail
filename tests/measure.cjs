@@ -41,17 +41,17 @@ function themeImage(name) {
   return fs.readFileSync(file);
 }
 
-// Le rang public compte les null. Le rang dans le manifeste réserve les
+// Le rang public compte les null et la case libre occupée par la date. Le rang dans le manifeste réserve les
 // cinq premières images aux cases libres, puis les suivantes aux absences.
 function gridService(catalog,read=themeImage) {
-  const positions=reference.map(id=>natives.includes(id) || catalog.has(id)?id:null);
+  const positions=reference.map(id=>natives.includes(id) || catalog.has(id)?id:null).with(14,'date');
   const files=new Map([[positionsPath,Buffer.from(JSON.stringify({positions}))]]);
   const {theme_decor:theme='espace'}=catalog.get('clock')?.interface?.apparence ?? {};
   assert(theme===null || ['espace','nature'].includes(theme),'Collection de démo inconnue');
   if (theme) {
     let rank=0,free=0,reserved=5;
     const number=i=>String(i).padStart(2,'0')+'.webp';
-    for (const [i,id] of positions.entries()) if (!id) {
+    for (const [i,id] of positions.entries()) if (!id || id==='date') {
       const image=reference[i]===null?++free:++reserved;
       files.set('/decors/'+theme+'/'+number(++rank),read(theme+'/'+number(image)));
     }
@@ -182,7 +182,7 @@ function alertProjection(demo) {
   const keys = [...catalog.keys()].filter(id => id !== 'additions').sort();
   const ids = keys.filter(id => id !== 'clock' && catalog.get(id).assets.includes('widget.js'));
   if (demo.grid) {
-    keys.push('settings');
+    keys.push('settings','date');
     keys.sort();
     assert.deepEqual(keys,demo.grid.positions.filter(Boolean).sort(),'Catalogue et cases actives incohérents');
   } else assert.equal(keys.length,31);
@@ -256,7 +256,7 @@ function phases({motion, dials, ids, grid}, {expected, priority, positions}, err
   if (positions) {
     assert.equal(dials,37,'Grille de démo incomplète');
     assert.deepEqual(ids,[...historicalIds,'alerts','settings'].sort(),'Fenêtres de démo inattendues');
-    assert.deepEqual(positions,positions.includes('github')?reference:reference.with(31,null),'Réservations de démo incorrectes');
+    assert.deepEqual(positions,(positions.includes('github')?reference:reference.with(31,null)).with(14,'date'),'Réservations de démo incorrectes');
     assert.deepEqual(grid.positions,positions,'Ordre des 37 cases incorrect');
     assert.deepEqual(grid.keys,positions.filter(Boolean),'Cadrans visibles incorrects');
     assert(grid.inert,'Décor actif ou case déplacée');

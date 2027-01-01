@@ -55,6 +55,7 @@ fn different_projections_hide_internal_configuration_and_do_not_persist_a_fallba
     assert_eq!(public["positions"][1], "ram");
     assert_eq!(public["positions"][3], "settings");
     assert_eq!(public["positions"][18], "clock");
+    assert_eq!(public["positions"][14], "date");
     let private = old.private();
     assert_eq!(private["positions"][0], "cpu");
     assert_eq!(private["libres"], json!([6, 9, 14, 28, 32]));
@@ -255,14 +256,20 @@ fn monitoring_sky_preserves_private_owners_and_locked_positions() {
     assert_eq!(slots[2], Value::Null);
     assert_eq!(slots[6], "moon");
     assert_eq!(slots[9], "tonight");
+    assert_eq!(slots[14], "date");
+    assert!(view.private()["positions"][14].is_null());
     assert!(public.get("libres").is_none());
     let mut old = view.settings.clone();
     assert_eq!(old.grid().unwrap().positions()[1], Some("ram"));
     old.positions.as_mut().unwrap().swap(1, 6);
     old.libres.as_mut().unwrap()[0] = 1;
+    old.libres.as_mut().unwrap().swap(2, 3);
     let updated = read(&normalized(&old).unwrap(), &catalog);
     let changed = updated.public_positions();
     assert_eq!(changed["positions"][6], "sun");
     assert_eq!(changed["positions"][1], "moon");
+    assert_eq!(changed["positions"][28], "date");
+    assert!(changed["positions"][14].is_null());
+    assert!(updated.private()["positions"][28].is_null());
     assert_eq!(updated.settings.grid().unwrap().positions()[6], Some("ram"));
 }

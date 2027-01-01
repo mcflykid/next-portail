@@ -10,7 +10,7 @@ const paths={
   cpu:'M1 12h6l3-9 4 18 3-9h6'
 };
 const known=new WeakMap();
-function paint(button,title,description,render){
+export function paint(button,title,description,render){
   const bubble=button?.firstElementChild;
   const outline=bubble?.querySelector('path.orbit-edge')?.getAttribute('d');
   if(!outline || !/^[a-z0-9., +\-]+$/i.test(outline))return;

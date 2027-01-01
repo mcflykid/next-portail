@@ -84,9 +84,10 @@ async function geometry(page) {
   assert.deepEqual(layout.rows,layout.vertical?[3,4,5,4,5,4,5,4,3]:[4,5,6,7,6,5,4]);
   assert.equal(layout.positions.length,37);
   assert.equal(layout.positions[18],'clock');
-  assert.equal(layout.positions.filter(v=>v===null).length,5);
-  assert.equal(Object.keys(layout.keys).length,32);
-  for(const id of ['clock','weather','alerts','settings']) assert.ok(layout.keys[id]);
+  assert.equal(layout.positions[14],'date');
+  assert.equal(layout.positions.filter(v=>v===null).length,4);
+  assert.equal(Object.keys(layout.keys).length,33);
+  for(const id of ['clock','date','weather','alerts','settings']) assert.ok(layout.keys[id]);
   assert(await page.locator('#pages').isHidden());
   assert.equal(await page.locator('#pages small').textContent(),'1/1');
   for (const [id,r] of Object.entries(layout.keys)) assert(r.fits,id);

@@ -33,6 +33,7 @@ export function edition(plan,visible) {
       positions[p.libres[0]]='moon';
       positions[p.libres[1]]='tonight';
     }
+    if(active.has('date'))positions[p.libres[2]]='date';
     return {positions,ordre};
   }
   if(!same(project().positions,visible))return;

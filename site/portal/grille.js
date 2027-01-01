@@ -11,8 +11,8 @@ export const reference=Object.freeze([
 export const longueurs=Object.freeze([4,5,6,7,6,5,4]);
 const natifs=['clock','settings','alerts','weather'];
 const ciel=['sun','moon','tonight'];
-// Ces deux places conservent leur rang de décor pour les autres illustrations.
-const libre=id=>id===null || id==='moon' || id==='tonight';
+// Ces trois places conservent leur rang de décor pour les autres illustrations.
+const libre=id=>id===null || id==='moon' || id==='tonight' || id==='date';
 let positions=reference;
 const disponibles=new Map(),retires=new Set();
 
@@ -83,12 +83,15 @@ function decoration(index,plan) {
 export function disposition(ids) {
   let plan=positions;
   // Démarrage sans /api/positions. Ne déplacer aucune réservation masquée.
-  if(plan===reference && ids.has('sun')) {
+  if(plan===reference && (ids.has('sun') || ids.has('date'))) {
     plan=reference.slice();
-    const [moon,tonight]=plan.flatMap((id,i)=>id===null?[i]:[]);
-    plan[plan.indexOf('ram')]='sun';
-    plan[moon]='moon';
-    plan[tonight]='tonight';
+    const [moon,tonight,date]=plan.flatMap((id,i)=>id===null?[i]:[]);
+    if(ids.has('sun')){
+      plan[plan.indexOf('ram')]='sun';
+      plan[moon]='moon';
+      plan[tonight]='tonight';
+    }
+    if(ids.has('date'))plan[date]='date';
   }
   return plan.map(id=>id!==null && ids.has(id)?id:null);
 }
@@ -159,7 +162,7 @@ export function appliquerPositions(value,rangs=null) {
   const seen=new Set();
   for(const id of value){
     if(id===null)continue;
-    if((!reference.includes(id) && !ciel.includes(id)) || seen.has(id))return false;
+    if((!reference.includes(id) && !ciel.includes(id) && id!=='date') || seen.has(id))return false;
     seen.add(id);
   }
   if(!natifs.every(id=>seen.has(id)))return false;

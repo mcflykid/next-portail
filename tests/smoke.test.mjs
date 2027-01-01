@@ -57,9 +57,9 @@ const sample = keys => JSON.stringify({
   versions:{additions:1,plex:1,releases:1,requests:1}
 });
 const dials = 'cpu ram raid settings storage dockhand - beszel freebox-delta - homebridge myelectricaldata weather freetv - dsm tautulli releases clock plex seerr bookorbit agregarr freshrss posterizarr radarr sonarr c411 - prowlarr deemix github - cloudflare airvpn c411-site alerts'.split(' ');
-const demoGrid = JSON.stringify({positions:dials.map(id=>id==='-'?null:id)});
+const demoGrid = JSON.stringify({positions:dials.map(id=>id==='-'?null:id).with(14,'date')});
 const grid = (...extra) => JSON.stringify({positions:dials.map((id,i)=>
-  ({1:'sun',6:'moon',9:'tonight'})[i] ??
+  ({1:'sun',6:'moon',9:'tonight',14:'date'})[i] ??
   (['clock','weather','alerts','settings','cpu','storage',...extra].includes(id) ? id : null))});
 const failure502 = {level:'error',logger:'http.log.error',status:502,
   msg:'dial unix /tmp/absente-smoke.sock: connect: no such file or directory'};
@@ -179,6 +179,7 @@ case "$1" in
           minimal-private-slots) echo fault >> "$LOG"; echo '${grid().slice(0,-1)},"libres":[6,9,14,28,32]}' ;;
           minimal-old-ram) echo fault >> "$LOG"; echo '${grid().replace('"sun"','"ram"')}' ;;
           minimal-missing-moon) echo fault >> "$LOG"; echo '${grid().replace('"moon"','null')}' ;;
+          minimal-missing-date) echo fault >> "$LOG"; echo '${grid().replace('"date"','null')}' ;;
           minimal-hidden-plex) echo fault >> "$LOG"; echo '${grid('plex')}' ;;
           partial-missing-cpu) echo fault >> "$LOG"; echo '${grid('github').replace('"cpu"','null')}' ;;
           demo-missing-alerts) echo fault >> "$LOG"; echo '${demoGrid.replace('"alerts"','null')}' ;;
@@ -327,7 +328,7 @@ test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les 
 });
 
 for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',
-  'private-slots','old-ram','missing-moon','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
+  'private-slots','old-ram','missing-moon','missing-date','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
   'log-error','log-signal','logs-cut']) {
   test('smoke refuse un résultat incomplet et protège les autres conteneurs · '+failure, t => {
     const result = run(t,'smoke',failure);
@@ -587,6 +588,7 @@ function fakeRehearsal(candidate) {
         positions[moved?6:9]='tonight';
         positions[4]='storage';
         positions[12]='weather';
+        positions[14]='date';
         positions[18]='clock';
         positions[36]='alerts';
         return {positions};

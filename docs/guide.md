@@ -135,7 +135,7 @@ Pour annuler les modifications, interrompez les éditions, sauvegardez le fichie
 
 ## Personnaliser la grille
 
-La grille compte **37 positions** en sept rangées de 4, 5, 6, 7, 6, 5 et 4 cases. Sur téléphone en portrait, les mêmes positions suivent neuf rangées. L’horloge reste au centre. En mode géré, Soleil prend la place de l’ancien cadran RAM. Lune et Ce soir suivent les deux premières des cinq positions libres. Les trois autres et les réservations des modules absents gardent leur décor.
+La grille compte **37 positions** en sept rangées de 4, 5, 6, 7, 6, 5 et 4 cases. Sur téléphone en portrait, les mêmes positions suivent neuf rangées. L’horloge reste au centre. En mode géré, Soleil prend la place de l’ancien cadran RAM. Lune et Ce soir suivent les deux premières des cinq positions libres. Date occupe toujours la troisième case libre et partage le fuseau de l’horloge. Les deux dernières et les réservations des modules absents gardent leur décor.
 
 La signature noire et or **NEXT PORTAIL** et son abeille apparaissent par défaut en haut à gauche, hors des 37 cases. Pour la remplacer, déposez dans AppData un `logo.webp` ou `logo.png` fixe de 1 Mio au maximum et de 1 024 pixels par côté au plus. Le Portail essaie le WebP en premier et ne publie que les pixels réencodés en PNG. Si toutes les images fournies sont invalides, une signature neutre les remplace. Retirez les fichiers pour revenir à l’abeille. Le marqueur `logo.next` contenant `next-portail` utilisé en 0.5.0 reste accepté.
 
@@ -144,7 +144,7 @@ La signature noire et or **NEXT PORTAIL** et son abeille apparaissent par défau
 Dans **Réglages**, passez d’une page à l’autre avec les flèches du bas. Le nombre de pages dépend de l’espace disponible. Les changements sur toutes les pages restent en mémoire jusqu’au clic sur **Enregistrer**. Au bout de cinq minutes au plus, les champs sont masqués. **Vérifier la session** retrouve vos saisies si la fenêtre est restée ouverte et si la session et la configuration n’ont pas changé. **Annuler** ferme la fenêtre sans écrire. La déconnexion ferme la session privée.
 
 1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, la matière, le décor, l’éclairage et la lueur. Les autres réglages d’apparence permettent de choisir la couleur de fond, l’accent des commandes, le flou derrière les fenêtres et l’espacement des tuiles. La grille limite l’écart visible selon la taille de l’écran. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
-2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cadrans du ciel et les décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
+2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Vous pouvez déplacer Date, les cadrans du ciel et les décors libres. L’horloge et les réservations des modules indisponibles restent fixes.
 3. Choisissez **Verrouiller et enregistrer** pour conserver la disposition commune, ou **Annuler** pour revenir au point de départ. Après un conflit, une expiration ou une réponse incertaine, relisez la grille avant toute autre édition.
 
 Les raccourcis déjà publics restent accessibles dans le menu de **Réglages** par clic droit, appui long ou Maj + F10. Aucune connexion supplémentaire au portail n’est nécessaire pour les suivre. Chaque service garde ses protections. La liste apparaît seulement si elle contient des liens. Seul le propriétaire modifie ces liens dans le YAML privé.
@@ -194,7 +194,7 @@ alertes:
 - Sans `positions` ni `libres`, le portail utilise la disposition initiale. À la racine du YAML, `positions` contient une fois chacun des 32 identifiants, même pour les modules absents, et cinq valeurs `null`. Gardez `clock` à l’indice 18 en comptant depuis zéro. Avec `positions`, la liste `libres` ordonne les cinq indices vides. Si elle manque, l’ordre croissant s’applique.
 - Retirer une entrée de `modules` arrête ses collectes propres. Les sources communes restent actives pour leurs autres utilisateurs. Un raccourci indépendant n’interroge aucun service.
 
-Le liseré apparaît au survol, à l’appui ou au focus clavier. Il est jaune pour Horloge, Météo, Alertes et Réglages, violet pour les services du serveur et Sorties, rouge pour le réseau local et bleu pour Internet. Le champ `couleur` du module et la lueur du fond ne changent pas ces repères. La cloche indique l’état du bilan. Un simple lien ne suffit pas pour afficher « Sain ».
+Le liseré apparaît au survol, à l’appui ou au focus clavier. Il est jaune pour Horloge, Date, Météo, Alertes et Réglages, violet pour les services du serveur et Sorties, rouge pour le réseau local et bleu pour Internet. Le champ `couleur` du module et la lueur du fond ne changent pas ces repères. La cloche indique l’état du bilan. Un simple lien ne suffit pas pour afficher « Sain ».
 
 ## Fonds et icônes personnels
 
@@ -217,7 +217,7 @@ Dans le dossier de données monté sur `/appdata`, créez si nécessaire les sou
 | `backgrounds/` | `graphite.jpg` | JPEG, PNG ou WebP fixe de 4 Mio au plus, au maximum 2 560 pixels par côté et 2 560 000 pixels en tout. |
 | `themes/` | `themes/foret/theme.yaml` | Une collection par dossier avec 36 images WebP fixes numérotées de `01.webp` à `36.webp`. |
 
-L’horloge dessine directement l’heure et la date. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel. Pour DSM en PNG et Cloudflare en SVG, le portail affiche le logo personnel dans un cercle et l’agrandit légèrement. Centrez le dessin et gardez une marge autour des éléments importants.
+L’horloge dessine l’heure et la date dans deux alvéoles distinctes. Elle ignore les fichiers d’icône à son nom. Les autres tuiles de module peuvent recevoir un logo personnel. Pour DSM en PNG et Cloudflare en SVG, le portail affiche le logo personnel dans un cercle et l’agrandit légèrement. Centrez le dessin et gardez une marge autour des éléments importants.
 
 Pour choisir la photo, ajoutez `image_fond: graphite.jpg` sous `apparence`. Utilisez uniquement le nom du fichier. Avant l’extension en minuscules, utilisez 1 à 48 lettres minuscules sans accent, chiffres, tirets ou tirets bas. Commencez par une lettre ou un chiffre. Une image valide remplace entièrement le fond intégré, sans texture ni lumière ajoutée. Retirez le réglage ou le fichier pour retrouver la matière et le mouvement choisis.
 
@@ -228,7 +228,7 @@ Le portail reconstruit les images avant de les servir. Les formats animés, les 
 Préparez le dossier complet hors de `themes/`, puis déplacez-le dans ce répertoire. Utilisez au plus 32 caractères pour son identifiant, avec une lettre minuscule ASCII initiale, puis des lettres minuscules ASCII, des chiffres ou des tirets. Les noms et identifiants Espace et Nature sont réservés. Le portail refuse aussi les identifiants `null`, `true`, `false`, `yes`, `no`, `on`, `off`, `constructor` et `prototype`.
 
 - Copiez le [manifeste Espace](../site/themes/espace/theme.yaml) comme modèle de `theme.yaml` en UTF-8, limité à 4 Kio. Remplacez `name` par un nom distinct de 48 caractères au plus, commençant par une lettre. Deux collections au même nom, même avec une casse différente, sont écartées. Dans `order`, listez chacun des 36 fichiers une seule fois dans l’ordre souhaité. Gardez ces deux champs seuls, sans tabulations.
-- Les cinq premières illustrations suivent l’ordre de `libres`. Les suivantes occupent les emplacements réservés aux modules absents ou désactivés, dans l’ordre de la grille.
+- Les cinq premières illustrations suivent l’ordre de `libres`. Lune, Ce soir et Date conservent le rang de leur illustration sans l’afficher. Les suivantes occupent les emplacements réservés aux modules absents ou désactivés, dans l’ordre de la grille.
 - Utilisez des images fixes de **362 × 362 px**, sans métadonnées. Les limites s’appliquent aux sources et aux images reconstruites, à raison de 600 Kio par image et 12 Mio pour les 36. Gardez au plus 12 collections personnelles et 128 entrées dans `themes/`. Dépasser ces deux dernières limites, même une seule, écarte le catalogue personnel.
 - Sélectionnez la collection dans **Réglages** ou indiquez son dossier dans `theme_decor`. Le portail publie les décors utilisés du thème actif. Si le thème choisi manque, il essaie Espace, puis le premier identifiant installé dans l’ordre lexical, puis la matière seule. La préférence reste disponible pour la réinstallation.
 

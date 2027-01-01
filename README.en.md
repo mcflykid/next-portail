@@ -44,7 +44,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. The demo grid has 37 positions. Clock stays in the center. Clock, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
+Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. The demo grid has 37 positions. Clock stays in the center. Clock, Date, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
 
 To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Add public shortcuts or modules in `config.yaml`. Include [Alerts](docs/modules/alerts.md) in `modules` to generate the report. Keep credentials and collection URLs in `.env`.
 
