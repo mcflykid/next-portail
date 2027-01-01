@@ -8,7 +8,7 @@ Gardez l’heure du portail sous les yeux, même si votre appareil est réglé s
 
 ## Sur la grille
 
-L’horloge reste au centre des 37 positions, même en mode déplacement. L’heure est centrée au-dessus de la date, alignée sur les titres des autres tuiles. Le jour et le mois sont abrégés en français. Le lecteur d’écran annonce la date complète. Le clic et le toucher n’ouvrent rien.
+L’horloge reste au centre des 37 positions, même en mode déplacement. Les chiffres de l’heure restent au centre de la tuile. La date apparaît juste en dessous. Le jour et le mois sont abrégés en français. Le lecteur d’écran annonce la date complète. Le clic et le toucher n’ouvrent rien.
 
 Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 
@@ -16,7 +16,7 @@ Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
 
 Horloge, [Météo](weather.md), [Alertes](alerts.md) et Réglages gardent leur tuile à bord jaune. Conservez les entrées `clock` et `weather` dans le YAML. Dans `.env`, `TZ` choisit le fuseau IANA, par défaut `Europe/Paris`. Ni compte ni API.
 
-Le navigateur utilise son heure locale et la convertit dans le fuseau du portail chaque seconde tant que la page reste visible. Aucun état de collecte. En cas de décalage, vérifiez l’horloge de l’appareil et `TZ`.
+Sur la page visible, le navigateur vérifie l’heure chaque seconde et actualise l’affichage au changement de minute dans le fuseau du portail. Au retour de veille, il rattrape le temps écoulé. Aucun état de collecte. En cas de décalage, vérifiez l’horloge de l’appareil et `TZ`.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

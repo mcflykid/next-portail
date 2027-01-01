@@ -88,14 +88,18 @@ function geometry(compact) {
         const time=node.querySelector('.dial text');
         check(visible(time) && /^\d{2}:\d{2}$/.test(time.textContent),'Heure française absente');
         check(/^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\. \d{1,2} [a-zéû]+\.?$/u.test(
-          node.querySelector('.caption').textContent),'Date française sur la ligne de titre');
+          node.querySelector('.caption').textContent),'Date française sous l’heure');
       }
       const title=node.querySelector('.caption');
       check(visible(title) && title.innerText.trim(),id+' · titre absent');
       const t=title.getBoundingClientRect();
       near(t.left+t.width/2,x,id+' · centrage du titre');
-      check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
-      near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+      if(id==='clock') {
+        near(t.top-r.top,r.height*.64,'Horloge · placement de la date');
+      }else{
+        check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
+        near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+      }
       check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
         title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
       const range=document.createRange();
