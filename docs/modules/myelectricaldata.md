@@ -10,6 +10,8 @@ Consultez la consommation des sept journées qui précèdent aujourd’hui et re
 
 En mode géré, la tuile lilas affiche le total des sept jours civils terminés hier, en kWh. La courbe s’interrompt à chaque jour absent et le total devient indisponible. Un zéro mesuré compte dans le total. Cliquez sur la tuile ou utilisez Entrée pour ouvrir directement le service configuré dans un nouvel onglet.
 
+Après minuit, tant que la dernière lecture reste fraîche, la courbe conserve les six jours qui font toujours partie de la semaine. Si le relevé d’hier manque, la tuile affiche « Incomplet » et un tiret à la place du total. Le total revient dès que les sept journées sont disponibles.
+
 Dans la démo, touchez une barre ou utilisez les flèches, Début ou Fin pour consulter une journée. La couleur situe la consommation par rapport à la moyenne des sept jours.
 
 La [fenêtre de démonstration](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. En mode géré, la tuile n’ouvre aucune fenêtre intermédiaire.

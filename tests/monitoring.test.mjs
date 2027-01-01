@@ -479,6 +479,41 @@ test('Électricité • la veille locale fixe les sept jours, même au changemen
   assert.equal(read().date,'Indisponible');
 });
 
+test('Électricité • minuit conserve les six jours communs sans publier un total décalé',()=>{
+  for(const [stamp,oldEnd,newEnd] of [
+    ['2027-01-01T23:09:05Z','2026-12-31','2027-01-01'],
+    ['2026-03-29T22:04:00Z','2026-03-28','2026-03-29'],
+    ['2026-10-25T23:04:00Z','2026-10-24','2026-10-25']
+  ]){
+    const now=Date.parse(stamp),at=now/1000;
+    const sample={end:oldEnd,days:[7500,0,3200,1800,1200,4000,800]};
+    const data={timestamp:at-1,observed:{myelectricaldata:at-1000},myelectricaldata:sample};
+    const read=()=>energyWeek(data,now,'Europe/Paris');
+    const overlap=[0,3200,1800,1200,4000,800,null];
+    assert.deepEqual(read(),{value:'—',days:overlap,date:'Incomplet'});
+    assert.deepEqual(read().days,overlap,'aucune mutation de la fiche en cache');
+    sample.days[2]=null;
+    assert.deepEqual(read().days,overlap.with(1,null),'aucun trou comblé');
+    sample.days=[7500,null,null,null,null,null,null];
+    assert.deepEqual(read(),{value:'—',days:[],date:'Indisponible'});
+    sample.days=overlap;
+    sample.end='2026-01-01';
+    assert.deepEqual(read().days,[],'données trop anciennes');
+    sample.end=oldEnd;
+    data.observed.myelectricaldata=at-1861;
+    assert.equal(read().date,'Indisponible');
+    data.observed.myelectricaldata=at-1;
+    assert.equal(read().date,'Ancien','date incohérente avec une lecture de ce matin');
+    sample.end=newEnd;
+    data.status={myelectricaldata:{state:'partial'}};
+    assert.deepEqual(read(),{value:'—',days:overlap,date:'Incomplet'});
+    sample.days[6]=0;
+    assert.equal(read().value,'11,0','dernier jour mesuré à zéro');
+    data.failures={myelectricaldata:true};
+    assert.deepEqual(read().days,[]);
+  }
+});
+
 import {forecastView,paintForecast} from '../site/portal/cadrans.js';
 
 test('Ciel • les créneaux viennent de la même fiche et respectent le fuseau de la grille',()=>{

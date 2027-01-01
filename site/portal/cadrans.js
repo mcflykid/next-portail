@@ -119,7 +119,15 @@ export function energyWeek(data,now,zone){
   const today=day(Math.floor(now/1000),zone);
   if(!today || typeof end!=='string')return missing;
   const last=Date.parse(today+'T00:00:00Z')-86400000;
-  if(end!==new Date(last).toISOString().slice(0,10))return {...missing,date:'Ancien'};
+  const yesterday=new Date(last).toISOString().slice(0,10);
+  if(end!==yesterday){
+    // Entre minuit local et la prochaine lecture, les six derniers jours du
+    // relevé encore frais appartiennent toujours à la semaine affichée.
+    if(day(data.observed.myelectricaldata,zone)!==yesterday ||
+       end!==new Date(last-86400000).toISOString().slice(0,10))return {...missing,date:'Ancien'};
+    const overlap=days.slice(1).concat(null);
+    return overlap.some(Number.isSafeInteger)?{...missing,date:'Incomplet',days:overlap}:missing;
+  }
   if(days.includes(null))return {...missing,date:'Incomplet',days};
   const sum=days.reduce((a,b)=>a+b,0);
   if(!Number.isSafeInteger(sum))return missing;
