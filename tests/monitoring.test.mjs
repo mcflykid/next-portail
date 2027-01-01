@@ -124,6 +124,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     globalThis.fetch=original;
   });
   const calls=[];
+  t.mock.timers.enable({apis:['setTimeout']});
   let locked=false,enabled=false,conflict=false;
   const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
@@ -263,6 +264,44 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,false);
   assert.equal(rows.children.length,2);
+  const direct=globalThis.fetch;
+  let aborts=0;
+  const stalled=signal=>new Promise((resolve,reject)=>{
+    signal.addEventListener('abort',()=>{aborts++;reject(new DOMException('Annulé','AbortError'));},{once:true});
+  });
+  // Un serveur peut envoyer les en-têtes mais ne jamais terminer le corps.
+  globalThis.fetch=async (url,{signal})=>({status:200,json:()=>stalled(signal)});
+  void dom.period.onchange();
+  await tick();
+  t.mock.timers.tick(9999);
+  assert.match(dom.empty.textContent,/Lecture/);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.equal(aborts,1);
+  assert.equal(dom.empty.textContent,'Historique indisponible.');
+  assert.equal(dom.monitor.hidden,false);
+  globalThis.fetch=(url,{signal})=>stalled(signal);
+  void dom.refresh.onclick();
+  t.mock.timers.tick(10000);
+  await tick();
+  assert.equal(aborts,2);
+  assert.equal(dom.monitor.hidden,true);
+  assert.match(dom.status.textContent,/Monitoring indisponible/);
+  void dom.refresh.onclick();
+  globalThis.fetch=direct;
+  await dom.refresh.onclick();
+  assert.equal(aborts,3);
+  assert.equal(dom.monitor.hidden,false);
+  assert.equal(rows.children.length,2);
+  assert.doesNotMatch(dom.status.textContent,/indisponible/);
+  globalThis.fetch=(url,{signal})=>stalled(signal);
+  void dom.period.onchange();
+  window.dispatchEvent(new Event('pagehide'));
+  await tick();
+  assert.equal(aborts,4);
+  assert.equal(dom.status.textContent,'');
+  assert.equal(dom.empty.textContent,'');
+  globalThis.fetch=direct;
   locked=true;
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,true);

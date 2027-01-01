@@ -166,6 +166,7 @@ function install(){
   }
   function hide(){
     request?.abort();
+    request=null;
     clearTimeout(timer);
     clearTimeout(expiry);
     if(series.value)selected=series.value;
@@ -191,12 +192,16 @@ function install(){
     }else status.textContent='Session terminée. Reconnectez-vous dans Réglages, puis rouvrez le monitoring.';
     return true;
   }
-  async function get(path,signal){
-    const response=await fetch('/api/monitoring/'+path,{method:'GET',signal,cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
-    if(response.status!==200)throw Object.assign(Error('unavailable'),{status:response.status});
-    const data=await response.json();
-    if(signal.aborted)throw Error();
-    return data;
+  async function get(path,task){
+    // Borner aussi la réception du corps après les en-têtes.
+    const {signal}=task, deadline=setTimeout(()=>task.abort(),10000);
+    try{
+      const response=await fetch('/api/monitoring/'+path,{method:'GET',signal,cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
+      if(response.status!==200)throw Object.assign(Error('unavailable'),{status:response.status});
+      const data=await response.json();
+      if(signal.aborted)throw Error();
+      return data;
+    }finally{clearTimeout(deadline)}
   }
   function rows(){
     const body=byId('values');
@@ -226,18 +231,18 @@ function install(){
   function controller(){
     request?.abort();
     request=new AbortController();
-    return request.signal;
+    return request;
   }
   async function plot(){
     cleanGraph();
-    const key=series.value,signal=controller();
+    const key=series.value,task=controller();
     const option=series.selectedOptions[0];
     unit=option.dataset.unit;
     byId('metric').textContent=option.textContent+(unit?' · '+unit:'');
     byId('empty').textContent='Lecture de l’historique…';
     for(const button of byId('overview').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.key===key));
     try{
-      values=seriesData(await get(section+'/'+key+'/'+period.value,signal));
+      values=seriesData(await get(section+'/'+key+'/'+period.value,task));
       if(!values.points.length){byId('empty').textContent='Aucun relevé sur cette période.';return;}
       byId('empty').textContent='';
       byId('legend').textContent=stamp(values.from)+' – '+stamp(values.to-1)+' · '+zone+
@@ -250,7 +255,7 @@ function install(){
       graph.hidden=false;
       redraw();
     }catch(error){
-      if(signal.aborted||refused(error.status))return;
+      if(task!==request||refused(error.status))return;
       byId('empty').textContent='Historique indisponible.';
     }
   }
@@ -347,11 +352,11 @@ function install(){
     const old=section===next ? selected : '';
     selected='';
     section=next;
-    const signal=controller();
+    const task=controller();
     const started=performance.now();
     status.textContent='Lecture des mesures…';
     try{
-      const data=await get(section,signal);
+      const data=await get(section,task);
       const left=Math.floor(data.reste_ms-(performance.now()-started));
       if(!(left>0&&left<=300000))return refused(401);
       timer=setTimeout(()=>{
@@ -398,7 +403,7 @@ function install(){
       monitor.hidden=false;
       await plot();
     }catch(error){
-      if(signal.aborted||refused(error.status))return;
+      if(task!==request||refused(error.status))return;
       hide();
       status.textContent='Monitoring indisponible. Réessayez dans quelques instants.';
     }
