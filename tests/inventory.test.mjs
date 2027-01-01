@@ -213,7 +213,7 @@ function fixture(t,arch='arm64',failure='') {
   fs.writeFileSync(join(scripts,'sbom.mjs'),`
     import assert from 'node:assert/strict';
     export function checkSBOM(bytes,proof) {
-      assert.deepEqual(proof,${JSON.stringify({arch,config,revision,version,layer})});
+      assert.deepEqual(proof,${JSON.stringify({probe:false,arch,config,revision,version,layer})});
       assert(bytes.equals(Buffer.from(${JSON.stringify(document)})));
       if (${phase === 'check' || phase === 'multiple'}) process.kill(process.pid,${JSON.stringify(signal)});
       return 'sbom=${sbom}';

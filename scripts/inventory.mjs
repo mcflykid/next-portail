@@ -120,6 +120,8 @@ const archiveCheck = 'contrôle de l’archive Docker';
 let phase = 'arguments et destination';
 
 async function inventory(args) {
+  const probe=args[0]==='--sonde';
+  if(probe)args.shift();
   check(args.length === 7);
   const [tar,meta,inspect,arch,revision,version,output] = args;
   const destination = resolve(output);
@@ -129,9 +131,9 @@ async function inventory(args) {
   const build = snapshot(meta);
   const inspection = snapshot(inspect);
   phase = archiveCheck;
-  const scan = scanImage(archive.bytes);
+  const scan = scanImage(archive.bytes,undefined,probe);
   phase = 'concordance des preuves de construction';
-  const proof = imageProof({scan,build:metadata(build.bytes),
+  const proof = imageProof({probe,scan,build:metadata(build.bytes),
     inspection:metadata(inspection.bytes),arch,revision,version});
   phase = 'préparation de Syft';
   const toolUnchanged = watch(syft);
@@ -149,7 +151,7 @@ async function inventory(args) {
       await checkpoint();
       phase = 'exécution de Syft';
       await runSyft(work,['scan','docker-archive:'+source,'--platform','linux/'+arch,
-        '--source-name','next-portail-'+arch,'--source-version',[version,revision,proof.config.slice(7)].join('-'),
+        '--source-name',(probe?'next-sonde-':'next-portail-')+arch,'--source-version',[version,revision,proof.config.slice(7)].join('-'),
         '-o','spdx-json='+result]);
       toolUnchanged();
       unchanged();
@@ -158,7 +160,7 @@ async function inventory(args) {
       phase = 'validation du rapport SPDX';
       const report = snapshot(result);
       check(stat(result).nlink === 1n);
-      const line = checkSBOM(report.bytes,{arch,revision,version,config:proof.config,layer:proof.binary_layer});
+      const line = checkSBOM(report.bytes,{probe,arch,revision,version,config:proof.config,layer:proof.binary_layer});
       check(line === 'sbom=sha256:'+createHash('sha256').update(report.bytes).digest('hex'));
       report.verify();
       archive.verify();

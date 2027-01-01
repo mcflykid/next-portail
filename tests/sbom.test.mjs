@@ -21,21 +21,25 @@ const purl = referenceLocator=>({referenceType:'purl',referenceCategory:'PACKAGE
 
 // Les métadonnées et les liens sont fictifs. Seuls les inventaires publics des
 // paquets proviennent des notices. Aucune archive du banc n’entre dans les tests.
-function fixture(architecture=arch) {
-  const name = 'next-portail-'+architecture;
+function fixture(architecture=arch,probe=false) {
+  const name = (probe?'next-sonde-':'next-portail-')+architecture;
   const root = {name,SPDXID:'SPDXRef-DocumentRoot-Image-'+name,primaryPackagePurpose:'CONTAINER',
     versionInfo:[version,revision,config.slice(7)].join('-'),
     checksums:[{algorithm:'SHA256',checksumValue:digest}],
     externalRefs:[purl('pkg:oci/'+name+'@sha256%3A'+digest+'?arch='+architecture)]};
   const binary = {fileName:'usr/local/bin/next-portal',SPDXID:'SPDXRef-File-usr-local-bin-next-portal-0123456789abcdef',
     comment:'layerID: '+layer,checksums:[{algorithm:'SHA1',checksumValue:'0'.repeat(40)}]};
+  if(probe){
+    binary.fileName='usr/local/bin/next-sonde';
+    binary.SPDXID=binary.SPDXID.replace('next-portal','next-sonde');
+  }
   const apk = {fileName:'lib/apk/db/installed',SPDXID:'SPDXRef-File-apk'};
   const caddy = {fileName:'usr/bin/caddy',SPDXID:'SPDXRef-File-caddy'};
   const doc = {spdxVersion:'SPDX-2.3',dataLicense:'CC0-1.0',name,SPDXID:'SPDXRef-DOCUMENT',
     documentNamespace:'https://anchore.com/syft/image/'+name+'-63a91df4-55c7-4c5f-9cbc-4c8832a9eb2a',
     creationInfo:{licenseListVersion:'3.29',creators:['Organization: Anchore, Inc','Tool: syft-1.58.0'],
       created:'2026-01-21T12:34:56Z'},
-    packages:[root],files:[binary,apk,caddy],hasExtractedLicensingInfos:[],relationships:[]};
+    packages:[root],files:probe?[binary,apk]:[binary,apk,caddy],hasExtractedLicensingInfos:[],relationships:[]};
   const link = (a,b,kind)=>doc.relationships.push({
     spdxElementId:a.SPDXID,relatedSpdxElement:b.SPDXID,relationshipType:kind});
   link(doc,root,'DESCRIBES');
@@ -48,6 +52,14 @@ function fixture(architecture=arch) {
     doc.packages.push(item);
     link(root,item,'CONTAINS');
     link(item,source,'OTHER');
+  }
+  if(probe){
+    for(const row of readFileSync('tools/sources/sonde/packages.tsv','utf8').trimEnd().split('\n')){
+      const [key,number]=row.split('\t');
+      add(key,number,apk);
+    }
+    assert.equal(doc.packages.length,20);
+    return doc;
   }
   const alpine = readFileSync('licenses/alpine-3.24.4-NOTICE.txt','utf8').split('\n\n')
     .find(block=>block.startsWith('alpine-baselayout\t'));
@@ -72,6 +84,18 @@ const approved = {
 };
 
 for (const architecture of ['amd64','arm64']) {
+  test('Sonde • rapport, programme et inventaire distincts · '+architecture,()=>{
+    const profiles={
+      amd64:'4f52b8d1227f80b71e55020ec9e4c0d892dadd7737517e31e37913101a340f9e',
+      arm64:'2baa42128bc72445b5e53a6ef363c967bd479489fc1e95ad8f0d15997821debb'
+    };
+    const doc=fixture(architecture,true),data=bytes(doc),proofHere={...proof,arch:architecture,probe:true};
+    assert.equal(checkSBOM(data,proofHere,profiles),'sbom=sha256:'+sha(data));
+    assert.throws(()=>checkSBOM(data,{...proofHere,probe:false},profiles));
+    assert.throws(()=>checkSBOM(bytes(fixture(architecture)),proofHere,approved));
+    doc.packages.find(pkg=>pkg.name==='smartmontools').versionInfo='7.4-r1';
+    assert.throws(()=>checkSBOM(bytes(doc),proofHere,profiles));
+  });
   test('le résultat est exclusivement le SHA-256 des octets reçus · '+architecture,()=>{
     const data = bytes(fixture(architecture));
     assert.equal(checkSBOM(data,{...proof,arch:architecture},approved),'sbom=sha256:'+sha(data));
