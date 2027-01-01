@@ -317,7 +317,9 @@ mv /out/config.next /out/config.yaml`);
 async function grid(running,get,reference) {
   const positions = Array(37).fill(null);
   positions[0] = 'cpu';
-  positions[1] = 'ram';
+  positions[1] = 'sun';
+  positions[reference ? 9 : 6] = 'moon';
+  positions[reference ? 6 : 9] = 'tonight';
   positions[4] = 'storage';
   positions[3] = reference ? 'plex' : 'settings';
   positions[12] = 'weather';

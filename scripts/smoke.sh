@@ -347,9 +347,12 @@ try {
     null,'prowlarr','deemix','github',null,
     'cloudflare','airvpn','c411-site','alerts'
   ];
-  const active = ['settings','clock','weather','alerts','cpu','ram','storage'];
+  const active = ['settings','clock','weather','alerts','cpu','storage'];
   if (mode === 'partial') active.push('github');
   const positions = slots.map(slot=>mode === 'demo' || active.includes(slot) ? slot : null);
+  // La grille privée garde son emplacement RAM. La projection gérée le
+  // réutilise pour le soleil puis affecte les deux premiers emplacements libres.
+  if (mode !== 'demo') Object.assign(positions,{1:'sun',6:'moon',9:'tonight'});
   const appearance = get('modules/clock/module.json').interface.apparence;
   if (appearance.theme_decor !== 'espace' || appearance.couleur_lueur !== 'jaune' ||
       JSON.stringify(get('api/positions')) !== JSON.stringify({positions})) throw Error();

@@ -57,8 +57,10 @@ const sample = keys => JSON.stringify({
   versions:{additions:1,plex:1,releases:1,requests:1}
 });
 const dials = 'cpu ram raid settings storage dockhand - beszel freebox-delta - homebridge myelectricaldata weather freetv - dsm tautulli releases clock plex seerr bookorbit agregarr freshrss posterizarr radarr sonarr c411 - prowlarr deemix github - cloudflare airvpn c411-site alerts'.split(' ');
-const grid = (...extra) => JSON.stringify({positions:dials.map(id =>
-  ['clock','weather','alerts','settings','cpu','ram','storage',...extra].includes(id) && id!=='-' ? id : null)});
+const demoGrid = JSON.stringify({positions:dials.map(id=>id==='-'?null:id)});
+const grid = (...extra) => JSON.stringify({positions:dials.map((id,i)=>
+  ({1:'sun',6:'moon',9:'tonight'})[i] ??
+  (['clock','weather','alerts','settings','cpu','storage',...extra].includes(id) ? id : null))});
 const failure502 = {level:'error',logger:'http.log.error',status:502,
   msg:'dial unix /tmp/absente-smoke.sock: connect: no such file or directory'};
 const smoke = `#!/bin/sh
@@ -175,12 +177,14 @@ case "$1" in
       */api/positions)
         case "$mode-$FAILURE" in
           minimal-private-slots) echo fault >> "$LOG"; echo '${grid().slice(0,-1)},"libres":[6,9,14,28,32]}' ;;
+          minimal-old-ram) echo fault >> "$LOG"; echo '${grid().replace('"sun"','"ram"')}' ;;
+          minimal-missing-moon) echo fault >> "$LOG"; echo '${grid().replace('"moon"','null')}' ;;
           minimal-hidden-plex) echo fault >> "$LOG"; echo '${grid('plex')}' ;;
           partial-missing-cpu) echo fault >> "$LOG"; echo '${grid('github').replace('"cpu"','null')}' ;;
-          demo-missing-alerts) echo fault >> "$LOG"; echo '${grid(...dials).replace('"alerts"','null')}' ;;
+          demo-missing-alerts) echo fault >> "$LOG"; echo '${demoGrid.replace('"alerts"','null')}' ;;
           minimal-*) echo '${grid()}' ;;
           partial-*) echo '${grid('cpu','github')}' ;;
-          demo-*) echo '${grid(...dials)}' ;;
+          demo-*) echo '${demoGrid}' ;;
         esac
         exit 0 ;;
       */modules/clock/module.json)
@@ -322,7 +326,7 @@ test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les 
 });
 
 for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',
-  'private-slots','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
+  'private-slots','old-ram','missing-moon','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
   'log-error','log-signal','logs-cut']) {
   test('smoke refuse un résultat incomplet et protège les autres conteneurs · '+failure, t => {
     const result = run(t,'smoke',failure);
@@ -577,7 +581,9 @@ function fakeRehearsal(candidate) {
         positions[moved?19:3]='settings';
         positions[moved?3:19]='plex';
         positions[0]='cpu';
-        positions[1]='ram';
+        positions[1]='sun';
+        positions[moved?9:6]='moon';
+        positions[moved?6:9]='tonight';
         positions[4]='storage';
         positions[12]='weather';
         positions[18]='clock';

@@ -69,7 +69,8 @@ function evidence(phase, mutate) {
     const data = {timestamp,versions:{},observed:{},stale:{},failures:{},
       status:{plex:{state,attempt,lastSuccess},cpu:{state:'fresh',attempt:timestamp,lastSuccess:timestamp},
         ram:{state:'fresh',attempt:timestamp,lastSuccess:timestamp},storage:{state:'unavailable',attempt:timestamp,lastSuccess:null}},
-      system:{cpu:0,ram:50,total:8,used:4,free:4,history:[[timestamp,0,50]]},storage:{shared:false}};
+      system:{cpu:0,ram:50,total:8,used:4,free:4,history:[[timestamp,0,50]],tones:{cpu:'good',ram:'good'}},
+      storage:{shared:false,root:{percent:42,tone:'good'}}};
     data.observed.system=data.observed.storage=timestamp;
     const rows = Array.from({length:count},()=>({title:'Session Plex'}));
     if (count) {
@@ -127,6 +128,11 @@ for (const [name,phase,mutate] of [
   ['fuite de provenance',6,d=>{d._origins={};}],
   ['nom privé de conteneur',6,d=>{d.system.containers=['privé'];}],
   ['identifiant de disque',6,d=>{d.storage.home={device:'privé'};}],
+  ['niveau système privé',6,d=>{d.system.tones.user='privé';}],
+  ['niveau inconnu du contrat',6,d=>{d.system.tones.cpu='secret';}],
+  ['niveau sans mesure',6,d=>{d.system.tones.temp='good';}],
+  ['niveau de stockage sans mesure',6,d=>{delete d.storage.root.percent;}],
+  ['niveau de stockage privé',6,d=>{d.storage.root.tone='privé';}],
   ['volume sans champs autorisés',6,d=>{d.storage.home=42;}],
   ['texte au lieu de température',6,d=>{d.system.temp='privé';}],
   ['colonne privée de la série',6,d=>{d.system.history[0].push(1);}],
