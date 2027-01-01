@@ -1,6 +1,6 @@
 // Les cadrans et les fenêtres lisent la même projection. Un détail privé ne
 // survit ni au dialogue ni à sa session et n'est jamais recopié dans l'index.
-import {bar,colors,node} from './components.js';
+import {bar,colors,duration,node} from './components.js';
 import {current} from './complications.js';
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
@@ -172,11 +172,6 @@ function graph(parent,parts,at){
   }
   parent.append(svg);
 }
-const uptime=n=>{
-  if(!Number.isSafeInteger(n)||n<0)return '';
-  const hours=Math.floor(n/3600),minutes=Math.floor(n%3600/60);
-  return hours>=24?Math.floor(hours/24)+' j '+hours%24+' h':hours?hours+' h '+minutes+' min':minutes?minutes+' min':'< 1 min';
-};
 export function monitoring(options) {
   const {now,data,list,panel,content,refreshSeconds}=options;
   const sample=privateSnapshot(options);
@@ -216,7 +211,7 @@ export function monitoring(options) {
     node(line,'b','',value?Math.round(value.percent)+' %':'—').dataset.tone=tone;
     if(value)bar(cell,{value:value.percent,label:name,tone});
   }
-  const age=uptime(sample?.uptime);
+  const age=duration(sample?.uptime);
   panel.querySelector('footer.readings').textContent=age?'En ligne depuis '+age:'';
   const scroll=content.scrollTop;
   content.replaceChildren(list);

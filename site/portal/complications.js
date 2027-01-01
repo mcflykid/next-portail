@@ -1,5 +1,7 @@
 // La grille ne consulte que l’index public. Une réponse de collecte réussie
 // ne suffit pas à déduire la santé d’une application liée.
+import {duration} from './components.js';
+
 const normal = text => ({text, tone:'normal'});
 const healthy = Object.freeze({text:'Sain', tone:'good'});
 const check = Object.freeze({text:'À vérifier', tone:'warning'});
@@ -95,11 +97,8 @@ function dockhand(data, now) {
 }
 
 function router({uptime} = {}) {
-  if (!count(uptime)) return unknown;
-  const hours = Math.floor(uptime/3600);
-  if (hours>=24) return normal(Math.floor(hours/24)+' j '+hours%24+' h');
-  if (hours) return normal(hours+' h '+Math.floor(uptime%3600/60)+' min');
-  return normal(uptime<60 ? '< 1 min' : Math.floor(uptime/60)+' min');
+  const age=duration(uptime);
+  return age?normal(age):unknown;
 }
 
 const plexGroups = {radarr:'Films', sonarr:'Séries', deemix:'Albums'};

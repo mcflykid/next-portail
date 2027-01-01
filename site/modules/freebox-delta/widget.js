@@ -1,4 +1,4 @@
-import {fact,indicators,title} from '../../portal/components.js';
+import {duration,hourMinute,fact,indicators,title} from '../../portal/components.js';
 
 export const openLabel='Ouvrir Freebox';
 export const readingSource='freebox';
@@ -15,22 +15,12 @@ export function missedCalls(value) {
   return Number.isSafeInteger(value) && value>=0?value.toLocaleString('fr-FR'):'Indisponible';
 }
 
-function duration(seconds) {
-  if(!Number.isSafeInteger(seconds) || seconds<0) return null;
-  const days=Math.floor(seconds/86400),hours=Math.floor(seconds/3600)%24;
-  if(days) return days+' j '+hours+' h';
-  const minutes=Math.floor(seconds/60)%60;
-  if(hours) return hours+' h '+minutes+' min';
-  return minutes?minutes+' min':seconds+' s';
-}
-
 export function detailView({list,x,data}) {
   const stamp=data?.stale?.freebox;
   const stale=Number.isFinite(stamp);
-  const detail=stale?'État relevé à '+new Date(stamp*1000).toLocaleTimeString('fr-FR',{
-    timeZone:document.documentElement.dataset.zone||'Europe/Paris',hour:'2-digit',minute:'2-digit'
-  }):null;
-  fact(list,{label:'Freebox allumée depuis',value:duration(x.uptime),detail,field:'uptime'});
+  const at=hourMinute(stamp);
+  const detail=at?'État relevé à '+at:null;
+  fact(list,{label:'Freebox allumée depuis',value:duration(x.uptime,{showSeconds:true}),detail,field:'uptime'});
   function pair(label,down,up,unit) {
     title(list,label);
     indicators(list,[['Descendant',down],['Montant',up]].map(([label,key])=>({

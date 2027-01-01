@@ -1,4 +1,4 @@
-import {indicators,title,node} from '../../portal/components.js';
+import {indicators,node} from '../../portal/components.js';
 import {monitoring} from '../../portal/synthese.js';
 export const slot=1;
 export const allowEmpty=true;
@@ -43,9 +43,8 @@ export function detailView(options) {
   ];
   const stale=!!data?.stale?.system;
   if(list) {
-    indicators(list,values,{stale});
-    title(list,'4 dernières heures',Number.isFinite(x.hours)
-      ?'Serveur allumé depuis '+Math.floor(x.hours/24)+' j '+Math.floor(x.hours%24)+' h':null);
+    indicators(list,values,{stale,period:'4 dernières heures',note:Number.isFinite(x.hours)
+      ?'Serveur allumé depuis '+Math.floor(x.hours/24)+' j '+Math.floor(x.hours%24)+' h':null});
   }
   chart({...values[0],points:x.history,title:'Charge'});
   chart({...values[1],points:x.temperatures,title:'Température',thermal:true});

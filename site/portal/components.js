@@ -73,6 +73,29 @@ export function pager(parent,{index,count,label,select}) {
 }
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
+// Seulement pour une partie et un total de même périmètre et de même unité.
+export function percentage(part,total) {
+  return Number.isFinite(part) && Number.isFinite(total) && total>0 && part>=0 && part<=total
+    ? part/total*100 : null;
+}
+
+export function hourMinute(stamp,zone) {
+  if(!Number.isSafeInteger(stamp) || stamp<0 || stamp>8640000000000) return null;
+  return new Date(stamp*1000).toLocaleTimeString('fr-FR',{
+    hour:'2-digit',minute:'2-digit',timeZone:zone||document.documentElement.dataset.zone||'Europe/Paris'
+  });
+}
+
+export function duration(seconds,{showSeconds=false}={}) {
+  if(!Number.isSafeInteger(seconds) || seconds<0) return null;
+  const days=Math.floor(seconds/86400),hours=Math.floor(seconds/3600)%24;
+  if(days) return days+' j '+hours+' h';
+  const minutes=Math.floor(seconds/60)%60;
+  if(hours) return hours+' h '+minutes+' min';
+  if(minutes) return minutes+' min';
+  return showSeconds?seconds+' s':'< 1 min';
+}
+
 export function bar(parent,{value,max=100,unit='%',label,thresholds,stale,tone,style=1}) {
   if(!Number.isFinite(value) || !Number.isFinite(max) || max<=0) return null;
   const meter=node(parent,'progress','level');
@@ -93,7 +116,7 @@ export function title(parent,label,note) {
   return row;
 }
 
-export function indicators(parent,items,{variant='number',stale=false}={}) {
+export function indicators(parent,items,{variant='number',stale=false,period,note}={}) {
   const row=node(parent,'div','indicators');
   row.dataset.variant=variant;
   for(const {label,value,total,unit,thresholds,tone,field} of items) {
@@ -110,6 +133,7 @@ export function indicators(parent,items,{variant='number',stale=false}={}) {
     if(field) ink.dataset.field=field;
     node(cell,'span','metric-title',label);
   }
+  if(period) title(parent,period,note);
   return row;
 }
 
@@ -122,6 +146,11 @@ export function fact(parent,{label,value,tone,field,detail}) {
   if(tone) result.dataset.tone=tone;
   if(field) result.dataset.field=field;
   return row;
+}
+
+// Garder les lignes directement dans le fragment pour la pagination du cœur.
+export function facts(parent,items,{stale=false}={}) {
+  for(const item of items) fact(parent,stale || item.value==null?{...item,tone:'unknown'}:item);
 }
 
 export function capacity(parent,{label,value,used,free,thresholds,stale,tone:level}) {

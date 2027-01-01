@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {toneAt,curveStops,domain,bar,colors} from '../site/portal/components.js';
+import {toneAt,curveStops,domain,bar,colors,percentage,duration,hourMinute,indicators,facts} from '../site/portal/components.js';
 import {megabits,missedCalls} from '../site/modules/freebox-delta/widget.js';
 
 test('la couleur dépend du seuil absolu et de la fraîcheur, pas du maximum visible',()=>{
@@ -64,4 +64,45 @@ test('Freebox convertit les octets par seconde et conserve les bits par seconde'
   for(const n of [null,undefined,'0',-1,NaN,1.5]) assert.equal(missedCalls(n),'Indisponible');
   assert.equal(missedCalls(0),'0');
   assert.equal(missedCalls(2),'2');
+});
+
+test('un taux nécessite un périmètre commun et un total strictement positif',()=>{
+  assert.equal(percentage(0,8),0);
+  assert.equal(percentage(1,8),12.5);
+  assert.equal(percentage(5,5),100);
+  for(const [part,total] of [[0,0],[1,null],[null,1],[-1,2],[3,2],[NaN,1],[1,Infinity],['1',2]])
+    assert.equal(percentage(part,total),null);
+});
+
+test('heures de relevé et durées conservent leurs unités et leur précision',()=>{
+  assert.equal(hourMinute(3660,'UTC'),'01:01');
+  assert.equal(hourMinute(3660,'Europe/Paris'),'02:01');
+  assert.equal(hourMinute(8640000000001,'UTC'),null);
+  for(const n of [null,undefined,-1,1.1,'1',NaN]) {
+    assert.equal(hourMinute(n,'UTC'),null);
+    assert.equal(duration(n),null);
+  }
+  for(const [seconds,expected] of [[0,'< 1 min'],[60,'1 min'],[3720,'1 h 2 min'],[90000,'1 j 1 h']])
+    assert.equal(duration(seconds),expected);
+  assert.equal(duration(0,{showSeconds:true}),'0 s');
+  assert.equal(duration(59,{showSeconds:true}),'59 s');
+  assert.equal(duration(60,{showSeconds:true}),'1 min');
+});
+
+test('les cellules, la période et les faits restent paginables indépendamment',t=>{
+  const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)}});
+  globalThis.document={createElement};
+  t.after(()=>delete globalThis.document);
+  const list=createElement();
+  const cells=indicators(list,[{label:'Valides',value:0,total:2,tone:'good'}],
+    {stale:true,period:'4 dernières heures',note:'Relevé ancien'});
+  const figure=cells.children[0].children[0];
+  assert.equal(figure.dataset.tone,'unknown');
+  assert.deepEqual(figure.children.map(el=>el.textContent),['0',' / ','2']);
+  facts(list,[{label:'Fichiers',value:0,tone:'good'},{label:'Source',detail:'Absente',value:null}]);
+  facts(list,[{label:'Santé',value:'Sain',tone:'good'}],{stale:true});
+  assert.deepEqual(list.children.map(el=>el.className),['indicators','section-title','fact','fact','fact']);
+  assert.deepEqual(list.children[1].children.map(el=>el.textContent),['4 dernières heures','Relevé ancien']);
+  assert.deepEqual(list.children.slice(2).map(el=>el.children[1].textContent),[0,'Indisponible','Sain']);
+  assert.deepEqual(list.children.slice(2).map(el=>el.children[1].dataset.tone),['good','unknown','unknown']);
 });
