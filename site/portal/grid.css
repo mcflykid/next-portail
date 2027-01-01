@@ -305,8 +305,6 @@ nav .hex-decor img {width:100%;height:100%;object-fit:cover;pointer-events:none}
 }
 
 nav [data-key=settings] .dial > svg {width:38%;height:34%;top:38%}
-body[data-placement] {--edit-margin:76px}
-body[data-placement] main {margin-block:var(--edit-margin)}
 body[data-placement] nav {touch-action:pinch-zoom}
 body[data-placement] nav [data-position] {
   touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
@@ -330,18 +328,27 @@ body[data-placement] nav [data-modifiable]:is([aria-pressed=true],[data-drag])::
 body[data-placement] nav [data-modifiable][data-drop]::after {background:#6ef5d0}
 body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness(1.24)}
 .order-tools {position:fixed;inset:0;pointer-events:none;z-index:20;color:#f6f7fb}
-.order-tools :is(header,footer),.order-result,.order-ghost {
+.order-tools footer,.order-result,.order-ghost {
   position:fixed;left:50%;transform:translateX(-50%);display:flex;align-items:center;
   width:max-content;max-width:calc(100vw - 24px);background:#121c29f5;
   box-shadow:0 10px 24px #02050852,inset 0 1px #ffffff08;border:1px solid #ffffff26
 }
-.order-tools header {
-  top:12px;gap:15px;min-height:48px;padding:10px 19px;border-radius:19px;
-  font:500 13px/1.35 system-ui;color:#d1dfed;text-align:center
+#order-status {
+  position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap;clip-path:inset(50%)
 }
-.order-tools header strong {font-weight:680;letter-spacing:-.02em;color:#ffe08c;font-size:15px}
-.order-tools header span {border-left:1px solid #ffffff26;padding-left:15px}
-.order-tools footer {bottom:10px;padding:6px;border-radius:21px;gap:6px;pointer-events:auto}
+.order-tools footer {bottom:max(6px,env(safe-area-inset-bottom));padding:3px;border-radius:19px;gap:6px;pointer-events:auto}
+.order-tools:is([data-dock=droite],[data-dock=colonne]) footer {
+  left:auto;right:max(8px,env(safe-area-inset-right));transform:none
+}
+.order-tools[data-dock=colonne] footer {width:150px;flex-direction:column}
+.order-tools:is([data-dock=coins],[data-dock=compact]) footer {
+  width:calc(100vw - 10px);max-width:none;padding:0;justify-content:space-between;align-items:flex-end;
+  pointer-events:none;background:none;box-shadow:none;border:0
+}
+.order-tools:is([data-dock=coins],[data-dock=compact]) button {pointer-events:auto}
+.order-tools:is([data-dock=coins],[data-dock=compact]) .order-cancel {background:#121c29fa;padding:0 6px;font-size:12px}
+.order-tools:is([data-dock=coins],[data-dock=colonne]) .order-save {width:118px;padding:4px 6px;font-size:12px;gap:4px}
+.order-tools[data-dock=compact] .order-save {width:44px;padding:0;font-size:0;gap:0;justify-content:center}
 .order-tools button {border-radius:15px;padding:0 17px;min-height:44px;font:620 14px/1.2 system-ui}
 .order-tools button:focus-visible {outline:2px solid #96ceff;outline-offset:2px}
 .order-tools .order-cancel {color:white}
@@ -354,24 +361,10 @@ body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness
 .order-result {bottom:16px;padding:12px 20px;z-index:30;border-radius:18px}
 .order-ghost {top:0;left:0;padding:8px 14px;border:1px solid #ffdc7f;border-radius:16px;color:#ffdf7f}
 .order-ghost[hidden] {display:none}
-@media (max-width:900px){
-  .order-tools header {flex-direction:column;gap:2px;top:7px;padding:8px 14px}
-  .order-tools header span {border-left:0;padding-left:0}
-}
 @media (max-width:620px){
-  body[data-placement] {--edit-margin:86px}
-  .order-tools header {width:calc(100vw - 24px);max-width:365px}
-  .order-tools footer {bottom:max(10px,env(safe-area-inset-bottom))}
   .order-tools button {padding:0 10px;font-size:13px}
   .order-tools .order-save {gap:7px}
   .reg-animation_fond .reg-option {font-size:12px}
-}
-@media (max-height:435px) and (min-width:545px){
-  body[data-placement] {--edit-margin:0px}
-  .order-tools header,.order-tools footer {width:min(170px,calc((100vw - 7 * 44px)/2 - 15px));flex-direction:column}
-  .order-tools header {left:6px;top:50%;transform:translateY(-50%)}
-  .order-tools footer {left:auto;right:6px;bottom:50%;transform:translateY(50%)}
-  .order-tools button {width:100%;padding:5px;font-size:13px}
 }
 
 /* Cadrans illustrés. Garder la cible, le liseré et la légende de placement. */

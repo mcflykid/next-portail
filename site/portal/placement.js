@@ -96,8 +96,7 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   const originals=new Map();
   const area=document.createElement('div');
   area.className='order-tools';
-  area.innerHTML='<header><strong>Disposition de la grille</strong>'+
-    '<span id="order-status" role="status" aria-live="polite"></span></header>'+
+  area.innerHTML='<span id="order-status" role="status" aria-live="polite"></span>'+
     '<footer><button type="button" class="order-cancel">Annuler</button>'+
     '<button type="button" class="order-save">'+
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">'+
@@ -133,6 +132,19 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
       if(!draft[i] && !node.dataset.key) node.setAttribute('aria-label','Case libre '+(i+1));
       node.setAttribute('aria-pressed',String(i===chosen));
       node.setAttribute('aria-describedby','order-status');
+    }
+  }
+  // Mesurer seulement à l’entrée et lors d’un changement de géométrie.
+  // Les commandes se déplacent, la surface de calcul de la ruche reste fixe.
+  function dock(){
+    const boxes=slots().map(n=>n.getBoundingClientRect());
+    const overlaps=node=>{
+      const b=node.getBoundingClientRect();
+      return boxes.some(r=>r.right>b.left && r.left<b.right && r.bottom>b.top && r.top<b.bottom);
+    };
+    for(const mode of ['centre','droite','colonne','coins','compact']){
+      area.dataset.dock=mode;
+      if(!overlaps(cancel) && !overlaps(save))break;
     }
   }
   function focusAt(i){
@@ -308,6 +320,7 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   listen(window,'portal-geometry',()=>{
     if(!same(model.project().positions,read()))return finish(false,'La grille a changé.');
     decorate();
+    dock();
   });
   listen(window,'pagehide',()=>finish(false,'Édition interrompue.',true));
   cancel.addEventListener('click',abort,{signal});
@@ -319,5 +332,6 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   const first=slots().find(el=>model.movable(index(el))&&el.dataset.key);
   focus=index(first);
   decorate();
+  dock();
   focusAt(focus);
 }

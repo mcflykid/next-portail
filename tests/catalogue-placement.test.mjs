@@ -16,6 +16,7 @@ async function fixture(status=200,open=true,decor=null) {
   for(const i of libres)reference[i]=null;
   Object.assign(reference,{0:'cpu',1:'ram',3:'settings',12:'weather',18:'clock',36:'alerts'});
   const el=()=>Object.assign(new EventTarget(),{dataset:{},remove(){},focus(){},append(){},
+    getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0}},
     getAttribute(){return null},setAttribute(){},removeAttribute(){},querySelector(){return null}});
   const tiles=reference.map((key,i)=>Object.assign(el(),{dataset:{position:String(i),key},closest(){return this}}));
   const select=i=>tiles[i];
