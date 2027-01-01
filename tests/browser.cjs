@@ -338,6 +338,24 @@ async function check(name) {
     await q('dialog[open]').waitFor({state:'hidden'});
     assert(await historyDial.evaluate(node=>node===document.activeElement));
     assert(await page.evaluate(async()=>{
+      // Le cœur donne temporairement le rôle bouton au cadran informatif.
+      const widget=await import('/modules/weather/widget.js?test=placement');
+      const tile=document.createElement('span');
+      tile.dataset.key='weather';
+      tile.append(document.querySelector('nav [data-key=weather] .bubble').cloneNode(true));
+      tile.querySelector('.dial-art')?.remove();
+      document.body.prepend(tile);
+      try {
+        for(const role of ['img','button','img']){
+          tile.setAttribute('role',role);
+          widget.renderWeather();
+          if(!tile.querySelector('.dial-art path[fill="url(#sky0)"]') ||
+            !tile.querySelector('.dial-art text') || tile.querySelectorAll('.dial-art').length!==1)return false;
+        }
+        return true;
+      } finally {tile.remove()}
+    }),'Météo conserve ses données et son fond pendant une édition de la grille');
+    assert(await page.evaluate(async()=>{
       const {validWeather}=await import('/modules/weather/widget.js');
       const {detailView}=await import('/modules/freebox-delta/widget.js');
       const {element,format}=await import('/portal/ui.js');

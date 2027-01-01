@@ -222,10 +222,12 @@ function renderForecast(){
   paintForecast(forecastView(valid,now,zone,sky,solar,phaseAt(now/1000)),valid?.day);
   renderedForecast={minute,sample:valid,zone};
 }
+// L’édition attribue le rôle bouton au cadran informatif sans changer sa nature.
+const illustrated=tile=>tile?.localName==='span';
 function renderWeather() {
   const b=document.querySelector('[data-key="weather"]');
   if (!b) return;
-  if(b.getAttribute('role')==='img')return renderForecast();
+  if(illustrated(b))return renderForecast();
   const stale=!weatherAvailable();
   b.classList.toggle('unknown',stale);
   updateRing();
@@ -270,7 +272,7 @@ function scheduleWeather(onChange) {
 }
 async function refreshWeather(onChange) {
   if(document.hidden) return;
-  if(document.querySelector('[data-key="weather"]')?.getAttribute('role')==='img')renderForecast();
+  if(illustrated(document.querySelector('[data-key="weather"]')))renderForecast();
   else {
     updateRing();
     if(weather && renderedDay!==cycle?.day) renderWeather();
