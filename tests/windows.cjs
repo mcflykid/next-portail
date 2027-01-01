@@ -148,9 +148,49 @@ async function checkPlexFade(page,rapid=false) {
   await page.evaluate(()=>{delete window.plexGate});
 }
 
+// Le retour d’onglet synthétique annule une lecture périodique déjà en vol.
+// Suivre le seul index jusqu’à la consommation du JSON (y compris invalide).
+function observeIndex() {
+  const request=window.fetch.bind(window);
+  let reading=0;
+  window.indexIdle=()=>reading===0;
+  window.fetch=(...args)=>args[0]==='cadrans.json'?index(...args):request(...args);
+  async function index(...args) {
+    reading++;
+    let response;
+    try {
+      response=await request(...args);
+      if(response.ok) {
+        const read=response.json.bind(response);
+        response.json=async()=>{
+          try { return await read() }
+          finally { reading-- }
+        };
+      }
+      return response;
+    } finally {
+      if(!response?.ok) reading--;
+    }
+  }
+}
+
+function refreshIndex(page) {
+  // Contrôle et événement dans la même tâche, sans aller-retour du pilote.
+  return page.waitForFunction(()=>{
+    if(!window.indexIdle()) return false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    return true;
+  });
+}
+
 async function exercise(browser,engine,viewport) {
   const errors=[];
   const {page,context,touch}=await localPage(browser,demo,viewport,errors,()=>{});
+  page.on('requestfailed',request=>{
+    const route=new URL(request.url()).pathname;
+    const target=/^\/(?:cadrans|details-(?:plex|requests))\.json$/.test(route)?route:request.resourceType();
+    console.error('Échec réseau',engine,viewport,target);
+  });
   const data=fixture();
   let interrupted=false;
   const versions=new Map();
@@ -175,6 +215,7 @@ async function exercise(browser,engine,viewport) {
     return [width,height];
   };
   try {
+    await page.addInitScript(observeIndex);
     if(viewport==='portrait') {
       setRequests(requests);
       await page.route(origin+'/details-requests.json*',r=>r.fulfill({
@@ -209,7 +250,7 @@ async function exercise(browser,engine,viewport) {
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
       assert.equal(await dots.count(),2,'La fiche invalide conserve les lectures anonymes');
       assert.equal(galleryReads,1,'Aucune boucle immédiate');
-      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      await refreshIndex(page);
     }
     await dots.nth(2).waitFor({timeout:4000});
     if(firstRead) {
@@ -278,15 +319,14 @@ async function exercise(browser,engine,viewport) {
     await page.route(address,route=>route.fulfill({body:single,contentType:'application/json'}));
     data.plex=[{playing:true,paused:false}];
     data.versions.plex=createHash('sha256').update(single).digest('hex').slice(0,20);
-    const refreshPlayer=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    await refreshPlayer();
+    await refreshIndex(page);
     await q('.plex-single .player canvas.cover:not([hidden])').waitFor();
     assert.deepEqual((await page.evaluate(box)).clipped,[],engine+' '+viewport+' Plex · métadonnées longues');
     assert.deepEqual(await bounds(),initial,'Disparition du sélecteur sans saut');
     await page.unroute(address);
     data.plex=original;
     data.versions.plex=version;
-    await refreshPlayer();
+    await refreshIndex(page);
     await dots.nth(1).waitFor();
     assert.deepEqual(await bounds(),initial,'Retour du sélecteur sans saut');
     await page.keyboard.press('Escape');
@@ -363,7 +403,7 @@ async function exercise(browser,engine,viewport) {
         const refresh=async items=>{
           setRequests(items);
           data.observed.requests=++data.timestamp;
-          await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+          await refreshIndex(page);
           await page.waitForFunction(stamp=>document.querySelector('dialog .readings time')?.dateTime===stamp,
             new Date(data.timestamp*1000).toISOString());
           assert.deepEqual(await check('Seerr · actualisation'),size);
@@ -462,17 +502,17 @@ async function exercise(browser,engine,viewport) {
         // Une réponse interrompue déclenche le repli du navigateur sur le
         // relevé précédent. Le compteur ne doit alors plus être affirmé.
         interrupted=true;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await refreshIndex(page);
         await page.waitForFunction(()=>document.querySelector('dialog section')?.textContent.includes('Débits au dernier relevé'));
         assert.equal(await panel.locator('[data-field=missed]').textContent(),'Indisponible');
         assert.deepEqual(await check(id+' hors ligne'),size);
         interrupted=false;
         data.freebox.missed=0;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await refreshIndex(page);
         await page.waitForFunction(()=>document.querySelector('[data-field=missed]')?.textContent==='0');
         assert.ok((await text()).includes('Débits actuels'));
         delete data.freebox.missed;
-        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await refreshIndex(page);
         await page.waitForFunction(()=>document.querySelector('[data-field=missed]')?.textContent==='Indisponible');
         assert.deepEqual(await check(id+' sans droit appels'),size);
       }

@@ -123,7 +123,11 @@ check_projections() {
     return
   fi
   [ "$only_metrics" = 1 ] || run_browser_step alerts node tests/alerts.cjs "$out/public-alerts" "$out/alertes"
-  [ "$suite" = diagnostics ] || run_timed_step honeycomb node tests/honeycomb.cjs "$out/public-alerts"
+  if [ "$suite" = diagnostics ]; then
+    run_browser_step honeycomb node tests/honeycomb.cjs "$out/public-alerts" --reflection
+  else
+    run_timed_step honeycomb node tests/honeycomb.cjs "$out/public-alerts"
+  fi
   [ "$only_metrics" = 1 ] || run_browser_step windows node tests/windows.cjs "$out/public-alerts"
   run_timed_step moving-alerts node tests/moving-close.cjs "$out/public-alerts" "$out/croix-alertes"
   run_timed_step t8 node tests/measure.cjs "$out/public-alerts" "$out/mesures-alertes" --alerts

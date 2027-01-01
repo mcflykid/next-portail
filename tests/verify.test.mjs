@@ -251,7 +251,7 @@ case "$name $1" in
     esac ;;
   'node tests/honeycomb.cjs')
     out=$(demo_root)
-    test "$#" = 2 || { test "$#" = 3 && test "$3" = --compatibility; }
+    test "$#" = 2 || { test "$#" = 3 && { test "$3" = --compatibility || test "$3" = --reflection; }; }
     test "$2" = "$out/public-alerts"
     release_step honeycomb 89 ;;
   'node tests/windows.cjs')
@@ -449,20 +449,22 @@ const codes=result=>Object.fromEntries([...result.trace.matchAll(/^code ([a-z0-9
   .map(([,name,value])=>[name,Number(value)]));
 
 test('la mesure Ubuntu conserve son propre refus et n’exécute que les séries chronométrées et leurs prérequis',t=>{
-  for (const [failure,code] of [['',0],['moving',58],['moving-alerts',59],['t8',60],['dismiss',30],['report',1]]) {
+  for (const [failure,code] of [['',0],['moving',58],['moving-alerts',59],['t8',60],['dismiss',30],['honeycomb',89],['report',1]]) {
     const result=fixture(t,failure,{browsers:true})('diagnostics');
     assert.equal(result.code,code,result.err);
     assert.deepEqual(result.files,['sentinelle']);
     assert.equal(result.trace.match(/ --compatibility$/gm)?.length,4);
-    assert.doesNotMatch(result.trace,/--actions|tests\/(?:personalization|galleries|windows|browser|early-close|alerts|honeycomb)\.cjs/);
+    assert.doesNotMatch(result.trace,/--actions|tests\/(?:personalization|galleries|windows|browser|early-close|alerts)\.cjs/);
+    assert.deepEqual(result.trace.split('\n').filter(line=>line.includes('tests/honeycomb.cjs')).map(line=>line.split(' ').at(-1)),['--reflection']);
     const steps=codes(result);
     assert.deepEqual(Object.keys(steps),['generation','moving','dismiss','managed-generation','activate','check-config',
-      'alerts-generation','managed-alerts','moving-alerts','t8']);
+      'alerts-generation','managed-alerts','honeycomb','moving-alerts','t8']);
     if(code && failure!=='report') assert.equal(steps[failure],code);
-    if(failure==='moving') assert.equal(steps.t8,0);
+    if(['moving','honeycomb'].includes(failure)) assert.equal(steps.t8,0);
   }
   const blocked=fixture(t,'activate',{browsers:true})('diagnostics');
   assert.equal(blocked.code,36);
+  assert(!Object.hasOwn(codes(blocked),'honeycomb'));
   assert(!Object.hasOwn(codes(blocked),'moving-alerts'));
   assert(!Object.hasOwn(codes(blocked),'t8'));
 });
@@ -755,13 +757,15 @@ function inOrder(source,steps) {
 }
 function diagnosticBlock(workflow) {
   // Seule la commande de mesure isolée peut produire une étape non bloquante.
-  const allowed=/^      - name: Mesurer les trajectoires sur le runner \(diagnostic temporaire nº 7\)\n        id: timings\n        if: \$\{\{ !cancelled\(\) && steps\.browsers\.outcome == 'success' \}\}\n        timeout-minutes: 7\n        continue-on-error: true\n        run: sh scripts\/browser\.sh diagnostics$/gm;
+  const allowed=/^      - name: Mesurer les trajectoires sur le runner \(diagnostic temporaire nº 7\)\n        id: timings\n        if: \$\{\{ !cancelled\(\) && steps\.browsers\.outcome == 'success' \}\}\n        timeout-minutes: 15\n        continue-on-error: true\n        run: sh scripts\/browser\.sh diagnostics$/gm;
   assert.equal(workflow.match(allowed)?.length,1);
   assert.doesNotMatch(workflow.replace(allowed,''),/continue-on-error/);
-  const part=job(workflow,'animations');
-  inOrder(part,['id: browsers','sh scripts/browser.sh compatibility','id: timings','sh scripts/browser.sh diagnostics',
+  const part=job(workflow,'diagnostics'),required=job(workflow,'animations');
+  assert.equal(part.split('      - name: Mesurer les trajectoires')[0],required.split('      - name: Vérifier les gestes')[0]);
+  assert.doesNotMatch(part,/sh scripts\/browser\.sh compatibility|^    needs:/m);
+  inOrder(part,['id: browsers','id: timings','sh scripts/browser.sh diagnostics',
     'steps.timings.outcome','::warning::','NP_TIMING','NP_TRACE','GITHUB_SHA','GITHUB_STEP_SUMMARY']);
-  return part.slice(0,part.indexOf('      - name: Mesurer les trajectoires'));
+  return required;
 }
 test('aucune exception sur un parcours obligatoire ou sur la fabrication des images',()=>{
   const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
@@ -770,6 +774,7 @@ test('aucune exception sur un parcours obligatoire ou sur la fabrication des ima
     workflow.replace('run: sh scripts/browser.sh compatibility','continue-on-error: true\n        run: sh scripts/browser.sh compatibility'),
     workflow.replace('run: sh scripts/browser.sh diagnostics','run: sh scripts/browser.sh compatibility'),
     workflow.replace('steps.timings.outcome','steps.timings.conclusion'),
+    workflow.replace('  diagnostics:\n','  diagnostics:\n    needs: animations\n'),
     workflow.replace('  distribution:\n','  distribution:\n    continue-on-error: true\n')
   ]) assert.throws(()=>diagnosticBlock(mutated));
 });

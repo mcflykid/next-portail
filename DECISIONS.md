@@ -2,6 +2,12 @@
 
 Les exigences fonctionnelles restent dans [SPEC](SPEC.md). Ce journal explique les choix d’implémentation, leurs coûts et leurs limites.
 
+## 2027-01-01 · Synchroniser les données et séparer les mesures du reflet
+
+L’exécution [53074272510](https://github.com/mcflykid/next-portail/actions/runs/53074272510) n’identifiait pas la ressource annulée. Sur les deux moteurs, le retour d’onglet synthétique pendant une lecture périodique interrompt `cadrans.json` et la nouvelle lecture prend le relais. Dans le test des fenêtres, déclencher ce retour après consommation du JSON. Conserver tout échec réseau, même si les données réapparaissent. Journaliser uniquement le moteur, le format et une route de test connue ou le type de ressource.
+
+Le mouvement et les interactions du reflet sont obligatoires. La précision chronométrée dépend du rendu logiciel. Le diagnostic a été interrompu au terme des sept minutes sur ce même banc. Lui réserver une tâche Ubuntu indépendante et quinze minutes de mesure pour les cinq séries. Les seuils de chaque mesure et les critères de distribution restent inchangés.
+
 ## 2026-12-31 · Passage direct à la 0.4.0
 
 Les arbitrages suivants remplacent les points incompatibles des étapes 0.2.0 et 0.3.0 conservées ci-dessous.

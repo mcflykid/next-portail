@@ -1,5 +1,5 @@
 'use strict';
-// node tests/honeycomb.cjs DEMO_PUBLIQUE_AVEC_ALERTES [--compatibility]
+// node tests/honeycomb.cjs DEMO_PUBLIQUE_AVEC_ALERTES [--compatibility|--reflection]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,8 +7,9 @@ const {createHash}=require('node:crypto');
 const playwright = require('playwright');
 const {localPage,origin,clockAlignment} = require('./measure.cjs');
 
+const reflection=process.argv[3]==='--reflection';
 const compatibility=process.argv[3]==='--compatibility';
-assert(process.argv.length===(compatibility?4:3),'Arguments attendus pour honeycomb.cjs DEMO [--compatibility]');
+assert(process.argv.length===(compatibility||reflection?4:3),'Arguments attendus pour honeycomb.cjs DEMO [--compatibility|--reflection]');
 const root=fs.realpathSync(process.argv[2]);
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 assert.equal(read('.next-portal-rust'),'isolated');
@@ -393,6 +394,29 @@ function signatureMotion() {
      trail.at(-1)[1]>=trail[0][1]-60*unit) throw Error('Trajectoire ou durée du passage');
 }
 
+function checkReflection(samples,period,functional) {
+  assert.ok(samples.every(([,x,y])=>Math.abs(Math.hypot(x,y)-52)<.01),'Rayon constant du reflet');
+  // Une rotation doit être visible, dans le bon sens, sans cadence imposée.
+  let advances=0;
+  for(let i=1;i<samples.length;i++) {
+    const [before,a,b]=samples[i-1],[now,x,y]=samples[i];
+    // Au-delà d’un demi-tour, deux points ne suffisent plus à établir le sens.
+    if(now-before>=period/2 || (a===x && b===y)) continue;
+    assert.ok(a*y-b*x>0,'Rotation inversée du reflet');
+    advances++;
+  }
+  assert.ok(advances>=2,'Reflet immobile ou rotation non observable');
+  if(functional) return;
+  assert.ok(samples.length>=9,'Plusieurs positions du reflet sur un tour complet');
+  const [[start,x,y]]=samples;
+  for(const [time,cx,cy] of samples) {
+    const angle=(time-start)*2*Math.PI/period;
+    const dx=cx-(x*Math.cos(angle)-y*Math.sin(angle));
+    const dy=cy-(x*Math.sin(angle)+y*Math.cos(angle));
+    assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
+  }
+}
+
 async function proximity(page,settled) {
   const snapshot=async()=>{
     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -447,15 +471,11 @@ async function proximity(page,settled) {
     } while(points.at(-1)[0]-points[0][0]<period);
     return points;
   },period);
-  assert.ok(samples.length>=9,'Plusieurs positions du reflet sur un tour complet');
-  const [[start,x,y]]=samples;
-  for(const [time,cx,cy] of samples) {
-    const angle=(time-start)*2*Math.PI/period;
-    assert.ok(Math.abs(Math.hypot(cx,cy)-52)<.01,'Rayon constant du reflet');
-    const dx=cx-(x*Math.cos(angle)-y*Math.sin(angle));
-    const dy=cy-(x*Math.sin(angle)+y*Math.cos(angle));
-    assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
-  }
+  if(reflection) console.log('NP_REFLET '+JSON.stringify({
+    engine:page.context().browser().browserType().name(),period,samples
+  }));
+  checkReflection(samples,period,compatibility);
+  if(reflection) return;
   assert.equal(await glint.evaluate(g=>g.gradientTransform.animVal.numberOfItems),0,'Aucune rotation superposée');
   assert.equal(center.bookorbit.fill,'rgba(0, 0, 0, 0)','Le survol ne recouvre pas la matière');
   assert.equal(book.opacity,0);
@@ -550,6 +570,11 @@ async function exercise(browser,width,height) {
     await page.locator('nav.ready').waitFor();
     await settled();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+    if(reflection) {
+      await proximity(page,settled);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
     await clockCenter(page);
     assert.equal(await page.evaluate(signature),'ok');
@@ -949,6 +974,11 @@ async function appearance(browser) {
   for(const engine of ['chromium','webkit']) {
     const browser=await playwright[engine].launch();
     try {
+      if(reflection) {
+        try { await exercise(browser,1344,756) }
+        catch(error) { console.error(engine,error);process.exitCode=1 }
+        continue;
+      }
       await roundLogos(browser);
       for(const viewport of ['desktop','portrait']) for(const absent of [false,true]) {
         console.log(engine,viewport,'· premier relevé',absent?'indisponible':'retardé');
