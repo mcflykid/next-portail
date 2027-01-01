@@ -125,6 +125,14 @@ fn monitoring_declared_raid_stays_unknown_without_access_then_disappears() {
         assert_eq!(
             items
                 .iter()
+                .filter(|(_, s)| s["acknowledgements"] == true)
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["alerts"]
+        );
+        assert_eq!(
+            items
+                .iter()
                 .filter(|(_, s)| s["monitoring"] == true)
                 .count(),
             if declared { 4 } else { 3 }

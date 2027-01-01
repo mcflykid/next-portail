@@ -193,8 +193,12 @@ fn project(
     crate::config::configure(ctx, id, &mut spec)?;
     let mut public = json!({});
     // Le manifeste ne choisit ni la route privée ni ses bénéficiaires.
-    if ctx.monitoring() && matches!(id, "cpu" | "ram" | "storage" | "raid" | "alerts") {
-        public["monitoring"] = json!(true);
+    if ctx.monitoring() {
+        match id {
+            "cpu" | "ram" | "storage" | "raid" => public["monitoring"] = json!(true),
+            "alerts" => public["acknowledgements"] = json!(true),
+            _ => {}
+        }
     }
     for key in [
         "name",

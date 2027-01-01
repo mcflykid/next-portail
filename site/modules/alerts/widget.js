@@ -401,7 +401,7 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail,sourc
   const lead=node(intro,'p');
   const actions=node(body,'div','alerts-actions');
   const notices=notifications(actions,signal);
-  const closePrivate=source?.monitoring===true && location.protocol==='https:' ?
+  const closePrivate=source?.acknowledgements===true && location.protocol==='https:' ?
     ownerView(content,body,actions,signal):null;
   const root=node(body,'div','alerts-groups report-groups');
   // Le nouveau bouton peut réduire la place disponible pour le texte.
