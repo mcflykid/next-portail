@@ -46,6 +46,17 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
     }
 }
 
+/// Même critère de fraîcheur pour le cadran et le moteur d’incidents.
+pub(crate) fn smart_fact(disk: &Value, frame: &Value) -> Option<(bool, i64)> {
+    let checked = disk["smartAt"].as_i64()?;
+    let observed = frame["observed"]["raid"].as_i64()?;
+    let now = frame["timestamp"].as_i64()?;
+    if checked > observed || observed > now || !crate::smart_wire::fresh(checked, now) {
+        return None;
+    }
+    Some((disk["ok"].as_bool()?, checked))
+}
+
 // Le contrat privé ne transmet que le numéro d’emplacement et les valeurs vérifiées.
 // Le noyau et la sonde peuvent fournir des capacités de portée différente.
 pub(crate) fn smart_observation(

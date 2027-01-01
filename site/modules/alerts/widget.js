@@ -41,7 +41,9 @@ function valid(data) {
       // séparément. Seuls les constats actuels engagent la fraîcheur du bilan.
       if(entry.level!=='unknown' && key!=='recoveries' &&
         (!['fresh','partial'].includes(data.status[entry.module]?.state) ||
-          x.validUntil-entry.at>1800+61)) return false;
+          // Les disques suivent la durée SMART de 35 minutes. Le RAID
+          // et les autres relevés conservent leur propre borne.
+          x.validUntil-entry.at>(entry.module==='raid' && entry.title==='Santé des disques'?2100:1800+61))) return false;
     }
   }
   const priority=['critical','warning','unknown'].find(level=>x.incidents.some(r=>r.level===level));

@@ -40,7 +40,7 @@ Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buil
 
 ## Interpréter le relevé
 
-Les capteurs et le lien sont relevés toutes les 30 secondes et expirent au bout de 90 secondes. Les lectures SMART sont espacées de 30 minutes après un passage. Leur limite de fraîcheur est de 35 minutes. Le Portail partage la lecture en mémoire pendant 15 secondes, ou 5 secondes en cas d’échec. La sonde interroge un seul périphérique à la fois, avec un délai de 5 secondes et 64 Kio maximum de JSON accepté par appareil.
+Les capteurs et le lien sont relevés toutes les 30 secondes et expirent au bout de 90 secondes. Les lectures SMART sont espacées de 30 minutes après un passage. Leur limite de fraîcheur est de 35 minutes. Pendant la transition, le Portail applique la même limite aux dates par disque de Beszel. Il ne date jamais une panne d’après le passage du collecteur ou la réussite d’un autre disque. Le Portail partage la lecture en mémoire pendant 15 secondes, ou 5 secondes en cas d’échec. La sonde interroge un seul périphérique à la fois, avec un délai de 5 secondes et 64 Kio maximum de JSON accepté par appareil.
 
 La sonde utilise exclusivement les lectures d’information, d’état de santé et d’attributs de [smartctl](https://man.archlinux.org/man/smartctl.8). Pour ATA et SAT, `--nocheck=standby,3,5` distingue une lecture sautée et une vérification non prise en charge. Vérifier le comportement réel du pont. Le statut de sortie est un masque. Un JSON cohérent, une identité reconnue et le bit 3 positionné signalent une défaillance, y compris si un autre bit est positionné. Une lecture sautée ne prouve aucune guérison et ne renouvelle aucune date. Une confirmation exige un autre relevé.
 

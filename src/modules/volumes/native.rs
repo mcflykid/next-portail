@@ -80,17 +80,29 @@ fn smart(ctx: &Context, now: i64) -> Result<Vec<Value>> {
         else {
             continue;
         };
-        let current = row["updated"]
+        let checked = row["updated"]
             .as_str()
             .and_then(|v| v.parse::<jiff::Timestamp>().ok())
-            .is_some_and(|ts| (0..=3600).contains(&(now - ts.as_second())));
+            .map(|ts| ts.as_second())
+            .filter(|&t| crate::smart_wire::fresh(t, now));
         // Garder le manque dans la couverture, sans emprunter une température
         // ou un état ancien. Deux alias ne valent pas deux disques. En cas de
         // contradiction seul un échec récent est concluant.
-        let mut disk = if current { row } else { json!({"name":name}) };
+        let mut disk = if let Some(at) = checked {
+            let mut item = row;
+            item["_checked"] = json!(at);
+            item
+        } else {
+            json!({"name":name})
+        };
         if let Some(other) = disks.get(&name) {
-            disk = if other["state"] == "FAILED" || disk["state"] == "FAILED" {
-                json!({"name":name,"state":"FAILED"})
+            let failure = [other, &disk]
+                .into_iter()
+                .filter(|v| v["state"] == "FAILED")
+                .filter_map(|v| v["_checked"].as_i64())
+                .max();
+            disk = if let Some(at) = failure {
+                json!({"name":name,"state":"FAILED","_checked":at})
             } else {
                 json!({"name":name})
             };
@@ -514,6 +526,23 @@ mod tests {
     }
 
     #[test]
+    fn monitoring_ambiguous_slots_never_make_an_array_healthy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        seed(root, "md0");
+        let extra = root.join("md0/md/dev-sdb");
+        fs::create_dir(&extra).unwrap();
+        fs::write(extra.join("state"), "in_sync").unwrap();
+        for bad in ["0", "1", "65535", "bad"] {
+            fs::write(extra.join("slot"), bad).unwrap();
+            assert_ne!(single(root).and_then(|a| a.state), Some("healthy"), "{bad}");
+        }
+        fs::write(extra.join("state"), "spare").unwrap();
+        fs::write(extra.join("slot"), "none").unwrap();
+        assert_eq!(single(root).and_then(|a| a.state), Some("healthy"));
+    }
+
+    #[test]
     fn monitoring_declared_array_ambiguous_missing_or_unreadable() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -567,6 +596,14 @@ mod tests {
         let disks = frame["disks"].as_array().unwrap();
         assert_eq!(disks.iter().filter(|d| d["device"] == "sda").count(), 1);
         assert_eq!(disks.len(), 3);
+        let failure = disks.iter().find(|d| d["device"] == "sda").unwrap();
+        assert_eq!(failure["smartAt"], 7080);
+        assert!(
+            disks
+                .iter()
+                .filter(|d| d["device"] != "sda")
+                .all(|d| d["smartAt"].is_null())
+        );
         assert!(
             disks
                 .iter()

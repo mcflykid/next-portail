@@ -228,14 +228,19 @@ fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
                 out["raidCount"] =
                     json!({"synced":slots().filter(|d|d["state"]=="sync").count(),"total":count});
             }
-            let fresh = |d: &Value| {
-                d["smartAt"].as_i64().is_none_or(|t| {
-                    crate::smart_wire::fresh(t, frame["timestamp"].as_i64().unwrap_or_default())
-                })
-            };
-            if members().any(|d| fresh(d) && d["ok"] == false) {
-                out["raidSmart"] = Value::Bool(false);
-            } else if members().next().is_some() && members().all(|d| fresh(d) && d["ok"] == true) {
+            let mut all_ok = members().next().is_some();
+            for disk in members() {
+                match crate::monitoring::smart_fact(disk, frame) {
+                    Some((false, _)) => {
+                        out["raidSmart"] = Value::Bool(false);
+                        all_ok = false;
+                        break;
+                    }
+                    Some((true, _)) => (),
+                    None => all_ok = false,
+                }
+            }
+            if all_ok {
                 out["raidSmart"] = Value::Bool(true);
             }
         }

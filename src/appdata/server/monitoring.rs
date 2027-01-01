@@ -258,10 +258,12 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             let mut last_smart = None;
             if view["disks"].is_array() {
                 for disk in view["disks"].as_array_mut().into_iter().flatten() {
-                    if disk["smartAt"]
-                        .as_i64()
-                        .is_some_and(|t| !crate::smart_wire::fresh(t, now))
-                    {
+                    let has_verdict = disk["ok"].is_boolean()
+                        || matches!(disk["smart"].as_str(), Some("passed" | "failed"));
+                    if disk["smartAt"].as_i64().map_or(has_verdict, |t| {
+                        !crate::smart_wire::fresh(t, now)
+                            || frame["at"].as_i64().is_none_or(|at| t > at)
+                    }) {
                         disk["smart"] = json!("stale");
                         disk["temp"] = Value::Null;
                         disk["size"] = Value::Null;
@@ -603,14 +605,18 @@ mod tests {
         // Les emplacements explicitement suivis restent privés et ne déclarent pas de grappe.
         cache.put("monitoring.live.system",json!({"at":now-3,"expires":now+60,
             "standalone":[{"slot":1,"smart":"failed","ok":false,"smartAt":now-30,"temp":44,"size":128},
-                {"slot":2,"smart":"passed","ok":true,"smartAt":now-4000,"temp":39,"size":64}]}),60,None);
+                {"slot":2,"smart":"passed","ok":true,"smartAt":now-4000,"temp":39,"size":64},
+                {"slot":3,"smart":"passed","ok":true,"temp":44},
+                {"slot":4,"smart":"passed","ok":true,"smartAt":now-1}]}),60,None);
         let (_, body) = get("/api/monitoring/storage", &auth);
         let storage: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(storage["disks"][0]["ok"], false);
         assert_eq!(storage["at"], now - 30, "pas la date du cycle CPU");
-        assert_eq!(storage["disks"][1]["smart"], "stale");
-        for key in ["size", "ok", "temp", "smartAt"] {
-            assert!(storage["disks"][1][key].is_null());
+        for disk in storage["disks"].as_array().unwrap().iter().skip(1) {
+            assert_eq!(disk["smart"], "stale");
+            for key in ["size", "ok", "temp", "smartAt"] {
+                assert!(disk[key].is_null());
+            }
         }
         assert_eq!(storage["raid_declare"], false);
         assert!(storage.get("raid").is_none());

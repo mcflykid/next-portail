@@ -105,7 +105,8 @@ fn scan_array(md: &Path) -> Option<Array> {
     }
     let mut empty: BTreeSet<_> = (1..=count).collect();
     let mut array = Array::default();
-    for e in fs::read_dir(md).ok()?.flatten() {
+    for entry in fs::read_dir(md).ok()? {
+        let e = entry.ok()?;
         let Some(name) = e
             .file_name()
             .to_str()?
@@ -115,13 +116,18 @@ fn scan_array(md: &Path) -> Option<Array> {
             continue;
         };
         let flags = read(&e.path().join("state"))?;
-        let slot = read(&e.path().join("slot"))?
-            .parse::<u16>()
-            .ok()
-            .and_then(|v| v.checked_add(1));
-        if let Some(n) = slot {
-            empty.remove(&n);
-        }
+        let slot = match read(&e.path().join("slot"))?.as_str() {
+            "none" | "-1" => None,
+            raw => {
+                let n = raw.parse::<u16>().ok()?.checked_add(1)?;
+                // Un doublon ou un numéro hors grappe ne prouve aucune
+                // correspondance fiable entre l’emplacement et le disque.
+                if !empty.remove(&n) {
+                    return None;
+                }
+                Some(n)
+            }
+        };
         let state = if flags.split(',').any(|s| s == "faulty") {
             "fault"
         } else if flags.split(',').any(|s| s == "in_sync") {
@@ -309,6 +315,9 @@ fn combine(mut md: Array, smart: Vec<Value>) -> Value {
         }
         if let Some(size) = d["capacity"].as_u64().filter(|s| *s > 0) {
             member["size"] = json!(round(size as f64 / 1073741824.))
+        }
+        if let Some(checked) = d["_checked"].as_i64() {
+            member["smartAt"] = json!(checked);
         }
         member["temp"] = json!(d["temp"].as_f64());
         member["ok"] = match state {

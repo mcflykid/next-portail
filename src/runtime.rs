@@ -612,16 +612,30 @@ fn report_input<'a>(
         && public["stale"]["raid"].is_null()
         && let Some(disks) = frame["disks"].as_array()
     {
-        if let Some(t) = disks.iter().find_map(|d| d["smartAt"].as_i64()) {
-            input.to_mut()["_smartAt"] = json!(t);
-        }
+        // Une autre mesure saine ne redonne pas de fraîcheur à une panne.
+        // Un retour exige en revanche la couverture de tous les membres.
+        let mut failure = None;
+        let mut oldest = None;
         input.to_mut()["disks"] = Value::Array(
             disks
                 .iter()
                 .filter(|d| d["state"] != "other")
-                .map(|d| json!({"state":d["state"],"ok":d["ok"],"slot":d["slot"]}))
+                .map(|d| {
+                    let ok = crate::monitoring::smart_fact(d, frame).map(|(ok, t)| {
+                        if ok {
+                            oldest = Some(t.min(oldest.unwrap_or(t)));
+                        } else {
+                            failure = failure.max(Some(t));
+                        }
+                        ok
+                    });
+                    json!({"state":d["state"],"ok":ok,"slot":d["slot"]})
+                })
                 .collect(),
         );
+        if let Some(t) = failure.or(oldest) {
+            input.to_mut()["_smartAt"] = json!(t);
+        }
     }
     // L'état Internet sert au bilan privé. Le compteur d'appels ne lui
     // apporte aucune preuve et ne doit influencer ni le bilan ni ses envois.
@@ -1508,13 +1522,53 @@ mod tests {
 }
 
 #[test]
+fn monitoring_smart_alert_uses_the_date_of_the_disk_that_actually_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = Context::network();
+    ctx.appdata = Some(dir.path().into());
+    ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+    let mut frame = json!({"timestamp":5000,"observed":{"raid":5000},"raid":"unknown",
+        "disks":[{"slot":1,"state":"sync","ok":true,"smartAt":4980},
+                 {"slot":2,"state":"sync","ok":false,"smartAt":4500},
+                 {"slot":3,"state":"sync","ok":false,"smartAt":1}]});
+    for _ in 0..2 {
+        let public = crate::public::project(&ctx, &frame);
+        assert_eq!(public["raidSmart"], false);
+        let facts = report_input(&ctx, &frame, &public, Value::Null);
+        assert_eq!(facts["_smartAt"], 4500);
+        assert!(
+            facts["disks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["slot"] == 3)
+                .unwrap()["ok"]
+                .is_null()
+        );
+        frame["disks"].as_array_mut().unwrap().reverse();
+    }
+    frame["disks"][1]["ok"] = json!(true);
+    frame["disks"][2]["ok"] = json!(true);
+    frame["disks"][2]["smartAt"] = Value::Null;
+    let public = crate::public::project(&ctx, &frame);
+    assert!(public["raidSmart"].is_null());
+    let facts = report_input(&ctx, &frame, &public, Value::Null);
+    assert!(facts["disks"][2]["ok"].is_null());
+    frame["disks"][2]["smartAt"] = json!(4600);
+    let public = crate::public::project(&ctx, &frame);
+    assert_eq!(public["raidSmart"], true);
+    let facts = report_input(&ctx, &frame, &public, Value::Null);
+    assert_eq!(facts["_smartAt"], 4500);
+}
+
+#[test]
 fn monitoring_fresh_smart_facts_remain_private_and_independent() {
     let dir = tempfile::tempdir().unwrap();
     let mut ctx = Context::network();
     ctx.appdata = Some(dir.path().into());
     ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
     let mut frame = json!({"timestamp":100,"observed":{"raid":100},
-        "raid":"unknown","disks":[{"slot":1,"state":"sync","ok":false,"device":"private","label":"private","temp":45}]});
+        "raid":"unknown","disks":[{"slot":1,"state":"sync","ok":false,"smartAt":97,"device":"private","label":"private","temp":45}]});
     let public = crate::public::project(&ctx, &frame);
     assert!(public.get("disks").is_none());
     assert_eq!(public["raidSmart"], false);
