@@ -6,7 +6,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 // Les binaires factices n'ont ni réseau ni identifiants. Le script exercé est le vrai.
-function fixture(t, failure = '', {dual=false, hook=false, browsers=false, cwd=process.cwd()}={}) {
+const old = 'b'.repeat(40);
+const empty = '0'.repeat(40);
+const tag = 'refs/tags/v0.2.0 ' + 'c'.repeat(40) + ' refs/tags/v0.2.0 ' + empty + '\n';
+const branch = 'HEAD ' + 'a'.repeat(40) + ' refs/heads/topic ' + old + '\n';
+function fixture(t, failure = '', {dual=false, hook=false, browsers=false, cwd=process.cwd(),
+  input=tag, paths=''}={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'next-guard-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const temp = path.join(root, 'sorties de test');
@@ -67,7 +72,7 @@ case "$name $1" in
   'node --test')
     original="$*"
     set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
-    test "$original" = "$*"
+    if test -z "$PATHS"; then test "$original" = "$*"; fi
     release_step node 52 ;;
   'node scripts/check-assets.mjs') release_step ressources 76 ;;
   'node scripts/licenses.mjs')
@@ -162,8 +167,8 @@ case "$name $1" in
     test "$4" = --alerts
     release_step t8 60 ;;
   'sh scripts/verify.sh')
-    test "$#" = 2
-    test "$2" = --release
+    test "$#" -ge 3
+    test "$2" = --push
     release_step crochet 61 ;;
   'sh scripts/security.sh') release_step security 62 ;;
   'sh scripts/reference.sh')
@@ -270,7 +275,17 @@ case "$name $1" in
   'git status')
     if test "$FAILURE" = status; then exit 77; fi
     if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
+    if test "$FAILURE" = dirty || { test "$FAILURE" = late && test -e "$HOME/status"; }; then echo '?? test'; fi
     touch "$HOME/status" ;;
+  'git diff')
+    case "$2" in
+      --check) release_step diff 91 ;;
+      --name-only)
+        if test "$FAILURE" = paths; then exit 92; fi
+        printf '%s\\n' "$PATHS" ;;
+      *) exit 93 ;;
+    esac ;;
+  'git hash-object') echo dddddddddddddddddddddddddddddddddddddddd ;;
   'git rev-parse')
     test "$2" = --verify
     if test "$3" = HEAD; then
@@ -280,7 +295,7 @@ case "$name $1" in
       if test -f "$HOME/head"; then release_step head-final 67; fi
       touch "$HOME/head"
     else
-      test "$3" = 'cccccccccccccccccccccccccccccccccccccccc^{commit}'
+      case "$3" in "$revision^{commit}"|'cccccccccccccccccccccccccccccccccccccccc^{commit}') ;; *) exit 94 ;; esac
       if test "$FAILURE" = not-head; then
         echo ffffffffffffffffffffffffffffffffffffffff
       else echo "$revision"; fi
@@ -354,8 +369,9 @@ exit 0
     const entry = hook ? '.githooks/pre-push' : browsers ? 'scripts/browser.sh' : 'scripts/verify.sh';
     const run = spawnSync('/bin/sh', [entry, ...args], {
       cwd,
-      input:hook ? 'refs/tags/v0.2.0 ' + 'c'.repeat(40) + ' refs/tags/v0.2.0 ' + '0'.repeat(40) + '\n' : '',
+      input:hook ? input : '',
       env: {PATH: root + ':/usr/bin:/bin', TMPDIR: temp, FAILURE: failure, TRACE: log, HOME: root,
+        PATHS:paths,
         DUAL:dual?'1':'0', NEXT_TEST_DOCKER_AMD64_CONTEXT:dual?'invité':'',
         PORTAL_APPDATA: path.join(root, 'réglages hérités'), NEXT_TEST_DOCKER_CONTEXT: 'banc-fictif'},
       encoding: 'utf8', timeout: 10000
@@ -681,6 +697,77 @@ for (const [failure,code] of [['',0],['resolution',66],['crochet',61],['head-fin
     const order=['resolution','crochet','head-final'];
     assert.deepEqual(controls(result),failure ? order.slice(0,order.indexOf(failure)+1) : order);
     if(failure==='resolution') assert.doesNotMatch(result.trace,/sh scripts\/verify.sh/);
+  });
+}
+
+test('pré-envoi · toutes les bases distantes sont transmises une seule fois',t=>{
+  const result=fixture(t,'',{hook:true,input:branch+tag})();
+  assert.equal(result.code,0,result.err);
+  assert.deepEqual(controls(result),['resolution','resolution','crochet','head-final']);
+  assert.ok(result.trace.includes('sh scripts/verify.sh --push '+old+' '+empty+'\n'));
+});
+
+const deletion='(delete) '+empty+' refs/heads/topic '+old;
+for (const input of ['',branch+deletion+'\n',deletion,branch.trim().split(' ').slice(0,3).join(' ')+'\n']) {
+  test('pré-envoi · aucune vérification sur lot vide, supprimé ou tronqué · '+input.length,t=>{
+    const result=fixture(t,'',{hook:true,input})();
+    assert.equal(result.code,input?1:0,result.err);
+    assert.doesNotMatch(result.trace,/sh scripts\/verify/);
+  });
+}
+
+test('pré-envoi · les vrais exemples des guides passent par le binaire',t=>{
+  const result=fixture(t,'',{paths:'docs/modules/raid.md'})('--push',old);
+  assert.equal(result.code,0,result.err);
+  assert.ok(controls(result).includes('exemples'));
+  assert.doesNotMatch(result.trace,/cargo test |docker /);
+});
+
+for (const [paths,rust,tests] of [
+  ['CONTRIBUTING.md',false,'tests/examples.test.mjs'],
+  ['.githooks/pre-push\nscripts/verify.sh\ntests/verify.test.mjs',false,'tests/verify.test.mjs'],
+  ['scripts/inventory.mjs',false,'tests/inventory.test.mjs'],
+  ['src/modules/volumes.rs\nsrc/runtime.rs',true,'tests/complications.test.mjs'],
+  ['src/runtime.rs\nscripts/inventory.mjs\n.githooks/pre-push',true,'tests/inventory.test.mjs'],
+  ['chemin imprévu avec espaces',true,'scripts/test_portal_cache.mjs']
+]) {
+  test('pré-envoi · sélection et sécurité · '+paths.split('\n')[0],t=>{
+    const result=fixture(t,'',{paths})('--push',old);
+    assert.equal(result.code,0,result.err);
+    assert.deepEqual(result.files,['sentinelle']);
+    assert.equal(result.trace.match(/^git status /gm)?.length,2);
+    for (const control of ['diff','format','node','ressources','security','head-final'])
+      assert.ok(controls(result).includes(control),control);
+    for (const control of ['contrôle','clippy','rust']) assert.equal(controls(result).includes(control),rust);
+    assert.ok(result.trace.includes('git diff --name-only --no-renames '+old+' '+'a'.repeat(40)+' --'));
+    const command=result.trace.split('\n').find(line=>line.startsWith('node --test '));
+    assert.ok(command.includes(tests));
+    if (paths.includes('pre-push')) assert.ok(command.includes('tests/verify.test.mjs'));
+    if (!rust) assert.ok(!command.includes('scripts/test_portal_cache.mjs'));
+    assert.doesNotMatch(result.trace,/docker |sh scripts\/browser|--release/);
+  });
+}
+
+test('pré-envoi · une nouvelle référence élargit la sélection à toutes les sources',t=>{
+  const result=fixture(t,'',{paths:'TESTS.md'})('--push',old,empty);
+  assert.equal(result.code,0,result.err);
+  assert.equal(controls(result).filter(c=>c==='diff').length,2);
+  assert.match(result.trace,/cargo test --locked/);
+  assert.match(result.trace,/node --test scripts\/test_portal_cache\.mjs/);
+});
+
+for (const [failure,code] of [['dirty',1],['late',1],['status',77],['final',78],['changed',1],
+  ['diff',91],['paths',92],['format',73],['clippy',26],['rust',75],['security',62],['node',52],['ressources',76]]) {
+  test('pré-envoi · refus obligatoire · '+failure,t=>{
+    const result=fixture(t,failure,{paths:'src/runtime.rs'})('--push',old);
+    assert.equal(result.code,code,result.err);
+    assert.doesNotMatch(result.trace,/docker |sh scripts\/browser/);
+  });
+}
+
+for (const args of [['--push'],['--push','--release'],['--push','HEAD'],['--security','--push',old]]) {
+  test('pré-envoi · refuse les bases et options ambiguës · '+args.join(' '),t=>{
+    assert.equal(fixture(t)(...args).code,2);
   });
 }
 
