@@ -1,4 +1,7 @@
+import {detailView,initialise,grilleModifiee} from './reglages.js';
+import {completer} from './natifs.js';
 import {readPortal,loadStyle,retryAssets} from './cache.js';
+import {configure} from './preferences.js';
 // Seuls les composants visuels publiés par le cœur sont chargés ici.
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -16,15 +19,21 @@ function validDial(id, dial) {
 
 function decode(line) {
   const [id, encoded] = line.split(' ');
-  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !encoded || encoded.length > 32768) return;
+  // Seule l'horloge porte aussi les catégories et liens du fichier de 128 Kio,
+  // après conversion des champs publics en JSON puis encodage en base64.
+  const limit=id==='clock' ? 512*1024 : 32768;
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !encoded || encoded.length > limit) return;
   const m = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
   if (m.dial && !validDial(id, m.dial)) return;
   if (m.url) {
     const url = new URL(m.url);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
         !['lan','server','web'].includes(m.access) || typeof m.name !== 'string' || !m.name.trim() ||
-        !/^[a-z0-9_-]+\.(png|svg)$/i.test(m.icon)) return;
+        typeof m.icon !== 'string' || !/^[a-z0-9_-]+\.(png|svg)$/.test(m.icon)) return;
   } else if (!m.dial) return;
+  if (typeof m.customIcon !== 'string' || !/^custom-[a-f0-9]{16}\.(png|svg)$/.test(m.customIcon)) delete m.customIcon;
+  if (id !== 'clock' || typeof m.background !== 'string' ||
+      !/^background-[a-f0-9]{16}\.(png|jpg)$/.test(m.background)) delete m.background;
   return { ...m, id };
 }
 
@@ -34,15 +43,21 @@ async function readCatalog() {
   return 'catalog-v1\n' + text.trim().split('\n').slice(1).sort().join('\n');
 }
 
-const initial = await readCatalog().catch(() => '');
+const [initial] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
-  try { return decode(line) || []; } catch { return []; }
+  try { const spec=decode(line); return spec && spec.id!=='settings' ? spec : []; } catch { return []; }
 });
+// Réserver Réglages aux composants locaux, jamais à un lien du catalogue.
+const visibles=catalog.slice();
+const locaux=new Map();
+completer(visibles,locaux);
+locaux.set('settings',{allowEmpty:true,refresh(){},detailView});
+configure(visibles);
 
 // Un composant défectueux ne doit pas masquer le lien de son application.
-export const modules=catalog;
-export const widgets=new Map();
-const missing=new Map(), pending=new Set(), retired=new Set(), styles=new Map(), attempts=new Map();
+export const modules=visibles;
+export const widgets=locaux;
+const missing=new Map(), pending=new Map(), retired=new Set(), styles=new Map(), attempts=new Map();
 let mounted,unmounted;
 export function watchWidgets(ready,removed) { mounted=ready; unmounted=removed }
 
@@ -53,24 +68,30 @@ async function load(id,url,retry=false,scheduled=false) {
     if(count>=2 && !scheduled) return;
     attempts.set(id,count+1);
   }
-  pending.add(id);
-  let timer;
+  // Le délai autorise une nouvelle tentative. L'import initial peut encore
+  // réussir, notamment si plusieurs galeries attendent la même dépendance.
+  const request=import(retry ? url+'&retry='+attempts.get(id) : url);
+  pending.set(id,request);
+  function retryLater() {
+    if(pending.get(id)!==request) return;
+    pending.delete(id);
+    if(!retired.has(id)) missing.set(id,url);
+  }
+  const timer=setTimeout(retryLater,5000);
   try {
-    const widget=await Promise.race([
-      import(retry ? url+'&retry='+attempts.get(id) : url),
-      new Promise((resolve,reject)=>{ timer=setTimeout(()=>reject(Error('Délai dépassé')),5000) })
-    ]);
-    if(retired.has(id)) return;
+    const widget=await request;
+    if(retired.has(id) || widgets.has(id)) return;
+    pending.delete(id);
     attempts.delete(id);
     widgets.set(id,widget);
     missing.delete(id);
   } catch {
-    if(!retired.has(id)) missing.set(id,url);
+    if(retired.has(id) || widgets.has(id)) return;
+    retryLater();
     console.warn('Composant indisponible',id);
     return;
   } finally {
     clearTimeout(timer);
-    pending.delete(id);
   }
   mounted?.(id);
 }
@@ -90,14 +111,15 @@ clearTimeout(timer);
 
 let checking=false,changed=false;
 function applyCatalog() {
-  if(changed && !document.hidden && !document.querySelector('dialog[open]')) location.reload();
+  if(changed && !document.hidden &&
+      !document.querySelector('dialog[open],dialog[data-placement],body[data-placement]')) location.reload();
 }
 async function checkModules(scheduled=false) {
   if(checking || document.hidden) return;
   checking=true;
   try {
     const next=await readCatalog();
-    changed=initial!==next || retired.size>0;
+    changed=initial!==next || retired.size>0 || await grilleModifiee();
     const active=new Set(next.split('\n').slice(1).map(line=>line.split(' ')[0]));
     retryAssets(active,scheduled);
     if(changed) {
@@ -107,6 +129,7 @@ async function checkModules(scheduled=false) {
         retired.add(id);
         styles.get(id)?.remove();
         styles.delete(id);
+        pending.delete(id);
         missing.delete(id);
         attempts.delete(id);
         const widget=widgets.get(id);
@@ -125,3 +148,4 @@ window.addEventListener('online',()=>checkModules());
 setInterval(()=>checkModules(true),initial ? 30000 : 5000);
 document.addEventListener('visibilitychange',()=>checkModules());
 document.addEventListener('close',applyCatalog,true);
+document.addEventListener('portal-placement-end',applyCatalog);

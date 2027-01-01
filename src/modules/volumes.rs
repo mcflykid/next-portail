@@ -1,9 +1,10 @@
-use super::metrics::{current, parse, records};
+use super::metrics::{current, inventory, parse};
 use crate::{Context, Result, rows, string};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 
@@ -174,7 +175,8 @@ fn scan_array(md: &Path) -> Option<Array> {
     }
     Some(array)
 }
-fn usage(path: &Path) -> Option<Value> {
+fn usage(path: &Path) -> Option<(u64, Value)> {
+    let device = fs::metadata(path).ok()?.dev();
     let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: chaîne C vivante, structure initialisée seulement après succès de statvfs.
@@ -184,10 +186,10 @@ fn usage(path: &Path) -> Option<Value> {
         }
         stat.assume_init()
     };
-    usage_stats(&v)
+    Some((device, usage_stats(&v)?))
 }
 fn usage_stats(v: &libc::statvfs) -> Option<Value> {
-    if v.f_blocks == 0 {
+    if v.f_blocks == 0 || v.f_frsize == 0 || v.f_bavail > v.f_bfree {
         return None;
     }
     let gib = |n: f64| (n * v.f_frsize as f64 / 1073741824. * 100.).round() / 100.;
@@ -201,7 +203,25 @@ pub fn read(ctx: &Context) -> Result<Value> {
         return Ok(json!({"storage":storage(ctx,&current(ctx).unwrap_or_default())}));
     }
     let mut md = ctx.blocks.as_deref().and_then(scan).unwrap_or_default();
-    let snapshot = current(ctx).unwrap_or_default();
+    let snapshot = current(ctx);
+    let smart = match &snapshot {
+        Ok(sample) => string(&sample["query"])
+            .and_then(|query| inventory(ctx, "smart_devices", &format!("&{query}"))),
+        Err(reason) => Err(*reason),
+    };
+    let snapshot = snapshot.unwrap_or_default();
+    if md.members.is_empty()
+        && let Err(reason) = smart
+    {
+        // Un refus doit remplacer le relevé précédent, même si seul le stockage reste lisible.
+        return match reason {
+            "auth" if ctx.owns("volumes", "storage") => {
+                Ok(json!({"storage":storage(ctx,&snapshot)}))
+            }
+            "auth" => Err("auth"),
+            _ => Err("unavailable"),
+        };
+    }
     let mut raid = None;
     let fallback = if md.members.is_empty() {
         "unknown"
@@ -209,11 +229,6 @@ pub fn read(ctx: &Context) -> Result<Value> {
         "other"
     };
     let mut disks = Vec::new();
-    let smart = string(&snapshot["query"])
-        .and_then(|query| records(ctx, "smart_devices", &format!("{query}&perPage=100")));
-    if smart.is_err() && md.members.is_empty() {
-        return Err("unavailable");
-    }
     for d in smart.unwrap_or_default() {
         let state = d["state"].as_str().unwrap_or("");
         let kind = d["type"].as_str().unwrap_or("");
@@ -310,7 +325,13 @@ pub fn read(ctx: &Context) -> Result<Value> {
     let raid = [md.state, raid]
         .into_iter()
         .max_by_key(|s| severity(*s))
-        .flatten();
+        .flatten()
+        .or_else(|| {
+            disks
+                .iter()
+                .any(|disk| disk["ok"].is_boolean())
+                .then_some("unknown")
+        });
     let mut fields = json!({"raid":raid,"disks":disks,"operation":md.operation});
     if ctx.owns("volumes", "storage") {
         fields["storage"] = storage(ctx, &snapshot);
@@ -338,15 +359,30 @@ fn storage(ctx: &Context, snapshot: &Value) -> Value {
     {
         data = json!({"total":t,"used":u,"free":t-u,"percent":round(100.*u/t)});
     }
-    let (home, root) = if ctx.simulated() {
+    let (root, home) = if ctx.simulated() {
         (
-            Some(json!({"total":100,"used":28,"free":72,"percent":28})),
-            Some(json!({"total":80,"used":36,"free":44,"percent":45})),
+            Some((1, json!({"total":80,"used":36,"free":44,"percent":45}))),
+            Some((2, json!({"total":100,"used":28,"free":72,"percent":28}))),
         )
     } else {
-        (usage(&ctx.output), usage(Path::new("/")))
+        (
+            usage(Path::new("/")),
+            usage(ctx.appdata.as_deref().unwrap_or(&ctx.output)),
+        )
     };
-    json!({"data":data,"home":home,"root":root})
+    storage_projection(root, home, data)
+}
+
+fn storage_projection(
+    root: Option<(u64, Value)>,
+    home: Option<(u64, Value)>,
+    data: Value,
+) -> Value {
+    // Deux chemins locaux peuvent désigner le même système de fichiers. Les
+    // capacités seules ne permettent jamais un rapprochement avec l'hôte Beszel.
+    let shared = matches!((&root,&home),(Some((a,_)),Some((b,_))) if a==b);
+    let home = home.filter(|_| !shared).map(|(_, v)| v);
+    json!({"data":data,"home":home,"root":root.map(|(_,v)|v),"shared":shared})
 }
 #[test]
 fn storage_without_raid_skips_smart() {
@@ -364,6 +400,134 @@ fn storage_without_raid_skips_smart() {
         &ctx
     ));
 }
+
+#[test]
+fn raid_without_local_members_distinguishes_denied_access_from_an_outage() {
+    for cached_sample in [false, true] {
+        for (cause, expected) in [("timeout", "unavailable"), ("auth", "auth")] {
+            let mut ctx = Context::mock(100, move |service, path| {
+                assert_eq!(service, "beszel");
+                assert!(path.ends_with("/auth-with-password"));
+                Err(cause)
+            });
+            ctx.active = Some(std::sync::Arc::new(["raid".to_string()].into()));
+            if cached_sample {
+                ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
+            }
+            assert_eq!(read(&ctx), Err(expected), "cached_sample={cached_sample}");
+        }
+    }
+}
+
+#[test]
+fn smart_rejection_invalidates_the_beszel_token_without_retrying() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let mut ctx = Context::mock(100, move |service, path| {
+        assert_eq!(service, "beszel");
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                assert!(path.contains("/smart_devices/"));
+                Err("auth") // 401 ou 403 du transport
+            }
+            1 => {
+                assert!(path.ends_with("/auth-with-password"));
+                Ok(br#"{"token":"renewed"}"#.to_vec())
+            }
+            2 => {
+                assert!(path.contains("/smart_devices/"));
+                Ok(br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                    "items":[{"id":"disk","name":"sda","state":"PASSED"}]}"#
+                    .to_vec())
+            }
+            _ => panic!("appel inattendu"),
+        }
+    });
+    ctx.active = Some(Arc::new(["raid".to_string()].into()));
+    ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
+    ctx.cache_put("beszel_token", json!("expired"), 20);
+    assert_eq!(read(&ctx), Err("auth"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(ctx.cache_get("beszel_token").is_none());
+    assert_eq!(read(&ctx).unwrap()["disks"][0]["ok"], true);
+    assert_eq!(ctx.cache_get("beszel_token"), Some(json!("renewed")));
+}
+
+#[test]
+fn denied_raid_without_local_members_keeps_only_available_storage() {
+    for cached_sample in [false, true] {
+        let ctx = Context::mock(100, |_, _| Err("auth"));
+        if cached_sample {
+            ctx.cache_put(
+                "system_sample",
+                json!({"query":"test","stats":{"efs":{"RAID6":{"d":20,"du":5}}}}),
+                20,
+            );
+        }
+        let fields = read(&ctx).unwrap();
+        assert!(fields.get("raid").is_none());
+        assert!(fields.get("operation").is_none());
+        assert!(fields.get("disks").is_none());
+        assert_eq!(fields["storage"]["root"]["free"], 44);
+        assert_eq!(fields["storage"]["home"]["free"], 72);
+        if cached_sample {
+            assert_eq!(fields["storage"]["data"]["free"], 15.);
+        } else {
+            assert!(fields["storage"]["data"].is_null());
+        }
+    }
+}
+
+#[test]
+fn local_mounts_are_distinct_in_demo_and_never_reuse_ambiguous_beszel_volumes() {
+    let ctx = Context::offline();
+    let snapshot = json!({"stats":{"efs":{"first":{"d":10,"du":5},"second":{"d":10,"du":5}}}});
+    let data = storage(&ctx, &snapshot);
+    assert_eq!(data["shared"], false);
+    assert_eq!(data["root"]["percent"], 45);
+    assert_eq!(data["home"]["percent"], 28);
+    assert!(data["data"].is_null());
+    assert!(!data.to_string().contains("first"));
+}
+
+#[test]
+fn shared_storage_counts_one_filesystem_without_exposing_device_numbers() {
+    let volume = json!({"total":10,"used":5,"free":5,"percent":50});
+    for (device, shared) in [(321, true), (456, false)] {
+        let data = storage_projection(
+            Some((321, volume.clone())),
+            Some((device, volume.clone())),
+            volume.clone(),
+        );
+        assert_eq!(data["shared"], shared);
+        assert_eq!(data["home"].is_null(), shared);
+        assert_eq!(data["root"], volume);
+        assert_eq!(data["data"], volume);
+        assert!(!data.to_string().contains("321"));
+        assert!(!data.to_string().contains("456"));
+    }
+    let unavailable = storage_projection(None, None, Value::Null);
+    assert_eq!(unavailable["shared"], false);
+}
+
+#[test]
+fn impossible_filesystem_counts_are_unavailable() {
+    // Structure C de compteurs numériques, sans pointeur utilisé.
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    v.f_blocks = 100;
+    v.f_bfree = 60;
+    v.f_bavail = 55;
+    assert!(usage_stats(&v).is_none());
+    v.f_frsize = 1 << 30;
+    v.f_bavail = 70;
+    assert!(usage_stats(&v).is_none());
+}
+
 #[test]
 fn reserved_space_is_not_available() {
     // Structure C de compteurs numériques, sans pointeur utilisé.
@@ -402,7 +566,8 @@ fn tied_arrays_use_last_sorted_path() {
             names.into_iter().max().unwrap()
         );
         let mut ctx = Context::mock(1, |_, _| {
-            Ok(br#"{"items":[{"name":"/dev/md9","type":"mdraid","state":"FAILED","attributes":[]}]}"#.to_vec())
+            Ok(br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+              "items":[{"id":"md9","name":"/dev/md9","type":"mdraid","state":"FAILED","attributes":[]}]}"#.to_vec())
         });
         ctx.blocks = Some(tmp.path().into());
         ctx.cache_put("beszel_token", json!("example"), 20);
@@ -446,9 +611,13 @@ fn fallback_keeps_models_and_slots() {
     let local = read(&ctx).unwrap();
     assert_eq!(local["raid"], "degraded");
     assert_eq!(local["disks"], d["disks"]);
+    let mut denied = Context::mock(1, |_, _| Err("auth"));
+    denied.blocks = ctx.blocks.clone();
+    assert_eq!(read(&denied).unwrap(), local);
     let mut broken = Context::mock(1, |_, _| {
         Ok(
-            br#"{"items":[null,{"type":"mdraid","name":"/dev/md0","attributes":"!"},{"name":4}]}"#
+            br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":3,
+              "items":[null,{"id":"md0","type":"mdraid","name":"/dev/md0","attributes":"!"},{"id":"bad","name":4}]}"#
                 .to_vec(),
         )
     });
@@ -494,7 +663,8 @@ fn aggregate_smart_keeps_seven_linux_members_without_inventing_health() {
         fs::write(md.join(file), value).unwrap();
     }
     let mut ctx = Context::mock(1, |_, _| {
-        Ok(br#"{"items":[{"name":"/dev/md0","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]}]}"#.to_vec())
+        Ok(br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+          "items":[{"id":"md0","name":"/dev/md0","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]}]}"#.to_vec())
     });
     ctx.blocks = Some(tmp.path().into());
     ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
@@ -516,13 +686,15 @@ fn aggregate_smart_keeps_seven_linux_members_without_inventing_health() {
 fn aggregate_failure_survives_smart_error_and_uses_worst_reported_state() {
     for reverse in [false, true] {
         let mut reports = vec![
-            json!({"name":"/dev/md0","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]}),
-            json!({"name":"/dev/md1","type":"mdraid","state":"FAILED","attributes":[]}),
+            json!({"id":"md0","name":"/dev/md0","type":"mdraid","state":"PASSED","attributes":[{"n":"ArrayState","rs":"clean"}]}),
+            json!({"id":"md1","name":"/dev/md1","type":"mdraid","state":"FAILED","attributes":[]}),
         ];
         if reverse {
             reports.reverse();
         }
-        let encoded = json!({"items":reports}).to_string().into_bytes();
+        let encoded = json!({"page":1,"perPage":100,"totalPages":1,"totalItems":2,"items":reports})
+            .to_string()
+            .into_bytes();
         let ctx = Context::mock(1, move |_, _| Ok(encoded.clone()));
         ctx.cache_put("beszel_token", json!("example"), 20);
         ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
@@ -630,7 +802,9 @@ fn smart_parent_matches_partition_members_and_leaves_ambiguous_matches_alone() {
     let md = array_root.path().join("md0/md");
     fs::create_dir_all(&md).unwrap();
     let mut ctx = Context::mock(1, |_, _| {
-        Ok(br#"{"items":[{"name":"/dev/sda","type":"sat","state":"PASSED"}]}"#.to_vec())
+        Ok(br#"{"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+          "items":[{"id":"sda","name":"/dev/sda","type":"sat","state":"PASSED"}]}"#
+            .to_vec())
     });
     fs::create_dir_all(md.join("dev-sda1")).unwrap();
     fs::create_dir_all(md.join("dev-sda2")).unwrap();

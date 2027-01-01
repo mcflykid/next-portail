@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, TimeZone};
+use jiff::ToSpan;
 
 use serde_json::{Value, json};
 
@@ -8,37 +8,50 @@ use crate::{Context, Result};
 pub const SOURCES: &[(&str, u64)] = &[("releases", 60)];
 
 pub fn active(ctx: &Context, _source: &str) -> bool {
-    ctx.enabled("releases") && ["radarr","sonarr"].iter().any(|id|available(ctx,id))
-}
-fn available(ctx:&Context,id:&str)->bool{
- let name=id.to_ascii_uppercase();
- ctx.enabled(id) && crate::config::ready(ctx,&format!("NEXT_{name}_URL")) && crate::config::ready(ctx,&format!("{name}_API"))
+    ctx.enabled("releases")
+        && ["radarr", "sonarr"]
+            .iter()
+            .any(|id| ctx.poster_available(id))
 }
 
 fn iso_date(value: &Value) -> Option<String> {
     value
         .as_str()?
         .get(..10)
-        .filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+        .filter(|s| crate::parse_day(s).is_ok())
         .map(str::to_owned)
 }
 
+// Le calendrier et les demandes lisent les mêmes affiches. Un délai dépassé
+// chez l’un ne doit pas masquer un refus explicite chez l’autre.
+pub(crate) const PROVIDERS: [&str; 2] = ["radarr", "sonarr"];
+
+/// Par fournisseur, vrai pour un refus, faux pour une réponse vérifiée.
+/// Une panne ne permet ni de lever un refus ni d’en conclure un nouveau.
+pub(crate) type Denials = [Option<bool>; 2];
+
 pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
-    let today = crate::config::timezone()
-        .timestamp_opt(ctx.now(), 0)
-        .single()
-        .ok_or("invalid clock")?
-        .date_naive();
-    let end = today + chrono::Duration::days(7);
+    let today = crate::date(ctx.now())?;
+    let end = today.checked_add(7.days()).map_err(|_| "invalid clock")?;
+    let path = format!("/api/v3/calendar?start={today}&end={end}&includeSeries=true");
+    let responses = PROVIDERS.map(|app| {
+        ctx.poster_available(app)
+            .then(|| ctx.api(app, &path))
+            .transpose()
+    });
+    let denied = responses.each_ref().map(|r| match r {
+        Err("auth") => Some(true),
+        Ok(Some(rows)) if rows.is_array() => Some(false),
+        _ => None,
+    });
+    let _ = ctx.calendar_denials.set(denied);
+    if denied.contains(&Some(true)) {
+        return Err("auth");
+    }
     let mut items = Vec::new();
-    for (app, series) in [("sonarr", true), ("radarr", false)] {
-        if !available(ctx,app) {
-            continue;
-        }
-        let response = ctx.api(
-            app,
-            &format!("/api/v3/calendar?start={today}&end={end}&includeSeries=true"),
-        )?;
+    for (app, response) in PROVIDERS.into_iter().zip(responses) {
+        let Some(response) = response? else { continue };
+        let series = app == "sonarr";
         let rows = response.as_array().ok_or("invalid calendar response")?;
         for item in rows {
             let keys = if series {

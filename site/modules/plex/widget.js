@@ -1,10 +1,81 @@
-import {portalClock} from '/portal/cache.js';
+import {samplePlayers} from '/portal/preferences.js';
+import {portalClock,importShared,readSheet} from '/portal/cache.js';
+import {fit,motion,paint} from '/portal/ui.js';
+const {artworkColor,jacket,printCover}=await importShared('/portal/artwork.js');
 export const showReading = true;
 
 export const openLabel = 'Ouvrir Plex';
+export const allowEmpty = true;
 
-export function reading({ d }) {
-  return [d.plex?.length,d.plex?.length===1 && d.playback>0?Math.min(100,100*d.plex[0].position/d.playback):undefined];
+// Le fragment seul n’autorise rien. La simulation gérée, le catalogue factice
+// et les trois images de référence doivent tous être vérifiés.
+const examples=[
+  {group:'Films',hash:'a61d0b5d1bf26b8d3eca99975c7140de2ec8dd63ec5ae88901da26ac347d1421',
+   title:'Horizon',movie:true,year:2026,resolution:'1080p',audio:'AAC',bitrate:6500,
+   duration:6820,position:2538,device:'Apple TV'},
+  {group:'Séries',hash:'c9cff6f8e9f6dcc3db68c226bc80908399003f4f6881f22f340d308a949cb66c',
+   title:'Horizon',series:'Horizon',number:'S01 E01',episode:'La traversée',resolution:'4K',audio:'EAC3',bitrate:12800,
+   duration:3140,position:1751,device:'Téléviseur'},
+  {group:'Albums',hash:'cbca8e877e554426f719c7d8233418815fe5477affb4209a03bdc376f57b4c6b',
+   title:'Fréquence',trackTitle:'Fréquence',music:true,artist:'Aurore du Nord',album:'Horizon',audio:'FLAC',bitrate:932,
+   duration:249,position:76,device:'iPhone'}
+];
+
+async function sampleStreams(version) {
+  const {items}=await readSheet('additions',version,'nouveautes');
+  return Promise.all(examples.map(async({group,hash,device,...entry})=>{
+    const cover=items[group]?.[0]?.cover;
+    if(typeof cover!=='string' || cover.length>100000) throw Error('Aperçu absent');
+    const bytes=Uint8Array.from(atob(cover),c=>c.charCodeAt(0));
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')!==hash)
+      throw Error('Illustration inattendue');
+    return {...entry,cover,art:cover,playing:true,mode:'direct',demoDevice:device};
+  }));
+}
+
+let preview,observedSession;
+function displayed({x,data,signal,detail,panel}) {
+  if(!samplePlayers || !signal || signal.aborted) return x;
+  const refresh=()=>{
+    if(!signal.aborted && panel.open && panel.dataset.module==='plex') detail('plex');
+  };
+  if(observedSession!==signal) {
+    observedSession=signal;
+    window.addEventListener('hashchange',refresh,{signal});
+  }
+  const version=data.versions?.additions;
+  if(location.hash!=='#plex' || !version || !x?.length || data.stale?.plex!=null ||
+      !x.every(entry=>entry.title==='Session Plex') ||
+      examples.some(({group})=>!data.galleryStatus?.[group]?.at || data.galleryStatus[group].expired)) {
+    preview=null;
+    return x;
+  }
+  const scope=data.catalogScopes?.additions;
+  // Réessayer une lecture interrompue au prochain relevé visible, même
+  // si sa révision est identique. Un rendu du même index ne relance rien.
+  const retry=preview?.failed && preview.index!==data && !document.hidden;
+  if(preview?.signal!==signal || preview.version!==version || preview.scope!==scope || retry) {
+    // Une révision change aussi lorsque seuls les horodatages des ajouts
+    // changent. Les trois exemples déjà vérifiés restent alors à leur place.
+    const reuse=preview?.signal===signal && preview.scope===scope ? preview : null;
+    const request=preview={version,scope,signal,streams:reuse?.streams,start:reuse?.start};
+    sampleStreams(version).then(streams=>{
+      if(preview!==request || signal.aborted || location.hash!=='#plex') return;
+      request.streams=streams;
+      request.start??=performance.now();
+      refresh();
+    },()=>{
+      if(preview!==request) return;
+      request.failed=true;
+      request.streams=null;
+      refresh();
+    });
+  }
+  preview.index=data;
+  if(!preview.streams) return x;
+  const seconds=Math.max(0,Math.floor((performance.now()-preview.start)/1000));
+  return preview.streams.map(item=>({...item,position:(item.position+seconds)%item.duration}));
 }
 
 function navigate(event) {
@@ -20,10 +91,20 @@ function navigate(event) {
 let titleObserver, titleStart, activePanel;
 export function onClose() {
   activePanel?.removeEventListener('keydown',navigate);
+  activePanel?.style.removeProperty('--plex-color');
+  activePanel?.querySelector(':scope > .plex-backdrop')?.remove();
+  activePanel?.querySelectorAll('.player .plex-meta').forEach(node=>fit.unobserve(node));
+  preview=null;
   activePanel=null;
   titleObserver?.disconnect();
   titleObserver=null;
   titleStart=null;
+}
+export function onError() {
+  if(document.activeElement?.closest('.plex-controls')) {
+    activePanel?.querySelector('header button').focus({preventScroll:true});
+  }
+  onClose();
 }
 
 function trackTitle(info,text,element) {
@@ -34,7 +115,7 @@ function trackTitle(info,text,element) {
   titleObserver=new ResizeObserver(()=>{
     const distance=label.offsetWidth-box.clientWidth;
     label.getAnimations().forEach(animation=>animation.cancel());
-    if(distance<=0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if(distance<=0 || !motion.matches) return;
     const duration=Math.max(2000,distance*35)+1800;
     const pause=900/duration;
     const animation=label.animate([
@@ -49,17 +130,21 @@ function trackTitle(info,text,element) {
 }
 
 export function detailView(context) {
-  const {x,list,line,element,panel,content,ticks} = context;
-  const count = x.length;
+  const {list,line,element,panel,content,ticks} = context;
+  const x=displayed(context);
+  if(x!==context.x) context.sampleAt=performance.now();
+  const count = x?.length ?? 0;
   panel.removeEventListener('keydown',navigate);
   const focused=document.activeElement?.closest('.plex-controls button');
   if(focused && count<2) panel.querySelector('header button').focus({preventScroll:true});
   if(!count) {
     onClose();
     panel.style.removeProperty('--plex-color');
-    line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
+    if(x==null) line('Données indisponibles');
+    else line('Aucune lecture en cours','Les sessions Plex apparaîtront ici.').className='highlight';
     return;
   }
+  activePanel=panel;
   const previous = content.querySelector('.player');
   const current = previous?.stream;
   const matches=f=>current.streamRef ? f.streamRef===current.streamRef :
@@ -73,8 +158,9 @@ export function detailView(context) {
   if(count===1) box.className='plex-single';
   const stage=box.querySelector('.plex-stage') || element(box,'div');
   stage.className='plex-stage';
-  const backdrop=box.querySelector('.plex-backdrop') || element(box,'div');
-  backdrop.className='plex-backdrop';
+  const backdrop=panel.querySelector(':scope > .plex-backdrop') || element(panel,'div');
+  backdrop.classList.add('plex-backdrop');
+  backdrop.setAttribute('aria-hidden','true');
   const updates=[];
   const dots=[];
   let counter;
@@ -83,17 +169,20 @@ export function detailView(context) {
     updates.length=0;
     // Garder le défilement, le titre et la cible des gestes si seule la position change.
     const stream=x[index];
+    // Un changement de droits ou de catalogue prime sur le fondu.
+    for(const layer of [...backdrop.children])
+      if(!x.some(item=>(item.art || item.cover)===layer.source)) layer.remove();
     const stale=Boolean(context.data.stale?.plex);
     let row=stage.querySelector('.player');
     const prior=row?.stream;
-    if(prior && row.stale===stale && Object.keys({...prior,...stream})
+    if(prior && row.index===index && row.stale===stale && Object.keys({...prior,...stream})
         .every(key=>key==='position' || prior[key]===stream[key])) {
       row.syncProgress?.(stream,context.sampleAt,updates,context.refreshSeconds);
     } else {
-      row=renderPlayer(context,list,stream,updates,direction===0?current:null);
+      row=renderPlayer(context,list,stream,updates,direction===0?current:null,index);
       stage.replaceChildren(row);
-      backdrop.classList.toggle('soft',!!stream.music || !stream.art);
-      backdrop.replaceChildren(...row.querySelectorAll('canvas.art'));
+      backdrop.classList.toggle('sample',!!stream.demoDevice);
+      showBackground(context,backdrop,row,stream,index);
       row.stale=stale;
     }
     row.stream=x[index];
@@ -102,8 +191,8 @@ export function detailView(context) {
     row.setAttribute('aria-label','Lecture '+(index+1)+' sur '+count);
     if(counter) counter.textContent=(index+1)+' / '+count;
     dots.forEach((dot,i)=>dot.setAttribute('aria-current',String(i===index)));
-    if(direction && matchMedia('(prefers-reduced-motion: no-preference)').matches)
-      row.animate([{opacity:.45,transform:'translateX('+Math.sign(direction)*18+'px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'});
+    if(direction && motion.matches)
+      row.animate([{opacity:.42},{opacity:1}],{duration:180,easing:'ease-out'});
   }
   if(count>1) {
     box.className='plex-carousel';
@@ -140,7 +229,6 @@ export function detailView(context) {
       const target=focused.matches(':first-child')?controls.firstChild:focused.matches(':last-child')?controls.lastChild:dots[index];
       queueMicrotask(()=>(target||controls.lastChild).focus({preventScroll:true}));
     }
-    activePanel=panel;
     panel.addEventListener('keydown',navigate);
     if(!existing) bindGestures(stage,box);
   }
@@ -149,10 +237,14 @@ export function detailView(context) {
   return Boolean(existing);
 }
 
+// La fiche est demandée dès le clic. Sur un appareil lent, monter la
+// jaquette et le fond après le trajet du cadre, comme dans les galeries.
+detailView.deferLayout=true;
+
 function bindGestures(stage,box) {
   let start;
   function scrollsTitle(target) {
-    const title=target.closest?.('strong');
+    const title=target.closest?.('strong,.plex-meta');
     return title && title.scrollWidth>title.clientWidth && getComputedStyle(title).overflowX==='auto';
   }
   function cancel() {
@@ -184,28 +276,81 @@ function bindGestures(stage,box) {
   },{passive:false});
 }
 
-function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds},list,f,ticks,previous) {
+function tint(panel,image,data,f,index) {
+  const version=f.demoDevice?data.versions?.additions:data.versions?.plex;
+  const color=artworkColor(image,version && 'plex:'+version+':'+index);
+  if(color) panel.style.setProperty('--plex-color',color);
+}
+
+async function showBackground({panel,data,signal},backdrop,row,f,index) {
+  const source=f.art || f.cover;
+  if(!source) return backdrop.replaceChildren();
+  if(backdrop.lastElementChild?.source===source) return;
+  // Décoder hors du dialogue. Le fond précédent reste opaque jusque sous
+  // le dernier pixel du fondu. Un clic plus récent détache la ligne en attente.
+  const canvas=document.createElement('canvas');
+  canvas.hidden=true;
+  await paint(canvas,source);
+  if(signal?.aborted || !row.isConnected || !backdrop.isConnected) return;
+  if(canvas.hidden) return backdrop.replaceChildren();
+  // Même si deux pochettes arrivent presque ensemble, ne pas forcer
+  // l'opacité du fond en cours de transition en retirant son support.
+  if(motion.matches && backdrop.querySelector('.previous')) {
+    await Promise.allSettled(backdrop.lastElementChild.getAnimations().map(a=>a.finished));
+    if(signal?.aborted || !row.isConnected || !backdrop.isConnected) return;
+  }
+  canvas.source=source;
+  canvas.className='art';
+  canvas.classList.toggle('soft',!!f.music || !f.art);
+  if(!f.cover) tint(panel,canvas,data,f,index);
+  const previous=backdrop.lastElementChild;
+  if(!previous || !motion.matches) return backdrop.replaceChildren(canvas);
+  previous.classList.replace('art','previous');
+  backdrop.replaceChildren(previous,canvas);
+  await Promise.allSettled(canvas.getAnimations().map(a=>a.finished));
+  previous.remove();
+}
+
+function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshSeconds,signal},list,f,ticks,previous,index) {
+  panel.querySelectorAll('.player .plex-meta').forEach(node=>fit.unobserve(node));
   const row = element(list,'article');
   row.className = 'player'+(f.music?' music':'');
-  // Un changement de position ne nécessite pas de décoder les mêmes visuels.
-  const sameArt=previous && previous.cover===f.cover && previous.art===f.art;
-  const poster=sameArt && panel.querySelector('.player .cover:not([hidden])');
-  const background=sameArt && panel.querySelector('.plex-backdrop .art:not([hidden])');
-  if(poster && background) row.append(poster,background);
-  else picture(row,f,f.music?'♫':'▶',f.art||f.cover);
+  // Réutiliser la coque entière si seul le relevé change. Une nouvelle
+  // image ne doit jamais repeindre la lecture ou la fenêtre suivante.
+  const kind=entry=>entry.music?'album':entry.series || entry.episode!=null?'box':'bluray';
+  const sameArt=previous && previous.cover===f.cover && previous.art===f.art && kind(previous)===kind(f);
+  const poster=sameArt && panel.querySelector('.player .poster:has(.cover:not([hidden]))');
+  if(poster) row.append(poster);
+  else {
+    if(!sameArt) panel.style.removeProperty('--plex-color');
+    if(f.cover) {
+      picture(jacket(row,kind(f)),f,f.music?'♫':'▶',(canvas,image)=>{
+        if(signal?.aborted || !row.isConnected || !canvas.isConnected) return;
+        printCover(canvas,image);
+        tint(panel,image,data,f,index);
+      });
+    }
+  }
   const info = element(row,'div');
-  const paused=f.paused || f.buffering || data.stale?.plex;
+  info.className='plex-info';
+  const paused=f.playing!==true || f.paused || f.buffering || data.stale?.plex;
   const state=element(info,'div');
   state.className='plex-state';
   const meter=element(state,'b');
   meter.setAttribute('aria-hidden','true');
   for(let i=0;i<4;i++) element(meter,'em');
   if(!paused) meter.className='playing';
-  state.append(data.stale?.plex?'Relevé ancien':f.paused?'En pause':f.buffering?'Chargement':'En lecture');
-  trackTitle(info,f.series || f.trackTitle || f.title || 'Lecture Plex',element);
+  const activity=f.paused?'En pause':f.buffering?'Chargement':f.playing===true?'En lecture':'État inconnu';
+  state.append(activity);
+  trackTitle(info,f.title==='Session Plex' ? 'Session Plex '+(index+1) : f.series || f.trackTitle || f.title || 'Lecture Plex',element);
   const subtitle=f.series?[f.number,f.episode]:[f.artist,f.year];
-  element(info,'p',subtitle.filter(Boolean).join(' · '));
-  if(f.album) element(info,'p',f.album);
+  for(const text of [subtitle.filter(Boolean).join(' · '), f.album]) {
+    if(!text) continue;
+    const field=element(info,'p');
+    field.className='plex-meta';
+    element(field,'span',text);
+    fit.observe(field);
+  }
   const specs=element(info,'div');
   specs.className='plex-specs';
   const rate=f.bitrate?(f.bitrate<1000?f.bitrate+' kbit/s':format(f.bitrate/1000)+' Mbps'):'';
@@ -213,17 +358,12 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
   const quality=f.music?(f.audio||f.quality):(f.resolution||f.quality);
   for(const label of [quality?.toLowerCase()==='4k'?'4K':quality,f.range,!f.music&&f.audio,mode,rate])
     if(label) element(specs,'span',label);
-  if(!f.music) row.classList.add('cinema');
-  if(f.cover && (f.movie || f.episode!=null)) row.classList.add('with-poster');
+  if(f.demoDevice && samplePlayers && location.hash==='#plex') {
+    element(info,'p','Démo · '+f.demoDevice).className='plex-device';
+  }
   info.prepend(specs);
-  const cover=row.querySelector('.cover') || row.querySelector('.art');
-  if(cover?.hidden) {
-    const observer=new MutationObserver(()=>{
-      observer.disconnect();
-      if(row.isConnected) tint(cover,row.closest('dialog'));
-    });
-    observer.observe(cover,{attributes:true,attributeFilter:['hidden']});
-  } else if(!cover) panel.style.removeProperty('--plex-color');
+  // La validité du relevé ne dépend ni d’une durée ni d’une miniature.
+  let progress;
   if(f.duration) {
     const track=element(info,'aside');
     track.className='plex-progress';
@@ -235,63 +375,40 @@ function renderPlayer({panel,element,picture,format,data,sampleAt,clock,refreshS
     const elapsed=element(times,'span');
     const finish=!f.music&&!paused?element(times,'span'):null;
     const left=element(times,'span');
-    const tick=()=>{
-      const age=Math.max(0,(performance.now()-sampleAt)/1000);
-      const budget=Math.min(1800,refreshSeconds ?? 30)+60;
-      const delta=paused?0:Math.min(budget,age);
-      if(!paused) {
-        const late=age>budget;
-        meter.classList.toggle('playing',!late);
-        state.lastChild.nodeValue=late?'Relevé ancien':'En lecture';
-        if(finish) finish.hidden=late;
-      }
-      const position=Math.min(f.duration,f.position+Math.floor(delta));
+    progress=(delta,late)=>{
+      if(finish) finish.hidden=late;
+      const position=Math.min(f.duration,(f.position??0)+Math.floor(delta));
       fill.style.width=100*position/f.duration+'%';
       track.setAttribute('aria-valuenow',position);
       elapsed.textContent=clock(position);
       left.textContent='−'+clock(f.duration-position);
       if(finish && !finish.hidden) finish.textContent='Fin à '+new Date(portalClock.now()+(f.duration-position)*1000).toLocaleTimeString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris'),hour:'2-digit',minute:'2-digit'});
     };
-    row.syncProgress=(stream,at,updates,seconds=refreshSeconds)=>{
-      refreshSeconds=seconds;
-      f=stream;
-      sampleAt=at;
-      tick();
-      if(!paused) updates.push(tick);
-    };
-    row.syncProgress(f,sampleAt,ticks);
   }
-  info.append(state);
+  const tick=()=>{
+    const age=Math.max(0,(performance.now()-sampleAt)/1000);
+    const budget=Math.min(1800,refreshSeconds ?? 30)+60;
+    const late=Boolean(data.stale?.plex) || age>budget;
+    meter.classList.toggle('playing',!paused && !late);
+    const label=late?'Relevé ancien':activity;
+    if(state.lastChild.nodeValue!==label) state.lastChild.nodeValue=label;
+    progress?.(paused?0:Math.min(budget,age),late);
+  };
+  row.syncProgress=(stream,at,updates,seconds=refreshSeconds)=>{
+    refreshSeconds=seconds;
+    f=stream;
+    sampleAt=at;
+    tick();
+    if(!data.stale?.plex) updates.push(tick);
+  };
+  row.syncProgress(f,sampleAt,ticks);
+  info.insertBefore(state,info.querySelector('.plex-device'));
   return row;
-}
-
-// Regrouper les teintes saturées sur une miniature, sans conserver l’image.
-function tint(cover,panel) {
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=12;
-  const ctx=canvas.getContext('2d');
-  ctx.drawImage(cover,0,0,12,12);
-  const pixels=ctx.getImageData(0,0,12,12).data;
-  const bins=new Map();
-  for(let i=0;i<pixels.length;i+=4) {
-    const [r,g,b]=pixels.subarray(i,i+3);
-    const chroma=Math.max(r,g,b)-Math.min(r,g,b);
-    if(chroma<24) continue;
-    const key=(r>>6)*16+(g>>6)*4+(b>>6);
-    const bin=bins.get(key)||[0,0,0,0];
-    bin[0]+=chroma; bin[1]+=r*chroma; bin[2]+=g*chroma; bin[3]+=b*chroma;
-    bins.set(key,bin);
-  }
-  const best=[...bins.values()].sort((a,b)=>b[0]-a[0])[0];
-  if(!best) return panel.style.removeProperty('--plex-color');
-  const rgb=best.slice(1).map(v=>Math.round(95+v/best[0]*.63));
-  panel.style.setProperty('--plex-color','rgb('+rgb.join(' ')+')');
 }
 
 export const center=true;
 export const related=['playback'];
 export const mergeItems=true;
-export const idleAtZero=true;
 export const useDial=d=>Boolean(d?.plex?.length);
 
 export const validateItem=item=>typeof item.title==='string';

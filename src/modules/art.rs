@@ -3,7 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crate::Context;
 
 pub fn poster(ctx: &Context, app: &str, id: &str) -> Option<String> {
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+    if !ctx.poster_available(app) || id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let key = format!("media_poster:{app}:{id}");

@@ -1,3 +1,4 @@
+import {posterList} from '../../portal/components.js';
 export const showReading = true;
 export const detailKey = 'requests';
 
@@ -21,20 +22,14 @@ export function iconView({link,data}) {
   }
 }
 
-export function detailView({ x, list, line, element, picture }) {
-  if(!x.length) line('Aucune demande');
-  for(const f of x) {
-    const row=element(list,'article');
-    row.className='request';
-    picture(row,f);
-    const info=element(row,'div');
-    element(info,'strong',f.title);
-    const state={pending:'En attente',processing:'En traitement',partial:'Partiellement disponible',available:'Disponible'}[f.status];
-    element(info,'p',f.series?'Série':'Film');
-    const badge=element(info,'span',state+(f.percent!=null?' · '+f.percent+' %':''));
-    badge.className='request-status '+f.status;
-    if(f.stalled)element(info,'p','Aucune progression observée depuis 1 h').className='blocked';
-  }
+export function detailView({ x, list, line, picture }) {
+  if(!x.length) return line('Aucune demande');
+  const states={pending:'En attente',processing:'En traitement',partial:'Partiellement disponible',available:'Disponible'};
+  posterList(list,x.map(f=>({
+    title:f.title,subtitle:f.series?'Série':'Film',image:f,status:f.status,
+    label:states[f.status]??'État inconnu',percent:f.percent,
+    warning:f.stalled?'Aucune progression observée depuis 1 h':null
+  })),picture);
 }
 
 export const itemList=true;

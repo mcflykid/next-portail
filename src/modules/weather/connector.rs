@@ -26,16 +26,29 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
         .iter()
         .position(|v| int(v).and_then(date) == Ok(today))
         .ok_or("invalid")?;
-    let mut sun=serde_json::Map::new();
-    for (j,stamp) in rows(&daily["time"])?.iter().enumerate(){
-        if let (Ok(day),Some(rise),Some(set))=(int(stamp).and_then(date),daily["sunrise"][j].as_i64(),daily["sunset"][j].as_i64())
-          && rise<set && date(rise)==Ok(day) && date(set)==Ok(day) {
-            sun.insert(day.to_string(),json!([rise,set]));
+    let mut sun = serde_json::Map::new();
+    for (j, stamp) in rows(&daily["time"])?.iter().enumerate() {
+        if let (Ok(day), Some(rise), Some(set)) = (
+            int(stamp).and_then(date),
+            daily["sunrise"][j].as_i64(),
+            daily["sunset"][j].as_i64(),
+        ) && rise < set
+            && date(rise) == Ok(day)
+            && date(set) == Ok(day)
+        {
+            sun.insert(day.to_string(), json!([rise, set]));
         }
     }
-    let celebration=(!ctx.simulated()).then(||ctx.env("WEATHER_DAYS").ok()).flatten()
-        .and_then(|s|serde_json::from_str::<Value>(&s).ok())
-        .and_then(|m|m[today.format("%m-%d").to_string()].as_str().filter(|s|s.chars().count()<=64).map(str::to_owned));
+    let celebration = (!ctx.simulated())
+        .then(|| ctx.env("WEATHER_DAYS").ok())
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|m| {
+            m[today.strftime("%m-%d").to_string()]
+                .as_str()
+                .filter(|s| s.chars().count() <= 64)
+                .map(str::to_owned)
+        });
     let h = &d["hourly"];
     let mut hours = Vec::new();
     let mut previous = None;
@@ -76,9 +89,7 @@ fn old_weather() {
 #[test]
 fn hourly_unix_order_across_paris_clock_changes() {
     for date in ["2026-03-28T22:00:00Z", "2026-10-24T22:00:00Z"] {
-        let now = chrono::DateTime::parse_from_rfc3339(date)
-            .unwrap()
-            .timestamp();
+        let now = date.parse::<jiff::Timestamp>().unwrap().as_second();
         for change in [0, 1, 2] {
             let mut times = (1..=24).map(|h| now + h * 3600).collect::<Vec<_>>();
             if change == 1 {

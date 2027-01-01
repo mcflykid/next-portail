@@ -1,110 +1,132 @@
-dialog header {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 10px;align-items:center;padding:14px 14px 14px 20px;border-bottom:1px solid #ffffff12}
-dialog h2 {font-size:18px;letter-spacing:-.035em;color:#fff;margin:0}
-dialog header button {grid-area:1/3;display:grid;place-items:center}
-dialog header button:hover {background:#ffffff28}
-dialog header small {grid-area:1/2}
-dialog header .freshness {grid-area:2/1/3/-1}
-dialog header .freshness:empty {display:none}
-dialog :focus-visible {outline:2px solid var(--hi);outline-offset:1px}
-dialog section:focus-visible {outline-offset:-3px}
-dialog button {width:40px;height:40px;border-radius:50%;background:#ffffff12;font:24px/1 system-ui}
-dialog section {overflow:auto;overscroll-behavior:contain;padding:12px 20px 18px;font-variant-numeric:tabular-nums}
-.pointer-open :is(dialog button, nav [aria-haspopup="dialog"]):focus {outline:none}
-article {padding:14px 0;overflow-wrap:anywhere}
-article+article {border-top:1px solid #ffffff1f}
-article div {margin-top:5px;color:#c2cedb;font-size:13px;font-variant-numeric:tabular-nums}
-progress {display:block;width:100%;height:7px;accent-color:var(--hi);margin-top:10px}
-dialog header small {font-weight:500;font-size:13px;color:#cad6e4}
-@media(max-width:420px) {
-  dialog header {padding:10px 12px;gap:0 7px}
-  dialog header small:not(:empty) {grid-area:2/1/3/3}
-  dialog header .freshness:not(:empty) {grid-area:3/1/4/-1}
-  dialog header:has(small:not(:empty)) button {grid-row:1/3}
-  dialog section {padding-inline:14px}
+/* Le dialogue est unique. Son en-tête et le dernier relevé restent visibles
+   pendant les changements de page, de période et les actualisations. */
+dialog::backdrop {
+  background:#06080c4a;backdrop-filter:blur(var(--blur));-webkit-backdrop-filter:blur(var(--blur))
 }
-.chart > div {display:flex;align-items:baseline;gap:12px;margin:0}
-.chart strong {font-size:29px;font-weight:600;letter-spacing:-.04em;color:white}
-.chart canvas {display:block;width:100%;margin:16px 0 8px}
-.chart footer {display:flex;justify-content:space-between;font-size:12px;color:#c1ced9;font-variant-numeric:tabular-nums}
-.chart small {display:block;margin-top:18px;color:#a6bace}
-dialog::backdrop {background:radial-gradient(ellipse at center,color-mix(in srgb,var(--hi) 12%,transparent),transparent 80%),#03091085}
-dialog[open] {background:linear-gradient(150deg,color-mix(in srgb,var(--hi) 8%,#131f2c),#101b28 65%);box-shadow:0 22px 85px #0009,inset 0 1px #ffffff12}
-.highlight {padding:16px;border:1px solid #ffffff0f;border-radius:16px;background:color-mix(in srgb,var(--hi) 7%,transparent);margin:3px 0 6px}
-.highlight strong {font-size:22px;letter-spacing:-.035em;color:var(--hi)}
-.highlight div {line-height:1.45;color:#d4dfeb;margin-top:5px}
-.chart>div:first-child {padding:12px 14px;border-radius:16px}
-.chart>div:first-child {background:color-mix(in srgb,var(--hi) 7%,transparent)}
-.chart>div:first-child {margin:0 0 10px;flex-wrap:wrap;row-gap:2px}
-.chart {padding-top:3px}
-dialog header {background:linear-gradient(105deg,color-mix(in srgb,var(--hi) 9%,transparent),transparent 75%)}
-dialog section {scrollbar-width:thin}
-.highlight progress {margin:14px 0 2px;appearance:none;-webkit-appearance:none;border:0;border-radius:8px;overflow:hidden;background:#ffffff20}
-.highlight+article,.overview+article {border-top:0}
-.highlight progress::-webkit-progress-bar {background:transparent}
-.highlight progress::-webkit-progress-value {background:var(--usage,var(--hi));border-radius:8px}
-.highlight progress::-moz-progress-bar {background:var(--usage,var(--hi));border-radius:8px}
-.chart canvas[role=slider] {cursor:crosshair;touch-action:pan-y}
-.chart .stats {display:grid;grid-template-columns:1fr 1fr;margin-top:16px;gap:8px}
-.stats span {display:grid;gap:4px;padding:10px;background:#ffffff09;border-radius:12px}
-.stats b {font-size:19px;color:#e6f4ff}
-.reading {display:block;text-align:center;margin-top:10px;color:#90ebce;font-size:14px}
-dialog header .freshness {color:#ffd58b;font-size:12px}
-dialog>footer.readings {display:flex;flex:none;justify-content:flex-end;flex-wrap:wrap;gap:4px 20px;text-align:right;padding:8px 20px 16px;font-size:12px;color:#b4c3d6;font-variant-numeric:tabular-nums}
-dialog>footer.readings:empty {display:none}
-.readings b {color:#eef5ff}
-.readings time {white-space:nowrap}
-dialog:has(>.readings:not(:empty)) section {padding-bottom:6px}
-dialog h2:has(.open-app) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-dialog .open-app {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding-inline: 10px;
-  border-radius: 12px;
-  background: #ffbf63;
-  color: #181410;
-  text-decoration: none;
-  font: 600 13px system-ui;
-}
-
-dialog header small {justify-self:end;text-align:right}
-dialog .open-app {white-space:nowrap}
-@media(max-width:460px) {
-  dialog header h2:has(.open-app) {flex-wrap:nowrap;font-size:16px}
-  dialog .open-app {font-size:12px;padding-inline:7px}
-}
-@media(max-width:356px) {
-  dialog header:has(.open-app) {gap:3px;padding-inline:8px}
-  dialog header h2:has(.open-app) {font-size:15px}
-  dialog .open-app {font-size:11px;padding-inline:5px}
-}
-
-dialog::backdrop{background:#06080c4a;backdrop-filter:none}
 dialog[open] {
-  --pad:28px;--panel-width:590px;
+  --pad:28px;--panel-width:590px;--edge:#ffffff20;--muted:#bed0e2;
+  --frame-height:min(640px,92svh);
+  color-scheme:dark;isolation:isolate;color:#f6f7fb;font-variant-numeric:tabular-nums;
   background:radial-gradient(ellipse 85% 72% at 87% 2%,color-mix(in srgb,var(--ambient,var(--hi)) 23%,transparent),transparent),
     linear-gradient(160deg,#1d2939,#101824 85%)!important;
   box-shadow:inset 0 1px #ffffff06!important;border:1px solid #ffffff21;border-radius:28px;
-  isolation:isolate;font-variant-numeric:tabular-nums
+  min-height:min(248px,92svh)
 }
-dialog[open] header{background:none!important;padding:19px var(--pad);border-bottom:0}
-dialog[open] h2{font-size:21px;letter-spacing:-.032em;font-weight:620}
-dialog[open] header button{background:#ffffff0d;font-size:0;border:1px solid var(--edge);width:36px;height:36px}
-dialog[open] header button{position:relative;border-radius:50%}
-dialog header button::before,dialog header button::after{content:"";position:absolute;inset:0;margin:auto;width:16px;height:2px;border-radius:1px;background:currentColor;transform:rotate(45deg)}
-dialog header button::after{transform:rotate(-45deg)}
-dialog[open] header button:hover{background:#ffffff1a}
-dialog[open] .open-app{background:#ffffff10;border:1px solid #ffffff1c;color:#fff;font-size:13px;border-radius:24px;padding:8px 16px;font-weight:550}
-dialog[open] section{padding:4px var(--pad) 24px}
-dialog[open] article{border-color:var(--edge);box-shadow:none}
-dialog[open] :is(.highlight,.overview){border-radius:19px;background:#ffffff09;border:1px solid var(--edge);padding:19px}
-dialog[open] .highlight+.highlight{margin-top:12px}
-dialog[open] .highlight strong{font-size:23px;font-weight:620;letter-spacing:-.035em}
-dialog[open] .readings{padding:14px var(--pad) 20px;color:#aab5c5}
-@media(max-width:560px){dialog[open]{--pad:16px}dialog[open] header{padding:13px var(--pad)}dialog[open] h2{font-size:17px}dialog[open] .open-app{padding:7px 10px}dialog[open] section{padding-bottom:14px}dialog[open] .overview{padding:12px}}
+dialog[open][data-size=S] {--panel-width:430px}
+dialog[open][data-size=M] {--panel-width:590px}
+dialog[open][data-size=L] {--panel-width:760px}
+dialog[open][data-size=XL] {--panel-width:960px}
+html[data-theme=clair] dialog::backdrop {background:#33425652}
+html[data-theme=clair] dialog[open] {box-shadow:0 24px 80px #17345147!important}
+dialog[open] > header {
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 10px;align-items:center;
+  padding:16px var(--pad);flex:none
+}
+dialog h2 {min-width:0;overflow-wrap:anywhere;font-size:21px;letter-spacing:-.032em;font-weight:620;color:#fff;margin:0}
+dialog h2:has(.open-app) {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+dialog .open-app {
+  display:inline-flex;flex:none;align-items:center;min-height:36px;padding:8px 16px;
+  border:1px solid #ffffff1c;border-radius:24px;color:#fff;background:#ffffff10;text-decoration:none;
+  white-space:nowrap;font:550 13px system-ui
+}
+dialog header small {grid-area:1/2;font-weight:500;font-size:13px;color:#cad6e4;justify-self:end;text-align:right}
+dialog header .freshness {grid-area:2/1/3/-1;color:#ffd58b;font-size:12px}
+dialog header .freshness:empty {display:none}
+dialog :focus-visible {outline:2px solid #9ed5ff;outline-offset:1px}
+dialog section:focus-visible {outline-offset:-3px}
+.pointer-open :is(dialog button, nav [aria-haspopup="dialog"]):focus {outline:none}
+dialog button {width:40px;height:40px;border-radius:50%;background:#ffffff12;font:24px/1 system-ui}
+dialog[open] > header button {
+  position:relative;grid-area:1/3;align-self:start;display:grid;place-items:center;
+  background:#ffffff0d;font-size:0;border:1px solid var(--edge);width:36px;height:36px
+}
+dialog header button::before,dialog header button::after {
+  content:"";position:absolute;inset:0;margin:auto;width:16px;height:2px;border-radius:1px;
+  background:currentColor;transform:rotate(45deg)
+}
+dialog header button::after {transform:rotate(-45deg)}
+dialog[open] header :is(button,.open-app):hover {background:#ffffff1a}
+dialog[open] > section {
+  flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:4px var(--pad) 16px;scrollbar-width:thin;font-variant-numeric:tabular-nums
+}
+dialog[open] > section:not(:has(> *)),
+dialog[open] > section:has(> article:only-child > strong:only-child) {
+  display:grid;place-content:center;text-align:center;color:#c2cedb
+}
+dialog[open] > section [hidden], dialog[open] > footer [hidden] {display:none!important}
+dialog[open] > footer.readings {
+  display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+  gap:4px 14px;text-align:right;padding:10px 0 14px;margin:0 var(--pad);min-height:60px;
+  border-top:1px solid var(--edge);font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums
+}
+dialog[open] > footer.readings:empty {display:none}
+.readings b {color:#eef5ff}
+.readings time {white-space:nowrap}
+.readings .reading-stamps {display:flex;flex-direction:column;gap:3px}
+article {padding:14px 0;overflow-wrap:anywhere}
+article+article {border-top:1px solid var(--edge)}
+article div {margin-top:5px;color:#c2cedb;font-size:13px;font-variant-numeric:tabular-nums}
+dialog[open] article {box-shadow:none}
+dialog[open] .highlight {color:var(--hi)}
+dialog[open] .highlight strong {font-size:23px;font-weight:620;letter-spacing:-.035em}
+dialog[open] .highlight div {color:#d4dfeb;line-height:1.45}
+dialog[open]:where(:not([data-module=weather],[data-module=plex],[data-module=releases])) {
+  width:min(var(--panel-width),100vw - 36px);height:var(--frame-height);
+  background:radial-gradient(ellipse 88% 73% at 86% -10%,#2e5577a1,transparent),
+    linear-gradient(151deg,#1d2c40,#111b29 80%)!important
+}
+dialog[open][data-view=releases] {height:calc(274px + min(6,var(--item-count)) * 76px)}
+/* Dans la galerie multiple les quatre rayons sont lisibles côte à côte. */
+dialog[open][data-module=bookorbit][data-sheet] {height:min(830px,calc(80svh + 64px))}
+@media(max-height:740px) {
+  dialog[open][data-module=bookorbit][data-sheet] {height:460px}
+}
+@media(max-height:740px) and (max-width:480px) {
+  dialog[open][data-module=bookorbit][data-sheet] {height:420px}
+}
+@media(max-width:560px) {
+  dialog[open] {--pad:16px;--frame-height:min(596px,92svh);border-radius:24px}
+  dialog[open] > header {gap:0 6px;padding:10px var(--pad)}
+  dialog[open] h2 {font-size:18px}
+  dialog[open] .open-app {font-size:12px;padding:7px 10px}
+  dialog[open] > section {padding-block:3px 11px}
+  dialog[open] > footer.readings {gap:4px 6px;padding:6px 0 8px;min-height:48px;font-size:11.5px}
+  dialog header small {font-size:12px}
+}
+@media(max-width:420px) {
+  dialog header small:not(:empty) {grid-area:2/1/3/3}
+  dialog header .freshness:not(:empty) {grid-area:3/1/4/-1}
+  dialog header:has(small:not(:empty)) button {grid-row:1/3}
+  dialog header h2:has(.open-app) {flex-wrap:nowrap;font-size:16px}
+}
+@media(max-width:356px),(max-height:500px) {
+  dialog[open] {--pad:12px}
+  dialog[open] > header {gap:3px;padding-block:6px}
+  dialog[open] h2 {font-size:16px}
+  dialog[open] .open-app {font-size:11px;padding-inline:6px}
+  dialog[open] > section {padding-block:2px 6px}
+  dialog[open] > footer.readings {font-size:11px;padding-block:3px 5px;min-height:38px;gap:2px 5px}
+}
+@media(max-height:500px) {
+  dialog[open][data-module=bookorbit][data-sheet],
+  dialog[open][data-module=bookorbit] {height:300px}
+  dialog[open][data-module=bookorbit] header {padding-block:5px}
+}
+
+dialog :is(.action,.step) {
+  display:inline-flex;align-items:center;justify-content:center;height:auto;min-height:34px;
+  width:auto;border-radius:99px;background:#ffffff0b;border:1px solid var(--edge);
+  color:inherit;font:570 13px/1.2 system-ui;padding:6px 12px
+}
+dialog :is(.action,.step):enabled:hover {background:#ffffff1e}
+dialog button:disabled {opacity:.48;cursor:default}
+dialog .pager {display:flex;align-items:center;justify-content:center;gap:8px;margin:0;color:#e3efff}
+dialog .page-number {font-size:13px;font-weight:550;white-space:nowrap;min-width:34px;text-align:center}
+dialog .step {padding:0 0 3px;width:34px;height:34px;font:400 27px/1 system-ui}
+@media(max-width:560px) {
+  dialog .pager {gap:5px}
+  dialog .action {font-size:12px;padding:5px 9px}
+  dialog .step {width:32px;height:32px;min-height:32px}
+  dialog .page-number {font-size:12px}
+}

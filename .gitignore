@@ -3,6 +3,18 @@
 /data/
 /config/
 /backups/
+/appdata/
+/config.yaml
+/.codex/
+/.serena/
+/.superpowers/
+/.mission/
+/test-results/
+/playwright-report/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-journal
 *.tar.gz
 *.env
 .env*
@@ -19,3 +31,6 @@
 *.sqlite*
 compose.override.y*ml
 node_modules/
+
+__pycache__/
+*.pyc

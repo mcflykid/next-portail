@@ -1,0 +1,57 @@
+# FreshRSS
+
+[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+
+Retrouvez vos abonnements en ouvrant votre instance FreshRSS.
+
+![Icône de démonstration de FreshRSS](../previews/freshrss.png)
+
+## Raccourci
+
+L’alvéole affiche le logo et le nom. Par défaut, sa bordure violette indique un service du serveur. Cliquez, touchez l’icône ou pressez Entrée pour ouvrir le service dans un nouvel onglet.
+
+Sans fenêtre, `S`, `M`, `L` et `XL` n’ont aucun effet.
+
+## Accès et données
+
+Le portail ne lit ni titres, ni abonnements, ni compteurs de messages. Gardez les adresses de flux personnels hors du lien. Seuls le nom, l’icône et le lien sont proposés. Aucune autorisation d’API à donner au portail.
+
+Ce raccourci ne collecte aucune donnée et ne vérifie pas la disponibilité du service. En cas d’échec, vérifiez l’adresse, l’accès depuis votre appareil et vos droits dans le service.
+
+Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_FRESHRSS` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `freshrss`.
+
+<details>
+<summary>Exemple complet de config.yaml avec FreshRSS</summary>
+
+Pour une installation existante, [reportez les lignes utiles](../guide.md#modifier-la-configuration) dans votre fichier. Les liens et les valeurs de cet exemple sont fictifs.
+
+```yaml
+version: 1
+apparence:
+  titre: "Mon portail"
+  theme: auto
+  fond: "#101522"
+  accent: "#93dbff"
+  flou_px: 12
+  espacement_px: 8
+  animations: true
+categories:
+  - {id: accueil, nom: Accueil, ordre: 1}
+modules:
+  - {id: clock, categorie: accueil}
+  - {id: weather, categorie: accueil}
+  - {id: freshrss, categorie: accueil, lien: "https://freshrss.example.invalid/"}
+raccourcis: []
+collectes: {}
+alertes:
+  seuils: []
+  confirmation_s: 120
+  retablissement_s: 120
+  regroupement_s: 300
+  silence_s: 3600
+  plages_silencieuses: []
+  canaux: []
+...
+```
+
+</details>

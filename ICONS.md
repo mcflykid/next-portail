@@ -1,6 +1,10 @@
-# Origine des icônes
+# Origine des icônes et des illustrations
 
-Dix fichiers non modifiés proviennent de la [collection native Dashboard Icons](https://www.dashboardicons.com/license), sous [Apache-2.0](LICENSE). Ils identifient les intégrations correspondantes. Leurs marques appartiennent à leurs titulaires, sans affiliation ni parrainage. Les treize autres pictogrammes de service sont dessinés pour ce projet. Aucun appel au catalogue ou à un CDN à l’exécution.
+## Dashboard Icons
+
+Les dix fichiers ci-dessous proviennent de la [collection native Dashboard Icons](https://www.dashboardicons.com/license), sous [Apache-2.0 à la révision retenue](https://github.com/homarr-labs/dashboard-icons/blob/a3b1928ca23eb004d33577c7473474aeb0d58bef/LICENSE). Ils sont distribués sans modification dans `site/modules`. Le navigateur les lit localement.
+
+Ces icônes identifient les logiciels compatibles. Les marques et logos appartiennent à leurs titulaires. La licence de la collection ne confère aucun droit sur les marques. Les éditeurs ne parrainent pas Next Portail.
 
 | Source figée | Format | SHA-256 |
 | --- | --- | --- |
@@ -15,9 +19,23 @@ Dix fichiers non modifiés proviennent de la [collection native Dashboard Icons]
 | [posterizarr](https://github.com/homarr-labs/dashboard-icons/blob/a3b1928ca23eb004d33577c7473474aeb0d58bef/png/posterizarr.png) | PNG | `5a864b4377270bed7bbf28ce175f78e9c2b0e58a82054412ab9db9504efe3a14` |
 | [deemix](https://github.com/homarr-labs/dashboard-icons/blob/a3b1928ca23eb004d33577c7473474aeb0d58bef/png/deemix.png) | PNG | `89f4cfe5e324f9d2bea5d655ee721d8b559f5901476ece1749096894ffe5ebb2` |
 
-## Mentions amont conservées par précaution
+## Dessins du projet
 
-## Beszel
+Les treize autres pictogrammes de service ont été dessinés pour Next Portail. Ils se trouvent dans les dossiers `bookorbit`, `c411`, `c411-site`, `cloudflare`, `dockhand`, `dsm`, `freebox-delta`, `freetv`, `github`, `homebridge`, `myelectricaldata`, `plex` et `prowlarr`. Les mêmes réserves sur les marques s’appliquent.
+
+La [cloche Alertes](site/modules/alerts/module.json) est un tracé SVG intégré au manifeste. Son empreinte SHA-256 porte sur la chaîne UTF-8 décodée de `dial[3]`.
+
+`4c1baaefb1f94b7fbdcbc0345fec291dc9bbe3cac2317fcd51fc3a93cbe7b6d7`
+
+Les [28 jaquettes de démonstration](src/demo-art) ont été dessinées par le [générateur local](scripts/illustrate.cjs), sans image téléchargée. L’empreinte SHA-256 porte sur les octets des fichiers JPEG concaténés dans l’ordre des noms, de `101.jpg` à `704.jpg`.
+
+`7bb42f252a83e8e02e28eeb2db4ca47db1b9db56084f8611eae124bb72a04c37`
+
+La [carte du VPN](site/icons/vpn-map.svg) utilise des données de Natural Earth. Voir les [autres ressources](THIRD_PARTY.md).
+
+## Mentions d’origine conservées
+
+### Beszel
 
 [Projet amont](https://github.com/henrygd/beszel/blob/80b9e4de69a3cc6adaf56c771e54e0c77b7c1683/internal/site/public/static/icon.png) · [Licence](https://github.com/henrygd/beszel/blob/80b9e4de69a3cc6adaf56c771e54e0c77b7c1683/LICENSE)
 
@@ -46,7 +64,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Seerr
+### Seerr
 
 [Projet amont](https://github.com/seerr-team/seerr/blob/262787e4210189d66b8a7a5bd10d93c0bb9a7cd1/public/os_icon.svg) · [Licence](https://github.com/seerr-team/seerr/blob/262787e4210189d66b8a7a5bd10d93c0bb9a7cd1/LICENSE)
 

@@ -1,228 +1,131 @@
-import {content,fit,motion,element,picture} from '/portal/ui.js';
+import {importShared} from '/portal/cache.js';
 
-// Le collecteur reste commun. Chaque application déclare ses propres cartes.
-import {loadStyle} from '/portal/cache.js';
-loadStyle(new URL('style.css',import.meta.url));
+const {createGallery}=await importShared('/portal/carousel.js');
 
 export const detailKey='additions';
 export const showReading=true;
 export const allowEmpty=true;
+export const sheetName='nouveautes';
+
+const supports={Films:'bluray',Séries:'box',Albums:'album',BD:'bd',Comics:'comics',Livres:'book',Manga:'manga'};
+const kinds={Films:'Film',Séries:'Série',Albums:'Album'};
+const zone=document.documentElement.dataset.zone || 'Europe/Paris';
+const day=new Intl.DateTimeFormat('sv-SE',{timeZone:zone});
+const date=new Intl.DateTimeFormat('fr-FR',{timeZone:zone,day:'numeric',month:'short',year:'numeric'});
+let gallery;
 
 function expiredGroup(data,name) {
   const value=data.galleryStatus?.[name];
   return !!value?.expired || (Number.isFinite(value?.at) && Math.abs(data.consultedAt-value.at)>=3600);
 }
 
-export function cards(...names) {
-  const view=({data,line,items})=>{
-    if(view.sample(data)?.expired) {
+function available(data,name) {
+  if(expiredGroup(data,name)) return false;
+  // Les anciennes démonstrations n’avaient pas de jeton commun. Dans la
+  // projection actuelle, une rubrique doit avoir son propre relevé daté.
+  const token=data.catalogScopes?.additions;
+  if(typeof token!=='string') return !data.galleryStatus || !!data.galleryStatus[name];
+  const at=data.galleryStatus?.[name]?.at;
+  return !!token && Number.isSafeInteger(at) && at>0;
+}
+
+function mayResume(data,name) {
+  return typeof data.catalogScopes?.additions==='string' && available(data,name);
+}
+
+export function cards(...requested) {
+  const names=requested.filter(name=>Object.hasOwn(supports,name));
+  const bookmarks=new WeakMap();
+  const view=({data,line,items,signal})=>{
+    const saved=bookmarks.get(signal);
+    bookmarks.delete(signal);
+    const expired=view.sample(data)?.expired;
+    if(expired || !items || !names.length) {
       stopGallery();
-      line('Relevé expiré');
+      line(expired?'Relevé expiré':'Ajouts indisponibles');
       return;
     }
-    if(!items) {
+    if(gallery?.view!==view || !gallery.mounted()) {
       stopGallery();
-      line('Ajouts indisponibles');
-      return;
+      // Une bibliothèque réaffectée peut garder le même libellé. Exiger
+      // le même repère dans la nouvelle projection avant toute reprise.
+      for(const [name,state] of saved ?? []) {
+        if(!mayResume(data,name) || !Array.isArray(items[name]) || !items[name].some(e=>e.ref===state.ref))
+          saved.delete(name);
+      }
+      // Une ancienne fiche peut ne contenir qu’une partie des rubriques.
+      const first=names.find(n=>saved?.get(n)?.active) ??
+        names.find(n=>items[n]?.length && available(data,n)) ?? names[0];
+      gallery=createGallery({view,names,first,supports,describe});
     }
-    gallery(names,items,data);
+    updateGallery(items,data,saved);
     return true;
+  };
+  view.deferLayout=true;
+  view.prepareReload=(data,signal)=>{
+    const saved=gallery?.view===view?gallery.positions():bookmarks.get(signal);
+    if(!saved) return;
+    for(const name of saved.keys()) if(!mayResume(data,name)) saved.delete(name);
+    bookmarks.set(signal,saved);
   };
   view.sample=data=>{
     if(!data.galleryStatus) return;
-    const values=names.filter(name=>data.galleryStatus[name]);
-    const valid=values.filter(name=>!expiredGroup(data,name)).map(name=>data.galleryStatus[name]);
-    const at=valid.find(v=>Number.isFinite(v.at))?.at;
-    return {at,expired:values.length>0 && !valid.length,stale:data.offline || valid.some(v=>v.stale)};
+    const present=names.filter(name=>data.galleryStatus[name]);
+    const valid=present.filter(name=>available(data,name));
+    const samples=valid.map(name=>data.galleryStatus[name]);
+    const limited=valid.some(name=>data.additions?.limitedGroups?.includes(name));
+    // Le collecteur sait quelles bibliothèques sont configurées. Les quatre
+    // onglets ne constituent donc pas, à eux seuls, une liste d’attendus.
+    const state=names.length>1 && data.status?.bookorbit?.state;
+    const incomplete=state ? state==='partial' || valid.length<present.length : valid.length<names.length;
+    return {
+      at:samples.find(v=>Number.isFinite(v.at))?.at,
+      expired:present.length>0 && present.every(name=>expiredGroup(data,name)),
+      partial:valid.length>0 && (incomplete || limited),
+      stale:data.offline || samples.some(v=>v.stale)
+    };
   };
   return view;
 }
 
-let galleryController;
-export function stopGallery() {
-  galleryController?.abort();
-  galleryController=null;
+function stopGallery() {
+  gallery?.abort();
+  gallery=null;
 }
-export function resetGallery() {
-  stopGallery();
-  galleryPositions.clear();
-}
-const galleryPositions=new Map();
-const categoryColors={
-  Films:'#69c3ff', Séries:'#bc9aff', Albums:'#ff92c9',
-  Comics:'#ffab61', Livres:'#60edb4', Mangas:'#ffe169',
-};
-function updateCounts(data) {
-  const day=stamp=>new Intl.DateTimeFormat('sv-SE',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris')}).format(stamp*1000);
-  const current=(data.additions?.day ?? day(data.observed?.additions ?? data.timestamp))===day(data.consultedAt ?? data.timestamp);
-  for(const card of content.querySelectorAll('article')) {
-    const name=card.getAttribute('aria-label');
-    if(expiredGroup(data,name)) continue;
-    const n=data.additions?.counts?.[name];
-    const badge=card.querySelector('h3 small');
-    const label=[current && n!=null?n+' auj.':'',
-      data.additions?.limitedGroups?.includes(name)?'Aperçu partiel':''].filter(Boolean).join(' · ');
-    if(badge && badge.textContent!==label) badge.textContent=label;
-  }
-}
-function gallery(names,groups,data) {
-  const scroll=content.scrollTop;
-  const selected=content.querySelector('.gallery-picker [aria-pressed=true]')?.textContent;
-  const pickerFocus=content.querySelector('.gallery-picker button:focus')?.textContent;
-  const focused=content.querySelector('footer button:focus');
-  const cardName=focused?.closest('article').getAttribute('aria-label');
-  const indexOfButton=focused?[...focused.parentElement.children].indexOf(focused):-1;
-  galleryController?.abort();
-  fit.disconnect();
-  galleryController=new AbortController();
-  const signal=galleryController.signal;
-  content.replaceChildren();
-  if(names.length>1) {
-    const picker=element(content,'div');
-    picker.className='gallery-picker';
-    const compact=matchMedia('(max-height:740px)');
-    let active=selected || names[0];
-    function select() {
-      picker.hidden=!compact.matches;
-      for(const button of picker.children)
-        button.setAttribute('aria-pressed',String(button.textContent===active));
-      for(const card of content.querySelectorAll('article'))
-        card.hidden=compact.matches && card.getAttribute('aria-label')!==active;
-    }
-    for(const name of names) {
-      const button=element(picker,'button',name);
-      button.onclick=()=>{active=name;select()};
-    }
-    compact.addEventListener('change',select,{signal});
-    queueMicrotask(()=>{
-      if(signal.aborted) return;
-      select();
-      if(compact.matches && pickerFocus)
-        [...picker.children].find(b=>b.textContent===pickerFocus)?.focus({preventScroll:true});
-    });
-  }
-  function label(parent,tag,value) {
-    const field=element(parent,tag);
-    element(field,'span',value);
-    fit.observe(field);
-  }
-  names.forEach((name,index)=>{
-    const entries = groups[name];
-    const card = element(content,'article');
-    card.setAttribute('aria-label',name);
-    const top = element(card,'div');
-    const heading=element(top,'h3',name);
-    heading.style.color=categoryColors[name];
-    element(heading,'small').style.color='inherit';
-    if(expiredGroup(data,name)) {
-      card.dataset.expired='true';
-      element(card,'p','Relevé expiré');
-      return;
-    }
-    if(!entries?.length) {
-      element(card,'p',entries?'Aucun ajout':'Source indisponible');
-      return;
-    }
-    const count = element(top,'span');
-    const slide = element(card,'div');
-    slide.className='slide';
-    const bottom = element(card,'footer');
-    function control(text,label,action) {
-      const button = element(bottom,'button',text);
-      button.setAttribute('aria-label',label+' · '+name);
-      button.onclick=action;
-      return button;
-    }
-    const saved=galleryPositions.get(name);
-    let paused=saved?.paused ?? !motion.matches, timer, play;
-    const key=e=>e.ref ?? JSON.stringify([e.stamp,e.title]);
-    const sameFirst=saved?.first===key(entries[0]);
-    let current=saved && (sameFirst || paused) ? Math.max(0,entries.findIndex(e=>key(e)===saved.key)) : 0;
-    function schedule() {
-      clearTimeout(timer);
-      if(document.hidden || paused || entries.length<2 || signal.aborted) return;
-      timer=setTimeout(()=>{
-        const focus=card.querySelector(':focus-visible');
-        const hover=matchMedia('(hover:hover)').matches && card.matches(':hover');
-        if(!card.hidden && !document.hidden && (focus===play || (!focus && !hover))) show(1);
-        else schedule();
-      },Math.max(6500+index*1150,...Array.from(slide.querySelectorAll('span'),text=>
-        (text.offsetWidth-text.parentElement.clientWidth)*48+3000)));
-    }
-    function show(delta) {
-      current=(current+delta+entries.length)%entries.length;
-      const entry=entries[current];
-      galleryPositions.set(name,{paused,key:key(entry),first:key(entries[0])});
-      count.textContent=(current+1)+' / '+entries.length;
-      slide.querySelectorAll('strong,p,time').forEach(field=>fit.unobserve(field));
-      slide.replaceChildren();
-      const art=element(slide,'div');
-      art.className='poster';
-      picture(art,entry,'◇',null,name==='Mangas'?mangaSpine:null);
-      const info=element(slide,'div');
-      label(info,'strong',entry.title);
-      let subtitle=entry.subtitle;
-      if(['Comics','Livres','Mangas'].includes(name) && subtitle) {
-        const [series,volume]=subtitle.split(' · ');
-        const name=series.split(' (')[0].trim();
-        if(entry.title.startsWith(name)) subtitle=/\b(?:tome|n°)\s*\d/i.test(entry.title)?'':volume;
-      }
-      if(subtitle) label(info,'p',subtitle);
-      const meta=[entry.year,entry.pages?entry.pages+' pages':''].filter(Boolean).join(' · ');
-      if(meta) label(info,'p',meta);
-      const when=new Date(entry.stamp*1000);
-      label(info,'time','Ajout du '+when.toLocaleDateString('fr-FR',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris'),day:'numeric',month:'short',year:'numeric'}));
-      if(delta && motion.matches) slide.animate([{opacity:.3,transform:'translateX('+delta*8+'px)'},{opacity:1,transform:'none'}],{duration:280,easing:'ease-out'});
-      schedule();
-    }
-    if(entries.length>1) {
-      document.addEventListener('visibilitychange',schedule,{signal});
-      control('‹','Précédent',()=>show(-1));
-      play=control(paused?'▶':'Ⅱ',paused?'Démarrer':'Pause',()=>{
-        paused=!paused;
-        galleryPositions.get(name).paused=paused;
-        play.textContent=paused?'▶':'Ⅱ';
-        play.setAttribute('aria-label',(paused?'Reprendre':'Pause')+' · '+name);
-        schedule();
-      });
-      control('›','Suivant',()=>show(1));
-    }
-    signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
-    show(0);
-    if(name===cardName) (bottom.children[indexOfButton]||content).focus({preventScroll:true});
-  });
-  updateCounts(data);
-  content.scrollTop=scroll;
-}
-
-
-
-export const onClose=resetGallery;
+export const onClose=stopGallery;
 export const onError=stopGallery;
-export const sheetName='nouveautes';
-export function reuseSheet(data) {
-  for(const card of content.querySelectorAll('article')) {
-    if(card.hasAttribute('data-expired')!==expiredGroup(data,card.getAttribute('aria-label'))) return false;
-  }
-  updateCounts(data);
+export function reuseSheet(data,sheet) {
+  if(!gallery?.mounted() || !sheet?.items) return false;
+  updateGallery(sheet.items,data);
   return true;
 }
-function mangaSpine(cover,image) {
-  const spine=document.createElement('canvas');
-  spine.className='manga-spine';
-  spine.setAttribute('aria-hidden','true');
-  spine.width=48;
-  spine.height=360;
-  const ctx=spine.getContext('2d');
-  const fold=Math.floor(image.width*.11);
-  ctx.drawImage(image,0,0,fold,image.height,0,0,48,360);
-  cover.getContext('2d').drawImage(image,fold,0,image.width-fold,image.height,0,0,cover.width,cover.height);
-  const shade=ctx.createLinearGradient(0,0,48,0);
-  shade.addColorStop(0,'#0009');
-  shade.addColorStop(.7,'#0004');
-  shade.addColorStop(.92,'#ffffff30');
-  shade.addColorStop(1,'#0005');
-  ctx.fillStyle=shade;
-  ctx.fillRect(0,0,48,360);
-  cover.before(spine);
+
+// La vue partagée ne reçoit que les fiches autorisées de chaque rubrique.
+function updateGallery(items,data,saved) {
+  const today=data.additions?.day ?? day.format((data.observed?.additions ?? data.timestamp)*1000);
+  const current=today===day.format((data.consultedAt ?? data.timestamp)*1000);
+  gallery.update(name=>{
+    const rows=available(data,name) && Array.isArray(items[name]) ? items[name] : null;
+    const n=rows && current ? data.additions?.counts?.[name] : null;
+    const limited=rows && data.additions?.limitedGroups?.includes(name);
+    const suffix=kinds[name] && !limited ? (n>1?' ajouts':' ajout')+' aujourd’hui' : ' auj.';
+    const stamp=[n!=null?n.toLocaleString('fr-FR')+suffix:'',limited?'Aperçu partiel':''].filter(Boolean).join(' · ');
+    return {rows,stamp,expired:expiredGroup(data,name),version:data.versions?.additions,
+      authorized:!!rows && typeof data.catalogScopes?.additions==='string'};
+  },saved);
+}
+
+function describe(entry,name) {
+  const title=typeof entry.title==='string'?entry.title.trim():'';
+  let subtitle=typeof entry.subtitle==='string'?entry.subtitle:'';
+  if(['BD','Comics','Livres','Manga'].includes(name) && subtitle) {
+    const [series,volume]=subtitle.split(' · ');
+    const prefix=series.split(' (')[0].trim();
+    if(title.startsWith(prefix)) subtitle=/\b(?:tome|n°)\s*\d/i.test(title)?'':volume;
+  }
+  if(name==='Films' && subtitle==='Film') subtitle='';
+  const kind=[kinds[name],entry.year,entry.pages?entry.pages+' pages':''].filter(Boolean).join(' · ');
+  const when=Number.isFinite(entry.stamp) && new Date(entry.stamp*1000);
+  return {title:title || 'Titre indisponible',subtitle,kind,
+    time:when && Number.isFinite(when.valueOf())?'Ajout du '+date.format(when):''};
 }

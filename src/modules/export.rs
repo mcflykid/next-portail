@@ -1,9 +1,20 @@
 use crate::{Context, Result, date, files::Output, rows};
-use chrono::TimeZone;
 use serde_json::{Value, json};
 
 fn calendar_scope(ctx: &Context) -> Value {
-    json!([ctx.enabled("radarr"), ctx.enabled("sonarr")])
+    let providers = ["radarr", "sonarr"];
+    json!(providers.map(|id| ctx.poster_available(id)))
+}
+fn book_scope(ctx: &Context) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let groups = ctx.books()?.libraries().collect::<Vec<_>>();
+    if groups.is_empty() {
+        return None;
+    }
+    let bytes = serde_json::to_vec(&groups).ok()?;
+    // Le premier classement par nom acceptait les bibliothèques inconnues.
+    // Son empreinte du seul YAML ne permet pas de reprendre leurs fiches.
+    Some(format!("strict-v1:{:x}", Sha256::digest(bytes)))
 }
 
 pub fn invalidated_by(
@@ -37,6 +48,7 @@ pub fn projection_only(key: &str, old: &std::collections::BTreeSet<String>, ctx:
     let ids = match key {
         "services" => ["dockhand", "airvpn"],
         "volumes" => ["raid", "storage"],
+        "system" => ["cpu", "ram"],
         _ => return false,
     };
     ids.iter().all(|id| !ctx.enabled(id) || old.contains(*id))
@@ -44,7 +56,7 @@ pub fn projection_only(key: &str, old: &std::collections::BTreeSet<String>, ctx:
 pub fn release_posters(ctx: &Context, old: &std::collections::BTreeSet<String>) {
     // Invalider après l'arrêt des lecteurs, même si les galeries ont été retirées avant eux.
     for app in ["radarr", "sonarr"] {
-        if old.contains(app) && !ctx.enabled(app) {
+        if old.contains(app) != ctx.poster_available(app) {
             ctx.cache.invalidate(&format!("media_poster:{app}:"));
         }
     }
@@ -63,11 +75,18 @@ fn poster_retirement_only_clears_the_removed_app() {
 }
 
 pub fn release(ctx: &Context, key: &str, plan: &crate::catalog::Plan) {
+    if matches!(key, "releases" | "requests")
+        && !plan.contains_key("releases")
+        && !plan.contains_key("requests")
+    {
+        ctx.cache.invalidate("media_poster:");
+    }
     let prefixes: &[&str] = match key {
         "system" | "volumes" if !plan.contains_key("system") && !plan.contains_key("volumes") => {
             &["system_sample", "beszel_token"]
         }
-        "requests" => &["seerr_"],
+        "system" => &["system_sample"],
+        "requests" if !plan.contains_key("requests") => &["seerr_"],
         "bookorbit" => &["bookorbit_"],
         "dsm" => &["dsm_"],
         "plex" | "additions" if !plan.contains_key("plex") && !plan.contains_key("additions") => {
@@ -94,27 +113,72 @@ fn depends_on_catalog(key: &str) -> bool {
     matches!(key, "additions" | "bookorbit" | "releases")
 }
 pub fn delay(key: &str, start: i64, now: i64, interval: u64) -> u64 {
-    if depends_on_catalog(key)
-        && let Ok(today) = date(start)
-        && let Some(midnight) = today.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0))
-        && let Some(next) = crate::config::timezone()
-            .from_local_datetime(&midnight)
-            .single()
-    {
-        if now >= next.timestamp() {
+    if !depends_on_catalog(key) {
+        return interval;
+    }
+    calendar_delay(start, now, interval, &crate::config::timezone())
+}
+
+fn calendar_delay(start: i64, now: i64, interval: u64, zone: &jiff::tz::TimeZone) -> u64 {
+    if let Ok((_, _, next)) = crate::civil_day(start, zone) {
+        if now >= next {
             return 0;
         }
-        return interval.min((next.timestamp() - start).max(1) as u64);
+        return interval.min((next - start).max(1) as u64);
     }
     interval
 }
 
 #[test]
+fn calendar_uses_first_real_instant_of_each_civil_day() {
+    // Les dates UTC attendues sont indépendantes du fuseau du processus de test.
+    let cases = [
+        (
+            "America/Sao_Paulo",
+            "2018-11-04",
+            "2018-11-04T03:00:00Z",
+            23,
+        ),
+        ("Pacific/Apia", "2011-12-29", "2011-12-29T10:00:00Z", 24),
+        ("Europe/Paris", "2026-03-29", "2026-03-28T23:00:00Z", 23),
+        ("Europe/Paris", "2026-10-25", "2026-10-24T22:00:00Z", 25),
+        ("America/Havana", "2020-11-01", "2020-11-01T04:00:00Z", 25),
+    ];
+    for (name, day, start, hours) in cases {
+        let zone = &jiff::tz::TimeZone::get(name).unwrap();
+        let first = start.parse::<jiff::Timestamp>().unwrap().as_second();
+        let next = first + hours * 3600;
+        for stamp in [first, next - 1] {
+            let (date, from, until) = crate::civil_day(stamp, zone).unwrap();
+            assert_eq!(date.to_string(), day, "{name}");
+            assert_eq!((from, until), (first, next), "{name}");
+        }
+        for boundary in [first, next] {
+            assert_eq!(
+                calendar_delay(boundary - 3, boundary - 1, 300, zone),
+                3,
+                "{name}"
+            );
+            assert_eq!(
+                calendar_delay(boundary - 3, boundary, 300, zone),
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                crate::civil_day(boundary, zone).unwrap().1,
+                boundary,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn schedule_from_start_and_retry_after_paris_midnight() {
     let midnight = crate::config::timezone()
-        .with_ymd_and_hms(2026, 12, 30, 0, 0, 0)
+        .to_timestamp(jiff::civil::date(2026, 12, 30).at(0, 0, 0, 0))
         .unwrap()
-        .timestamp();
+        .as_second();
     for key in ["additions", "bookorbit", "releases"] {
         assert_eq!(delay(key, midnight - 20, midnight - 15, 300), 20);
         assert_eq!(delay(key, midnight - 5, midnight, 300), 0);
@@ -132,32 +196,44 @@ fn gallery_owner(name: &str) -> Option<(&'static str, &'static str)> {
         "Films" => Some(("additions", "radarr")),
         "Séries" => Some(("additions", "sonarr")),
         "Albums" => Some(("additions", "deemix")),
-        "Comics" | "Livres" | "Mangas" => Some(("bookorbit", "bookorbit")),
+        "BD" | "Comics" | "Livres" | "Manga" => Some(("bookorbit", "bookorbit")),
         _ => None,
     }
+}
+
+fn retain_plex_groups(fields: &mut Value, keep: impl Fn(&str) -> bool + Copy) -> bool {
+    let data = &mut fields["additions"];
+    for field in ["groups", "counts", "sections", "sectionScopes"] {
+        if let Some(map) = data[field].as_object_mut() {
+            map.retain(|name, _| keep(name));
+        }
+    }
+    for field in ["failedGroups", "limitedGroups", "revokedGroups"] {
+        if let Some(list) = data[field].as_array_mut() {
+            list.retain(|v| v.as_str().is_some_and(keep));
+        }
+    }
+    data["groups"].as_object().is_some_and(|g| !g.is_empty())
 }
 
 // Un changement de génération annule la collecte sans effacer les autres propriétaires.
 pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
     match key {
-        "additions" => {
-            let keep = |s: &str| {
-                gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
+        "system" => {
+            let Some(map) = fields.get_mut(key).and_then(Value::as_object_mut) else {
+                return false;
             };
-            for field in ["groups", "counts", "sections"] {
-                if let Some(map) = fields[key][field].as_object_mut() {
-                    map.retain(|name, _| keep(name));
-                }
-            }
-            for field in ["failedGroups", "limitedGroups"] {
-                if let Some(list) = fields[key][field].as_array_mut() {
-                    list.retain(|v| v.as_str().is_some_and(keep));
-                }
-            }
-            fields[key]["groups"]
-                .as_object()
-                .is_some_and(|g| !g.is_empty())
+            // La courbe commune est reconstruite par finish_system à chaque publication.
+            map.retain(|name, _| match name.as_str() {
+                "cpu" | "temp" | "_tempAt" | "temperatures" | "hours" => ctx.owns("system", "cpu"),
+                "ram" | "total" | "used" | "free" => ctx.owns("system", "ram"),
+                _ => false,
+            });
+            fields[key]["cpu"].is_number() || fields[key]["ram"].is_number()
         }
+        "additions" => retain_plex_groups(fields, |s| {
+            gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
+        }),
         "services" => {
             if let Some(map) = fields.as_object_mut() {
                 map.retain(|name, _| {
@@ -187,6 +263,27 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
 }
 
 impl Assets {
+    pub fn revoke_plex_groups(
+        &mut self,
+        revoked: &[Value],
+        fields: &mut Value,
+        old: &mut Value,
+    ) -> bool {
+        let keep = |name: &str| {
+            !matches!(gallery_owner(name), Some(("additions", _)))
+                || !revoked.iter().any(|group| group == name)
+        };
+        // La fiche peut déjà être séparée du relevé. Une nouvelle panne avant
+        // publication ne doit pas non plus reprendre la dernière date du groupe.
+        self.groups.retain(|name, _| keep(name));
+        self.revision = None;
+        if let Some(statuses) = old.get_mut("galleryStatus").and_then(Value::as_object_mut) {
+            statuses.retain(|name, _| keep(name));
+        }
+        fields["additions"]["partial"] = json!(true);
+        retain_plex_groups(fields, keep)
+    }
+
     pub fn prune(&mut self, key: &str, ctx: &Context, active: bool) {
         let size = self.groups.len();
         self.groups.retain(|name, _| {
@@ -229,12 +326,17 @@ impl Assets {
                 .as_i64()
                 .or_else(|| data["observed"][key].as_i64());
             for name in names {
+                let revoked = data[key]["revokedGroups"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|group| group == &name));
                 let failed = data[key]["failedGroups"]
                     .as_array()
                     .is_some_and(|v| v.contains(&json!(name)));
                 let stale = failed || data["stale"][key].is_number();
                 let previous = &old["galleryStatus"][&name];
-                let stamp = if failed
+                let stamp = if revoked {
+                    None
+                } else if failed
                     || (stale
                         && previous.is_object()
                         && old["gallerySamples"][key].as_i64() == source_stamp)
@@ -283,13 +385,20 @@ impl Assets {
                     }
                 }
                 data["galleryStatus"][&name] = json!({"at":stamp,"stale":stale,"expired":expired});
-                // Au redémarrage, détecter une réduction sans enregistrer les clés privées.
-                if key == "additions"
-                    && let Some(n) = data[key]["sections"][&name]
+                // Ne conserver aucun repère d’une catégorie dont l’accès est retiré.
+                if key == "additions" && !revoked {
+                    if let Some(n) = data[key]["sections"][&name]
                         .as_u64()
                         .or_else(|| previous["sections"].as_u64())
-                {
-                    data["galleryStatus"][&name]["sections"] = json!(n);
+                    {
+                        data["galleryStatus"][&name]["sections"] = json!(n);
+                    }
+                    if let Some(scope) = data[key]["sectionScopes"][&name]
+                        .as_str()
+                        .or_else(|| previous["sectionScope"].as_str())
+                    {
+                        data["galleryStatus"][&name]["sectionScope"] = json!(scope);
+                    }
                 }
             }
         }
@@ -311,6 +420,13 @@ impl Assets {
         Ok(revision)
     }
     pub fn restore(&mut self, ctx: &Context, key: &str, old: &Value) -> Option<(i64, Value)> {
+        // Les anciens instantanés mélangeaient les deux titulaires sans trace du retrait.
+        if key == "system" && old.get("_cpuHistoryFrom").is_none() {
+            return None;
+        }
+        if key == "bookorbit" && old["_bookScope"].as_str()? != book_scope(ctx)? {
+            return None;
+        }
         // Une fiche valide peut encore contenir les sorties ou les affiches
         // d'une application retirée pendant l'arrêt du collecteur.
         if matches!(key, "releases" | "requests")
@@ -326,19 +442,24 @@ impl Assets {
                 .as_i64()
                 .or_else(|| old["observed"][key].as_i64())?
         };
-        if !(ctx.now() - 3600..=ctx.now()).contains(&stamp) {
+        let now = ctx.now();
+        if !(now - 3600..=now).contains(&stamp)
+            || (key == "releases" && date(stamp).ok()? != date(now).ok()?)
+        {
             return None;
         }
         let mut v = json!({});
-        let checked = |name: &str, version: &str| -> Option<Value> {
-            use sha2::{Digest, Sha256};
-            let bytes = crate::files::read(&ctx.output.join(name), 64 * 1024 * 1024).ok()?;
-            if &format!("{:x}", Sha256::digest(&bytes))[..20] != version {
-                return None;
-            }
-            serde_json::from_slice(&bytes).ok()
-        };
+        let checked = |name: &str, version: &str| checked_sheet(ctx, name, version);
         match key {
+            "downloads" if ctx.owns("downloads", "c411") => v = crate::public::seedbox(old)?,
+            "downloads" => return None,
+            "freebox" => {
+                let router = crate::public::freebox(&old[key], false);
+                if !ctx.owns("freebox", "freebox-delta") || router.as_object()?.is_empty() {
+                    return None;
+                }
+                v[key] = router;
+            }
             "additions" | "bookorbit" => {
                 let gallery = checked("nouveautes.json", old["versions"]["additions"].as_str()?)?;
                 let mut groups = json!({});
@@ -346,6 +467,8 @@ impl Assets {
                 for (name, value) in gallery.as_object()? {
                     if gallery_owner(name)
                         .is_some_and(|(source, id)| source == key && ctx.enabled(id))
+                        && (key != "bookorbit"
+                            || ctx.books()?.groups().any(|(group, _)| group == name))
                         && (value.is_array() || value.is_null())
                     {
                         groups[name] = value.clone();
@@ -383,12 +506,39 @@ impl Assets {
                     return None;
                 }
             }
+            "plex" => {
+                let sessions = old[key].as_array()?;
+                let mut live = Vec::with_capacity(sessions.len());
+                if !sessions.is_empty() || old["versions"].get(key).is_some() {
+                    let version = old["versions"][key].as_str()?;
+                    let sheet = checked("details-plex.json", version)?;
+                    let details = sheet.as_array()?;
+                    if details.len() != sessions.len() {
+                        return None;
+                    }
+                    for (item, detail) in sessions.iter().zip(details) {
+                        // L'ancien index attestait la pause et la fiche associée
+                        // le chargement. Aucun des deux ne prouvait la lecture.
+                        let state =
+                            if item.get("playing").is_none() && item.get("buffering").is_none() {
+                                crate::public::plex_state(&json!({
+                                    "playing":false, "paused":item["paused"].as_bool(),
+                                    "buffering":detail["buffering"].as_bool()
+                                }))
+                            } else {
+                                crate::public::plex_state(item)
+                            };
+                        live.push(state);
+                    }
+                    v["_revision"] = json!(version);
+                }
+                v[key] = Value::Array(live);
+                v["_restorePlex"] = json!(true);
+            }
             _ => {
                 let fields: &[&str] = match key {
                     "services" => &["vpn", "maintenance"],
                     "volumes" => &["raid", "storage", "operation", "disks"],
-                    "downloads" => &["downloads", "uploads", "waiting"],
-                    "plex" => &["plex", "playback"],
                     _ => &[key],
                 };
                 for &field in fields {
@@ -397,7 +547,8 @@ impl Assets {
                     }
                 }
                 if v.as_object()?.is_empty()
-                    || (matches!(key, "volumes" | "services") && !retain_fields(key, ctx, &mut v))
+                    || (matches!(key, "volumes" | "services" | "system")
+                        && !retain_fields(key, ctx, &mut v))
                 {
                     return None;
                 }
@@ -410,7 +561,83 @@ impl Assets {
         Some((stamp, v))
     }
 }
-pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
+fn checked_sheet(ctx: &Context, name: &str, version: &str) -> Option<Value> {
+    use sha2::{Digest, Sha256};
+    let bytes = crate::files::read(&ctx.output.join(name), 64 * 1024 * 1024).ok()?;
+    if &format!("{:x}", Sha256::digest(&bytes))[..20] != version {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+#[test]
+fn seedbox_restore_reduces_the_old_index_without_republishing_its_detail_sheet() {
+    let ctx = Context::mock(120, |_, _| Err("unavailable"));
+    let mut old = json!({"observed":{"downloads":100},"versions":{"downloads":"abcdef0123456789abcd"},
+        "downloads":[{"speed":7,"stalled":false,"eta":10,"name":"PRIVATE","left":79},
+            {"speed":18,"stalled":false,"eta":45,"percent":7}],
+        "uploads":[{"speed":6,"file":"PRIVATE"},{"speed":4}],"waiting":2});
+    let mut assets = Assets::default();
+    let (stamp, summary) = assets.restore(&ctx, "downloads", &old).unwrap();
+    assert_eq!(stamp, 100);
+    assert_eq!(
+        summary,
+        json!({"downloads":{"count":2,"speed":25,"stalled":false,"eta":45,"sharing":null,"freeBytes":null},
+        "uploads":{"count":2,"speed":10},"waiting":2})
+    );
+    old["downloads"][0]["eta"] = Value::Null;
+    assert!(assets.restore(&ctx, "downloads", &old).unwrap().1["downloads"]["eta"].is_null());
+    old["uploads"][0]["speed"] = json!(u64::MAX);
+    assert!(assets.restore(&ctx, "downloads", &old).is_none());
+}
+
+#[test]
+fn freebox_restore_discards_private_legacy_fields_even_without_a_new_reading() {
+    let ctx = Context::mock(120, |_, _| Err("unavailable"));
+    let mut old = json!({"observed":{"freebox":100},"freebox":{"down":80,"up":12,"uptime":9,
+        "online":true,"fiber":true,"devices":3,"temperature":35,"model":"private",
+        "history":[[100,80,12]],"calls":[{"number":"private"}],"missed":5}});
+    let mut assets = Assets::default();
+    assert_eq!(
+        assets.restore(&ctx, "freebox", &old),
+        Some((100, json!({"freebox":{"down":80,"up":12,"uptime":9}})))
+    );
+    old["freebox"] = json!({"online":false,"history":[[99,1,2]],"missed":3});
+    assert!(assets.restore(&ctx, "freebox", &old).is_none());
+}
+
+// Une demande appartient à Seerr, son affiche à Radarr ou Sonarr.
+// Conserver la date du relevé même si la fiche doit être réécrite.
+pub fn restrict_posters(ctx: &Context, fields: &mut Value, denied: [bool; 2]) -> Option<bool> {
+    if let Some(revision) = fields["_revision"].as_str() {
+        let rows = checked_sheet(ctx, "details-requests.json", revision)?;
+        let count = fields["requests"]["count"].as_u64()?;
+        *fields = json!({"requests":[count,rows]});
+    } else if fields["requests"]["count"] == 0 {
+        // Aucune fiche à réécrire pour une liste déjà publiée sans entrée.
+        return Some(false);
+    }
+    for row in fields.get_mut("requests")?.get_mut(1)?.as_array_mut()? {
+        if denied[usize::from(row["series"].as_bool()?)] {
+            row["cover"] = Value::Null;
+        }
+    }
+    Some(true)
+}
+
+pub fn intact(out: &mut Output, key: &str, v: &mut Value) -> bool {
+    if !intact_source(out, key, v) {
+        return false;
+    }
+    // L'ancienne fiche vérifiée doit aussi disparaître de la sortie historique.
+    // Remplacer sa révision dans le travail en mémoire avant la publication.
+    if key == "plex" && v["_restorePlex"] == true {
+        return prepare_plex(out, v).is_ok();
+    }
+    true
+}
+
+fn intact_source(out: &mut Output, key: &str, v: &Value) -> bool {
     use sha2::{Digest, Sha256};
     let Some(revision) = v["_revision"].as_str() else {
         return true;
@@ -430,6 +657,20 @@ pub fn intact(out: &mut Output, key: &str, v: &Value) -> bool {
     };
     &format!("{:x}", Sha256::digest(&bytes))[..20] == revision && out.write(&name, &bytes).is_ok()
 }
+
+fn prepare_plex(out: &mut Output, v: &mut Value) -> Result<()> {
+    let sessions = rows(&v["plex"])?;
+    let sheet = crate::sheets::plex(sessions.len());
+    let revision = out.write("details-plex.json", sheet.to_string().as_bytes())?;
+    let mut fields = json!({});
+    if !sessions.is_empty() {
+        fields["_revision"] = json!(revision);
+    }
+    fields["plex"] = Value::Array(sessions.iter().map(crate::public::plex_state).collect());
+    *v = fields;
+    Ok(())
+}
+
 pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) -> Result<()> {
     assets.split(key, v);
     let details = match key {
@@ -448,24 +689,10 @@ pub fn prepare(assets: &mut Assets, out: &mut Output, key: &str, v: &mut Value) 
             v[key] = json!({"count":rows(&entries)?.len()});
             entries
         }
-        "downloads" | "plex" => {
-            let live: &[&str] = if key == "plex" {
-                &["position", "paused"]
-            } else {
-                &["percent", "speed", "eta", "left", "stalled", "size"]
-            };
-            let mut details = vec![];
-            for item in v[key].as_array_mut().ok_or("invalid")? {
-                let mut d = item.take();
-                *item = json!({});
-                for &field in live {
-                    if let Some(value) = d.as_object_mut().ok_or("invalid")?.remove(field) {
-                        item[field] = value
-                    }
-                }
-                details.push(d);
-            }
-            Value::Array(details)
+        "plex" => return prepare_plex(out, v),
+        "downloads" => {
+            *v = crate::public::seedbox(v).ok_or("invalid")?;
+            return Ok(());
         }
         _ => return Ok(()),
     };
@@ -514,6 +741,136 @@ fn hide(data: &mut Value, fields: &[&str]) {
         }
     }
 }
+// Deux changements de configuration peuvent précéder une seule publication.
+// Dès le retrait, restreindre aussi la copie lue par les collecteurs et la reprise.
+pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Result<()> {
+    let cpu = ctx.owns("system", "cpu");
+    let ram = ctx.owns("system", "ram");
+    let scoped = old.get("_cpuHistoryFrom").is_some();
+    let contains = |fields: &[&str], column: usize| {
+        fields
+            .iter()
+            .any(|&field| old["system"].get(field).is_some())
+            || old["system"]["history"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row[column].is_number()))
+    };
+    let revoke_cpu = !cpu
+        && (old["_cpuHistoryFrom"].is_number()
+            || contains(&["cpu", "temp", "_tempAt", "temperatures", "hours"], 1));
+    let revoke_ram = !ram && contains(&["ram", "total", "used", "free"], 2);
+    if !revoke_cpu && !revoke_ram && (scoped || !old["system"].is_object()) {
+        return Ok(());
+    }
+    if revoke_cpu && scoped {
+        old["_cpuHistoryFrom"] = Value::Null;
+    }
+    let history =
+        crate::public::system_history(ctx, &old["system"]["history"], i64::MIN..=i64::MAX);
+    if scoped && retain_fields("system", ctx, old) {
+        old["system"]["history"] = Value::Array(history);
+    } else {
+        old.as_object_mut().ok_or("invalid")?.remove("system");
+        for key in ["observed", "stale", "versions"] {
+            if let Some(group) = old.get_mut(key).and_then(Value::as_object_mut) {
+                group.remove("system");
+            }
+        }
+    }
+    out.write("cadrans.json", old.to_string().as_bytes())?;
+    Ok(())
+}
+
+fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
+    let observed = data["observed"]["system"].as_i64();
+    let at = observed
+        .or_else(|| data["stale"]["system"].as_i64())
+        .unwrap_or(now);
+    // Beszel peut renvoyer quatre heures de températures à chaque interruption.
+    // La borne privée reste active après reprise et ne suit pas les pannes.
+    // Un premier démarrage sans instantané accepte la fenêtre initiale.
+    let previous = old.get("_cpuHistoryFrom");
+    let from = previous.and_then(Value::as_i64).unwrap_or_else(|| {
+        let resumed = observed.unwrap_or(now);
+        match old["timestamp"].as_i64() {
+            // Une mesure de la seconde du retrait ne prouve pas sa postériorité.
+            Some(t) if t == resumed => resumed.saturating_add(1),
+            Some(_) => resumed,
+            None => 0,
+        }
+    });
+    if ctx.owns("system", "cpu") {
+        data["_cpuHistoryFrom"] = json!(from);
+    } else if ctx.owns("system", "ram") || previous.is_some() {
+        data["_cpuHistoryFrom"] = Value::Null;
+    }
+    if !data["system"].is_object() {
+        return;
+    }
+    if !retain_fields("system", ctx, data) {
+        hide(data, &["system"]);
+        return;
+    }
+    let system = &mut data["system"];
+    if let Some(points) = system.get_mut("temperatures").and_then(Value::as_array_mut) {
+        points.retain(|row| row[0].as_i64().is_some_and(|t| (from..=at).contains(&t)));
+    }
+    let measured = system["temp"]
+        .as_f64()
+        .and_then(|temp| crate::comparisons::temperature_stamp(system, temp))
+        // La mesure peut avoir vieilli pendant la lecture de la courbe.
+        .filter(|t| observed.is_none() || (now.saturating_sub(180)..=now).contains(t));
+    if measured.is_none()
+        || system
+            .get("_tempAt")
+            .is_some_and(|at| at.as_i64() != measured)
+    {
+        let fields = system.as_object_mut().unwrap();
+        fields.remove("temp");
+        fields.remove("_tempAt");
+    }
+    let mut history = if previous.is_some() {
+        crate::public::system_history(
+            ctx,
+            &old["system"]["history"],
+            at.saturating_sub(14_400)..=at,
+        )
+    } else {
+        Vec::new()
+    };
+    if let Some(t) = observed {
+        history.retain(|row| row[0].as_i64().is_some_and(|s| s / 30 < t / 30));
+        history.push(json!([t, system["cpu"], system["ram"]]));
+    }
+    history.drain(..history.len().saturating_sub(480));
+    system["history"] = Value::Array(history);
+}
+
+#[test]
+fn fresh_publication_rechecks_temperature_age_without_another_collection() {
+    let ctx = Context::mock(1179, |_, _| panic!("aucune nouvelle collecte"));
+    // À la lecture, la température a 179 s. Le même résultat alimente plusieurs publications.
+    let good = json!({"cpu":27,"temp":41,"_tempAt":1000,"temperatures":[[1000,41.0]]});
+    let publish = |now, section: &str, old: &Value| {
+        let mut frame = json!({"timestamp":now,(section):{"system":1179},"system":good});
+        finish_system(&ctx, &mut frame, old, now);
+        frame
+    };
+    let first = publish(1180, "observed", &json!({}));
+    let later = publish(1181, "observed", &first);
+    let stale = publish(1181, "stale", &first);
+    for (frame, expected) in [(&first, Some(41)), (&later, None), (&stale, Some(41))] {
+        let public = crate::public::project(&ctx, frame);
+        for system in [&frame["system"], &public["system"]] {
+            assert_eq!(system["temp"].as_i64(), expected);
+            assert_eq!(system["temperatures"], good["temperatures"]);
+            assert_eq!(system["history"], json!([[1179, 27, null]]));
+            assert_eq!(system["cpu"], 27);
+        }
+    }
+    assert!(later["system"].get("_tempAt").is_none());
+}
+
 pub fn finish(
     assets: &mut Assets,
     ctx: &Context,
@@ -523,6 +880,11 @@ pub fn finish(
     active: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let now = crate::int(&data["timestamp"])?;
+    if active("bookorbit")
+        && let Some(scope) = book_scope(ctx)
+    {
+        data["_bookScope"] = json!(scope);
+    }
     for key in ["releases", "requests", "additions", "bookorbit"] {
         if active(key) {
             data["catalogScopes"][key] = if matches!(key, "releases" | "requests") {
@@ -549,51 +911,28 @@ pub fn finish(
     if !ctx.owns("volumes", "storage") {
         hide(data, &["storage"])
     }
-    if let Some(t) = data["observed"]["system"].as_i64() {
-        data["system"]["history"] = points(
-            &old["system"]["history"],
-            t,
-            14400,
-            480,
-            30,
-            &data["system"]["cpu"],
-            &data["system"]["ram"],
-        );
-    } else if data["system"].is_object() {
-        data["system"]["history"] = old["system"]["history"].clone()
-    }
+    finish_system(ctx, data, old, now);
     if let Some(t) = data["observed"]["downloads"].as_i64() {
-        let sum = rows(&data["downloads"])?
-            .iter()
-            .filter_map(|v| v["speed"].as_u64())
-            .fold(0u64, u64::saturating_add);
         data["speeds"] = points(
             &old["speeds"],
             t,
             1800,
             60,
             30,
-            &json!(sum),
-            &data["outgoing"],
+            &data["downloads"]["speed"],
+            &data["uploads"]["speed"],
         );
     } else if !data["downloads"].is_null() {
         data["speeds"] = old["speeds"].clone()
     }
-    hide(data, &["outgoing"]);
-    if let Some(t) = data["observed"]["freebox"].as_i64() {
-        data["freebox"]["history"] = points(
-            &old["freebox"]["history"],
-            t,
-            900,
-            61,
-            1,
-            &data["freebox"]["down"],
-            &data["freebox"]["up"],
-        );
-    } else if data["freebox"].is_object() {
-        data["freebox"]["history"] = old["freebox"]["history"].clone()
+    // Retirer la fiche obsolète à la première publication, y compris après reprise.
+    out.remove("details-downloads.json")?;
+    if data["stale"]["freebox"].is_number()
+        && let Some(router) = data.get_mut("freebox")
+    {
+        *router = crate::public::freebox(router, false);
     }
-    for key in ["requests", "releases", "downloads", "plex"] {
+    for key in ["requests", "releases", "plex"] {
         if data[key].is_null() {
             out.remove(&format!("details-{key}.json"))?
         }
@@ -702,6 +1041,114 @@ fn cached_gallery_repairs_alteration() {
 }
 
 #[test]
+fn plex_privacy_from_real_connector_to_both_indexes_and_sheets() {
+    let modules = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let dir = modules.path().join("plex");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+    let ctx = Context::mock(100, |service, path| {
+        assert_eq!((service, path), ("plex", "/status/sessions"));
+        Ok(br#"<MediaContainer size="7">
+            <Video type="movie" title="private-film" year="2026" viewOffset="12000" duration="60000">
+              <Session id="private-id"/><User title="private-user"/><Player state="playing" address="private-ip"/>
+            </Video>
+            <Track type="track" title="private-track" grandparentTitle="private-artist"><Player state="paused"/></Track>
+            <Video type="episode" title="private-episode" grandparentTitle="private-series"><Player state="buffering"/></Video>
+            <Video><Player state="stopped"/></Video>
+            <Video/>
+            <Video><Player state="playing"/><Player state="paused"/></Video>
+            <Photo><Player state="playing"/><Player state="playing"/></Photo>
+        </MediaContainer>"#.to_vec())
+    });
+    let mut engine = crate::engine::Engine::open(ctx.clone(), output.path()).unwrap();
+    let raw = engine.once(modules.path()).unwrap();
+    let public = crate::public::project(&ctx, raw);
+    let unknown = json!({"playing":false,"paused":false,"buffering":false});
+    let expected = json!([
+        {"playing":true,"paused":false,"buffering":false},
+        {"playing":false,"paused":true,"buffering":false},
+        {"playing":false,"paused":false,"buffering":true},
+        unknown, unknown, unknown, unknown
+    ]);
+    let bytes = std::fs::read(output.path().join("details-plex.json")).unwrap();
+    let sheet: Value = serde_json::from_slice(&bytes).unwrap();
+    let anonymous = json!(vec![json!({"title":"Session Plex"}); 7]);
+    for frame in [raw, &public] {
+        assert_eq!(frame["plex"], expected);
+        assert_eq!(frame["observed"]["plex"], 100);
+        assert!(frame.get("playback").is_none());
+        assert!(!frame.to_string().contains("private-"));
+        assert_eq!(frame["versions"]["plex"], raw["versions"]["plex"]);
+    }
+    assert!(raw["versions"]["plex"].is_string());
+    assert_eq!(sheet, anonymous);
+    assert_eq!(
+        crate::sheets::project(&ctx, "plex", &sheet).unwrap(),
+        anonymous
+    );
+}
+
+#[test]
+fn plex_privacy_legacy_restart_rewrites_both_files_after_integrity_check() {
+    for corrupt in [false, true] {
+        let modules = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let dir = modules.path().join("plex");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
+        let mut out = Output::open(output.path(), true).unwrap();
+        let file = "details-plex.json";
+        let old = json!([
+            {"title":"private-film","buffering":false,"duration":600,"streamRef":"0123456789abcdef"},
+            {"title":"private-track","buffering":true,"artist":"private-artist"},
+            {"title":"private-other","buffering":false,"cover":"private-image"}
+        ]);
+        let rev = out.write(file, old.to_string().as_bytes()).unwrap();
+        let before = json!({"timestamp":95,"observed":{"plex":95,"playback":95},
+        "versions":{"plex":rev},"playback":600,"plex":[
+            {"paused":false,"position":1},{"paused":false,"position":15},{"paused":true,"position":30}
+        ]});
+        out.write("cadrans.json", before.to_string().as_bytes())
+            .unwrap();
+        drop(out);
+        if corrupt {
+            std::fs::write(output.path().join(file), b"[{},{},{}]").unwrap();
+        }
+        let ctx = Context::mock(100, |_, _| panic!("aucune collecte au redémarrage"));
+        let mut engine = crate::engine::Engine::open(ctx.clone(), output.path()).unwrap();
+        engine.scan(modules.path()).unwrap();
+        let raw = engine.publish().unwrap();
+        let public = crate::public::project(&ctx, raw);
+        if corrupt {
+            assert!(raw.get("plex").is_none() && public.get("plex").is_none());
+            assert!(!output.path().join(file).exists());
+            continue;
+        }
+        for frame in [raw, &public] {
+            assert_eq!(
+                frame["plex"],
+                json!([
+                    {"playing":false,"paused":false,"buffering":false},
+                    {"playing":false,"paused":false,"buffering":true},
+                    {"playing":false,"paused":true,"buffering":false}
+                ])
+            );
+            assert_eq!(frame["stale"]["plex"], 95);
+            assert!(frame.get("playback").is_none());
+            assert!(frame["stale"].get("playback").is_none());
+            assert!(!frame.to_string().contains("private-"));
+        }
+        let sanitized = json!(vec![json!({"title":"Session Plex"}); 3]);
+        let bytes = std::fs::read(output.path().join(file)).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), sanitized);
+        let version = raw["versions"]["plex"].clone();
+        assert_ne!(version, rev);
+        assert_eq!(engine.publish().unwrap()["versions"]["plex"], version);
+    }
+}
+
+#[test]
 fn pending_weather_is_not_a_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let mut out = Output::open(tmp.path(), true).unwrap();
@@ -730,6 +1177,187 @@ fn pending_weather_is_not_a_failure() {
         );
     }
 }
+#[test]
+fn restoring_a_book_needs_a_matching_explicit_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let context = |id| {
+        let mut ctx =
+            Context::mock(200, |_, _| Err("unavailable")).with_books(crate::settings::BookOrbit {
+                livres: Some(id),
+                ..Default::default()
+            });
+        ctx.output = tmp.path().into();
+        ctx
+    };
+    let ctx = context(13);
+    let mut assets = Assets::default();
+    let mut data = json!({"timestamp":200,"observed":{"bookorbit":190},"stale":{},"versions":{},
+       "bookorbit":{"day":"1970-01-01","groups":{"Livres":[{"title":"Livre"}]},"counts":{"Livres":1}}});
+    assets.split("bookorbit", &mut data);
+    finish(&mut assets, &ctx, &mut out, &mut data, &json!({}), |k| {
+        k == "bookorbit"
+    })
+    .unwrap();
+    assert!(
+        Assets::default()
+            .restore(&ctx, "bookorbit", &data)
+            .is_some()
+    );
+    assert!(
+        Assets::default()
+            .restore(&context(14), "bookorbit", &data)
+            .is_none()
+    );
+    data.as_object_mut().unwrap().remove("_bookScope");
+    assert!(
+        Assets::default()
+            .restore(&ctx, "bookorbit", &data)
+            .is_none()
+    );
+}
+
+#[test]
+fn plex_access_revocation_removes_only_the_denied_group_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let mut assets = Assets::default();
+    let mut old = json!({});
+    for (now, error) in [
+        (100, None),
+        (120, Some("timeout")),
+        (140, Some("auth")),
+        (160, None),
+    ] {
+        let mut ctx = Context::mock(now, move |_, path| {
+            if path == "/library/sections" {
+                Ok(br#"<MediaContainer size="2"><Directory key="1" type="movie"/><Directory key="2" type="show"/></MediaContainer>"#.to_vec())
+            } else if path.contains("/1/all?") {
+                if let Some(reason) = error {
+                    return Err(reason);
+                }
+                Ok(br#"<MediaContainer><Video type="movie" title="Film retire" ratingKey="1" addedAt="99" thumb="/library/metadata/1/thumb"/></MediaContainer>"#.to_vec())
+            } else if path.contains("/2/all?") {
+                Ok(br#"<MediaContainer><Video type="episode" ratingKey="2" grandparentRatingKey="3" grandparentTitle="Saison" addedAt="99"/></MediaContainer>"#.to_vec())
+            } else {
+                assert!(path.starts_with("/photo/:/transcode?"));
+                Ok(include_bytes!("../demo-art/101.jpg").to_vec())
+            }
+        }).with_books(crate::settings::BookOrbit {livres:Some(8), ..Default::default()});
+        ctx.active = Some(std::sync::Arc::new(
+            ["additions", "radarr", "sonarr", "bookorbit"]
+                .map(str::to_owned)
+                .into(),
+        ));
+        ctx.output = dir.path().into();
+        let mut data = json!({"timestamp":now,"observed":{"additions":now,"bookorbit":now},"stale":{},"versions":{}});
+        data["additions"] = super::additions::read(&ctx, "additions").unwrap()["additions"].take();
+        data["bookorbit"] = json!({"day":"1970-01-01","groups":{"Livres":[{"title":"Roman"}]},"counts":{"Livres":1}});
+        for key in ["additions", "bookorbit"] {
+            assets.split(key, &mut data);
+        }
+        finish(&mut assets, &ctx, &mut out, &mut data, &old, |k| {
+            matches!(k, "additions" | "bookorbit")
+        })
+        .unwrap();
+        out.write("cadrans.json", data.to_string().as_bytes())
+            .unwrap();
+        let check = |frame: &Value| {
+            let public = crate::public::project(&ctx, frame);
+            let private = ctx.previous("nouveautes.json").unwrap();
+            let sheet = crate::sheets::project(&ctx, "additions", &private).unwrap();
+            assert_eq!(sheet["Séries"][0]["title"], "Saison");
+            assert_eq!(sheet["Livres"][0]["title"], "Roman");
+            for name in ["Séries", "Livres"] {
+                assert_eq!(public["additions"]["counts"][name], 1);
+            }
+            if error == Some("auth") {
+                assert!(public["additions"]["counts"].get("Films").is_none());
+                assert!(public["galleryStatus"]["Films"]["at"].is_null());
+                assert!(private["Films"].is_null() && sheet["Films"].is_null());
+            } else {
+                assert_eq!(public["additions"]["counts"]["Films"], 1);
+                assert_eq!(sheet["Films"][0]["title"], "Film retire");
+                assert!(sheet["Films"][0]["cover"].is_string());
+            }
+            public["catalogScopes"]["additions"].clone()
+        };
+        let token = check(&data);
+        if now > 100 {
+            assert_eq!(
+                crate::public::project(&ctx, &old)["catalogScopes"]["additions"] == token,
+                now == 120
+            );
+        }
+        if error == Some("auth") {
+            assets = Assets::default();
+            let mut offline = json!({"timestamp":150,"observed":{},"stale":{},"versions":{}});
+            for key in ["additions", "bookorbit"] {
+                let (at, fields) = assets.restore(&ctx, key, &data).unwrap();
+                offline["stale"][key] = json!(at);
+                offline[key] = fields[key].clone();
+            }
+            finish(&mut assets, &ctx, &mut out, &mut offline, &data, |k| {
+                matches!(k, "additions" | "bookorbit")
+            })
+            .unwrap();
+            assert_eq!(check(&offline), token);
+            data = offline;
+        }
+        old = data;
+    }
+}
+
+#[test]
+fn plex_access_replacement_is_confirmed_and_rekeys_an_identical_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = Output::open(dir.path(), true).unwrap();
+    let context = |key| {
+        let mut ctx = Context::mock(180_000, move |_, path| {
+            if path == "/library/sections" {
+                Ok(format!(r#"<MediaContainer size="1"><Directory key="{key}" type="movie"/></MediaContainer>"#).into_bytes())
+            } else {
+                Ok(b"<MediaContainer/>".to_vec())
+            }
+        });
+        ctx.active = Some(std::sync::Arc::new(
+            ["additions", "radarr"].map(str::to_owned).into(),
+        ));
+        ctx.output = dir.path().into();
+        ctx
+    };
+    let mut old = json!({});
+    let mut publish = |ctx: &Context| {
+        let mut assets = Assets::default();
+        let mut data = json!({"timestamp":ctx.now(),"observed":{"additions":ctx.now()},"stale":{},"versions":{}});
+        data["additions"] = super::additions::read(ctx, "additions").unwrap()["additions"].take();
+        assets.split("additions", &mut data);
+        finish(&mut assets, ctx, &mut out, &mut data, &old, |k| {
+            k == "additions"
+        })
+        .unwrap();
+        out.write("cadrans.json", data.to_string().as_bytes())
+            .unwrap();
+        let public = crate::public::project(ctx, &data);
+        old = data;
+        public
+    };
+    let before = publish(&context("92735131"));
+    let same = publish(&context("92735131"));
+    assert_eq!(before["catalogScopes"], same["catalogScopes"]);
+    let replacement = context("92735132");
+    assert!(super::additions::read(&replacement, "additions").is_err());
+    let after = publish(&replacement);
+    assert_ne!(before["catalogScopes"], after["catalogScopes"]);
+    assert_eq!(before["versions"], after["versions"]);
+    assert_eq!(
+        publish(&replacement)["catalogScopes"],
+        after["catalogScopes"]
+    );
+    assert!(!after.to_string().contains("92735132"));
+    assert!(!after.to_string().contains("sectionScope"));
+}
+
 #[test]
 fn separate_gallery_freshness_on_restart() {
     let tmp = tempfile::tempdir().unwrap();
@@ -887,4 +1515,34 @@ fn restored_shared_fields_cannot_reappear_on_reentry() {
         assert!(retain_fields(key, &ctx, &mut fields));
         assert!(fields.get(omitted).is_none());
     }
+}
+
+#[test]
+fn legacy_book_scope_cannot_prove_the_source_of_an_old_combined_sheet() {
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = Output::open(tmp.path(), true).unwrap();
+    let mut ctx =
+        Context::mock(200, |_, _| Err("unavailable")).with_books(crate::settings::BookOrbit {
+            livres: Some(13),
+            ..Default::default()
+        });
+    ctx.output = tmp.path().into();
+    let old_groups = ctx.books().unwrap().groups().collect::<Vec<_>>();
+    let old_scope = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&old_groups).unwrap())
+    );
+    let gallery = json!({"Films":[{"title":"Cinéma"}],"Livres":[{"title":"Livre audio exclu","cover":"ancienne couverture"}]});
+    let revision = out
+        .write("nouveautes.json", &serde_json::to_vec(&gallery).unwrap())
+        .unwrap();
+    let old = json!({"timestamp":195,"versions":{"additions":revision},"_bookScope":old_scope,
+        "gallerySamples":{"additions":190,"bookorbit":190},
+        "additions":{"day":"1970-01-01","counts":{"Films":1,"Livres":27}}});
+    let mut assets = Assets::default();
+    assert!(assets.restore(&ctx, "additions", &old).is_some());
+    assert!(assets.restore(&ctx, "bookorbit", &old).is_none());
+    assert!(!assets.groups.contains_key("Livres"));
+    assert_eq!(assets.groups["Films"][0]["title"], "Cinéma");
 }

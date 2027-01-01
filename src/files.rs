@@ -8,6 +8,82 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) fn temporary(root: &Path, purpose: &str) -> Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "clock")?
+        .as_nanos();
+    Ok(root.join(format!(
+        ".{purpose}.{}.{}.{}",
+        std::process::id(),
+        stamp,
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )))
+}
+
+// Ni une destination apparue en concurrence, ni un arrêt entre deux noms
+// d’un même inode ne doivent compromettre la reprise. La fonction standard
+// rename_noreplace n’est pas encore stable avec le compilateur de ce projet.
+pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    rename_mode(source, destination, false)
+}
+
+pub(crate) fn exchange(source: &Path, destination: &Path) -> std::io::Result<()> {
+    rename_mode(source, destination, true)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_mode(source: &Path, destination: &Path, swap: bool) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+    let source = path(source)?;
+    let destination = path(destination)?;
+    // SAFETY: les CString restent vivantes pendant l’appel synchrone et
+    // fournissent deux chaînes C terminées par zéro, lues sans mutation.
+    let status = unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            // Le compilateur Alpine statique ne fournit pas toujours le
+            // symbole C renameat2. Employer le numéro de la cible Linux.
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                source.as_ptr(),
+                libc::AT_FDCWD,
+                destination.as_ptr(),
+                if swap {
+                    libc::RENAME_EXCHANGE
+                } else {
+                    libc::RENAME_NOREPLACE
+                },
+            )
+        }
+        #[cfg(target_os = "macos")]
+        {
+            libc::renamex_np(
+                source.as_ptr(),
+                destination.as_ptr(),
+                if swap {
+                    libc::RENAME_SWAP
+                } else {
+                    libc::RENAME_EXCL
+                },
+            )
+        }
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_mode(_: &Path, _: &Path, _: bool) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 pub fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata().map_err(|_| "missing")?;
     if !meta.is_file() || meta.len() > limit {
@@ -28,10 +104,17 @@ type Identity = (u64, i64, i64);
 pub fn identity(m: &fs::Metadata) -> Identity {
     (m.ino(), m.ctime(), m.ctime_nsec())
 }
+struct OutputLock(fs::File);
+impl Drop for OutputLock {
+    fn drop(&mut self) {
+        // Comme pour PrivateLock, un enfant peut encore détenir le descripteur hérité.
+        let _ = self.0.unlock();
+    }
+}
 pub struct Output {
     pub root: PathBuf,
     hashes: HashMap<PathBuf, ([u8; 32], Identity)>,
-    _lock: fs::File,
+    _lock: OutputLock,
 }
 impl Output {
     pub fn open(root: &Path, simulated: bool) -> Result<Self> {
@@ -52,6 +135,7 @@ impl Output {
         }
         let lock = fs::File::open(marker).map_err(|_| "lock")?;
         lock.try_lock().map_err(|_| "busy")?;
+        let lock = OutputLock(lock);
         for name in ["modules", "portal"] {
             directory(&root.join(name))?
         }
@@ -105,6 +189,22 @@ impl Output {
         Ok(())
     }
 }
+#[test]
+fn output_lock_follows_the_owner_even_with_an_inherited_descriptor() {
+    let temp = tempfile::tempdir().unwrap();
+    let open = || Output::open(temp.path(), true);
+    let first = open().unwrap();
+    // Même description de fichier ouverte, comme entre fork et exec.
+    let inherited = first._lock.0.try_clone().unwrap();
+    assert!(matches!(open(), Err("busy")));
+    drop(first);
+    let second = open().unwrap();
+    drop(inherited);
+    assert!(matches!(open(), Err("busy")));
+    drop(second);
+    assert!(open().is_ok());
+}
+
 #[test]
 fn separate_outputs() {
     let t = tempfile::tempdir().unwrap();

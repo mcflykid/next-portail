@@ -1,0 +1,10 @@
+{
+  "image": "ghcr.io/mcflykid/next-portail",
+  "version": "0.1.0",
+  "revision": "eacf1dbde60d508971a0ab2270fc5617b5a9c11b",
+  "digest": "sha256:79166db13eeb86a492250217c099d40b4a06a842524734f4cb480803f7ed1897",
+  "platforms": {
+    "amd64": "sha256:bce82f44e90c892c1a3adade160ca365d7810b6028c8dfb159b8d8ab5e3cce34",
+    "arm64": "sha256:4e687e7a8bd717b206e37dc3d36200a3d414c6f161178c12f424974cdca1e901"
+  }
+}

@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const source=file=>readFileSync(new URL('../site/portal/'+file,import.meta.url),'utf8')
+  .replace(/^import .*$/gm,'').replace(/^export /gm,'');
+const code='(async()=>{const {initialise,detailView,enregistrer,grilleModifiee}=(()=>{'+source('reglages.js')+
+  '\nreturn {initialise,detailView,enregistrer,grilleModifiee}})();'+
+  source('modules.js')+'\n'+source('placement.js')+
+  '\nreturn {deverrouiller,watchWidgets,checkModules,widgets,enregistrer}})()';
+
+async function fixture(status=200,open=true) {
+  const reference=Array.from({length:37},(_,i)=>'module-'+i);
+  const libres=[6,9,14,28,32];
+  for(const i of libres)reference[i]=null;
+  Object.assign(reference,{0:'cpu',1:'ram',3:'settings',12:'weather',18:'clock',36:'alerts'});
+  const el=()=>Object.assign(new EventTarget(),{dataset:{},remove(){},focus(){},append(){},
+    getAttribute(){return null},setAttribute(){},removeAttribute(){},querySelector(){return null}});
+  const tiles=reference.map((key,i)=>Object.assign(el(),{dataset:{position:String(i),key},closest(){return this}}));
+  const select=i=>tiles[i];
+  const nav=Object.assign(el(),{contains:t=>tiles.includes(t),querySelectorAll:()=>[],
+    querySelector:s=>select(Number(s.match(/"(\d+)"/)?.[1]))});
+  const body=Object.assign(el(),{hasAttribute:()=>Object.hasOwn(body.dataset,'placement')});
+  const dialog=Object.assign(el(),{open:false,dataset:{module:'settings'},
+    querySelector:()=>({click(){dialog.open=false}})});
+  const cancel=el(),save=el(),window=el();
+  const document=Object.assign(el(),{body,hidden:false,
+    querySelectorAll:s=>s.startsWith('nav.ready')?tiles:[],
+    querySelector(s){
+      if(s==='nav.ready')return nav;
+      if(s.includes('dialog[open]') && dialog.open)return dialog;
+      if(s.includes('dialog[data-placement]') && dialog.dataset.placement)return dialog;
+      if(s.includes('body[data-placement]') && body.dataset.placement)return body;
+      return null;
+    },
+    createElement:()=>Object.assign(el(),{querySelector:s=>
+      s==='.order-cancel'?cancel:s==='.order-save'?save:el()})
+  });
+  const state={reloads:0,removed:[],stops:0,version:0,ids:['clock','ram'],
+    positions:reference.slice(),stamp:'a'.repeat(64),status,requests:[]};
+  async function fetch(url,options){
+    state.requests.push([url,options.method??'GET',options.credentials]);
+    const stamp=state.stamp;
+    if(url==='/api/reglages')return {status:200,headers:{get:()=>stamp},json:()=>({
+      ...plan,themes:[],reste_ms:300000,valeurs:{matiere_fond:'plastique',couleur_lueur:'jaune',
+      animation_fond:'pulse',animations:true,theme_decor:null}})};
+    await state.wait;
+    return {status:state.status,headers:{get:k=>k==='X-Portal-Grid'?stamp:null},
+      json:()=>({positions:state.positions})};
+  }
+  function readPortal(){
+    const lines=state.ids.map(id=>{
+      const spec={name:id,url:'https://example.invalid/',access:'web',icon:'test.svg'};
+      if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune'}};
+      return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
+    });
+    return {value:'catalog-v1\n'+lines.join('\n')};
+  }
+  const api=await runInNewContext(code,{document,window,Event,TextDecoder,atob,URL,AbortController,AbortSignal,
+    location:{protocol:'https:',reload(){state.reloads++}},reference,readPortal,fetch,
+    completer(){},configure(){},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
+    appliquerPositions(p){p.forEach((key,i)=>{tiles[i].dataset.key=key});return true}
+  });
+  dialog.open=open;
+  api.watchWidgets(null,id=>state.removed.push(id));
+  api.widgets.set('ram',{suspend(){state.stops++}});
+  const session=new AbortController();
+  const plan={positions:reference,libres,signal:session.signal,csrf:'x'.repeat(43),revision:'r'.repeat(43)};
+  const unlock=(send=()=>assert.fail('Aucune sauvegarde attendue'))=>assert(api.deverrouiller(plan,send,dialog));
+  // La capture du document précède l’écouteur du dialogue. Le retour de
+  // dialog.close() et la distribution de son événement sont distincts.
+  function close(){
+    document.dispatchEvent(new Event('close'));
+    dialog.dispatchEvent(new Event('close'));
+  }
+  function swap(){
+    for(const i of [0,1]) {
+      const e=new Event('keydown');
+      Object.defineProperty(e,'target',{value:tiles[i]});
+      window.dispatchEvent(Object.assign(e,{key:'Enter'}));
+    }
+    assert.equal(tiles[0].dataset.key,'ram');
+  }
+  return {state,body,dialog,session,unlock,close,swap,tiles,check:api.checkModules,
+    confirm:()=>api.enregistrer(plan,plan),
+    leave:()=>window.dispatchEvent(new Event('pagehide')),
+    cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
+}
+
+test('sans service de placement, le profil historique conserve une seule lecture',async()=>{
+  const f=await fixture(404,false);
+  await f.check();
+  await f.check();
+  assert.deepEqual(f.state.requests,[['/api/positions','GET','omit']]);
+  assert.equal(f.state.reloads,0);
+});
+
+test('un échec initial des positions est récupéré malgré un catalogue identique',async()=>{
+  const f=await fixture(503,false);
+  const {state}=f;
+  state.status=200;
+  [state.positions[0],state.positions[1]]=['ram','cpu'];
+  await f.check();
+  assert.equal(f.tiles[0].dataset.key,'ram');
+  await f.check();
+  assert.deepEqual(state.requests.map(r=>r[1]),['GET','GET','HEAD']);
+  assert(state.requests.every(([url,,credentials])=>url==='/api/positions' && credentials==='omit'));
+  assert.equal(state.reloads,0);
+});
+
+test('la permutation distante seule, y compris deux images, attend la fermeture du dialogue',async()=>{
+  for(const image of [true,false]){
+    const f=await fixture(200,false);
+    const {state}=f;
+    if(!image)[state.positions[0],state.positions[1]]=['ram','cpu'];
+    state.stamp='b'.repeat(64);
+    state.status=503;
+    await f.check();
+    assert.equal(state.reloads,0);
+    state.status=200;
+    f.dialog.open=true;
+    await f.check();
+    assert.equal(state.reloads,0);
+    f.dialog.open=false;
+    f.close();
+    assert.equal(state.reloads,1);
+  }
+});
+
+test('une réponse antérieure à la sauvegarde locale ne recharge pas le document',async()=>{
+  const f=await fixture(200,false);
+  const {state}=f;
+  let release;
+  state.wait=new Promise(resolve=>{release=resolve});
+  state.stamp='b'.repeat(64);
+  const checking=f.check();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(state.requests.at(-1)[1],'HEAD');
+  state.stamp='c'.repeat(64);
+  await f.confirm();
+  release();
+  await checking;
+  await f.check();
+  assert.equal(state.reloads,0);
+  state.stamp='invalide';
+  await f.check();
+  assert.equal(state.reloads,0);
+  state.stamp='d'.repeat(64);
+  await f.check();
+  assert.equal(state.reloads,1);
+});
+
+test('apparence enregistrée avant le déverrouillage, aucun rechargement pendant la fermeture',async()=>{
+  const f=await fixture();
+  f.state.version++;
+  await f.check();
+  f.unlock();
+  assert.equal(f.body.dataset.placement,undefined);
+  f.close();
+  assert.equal(f.state.reloads,0);
+  assert.equal(f.body.dataset.placement,'editing');
+  f.cancel();
+  assert.equal(f.state.reloads,1);
+});
+
+test('la lecture du catalogue entre la fermeture et son événement conserve le brouillon',async()=>{
+  const f=await fixture();
+  f.unlock();
+  f.state.version++;
+  await f.check();
+  assert.equal(f.state.reloads,0);
+  f.close();
+  f.swap();
+  f.cancel();
+  assert.equal(f.tiles[0].dataset.key,'cpu');
+  assert.equal(f.state.reloads,1);
+});
+
+test('un retrait agit immédiatement et le conflit de révision rétablit le plan sans réessai',async()=>{
+  const f=await fixture();
+  const sent=[];
+  f.unlock(plan=>{sent.push(plan.revision);throw Error('Conflit')});
+  f.close();
+  f.swap();
+  f.state.ids=['clock'];
+  await f.check();
+  assert.deepEqual(f.state.removed,['ram']);
+  assert.equal(f.state.stops,1);
+  assert.equal(f.state.reloads,0);
+  f.save();
+  assert.deepEqual(sent,['r'.repeat(43)]);
+  assert.equal(f.tiles[0].dataset.key,'cpu');
+  assert.equal(f.state.reloads,1);
+});
+
+test('une expiration avant la fin de la fermeture ne laisse aucun verrou',async()=>{
+  const f=await fixture();
+  f.state.version++;
+  await f.check();
+  f.unlock();
+  f.session.abort();
+  f.close();
+  assert.equal(f.body.dataset.placement,undefined);
+  assert.equal(f.state.reloads,1);
+});
+
+test('une fermeture ordinaire applique toujours le catalogue en attente',async()=>{
+  const f=await fixture();
+  f.state.version++;
+  await f.check();
+  f.dialog.open=false;
+  f.close();
+  assert.equal(f.state.reloads,1);
+});
+
+test('le rechargement attend la confirmation de la révision, même pendant le PATCH',async()=>{
+  const f=await fixture(),sent=[];
+  let confirm;
+  f.unlock(plan=>new Promise(resolve=>{
+    sent.push(plan.revision);
+    confirm=()=>resolve(plan);
+  }));
+  f.close();
+  f.swap();
+  f.save();
+  f.state.version++;
+  await f.check();
+  assert.equal(f.state.reloads,0);
+  assert.deepEqual(sent,['r'.repeat(43)]);
+  confirm();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.state.reloads,1);
+  assert.equal(f.tiles[0].dataset.key,'ram');
+  assert.equal(f.body.dataset.placement,undefined);
+});
+
+test('aucun rechargement sans changement ou en quittant la page',async()=>{
+  for(const leaving of [false,true]){
+    const f=await fixture();
+    f.unlock();
+    f.close();
+    if(leaving)f.state.version++;
+    await f.check();
+    if(leaving)f.leave();
+    else f.session.abort();
+    assert.equal(f.state.reloads,0);
+    assert.equal(f.body.dataset.placement,undefined);
+  }
+});

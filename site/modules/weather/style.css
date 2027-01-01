@@ -98,14 +98,15 @@
 [data-view=weather] .hours small {color:#82d6ff}
 .hours .curve {position:absolute;inset:calc(56px + var(--pad)) 0 auto;height:80px;pointer-events:none}
 .curve svg {display:block;width:100%;height:100%}
-@keyframes trace {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+/* Révéler le tracé à sa largeur affichée. Un tireté non redimensionné
+   s'arrêtait avant le dernier point lorsque le SVG était élargi. */
+@keyframes trace {from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 @keyframes rise {from{transform:translateY(100%)}}
 @keyframes fall {0%{opacity:0;transform:translateY(-3px)}40%{opacity:1}100%{opacity:0;transform:translateY(5px)}}
 @keyframes drift {0%,100%{transform:translate(-1px,1px)}50%{transform:translate(1px,-1px)}}
 @keyframes floatMoon {50%{transform:translateY(-2px);opacity:.8}}
-@keyframes spin {to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:no-preference) {
- .curve path {stroke-dasharray:1;animation:trace 1s ease-out both}
+ .hours .curve {animation:trace 1s ease-out both}
  .hours i::after {animation:rise .65s ease-out var(--delay) both}
  [data-key=weather] .sun {transform-origin:32px 32px;animation:floatMoon 5s ease-in-out infinite}
  [data-key=weather] .drops {animation:fall 1.5s ease-in-out infinite}
@@ -130,19 +131,27 @@
 @media (prefers-reduced-motion:no-preference) {
   nav button[data-key=weather] {transition:--solar 1s linear, --hi .45s ease}
 }
-[data-key=weather] .dial {
-  background:radial-gradient(closest-side,#101722 86%,transparent 89%),
-    conic-gradient(var(--solar,#93dbff) var(--part),#374457 0);
+.rain-soon .dial::before {
+  content:"";position:absolute;right:24%;top:26%;width:7%;aspect-ratio:1;
+  background:#68caff;border-radius:0 50% 50%;rotate:45deg
 }
-body {background-color:color-mix(in srgb,var(--sky,#26354f) 7%,var(--bg))}
-.rain-soon .dial::before {content:"";position:absolute;right:5%;top:5%;width:17%;aspect-ratio:1;
-  background:#68caff;border-radius:0 50% 50%;rotate:45deg;box-shadow:0 0 0 2px var(--bg)}
-
-nav [data-key=weather] .orbit{color:var(--solar)}
+nav [data-key=weather] .orbit{color:var(--module-color,var(--solar))}
 dialog[open][data-view=weather]{background:radial-gradient(ellipse 75% 53% at 82% 17%,#526c99a6,transparent),linear-gradient(171deg,#172746,#1b304d 44%,#101b2c 82%)!important}
 dialog[open][data-view=weather]:has([data-day=true]){background:radial-gradient(ellipse 78% 53% at 85% 13%,#75bce0a6,transparent),linear-gradient(155deg,#254569,#274a6d 38%,#142436 87%)!important}
 dialog[open][data-view=weather] header{border:none;position:relative;z-index:3}
 dialog[open][data-view=weather] section{padding-top:0;position:static}
+dialog[open][data-view=weather] {height:360px}
+dialog[open][data-view=weather][data-forecast] {height:568px}
+dialog[open][data-view=weather] .sun-times[hidden] {display:none}
+dialog[open][data-view=weather] section:not(:has(.weather-now)) {
+  display:grid;align-content:center;text-align:center
+}
+@media(max-width:500px) {
+  dialog[open][data-view=weather][data-forecast] {height:512px}
+}
+@media(max-width:360px) {
+  dialog[open][data-view=weather][data-forecast] {height:548px}
+}
 dialog[open] .weather-now{position:static;background:none!important;box-shadow:none;border:none;overflow:visible;isolation:auto;padding:0 6px;min-height:155px;margin:2px 0 16px}
 dialog[open] .weather-now::before,dialog[open] .weather-now::after{display:none}
 dialog[open] .weather-now>div{position:relative;text-shadow:none}

@@ -14,14 +14,16 @@ pub fn read(ctx: &Context, source: &str) -> Result<Value> {
     if stats.is_empty() {
         return Err("invalid");
     }
+    // Le navigateur doit pouvoir représenter exactement le cumul des environnements.
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
     let mut count = 0u64;
     for entry in stats {
+        let pending = entry["containers"]["pendingUpdates"]
+            .as_u64()
+            .ok_or("invalid")?;
         count = count
-            .checked_add(
-                crate::int(&entry["containers"]["pendingUpdates"])?
-                    .try_into()
-                    .map_err(|_| "invalid")?,
-            )
+            .checked_add(pending)
+            .filter(|n| *n <= MAX_SAFE_INTEGER)
             .ok_or("invalid")?;
     }
     Ok(json!({"docker_updates":count}))

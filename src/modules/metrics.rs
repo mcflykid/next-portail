@@ -1,11 +1,63 @@
 use crate::{Context, Result, number, rows, string};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub fn records(ctx: &Context, table: &str, query: &str) -> Result<Vec<Value>> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InventoryPage {
+    page: usize,
+    per_page: usize,
+    total_items: usize,
+    total_pages: usize,
+    items: Vec<Value>,
+}
+
+// Une page partielle ne permet ni de choisir un système unique ni de conclure
+// à l'absence de panne SMART. Rejeter l'inventaire entier au premier écart.
+pub fn inventory(ctx: &Context, table: &str, filter: &str) -> Result<Vec<Value>> {
+    const MAX_PAGES: usize = 100;
+    const PAGE_SIZE: usize = 100;
+    let mut remaining = 32 * 1024 * 1024usize;
+    let mut ids = BTreeSet::new();
+    let mut records = Vec::new();
+    let mut expected = None;
+    for index in 1..=MAX_PAGES {
+        let url = format!(
+            "/api/collections/{table}/records?perPage={PAGE_SIZE}&page={index}&sort=id{filter}"
+        );
+        let bytes = ctx.bytes("beszel", &url)?;
+        remaining = remaining.checked_sub(bytes.len()).ok_or("invalid")?;
+        let chunk: InventoryPage = serde_json::from_slice(&bytes).map_err(|_| "invalid")?;
+        let counts = (chunk.per_page, chunk.total_items);
+        if chunk.page != index
+            || !(1..=PAGE_SIZE).contains(&chunk.per_page)
+            || chunk.total_pages > MAX_PAGES
+            || chunk.total_pages != chunk.total_items.div_ceil(chunk.per_page)
+            || expected.is_some_and(|prior| prior != counts)
+            || chunk.items.len() != (chunk.total_items - records.len()).min(chunk.per_page)
+        {
+            return Err("invalid");
+        }
+        expected = Some(counts);
+        for item in chunk.items {
+            let id = string(&item["id"])?;
+            if !ids.insert(id.to_owned()) {
+                return Err("invalid");
+            }
+            records.push(item);
+        }
+        if records.len() == chunk.total_items {
+            return Ok(records);
+        }
+    }
+    Err("invalid")
+}
+
+// Les statistiques sont une fenêtre triée, jamais un inventaire exhaustif.
+fn stats_window(ctx: &Context, query: &str) -> Result<Vec<Value>> {
     let mut payload = ctx.api(
         "beszel",
-        &format!("/api/collections/{table}/records?{query}"),
+        &format!("/api/collections/system_stats/records?{query}"),
     )?;
     payload["items"]
         .as_array_mut()
@@ -25,7 +77,11 @@ fn temperature(stats: &Value) -> Option<f64> {
 }
 pub fn current(ctx: &Context) -> Result<Value> {
     let _guard = ctx.samples.lock().map_err(|_| "unavailable")?;
-    if let Some(v) = ctx.cache_get("system_sample") {
+    // Un lecteur de volumes peut avoir alimenté le cache avant l’ajout d’un cadran.
+    let owners = [ctx.owns("system", "cpu"), ctx.owns("system", "ram")];
+    if let Some(v) = ctx.cache_get("system_sample")
+        && v.get("owners").is_none_or(|scope| scope == &json!(owners))
+    {
         return Ok(v);
     }
     // Une panne doit être mutualisée au même titre que le relevé, sans le remplacer.
@@ -39,18 +95,18 @@ pub fn current(ctx: &Context) -> Result<Value> {
             _ => "unavailable",
         });
     }
-    let result = fetch_current(ctx);
+    let result = fetch_current(ctx, owners);
     if let Err(reason) = result {
         ctx.cache_put("system_sample:failure", json!(reason), 2);
     }
     result
 }
-fn fetch_current(ctx: &Context) -> Result<Value> {
-    let mut systems = records(ctx, "systems", "perPage=100")?;
-    if !ctx.simulated()
-        && let Ok(id) = ctx.env("BESZEL_SYSTEM_ID")
-    {
-        systems.retain(|v| v["id"] == id);
+fn fetch_current(ctx: &Context, owners: [bool; 2]) -> Result<Value> {
+    let mut systems = inventory(ctx, "systems", "")?;
+    match ctx.env("BESZEL_SYSTEM_ID") {
+        Ok(id) => systems.retain(|v| v["id"] == id),
+        Err("unavailable") => {}
+        Err(reason) => return Err(reason),
     }
     let [system] = systems.as_slice() else {
         return Err("invalid");
@@ -67,32 +123,49 @@ fn fetch_current(ctx: &Context) -> Result<Value> {
     }
     let query = format!("filter=system%3D%22{id}%22");
     let stats_query = format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=");
-    let latest = records(ctx, "system_stats", &format!("{stats_query}1"))?
+    let latest = stats_window(ctx, &format!("{stats_query}1"))?
         .into_iter()
         .next()
         .ok_or("invalid")?;
     // Une réponse HTTP récente peut contenir un échantillon d'une minute figé.
-    let created = chrono::DateTime::parse_from_rfc3339(string(&latest["created"])?)
+    let created = string(&latest["created"])?
+        .parse::<jiff::Timestamp>()
         .map_err(|_| "invalid")?
-        .timestamp();
+        .as_second();
     if !(-30..=180).contains(&ctx.now().saturating_sub(created)) {
         return Err("unavailable");
     }
     let stats = parse(&latest["stats"])?;
-    let info = parse(&system["info"])?;
-    let total = number(&stats["m"])?;
-    let used = number(&stats["mu"])?;
-    let mut data = json!({"cpu":number(&info["cpu"])?.round_ties_even() as i64,"ram":number(&info["mp"])?.round_ties_even() as i64,
-    "total":total,"used":used,"free":(total-used).max(0.)});
-    if let Some(t) = temperature(&stats) {
-        data["temp"] = json!(t.round_ties_even() as i64)
+    let [cpu, ram] = owners;
+    let mut data = json!({});
+    if cpu || ram {
+        let info = parse(&system["info"])?;
+        if cpu {
+            data["cpu"] = json!(number(&info["cpu"])?.round_ties_even() as i64);
+            if let Some(t) = temperature(&stats) {
+                data["temp"] = json!(t.round_ties_even() as i64);
+                data["_tempAt"] = json!(created);
+            }
+        }
+        if ram {
+            let total = number(&stats["m"])?;
+            let used = number(&stats["mu"])?;
+            data["ram"] = json!(number(&info["mp"])?.round_ties_even() as i64);
+            data["total"] = json!(total);
+            data["used"] = json!(used);
+            data["free"] = json!((total - used).max(0.));
+        }
     }
-    let result = json!({"system":data,"query":query,"stats":stats,"created":created});
+    let result =
+        json!({"system":data,"owners":owners,"query":query,"stats":stats,"created":created});
     ctx.cache_put("system_sample", result.clone(), 2);
     Ok(result)
 }
 
 pub fn sample(ctx: &Context) -> Result<Value> {
+    if !ctx.owns("system", "cpu") {
+        return current(ctx);
+    }
     // L'historique thermique est facultatif et indépendant du relevé de stockage.
     let _guard = ctx.thermal.lock().map_err(|_| "unavailable")?;
     let mut result = current(ctx)?;
@@ -119,9 +192,8 @@ pub fn sample(ctx: &Context) -> Result<Value> {
         }
     }
     let history = if points.keys().next_back().is_none_or(|t| *t < created - 75) {
-        records(
+        stats_window(
             ctx,
-            "system_stats",
             &format!("{query}%20%26%26%20type%3D%221m%22&sort=-created&perPage=240&fields=created,stats.t.coretemp_package_id_0"),
         )
         .unwrap_or_default()
@@ -131,12 +203,12 @@ pub fn sample(ctx: &Context) -> Result<Value> {
     for row in history {
         if let Some(time) = row["created"]
             .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            && (now - 14400..=now).contains(&time.timestamp())
+            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+            && (now - 14400..=now).contains(&time.as_second())
             && let Ok(v) = parse(&row["stats"])
             && let Some(temp) = temperature(&v)
         {
-            points.insert(time.timestamp(), (temp * 10.).round() / 10.);
+            points.insert(time.as_second(), (temp * 10.).round() / 10.);
         }
     }
     if created <= now
@@ -160,7 +232,8 @@ fn volumes_do_not_wait_for_thermal_history() {
         let data = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else if path.contains("perPage=240") {
             started.send(()).unwrap();
             stop.lock()
@@ -204,7 +277,8 @@ fn shared_sample() {
         let d = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else {
             json!({"items":[{"stats":{"m":16,"mu":6,"t":{"coretemp_package_id_0":36}},"created":"1970-01-01T00:00:01Z"}]})
         };
@@ -224,7 +298,8 @@ fn stale_sample_is_not_published_as_live() {
         let data = if path.contains("auth-with") {
             json!({"token":"test"})
         } else if path.contains("systems/") {
-            json!({"items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
+            json!({"page":1,"perPage":100,"totalPages":1,"totalItems":1,
+                "items":[{"id":"test","status":"up","info":{"cpu":25,"mp":45}}]})
         } else {
             json!({"items":[{"created":"1970-01-01T00:00:01Z","stats":{"m":16,"mu":6}}]})
         };

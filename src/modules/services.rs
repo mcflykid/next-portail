@@ -27,10 +27,10 @@ impl Context {
         serde_json::from_slice(&self.bytes(service, path)?).map_err(|_| "invalid")
     }
     pub fn post(&self, service: &str, path: &str, body: Value) -> Result<Value> {
-        let token = if service == "bookorbit" {
-            Some(self.env("BOOKORBIT_API")?)
-        } else {
-            None
+        let token = match service {
+            "bookorbit" => Some(self.env("BOOKORBIT_API")?),
+            "airvpn" | "beszel" => None,
+            _ => return Err("invalid"),
         };
         let headers: Vec<_> = token
             .as_deref()
@@ -79,7 +79,7 @@ impl Context {
         match self.request(&self.agent, service, path, &[(header, &key)], None) {
             Err("auth") if service == "beszel" => {
                 self.cache_put("beszel_token", Value::Null, 0);
-                Err("http")
+                Err("auth")
             }
             other => other,
         }

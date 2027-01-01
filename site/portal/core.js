@@ -1,11 +1,17 @@
+import {accueil} from './accueil.js';
+import {retirer} from './grille.js';
 import { modules, widgets, watchWidgets } from './modules.js';
 import {readPortal,readSheet,reconcileSheets,suspendSheets,portalClock} from './cache.js';
 import {readingTime} from './media.js';
-import {definitions, links, services} from './catalog.js';
+import {fitPages,forgetPages} from './navigation.js';
+import {definitions, links, services, addLogo} from './catalog.js';
 import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
+import {backdropReady} from './backdrop.js';
 import {renderDials} from './indicators.js';
 import {renderDetail,stopTicker} from './details.js';
+import {personalize,status} from './preferences.js';
+import {installMenu} from './menu.js';
 
 let data={},poll,pending,offline=false,suspended=false;
 let currentSheet,sheetRequest,lastGood,sheetRetry;
@@ -19,17 +25,15 @@ readings.className='readings';
 panel.append(readings);
 // Le module choisit le relevé standard, un contenu libre ou un pied vide.
 function updateFooter(id) {
-  readings.replaceChildren();
+  for(const child of [...readings.childNodes]) if(child.className!=='frame-actions') child.remove();
   const widget=widgets.get(id);
   const key=widget?.readingSource ?? widget?.detailKey ?? id;
   const sample=widget?.detailView?.sample?.(data);
-  if(sample?.expired || (sample && sample.at==null)) {
-    freshness.textContent=sample.expired?'Relevé expiré':'';
-    return;
-  }
+  const {state,label}=status(data,id,key,sample);
+  freshness.textContent=state==='fresh'?'':label;
+  if(state==='waiting' || state==='unconfigured' || state==='unavailable') return;
   const stale=sample ? (sample.stale ? sample.at : null) : data.stale?.[key];
   const stamp=sample?.at ?? stale ?? data.observed?.[key] ?? data.timestamp;
-  freshness.textContent=stale?'Relevé ancien':'';
   if(data[key]==null) return;
   try {
     if(widget?.showReading) readingTime(readings,stamp);
@@ -42,22 +46,33 @@ function updateFooter(id) {
 function detail(id) {
   const key=widgets.get(id)?.readingSource ?? widgets.get(id)?.detailKey ?? id;
   const observed=(data.observed?.[key] ?? data.timestamp)*1000;
-  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail);
+  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail,session);
 }
 async function display(moduleId) {
   const widget=widgets.get(moduleId);
   const id=widget?.detailKey ?? moduleId;
   const sample=widget?.detailView?.sample?.(data);
   const version=sample?.expired ? null : data.versions?.[id];
-  // Une fiche de la veille ne doit rester ni visible ni réutilisable en cas d'échec.
-  if(widget?.sheetDay && currentSheet && currentSheet.day!==widget.sheetDay(data)) {
+  const scope=JSON.stringify(data.catalogScopes?.[id]);
+  // La vue peut conserver des repères sans contenu pour cette fenêtre.
+  // Recontrôler leur portée à chaque index, y compris pendant une reprise.
+  if(!currentSheet || currentSheet.scope!==scope)
+    widget?.detailView?.prepareReload?.(data,session.signal);
+  // Ne jamais réafficher un fournisseur retiré ou le calendrier de la veille,
+  // même si la prochaine fiche tarde à arriver ou échoue.
+  if(currentSheet && (currentSheet.scope!==scope ||
+     (widget?.sheetDay && currentSheet.day!==widget.sheetDay(data)))) {
     currentSheet=null;
+    if(content.contains(document.activeElement)) panel.querySelector('header button').focus({preventScroll:true});
+    widget?.onError?.();
     stopTicker();
     readings.replaceChildren();
+    forgetPages(session);
     content.textContent='Chargement…';
   }
   const loaded=currentSheet?.id===id && currentSheet.version===version;
-  if(sheetRequest?.id===id && sheetRequest.version===version) return;
+  if(sheetRetry?.id===id && sheetRetry.scope!==scope) sheetRetry=null;
+  if(sheetRequest?.id===id && sheetRequest.version===version && sheetRequest.scope===scope) return;
   sheetRequest=null;
   const sampledAt=()=>1000*(sample?.at ?? data.stale?.[id] ?? data.observed?.[id] ?? data.timestamp);
   if(loaded) currentSheet.sampledAt=sampledAt();
@@ -69,7 +84,7 @@ async function display(moduleId) {
   }
   if(!loaded) {
     // Fermer la fenêtre détache la vue, sans annuler une lecture partagée.
-    const request={id,version};
+    const request={id,version,scope};
     sheetRequest=request;
     if(currentSheet){
       stopTicker();
@@ -87,8 +102,12 @@ async function display(moduleId) {
       const validate=widget?.mergeItems ? items=>Array.isArray(items) && items.length===count &&
         items.every(item=>item && typeof item==='object' && widget.validateItem?.(item)!==false) : undefined;
       const sheet=await readSheet(id,version,filename,validate);
+      // La lecture part dès le clic. Si le calcul du cadre était lent,
+      // laisser finir son trajet avant la mise en page de la galerie.
+      // Une fermeture ou un changement de droits peut survenir entre-temps.
+      if(sheetRequest===request && session?.opening) await session.opening;
       if(sheetRequest!==request || closing || selected?.dataset.key!==moduleId) return;
-      currentSheet={...sheet,sampledAt:sampledAt()};
+      currentSheet={...sheet,scope,sampledAt:sampledAt()};
       sheetRetry=null;
       updateFooter(moduleId);
     } catch(error) {
@@ -96,20 +115,21 @@ async function display(moduleId) {
         // Une lecture peut chevaucher la publication. Borner les relances par fiche.
         const attempt=sheetRetry?.id===id && sheetRetry.version===version ? sheetRetry.attempt : 0;
         if(error.name==='RevisionMismatch' && attempt<retryDelays.length && !offline) {
-          const retry=sheetRetry={id,version,attempt:attempt+1};
+          const retry=sheetRetry={id,version,scope,attempt:attempt+1};
           setTimeout(()=>{
             if(!closing && !document.hidden && selected?.dataset.key===moduleId &&
                sheetRetry===retry && data.versions?.[id]===version && !pending) refresh();
           },retryDelays[attempt]);
           return;
         }
-        readings.replaceChildren();
         if(currentSheet?.id===id && Math.abs(serverNow()-currentSheet.sampledAt)<3600000) {
           stopTicker();
           freshness.textContent='Ancienne fiche · nouvel essai automatique';
           return;
         }
         currentSheet=null;
+        forgetPages(session);
+        readings.replaceChildren();
         widget?.onError?.();
         stopTicker();
         panel.querySelector('small').textContent='';
@@ -123,119 +143,273 @@ async function display(moduleId) {
   if(widget?.sheetDay) currentSheet.day=widget.sheetDay(data);
   detail(moduleId);
 }
-let selected, closing = false;
-function transition(reverse) {
-  const box = selected.firstElementChild.getBoundingClientRect();
-  const x = box.left + box.width/2 - innerWidth/2;
-  const y = box.top + box.height/2 - innerHeight/2;
-  panel.classList.toggle('closing', reverse);
-  return panel.animate([
-    {transform:'translate('+x+'px,'+y+'px) scale(.16)', opacity:0},
-    {transform:'none',opacity:1}
-  ], {duration:motion.matches ? reverse ? 200 : 240 : 0,
-    easing:reverse?'cubic-bezier(.5,0,.8,.5)':'cubic-bezier(.21,.89,.34,1.14)',
-    direction:reverse?'reverse':'normal'}).finished;
+let selected,session,closing = false;
+// Une actualisation ne déplace ni la croix ni la limite du fond cliquable.
+// Rendre la main aux tailles CSS uniquement si le format de l'écran change.
+function sizePanel() {
+  if(!panel.open || closing) return;
+  panel.style.removeProperty('height');
+  panel.style.height=getComputedStyle(panel).height;
+  fitPages(session);
 }
-async function dismiss() {
-  if (closing || !panel.open) return;
-  closing = true;
+window.addEventListener('resize',sizePanel);
+
+let flight;
+function transition(reverse,startTime,openedAt) {
+  if(!motion.matches) return Promise.resolve();
+  // Copier la pose visible avant l’annulation de l’aller. La variable
+  // d’arrivée peut rester figée alors que le calque a déjà grandi.
+  const style=reverse && flight ? getComputedStyle(panel) : null;
+  const current=style && {transform:style.transform,opacity:style.opacity,'--arrival':style.opacity};
+  flight?.cancel();
+  const box=selected.firstElementChild.getBoundingClientRect();
+  const x=box.left+box.width/2-innerWidth/2;
+  const y=box.top+box.height/2-innerHeight/2;
+  panel.style.setProperty('--from-x',x+'px');
+  panel.style.setProperty('--from-y',y+'px');
+  panel.classList.toggle('closing',reverse);
+  panel.classList.add('moving');
+  // À l'ouverture, les couvertures peuvent retarder le recalcul des
+  // variables CSS. Confier directement la géométrie au compositeur.
+  function pose(t) {
+    const transform='translate('+x*(1-t)+'px,'+y*(1-t)+'px) scale('+(.16+.84*t)+')';
+    return {transform,opacity:t,'--arrival':String(t)};
+  }
+  // Amortir le trajet initial avant que les commandes soient visées.
+  // Le dernier ajustement reste lent et sans dépassement, même quand
+  // l’icône et la croix sont dans deux coins opposés de l’écran.
+  const approach=.975;
+  const frames=reverse ? [
+    {...(current || pose(1)),easing:'cubic-bezier(.2,.5,.5,1)'},
+    pose(0)
+  ] : [
+    {...pose(0),easing:'cubic-bezier(.28,.55,.3,1)'},
+    {...pose(approach),offset:1/3,easing:'ease-out'},
+    pose(1)
+  ];
+  const duration=reverse?200:240;
+  const animation=flight=panel.animate(frames,{duration,fill:'both'});
+  // Sans origine explicite, le navigateur peut attendre le prochain rendu
+  // pour lancer le trajet, après le chargement des premières couvertures.
+  if(Number.isFinite(startTime)) animation.startTime=startTime;
+  // Sur une première image coûteuse, WebKit peut encore donner la position
+  // de l'icône alors que le premier tiers du trajet devrait être terminé.
+  // Rattraper uniquement cette portion, sans avancer l'horloge de l'animation.
+  let frame;
+  if(!reverse) {
+    function checkApproach() {
+      if(flight!==animation || closing) return;
+      if(performance.now()-openedAt < duration*frames[1].offset) {
+        frame=requestAnimationFrame(checkApproach);
+        return;
+      }
+      const progress=Number(getComputedStyle(panel).getPropertyValue('--arrival'));
+      if(progress<approach) animation.effect.setKeyframes([pose(approach),frames[1],frames[2]]);
+    }
+    checkApproach();
+  }
+  // WebKit peut finir le rendu sans livrer la notification de fin.
+  // Laisser une durée supplémentaire avant de libérer la fenêtre et le focus.
+  let timer;
+  const limit=new Promise(resolve=>{timer=setTimeout(resolve,2*duration)});
+  return Promise.race([animation.finished,limit]).finally(()=>{
+    clearTimeout(timer);
+    if(frame!==undefined) cancelAnimationFrame(frame);
+    if(!reverse && flight===animation) {
+      panel.classList.remove('moving');
+      animation.cancel();
+      flight=null;
+      // Les finitions de la vue utilisent aussi le secours de WebKit.
+      panel.dispatchEvent(new Event('portal:opened'));
+    }
+  });
+}
+function detachView() {
+  session?.abort();
   sheetRetry=null;
   sheetRequest=null;
   currentSheet=null;
   stopTicker();
+  fit.disconnect();
+  try { widgets.get(selected.dataset.key)?.onClose?.() }
+  catch { console.warn('Nettoyage du module interrompu') }
+}
+async function dismiss() {
+  if (closing || !panel.open) return;
+  const startTime=document.timeline.currentTime;
+  closing = true;
   const trigger=selected;
+  detachView();
   try {
-    try { widgets.get(trigger.dataset.key)?.onClose?.() }
-    catch { console.warn('Nettoyage du module interrompu') }
-    await transition(true);
+    await transition(true,startTime);
   } catch {
     // L'annulation de l'animation ne doit jamais bloquer la fermeture.
   } finally {
     closing=false;
     selected=null;
-    fit.disconnect();
+    session=null;
     panel.close();
+    flight?.cancel();
+    flight=null;
+    panel.style.removeProperty('height');
     content.replaceChildren();
-    panel.classList.remove('closing');
+    panel.classList.remove('closing','moving');
     trigger?.focus({preventScroll:true});
   }
   syncCenter(data);
 }
+// Le dernier geste décide du repère de retour, y compris quand une
+// fenêtre ouverte au clavier est finalement fermée avec le pointeur.
+panel.addEventListener('pointerdown',()=>document.body.classList.add('pointer-open'),{passive:true});
 document.addEventListener('keydown', event => {
-  if (event.key === 'Tab') document.body.classList.remove('pointer-open');
+  if (['Tab','Escape','Enter',' '].includes(event.key)) document.body.classList.remove('pointer-open');
 });
 panel.querySelector('button').onclick = dismiss;
 panel.oncancel = event => {event.preventDefault(); dismiss()};
 panel.onclick = event => {if(event.target === panel) dismiss()};
 
-function makeDial([id,name,,shape]) {
+function makeDial([id,name,color,shape]) {
   const passive=widgets.get(id)?.passive;
   const button = document.createElement(passive?'span':'button');
+  const source=modules.find(m=>m.id===id);
+  personalize(button,source);
+  button.style.setProperty('--hi',color);
+  if(source.access) button.dataset.access=source.access;
   button.innerHTML = '<span class="bubble"><span class="dial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg><b></b></span></span><span class="caption">'+name+'</span>';
-  if(!widgets.has(id) && modules.find(m=>m.id===id)?.assets?.includes('widget.js')) {
+  if(id!=='clock' && (source.icon || source.customIcon)) addLogo(button.querySelector('.dial'),source);
+  if(!widgets.has(id) && source.assets?.includes('widget.js')) {
     button.dataset.key=id;
-    button.hidden=true;
+    button.disabled=true;
+    button.setAttribute('aria-label',name+' indisponible');
   } else if(passive) {
     button.dataset.key=id;
     button.setAttribute('role','img');
+    button.tabIndex=0;
     button.setAttribute('aria-label',name);
   } else bindPanel(button,id,name);
   return button;
 }
 const dials = definitions.map(makeDial);
+// Les modules ne reçoivent qu'un accès aux fiches actives. Une action
+// tardive d'une vue fermée ne peut pas remplacer la suivante.
+function viewSession() {
+  const controller=new AbortController();
+  const {signal}=controller;
+  // La première vue est construite juste avant showModal(). Ne proposer
+  // qu’une fiche disponible et contrôler de nouveau la cible à l’action.
+  function detailTarget(id) {
+    if(signal.aborted || closing || selected?.dataset.key===id) return;
+    const widget=widgets.get(id);
+    if(!widget || (widget.useDial && !widget.useDial(data))) return;
+    return [...dials,...links].find(n=>n.dataset.key===id && n.isConnected &&
+      !n.hidden && n.hasAttribute('aria-haspopup'));
+  }
+  function openDetail(id) {
+    const target=panel.open && detailTarget(id);
+    if(!target) return false;
+    detachView();
+    content.replaceChildren();
+    reveal(target);
+    present(target,id);
+    return true;
+  }
+  return {signal,openDetail,canOpenDetail:id=>!!detailTarget(id),abort:()=>controller.abort()};
+}
 function bindPanel(button,id,name) {
   button.dataset.key=id;
   button.setAttribute('aria-haspopup','dialog');
   button.onclick = event => {
-    if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if(panel.open || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     document.body.classList.toggle('pointer-open', event.detail > 0);
-    selected = button;
-    rest();
-    const heading=panel.querySelector('h2');
-    heading.textContent=name;
-    const link=links[services.findIndex(m=>m.id===id)];
-    try {
-      const widget=widgets.get(id);
-      if(link && widget?.openLabel) {
-        const open=link.cloneNode(false);
-        open.removeAttribute('data-key');
-        open.removeAttribute('aria-haspopup');
-        open.className='open-app';
-        open.textContent='Ouvrir';
-        open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
-        heading.append(open);
-      }
-      widget?.headerView?.({heading,link});
-    } catch {
-      heading.textContent=name;
+    present(button,id,name);
+  };
+}
+function present(button,id,name) {
+  const openedAt=performance.now();
+  const startTime=document.timeline.currentTime;
+  session=viewSession();
+  selected = button;
+  panel.dataset.module=id;
+  const spec=modules.find(m=>m.id===id);
+  panel.dataset.size=['S','M','L','XL'].includes(spec?.size)?spec.size:'';
+  // Une ouverture depuis Alertes conserve le nom complet du catalogue.
+  if(id==='freebox-delta') name='Freebox';
+  name??=spec?.name ?? spec?.dial?.[1] ?? id;
+  const heading=panel.querySelector('h2');
+  heading.textContent=name;
+  const link=links[services.findIndex(m=>m.id===id)];
+  const widget=widgets.get(id);
+  try {
+    const source=widget?.detailKey ?? id;
+    panel.toggleAttribute('data-sheet',!!data.versions?.[source]);
+    const count=data[source]?.count;
+    panel.style.setProperty('--item-count',Number.isSafeInteger(count)?Math.max(1,count):1);
+    if(link && widget?.openLabel) {
+      const open=link.cloneNode(false);
+      open.removeAttribute('data-key');
+      open.removeAttribute('aria-haspopup');
+      open.className='open-app';
+      open.textContent='Ouvrir';
+      open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
+      heading.append(open);
     }
-    panel.style.setProperty('--hi',button.style.getPropertyValue('--hi') || '#ffbf63');
+    widget?.headerView?.({heading,link});
+  } catch {
+    heading.textContent=name;
+  }
+  panel.style.setProperty('--hi',button.style.getPropertyValue('--module-color') || button.style.getPropertyValue('--hi') || 'var(--accent,#ffbf63)');
+  // Les autres cadres ont un fond fixe dans panels.css. Éviter d’y
+  // forcer un recalcul de style de la grille avant showModal().
+  if(id==='weather' || id==='plex' || id==='releases')
     panel.style.setProperty('--ambient',getComputedStyle(button.querySelector('.orbit') || button).color);
-    display(id);
+  display(id);
+  const replacing=panel.open;
+  if(replacing) panel.querySelector('header button').focus({preventScroll:true});
+  else {
     button.focus({preventScroll:true});
     panel.showModal();
-    content.scrollTop = 0;
-    transition(false).catch(()=>{});
-  };
+  }
+  sizePanel();
+  content.scrollTop = 0;
+  if(!replacing) {
+    const opening=transition(false,startTime,openedAt).catch(()=>{});
+    // Budget de fluidité du protocole T1, en ms de travail synchrone.
+    // Une réouverture rapide utilise la fiche en cache sans attendre.
+    if(flight && widget?.detailView?.deferLayout && performance.now()-openedAt>25)
+      session.opening=opening;
+  }
 }
 services.forEach(({id,name,dial},i)=>{
   if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
 });
-const { rest, syncCenter, replaceDial } = initGrid(dials);
+const { syncCenter, replaceDial, reveal, settle } = initGrid(dials);
+installMenu(refresh,()=>data);
 function render(d) {
+  const prior=data.catalogScopes;
   data=renderDials(d,dials,selected);
-  reconcileSheets(data.versions);
+  // Une révocation invalide aussi les lectures partagées et en cours,
+  // même si le contenu public conserve la même empreinte.
+  const retained={...data.versions};
+  for(const id of Object.keys(retained))
+    if(JSON.stringify(prior?.[id])!==JSON.stringify(data.catalogScopes?.[id])) delete retained[id];
+  reconcileSheets(retained);
   if (!selected) syncCenter(data);
-  if (selected && !widgets.get(selected.dataset.key)?.refresh && !closing && !document.hidden) display(selected.dataset.key);
+  if(selected && !closing && !document.hidden) {
+    const id=selected.dataset.key;
+    // Les fenêtres autonomes gèrent leur contenu. Leur état vient de l'index.
+    if(widgets.get(id)?.refresh) updateFooter(id);
+    else display(id);
+  }
 }
 // La panne du navigateur ne doit jamais renouveler un relevé déjà ancien.
 function validSamples(source,now,offline=false) {
-  const d={...source,consultedAt:now/1000,offline,stale:{...source.stale},versions:{...source.versions}};
+  const d={...source,consultedAt:now/1000,offline,stale:{...source.stale},versions:{...source.versions},expiredSamples:new Set()};
   function check(key,related=[]) {
     if(d[key]==null)return;
     const stamp=d.stale[key]??d.observed?.[key]??d.timestamp;
     if(!Number.isFinite(stamp) || Math.abs(now-stamp*1000)>=3600000) {
+      d.expiredSamples.add(key);
       for(const field of [key,...related])delete d[field];
       delete d.versions[key];
       delete d.stale[key];
@@ -294,6 +468,8 @@ async function refresh() {
     }
   }
 }
+const activeModules=new Set(modules.map(m=>m.id));
+const isActive=id=>activeModules.has(id);
 render({});
 watchWidgets(id=>{
   try {
@@ -302,7 +478,7 @@ watchWidgets(id=>{
     const widget=widgets.get(id);
     if(index>=0) replaceDial(index,makeDial(definitions[index]));
     else if(service>=0 && widget.detailView) bindPanel(links[service],id,services[service].name);
-    widget.initialize?.();
+    widget.initialize?.({isActive});
     if(!document.hidden) {
       if(data.timestamp) data=validSamples(data,serverNow(),offline);
       renderDials(data,dials,selected);
@@ -310,12 +486,19 @@ watchWidgets(id=>{
     }
   } catch { console.warn('Activation du module interrompue',id) }
 },id=>{
+  activeModules.delete(id);
+  retirer(id);
   if(selected?.dataset.key===id) void dismiss();
   const dial=dials.find(button=>button.dataset.key===id);
   if(dial) dial.hidden=true;
+  // Une synthèse ouverte peut encore contenir des faits de ce module
+  // pendant que la fenêtre diffère le rechargement du registre.
+  for(const widget of widgets.values()) {
+    try {widget.onRetire?.(id)} catch {console.warn('Retrait incomplet',id)}
+  }
 });
 for(const [id,widget] of widgets) {
-  try {widget.initialize?.()} catch {console.warn('Initialisation indisponible',id)}
+  try {widget.initialize?.({isActive})} catch {console.warn('Initialisation indisponible',id)}
 }
 // Laisser les styles et les premières mesures se stabiliser avant le fondu.
 const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
@@ -324,10 +507,20 @@ const styles=[...document.querySelectorAll('link[rel=stylesheet]')].map(link=>
     link.addEventListener('error',resolve,{once:true});
   }));
 const grid=document.querySelector('nav');
-grid.classList.add('loading');
-const initial=[refresh(),...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
-Promise.race([Promise.allSettled(initial),new Promise(resolve=>setTimeout(resolve,1200))])
-  .then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>grid.classList.replace('loading','ready'))));
+// Une lecture déjà terminée nourrit la première trame. Seules les
+// ressources visuelles conditionnent l’apparition de la grille.
+void refresh();
+const initial=[backdropReady,...styles,...Array.from(grid.querySelectorAll('img'),img=>img.decode())];
+let deadline;
+Promise.race([Promise.allSettled(initial),new Promise(resolve=>{deadline=setTimeout(resolve,320)})])
+  .then(()=>{
+    clearTimeout(deadline);
+    requestAnimationFrame(()=>{
+      settle();
+      grid.classList.replace('loading','ready');
+      accueil(grid);
+    });
+  });
 function syncVisibility(hidden=document.hidden) {
   if(hidden && suspended) return;
   suspended=hidden;

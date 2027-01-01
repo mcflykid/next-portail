@@ -1,5 +1,8 @@
 const nav = document.querySelector('nav');
-const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+const systemMotion = matchMedia('(prefers-reduced-motion: no-preference)');
+const motion = {
+  get matches() {return systemMotion.matches && document.documentElement.dataset.motion!=='off'}
+};
 const panel = document.createElement('dialog');
 panel.setAttribute('aria-labelledby','detail-title');
 panel.innerHTML = '<header><h2 id="detail-title"></h2><small></small><button aria-label="Fermer" autofocus>×</button></header><section tabindex="0"></section>';
@@ -40,16 +43,15 @@ async function paint(canvas,encoded,decorate) {
     if(canvas.className==='cover') canvas.parentElement.querySelector('i')?.remove();
   } catch { canvas.remove() }
 }
-function picture(row,f,placeholder='◇',art=null,decorate=null) {
+function picture(row,f,placeholder='◇',decorate=null) {
   element(row,'i',placeholder);
-  for(const [name,source] of [['cover',f.cover],['art',art]]) {
-    if(!source) continue;
-    const canvas = element(row,'canvas');
-    canvas.className=name;
-    canvas.hidden=true;
-    canvas.setAttribute('aria-hidden','true');
-    paint(canvas,source,decorate);
-  }
+  const source=f.cover;
+  if(!source) return;
+  const canvas = element(row,'canvas');
+  canvas.className='cover';
+  canvas.hidden=true;
+  canvas.setAttribute('aria-hidden','true');
+  paint(canvas,source,decorate);
 }
 const format = n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2});
 const rate = n=>n>0 && n<1000000 ? format(n/1000)+' ko/s' : format(n/1000000)+' Mo/s';

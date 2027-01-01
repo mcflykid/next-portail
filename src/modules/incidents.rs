@@ -9,8 +9,12 @@ pub fn update(
 ) {
     let mut checks = BTreeMap::new();
     for (key, field, active) in [
-        ("vpn", "vpn", d["vpn"] != "healthy"),
-        ("raid", "raid", d["raid"] != "healthy"),
+        (
+            "vpn",
+            "vpn",
+            matches!(d["vpn"].as_str(), Some("stopped" | "unhealthy")),
+        ),
+        ("raid", "raid", d["raid"] == "degraded"),
         (
             "smart",
             "disks",
@@ -21,7 +25,7 @@ pub fn update(
         (
             "services",
             "maintenance",
-            d["maintenance"]["problems"].as_u64().unwrap_or(0) > 0,
+            d["maintenance"]["problems"].as_u64().is_some_and(|n| n > 0),
         ),
         (
             "weather",
@@ -33,9 +37,12 @@ pub fn update(
             continue;
         }
         if d[field].is_null()
+            || (key == "vpn" && !active && d[field] != "healthy")
+            || (key == "raid" && !active && d[field] != "healthy")
+            || (key == "services" && d[field]["problems"].as_u64().is_none())
             || (key == "weather"
-                && !d["observed"]["weather"].is_number()
-                && !d["failures"]["weather"].is_object())
+                && (!d[field]["weather_failed"].is_boolean()
+                    || (!d["observed"]["weather"].is_number() && !active)))
         {
             // Une mesure expirée ne prouve ni la panne ni le rétablissement.
             checks.insert(key.into(), (false, None, true));
@@ -153,6 +160,59 @@ fn record(event: &mut Value, d: &Value, source: &str) {
         event["attempts"] = json!(event["attempts"].as_u64().unwrap_or(0).saturating_add(1));
         if let Some(t) = d["stale"][source].as_i64() {
             event["lastGood"] = json!(t)
+        }
+    }
+}
+
+#[test]
+fn unknown_status_neither_opens_nor_closes_an_incident() {
+    for (kind, field, bad, good, unknown) in [
+        (
+            "vpn",
+            "vpn",
+            json!("stopped"),
+            json!("healthy"),
+            vec![
+                json!("unknown"),
+                json!("starting"),
+                json!("absent"),
+                json!("other"),
+            ],
+        ),
+        (
+            "raid",
+            "raid",
+            json!("degraded"),
+            json!("healthy"),
+            vec![json!("unknown"), json!("busy")],
+        ),
+        (
+            "services",
+            "maintenance",
+            json!({"problems":1}),
+            json!({"problems":0}),
+            vec![json!({"problems":null}), json!({})],
+        ),
+    ] {
+        let next = |previous: &Value, now, state: &Value| {
+            let mut data = json!({(field):state});
+            update(&mut data, previous, now, |k| k == kind, |_| false);
+            data
+        };
+        let healthy = next(&json!({}), 5, &good);
+        for unclear in unknown {
+            let pending = next(&healthy, 10, &unclear);
+            assert_eq!(pending["incidents"], json!([]), "{kind} {unclear}");
+            let down = next(&pending, 20, &bad);
+            assert_eq!(down["incidents"][0]["kind"], kind);
+            let unclear_again = next(&down, 30, &unclear);
+            assert_eq!(
+                unclear_again["incidents"], down["incidents"],
+                "{kind} {unclear}"
+            );
+            let back = next(&unclear_again, 40, &good);
+            assert_eq!(back["incidents"][0]["start"], 20);
+            assert_eq!(back["incidents"][0]["end"], 40);
         }
     }
 }

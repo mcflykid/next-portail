@@ -1,1 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#f5f7fb" d="M8 13h32v24H8z"/><path fill="#f2bd38" d="m27 8-12 17h8l-2 15 12-19h-8Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="night" x2=".24" y2="1">
+      <stop stop-color="#214e86"/>
+      <stop offset="1" stop-color="#0b1c42"/>
+    </linearGradient>
+    <linearGradient id="volt" x1=".4" x2=".56" y2="1">
+      <stop stop-color="#ffeb87"/>
+      <stop offset=".54" stop-color="#ffcd3f"/>
+      <stop offset="1" stop-color="#ff9429"/>
+    </linearGradient>
+  </defs>
+  <circle cx="24" cy="24" r="22.5" fill="url(#night)" stroke="#58caff" stroke-width="1.6"/>
+  <path d="M5 25h3l2.4-5.5 2.4 11 2.4-5.5h2.3M31 24h2l2.5-6 2.5 11 2-5h3" stroke="#71e0ff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M27.3 6.7a.94.94 0 0 1 1.7.8L25.4 20.4h7.2a1.1 1.1 0 0 1 .9 1.7L20.7 41.3a.94.94 0 0 1-1.7-.8l3.6-12.9h-7.2a1.1 1.1 0 0 1-.9-1.7Z" fill="url(#volt)" stroke="#10274c" stroke-width="2.7" paint-order="stroke"/>
+</svg>

@@ -1,6 +1,0 @@
-@media(max-height:680px),(max-width:560px) {
-  dialog[open][data-view=storage] .highlight {padding:10px 14px}
-  dialog[open][data-view=storage] .highlight strong {font-size:18px}
-}
-[data-view=storage] .highlight div {margin-top:4px;font-size:13px}
-[data-view=storage] .highlight progress {margin:8px 0 0}

@@ -1,8 +1,16 @@
 mod demo;
-use next_portal::{Context, Result, engine::Engine};
+use next_portal::{Context, Result, engine::Engine, journal};
 use std::path::Path;
+use std::time::Instant;
 fn start() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [option, path] = args.as_slice()
+        && option == "--check-config"
+    {
+        next_portal::appdata::check(Path::new(path))?;
+        println!("Configuration valide.");
+        return Ok(());
+    }
     let [mode, site, out, options @ ..] = args.as_slice() else {
         return Err("usage");
     };
@@ -12,7 +20,7 @@ fn start() -> Result<()> {
         _ => return Err("usage"),
     };
     if let Ok(zone) = std::env::var("TZ")
-        && zone.parse::<chrono_tz::Tz>().is_err()
+        && !jiff::tz::TimeZone::get(&zone).is_ok_and(|tz| !tz.is_unknown())
     {
         return Err("TZ invalide");
     }
@@ -22,7 +30,11 @@ fn start() -> Result<()> {
         _ => return Err("usage"),
     };
     let site = Path::new(site);
-    let mut engine = Engine::open(ctx, Path::new(out))?;
+    let mut engine = if let Some(appdata) = std::env::var_os("PORTAL_APPDATA") {
+        Engine::managed(ctx, Path::new(out), Path::new(&appdata))?
+    } else {
+        Engine::open(ctx, Path::new(out))?
+    };
     engine.install(site)?;
     let modules = site.join("modules");
     if once {
@@ -38,13 +50,12 @@ fn start() -> Result<()> {
     }
 }
 fn main() {
-    std::panic::set_hook(Box::new(|_| eprintln!("Erreur interne du collecteur.")));
+    let start_time = Instant::now();
+    std::panic::set_hook(Box::new(move |_| {
+        journal::fatal("panic", start_time.elapsed())
+    }));
     if let Err(e) = start() {
-        if e == "usage" {
-            eprintln!("next-portal (--demo | --network) SITE SORTIE [--once]")
-        } else {
-            eprintln!("Collecteur interrompu ({e}).")
-        }
+        journal::fatal(e, start_time.elapsed());
         std::process::exit(1)
     }
 }

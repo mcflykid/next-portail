@@ -1,6 +1,8 @@
 export const slot=12;
 export function headerView({heading}) {
   heading.textContent='Météo';
+  // Réserver la prévision jusqu'à la fermeture, y compris si elle échoue.
+  panel.toggleAttribute('data-forecast',weatherAvailable() || awaitingForecast());
 }
 
 export function detailView({list, line}) {
@@ -185,11 +187,7 @@ function updateRing() {
   const button=document.querySelector('[data-key="weather"]');
   if (!button) return;
   const {progress,color,day,end}=solarRing(clock.now());
-  button.style.setProperty('--part',progress*100+'%');
   button.style.setProperty('--solar',color);
-  document.documentElement.style.setProperty('--sky',color);
-  const daylight=Math.min(1,Math.min(progress,1-progress)*5);
-  panel.style.setProperty('--daylight',(day?50+50*daylight:50-50*daylight)+'%');
   const midnight=panel.querySelector('.midnight em');
   if(midnight)midnight.textContent=midnight.dataset.day>parisDate.format(clock.now())?'Demain':'';
   const remaining=Math.ceil((end-clock.now())/60000);
@@ -225,14 +223,30 @@ function renderWeather() {
   b.setAttribute('aria-label','Météo, '+(stale?'indisponible':degree(weather.temp)+', '+sky(current)[1]));
 
 }
-let weatherTimer, indexRevision, notify;
+let weatherTimer, indexRevision, indexScope, notify;
+function awaitingForecast() {
+  return !!weatherRequest || (!!indexRevision && !nextWeather);
+}
 export function onIndex(index) {
   const revision=index?.weatherRevision;
-  if(!notify || !revision || revision===indexRevision) return;
+  const scope=index?.catalogScopes?.weather;
+  if(!notify || (revision===indexRevision && scope===indexScope)) return;
+  // Une nouvelle origine peut publier les mêmes octets. Seule une mise à
+  // jour de la même origine peut conserver le dernier relevé en cas de panne.
+  const revoked=!revision || scope!==indexScope;
   indexRevision=revision;
+  indexScope=scope;
   cancelWeather();
   nextWeather=0;
-  scheduleWeather(notify);
+  if(revoked) {
+    weather=null;
+    renderWeather();
+    notify();
+  }
+  if(revision) scheduleWeather(notify);
+}
+export function onRetire(id) {
+  if(id==='weather') onIndex({});
 }
 function scheduleWeather(onChange) {
   clearTimeout(weatherTimer);
@@ -275,7 +289,12 @@ async function refreshWeather(onChange) {
     nextWeather=weatherRetry(weather);
     scheduleWeather(onChange);
     return;
-  } finally { if(weatherRequest===controller) weatherRequest=null }
+  } finally {
+    if(weatherRequest===controller) {
+      weatherRequest=null;
+      if(!weatherAvailable()) onChange();
+    }
+  }
   const expires=Math.min(weather.updated,weather.time ?? weather.updated)*1000+3600000;
   nextWeather=Math.max(weatherRetry(weather),Math.min(expires-45000,weather.updated*1000+weatherPeriod+15000));
   scheduleWeather(onChange);
@@ -310,7 +329,12 @@ export function forecast(list,line) {
   const foot=document.createElement('footer');
   const feast=element(foot,'span',(weather?.date===date && weather?.celebration)?'Fête du jour · ':'');
   element(feast,'strong',celebration(date)).dataset.feast='';
-  if(!weatherAvailable()) {list.append(solar);line('Météo indisponible');list.append(foot);return}
+  if(!weatherAvailable()) {
+    list.append(solar);
+    line(awaitingForecast()?'Chargement des prévisions…':'Météo indisponible');
+    list.append(foot);
+    return;
+  }
   const icon=(parent,entry)=>{
     const box=element(parent,'span');
     box.innerHTML='<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+weatherShape(entry)+'</svg>';

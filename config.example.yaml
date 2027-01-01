@@ -1,0 +1,114 @@
+# Next Portail · Configuration privée, version 1
+# Conservez les trois points seuls sur la dernière ligne. Sans cette marque,
+# le collecteur garde la dernière configuration valide pendant l’écriture.
+# Modifiez une copie, puis remplacez config.yaml en une seule opération.
+# Gardez les clés, adresses des API et destinataires privés dans .env.
+#
+# Apparence
+# Choisissez auto, clair ou sombre. Écrivez les couleurs entre guillemets
+# au format "#RRGGBB". Le flou et l’espacement vont de 0 à 64 pixels.
+# Le réglage de réduction des animations de l’appareil garde la priorité.
+# matiere_fond accepte plastique (par défaut), metal_brosse, metal_texture ou carbone.
+# Une valeur inconnue conserve le plastique. Le choix de lumière est indépendant.
+# animation_fond accepte pulse (par défaut), balayage, balayage_libre,
+# circuit, interieur (lueur intérieure de 20 s) ou fixe.
+# En cas de valeur inconnue, le portail revient à pulse.
+# couleur_lueur accepte jaune (par défaut), bleu, rouge ou vert.
+# theme_decor choisit les illustrations des cases sans module actif.
+# Utilisez espace (par défaut), nature ou l’identifiant d’une collection
+# installée dans appdata/themes/. Le champ theme règle le mode clair ou sombre.
+# Pour une image fixe, ajoutez par exemple image_fond: graphite.jpg dans
+# apparence et déposez le fichier dans appdata/backgrounds/. Une image
+# valide remplace entièrement la matière et son éclairage.
+# Une icône personnelle dans appdata/icons/ porte l’id du module,
+# par exemple plex.svg, plex.png ou plex.webp, dans cet ordre de priorité.
+# Les images acceptées sont visibles par tous les visiteurs du portail.
+# Leur retrait rétablit les ressources intégrées.
+#
+# Catégories et modules
+# Chaque catégorie possède un id, un nom et un ordre positif distinct.
+# Horloge, Météo, Alertes et Réglages restent visibles. Leur liseré jaune
+# apparaît au survol, à l’appui ou au focus clavier, quelle que soit la lueur.
+# Gardez clock et weather dans modules. Sans API météo, les mesures restent absentes.
+# Ajoutez alerts pour activer le bilan. Réglages est intégré à la grille.
+# Ajoutez les modules souhaités à la liste, un seul par application.
+# Dans une entrée facultative, afficher: false désactive le module.
+# Avec afficher: true ou sans ce champ, il reste actif.
+# Les réglages du module doivent rester valides dans les deux cas.
+# Les modules absents ou désactivés gardent leur place. Pour déplacer
+# les tuiles, utilisez Réglages. À la racine, la liste positions contient
+# alors 32 identifiants et cinq valeurs null, avec clock à l’indice 18
+# (à partir de zéro). La liste libres ordonne les cinq indices vides.
+# Sans ces listes, la grille reprend la disposition initiale.
+# Dans une même catégorie, attribuez des rangs distincts par format.
+# portrait et compact reprennent ordre par défaut. Ces rangs trient les
+# raccourcis du menu sans déplacer les tuiles. Les tailles S, M, L et XL
+# modifient seulement la fenêtre. Exemples de lignes à ajouter
+#   - {id: alerts, categorie: accueil, ordre: 31, taille: L}
+#   - {id: plex, categorie: accueil, lien: "https://example.invalid/plex/"}
+#   - {id: bookorbit, categorie: accueil, ordre: 4, portrait: 3, compact: 2, taille: XL, couleur: "#fdc855", lien: "https://example.invalid/livres/"}
+#
+# Les noms, couleurs et liens sont visibles par tous les visiteurs.
+# N’utilisez que des liens HTTP ou HTTPS publics, sans identifiant,
+# jeton, requête ni fragment, y compris dans le chemin.
+# Chaque partie du chemin accepte au plus 32 caractères parmi les lettres
+# latines non accentuées, chiffres, points, tirets, soulignements et tildes.
+# Pour un raccourci indépendant, remplacez la liste vide par exemple par
+# raccourcis:
+#   - {id: aide, nom: Aide, categorie: accueil, ordre: 5, url: "https://example.invalid/"}
+#
+# Collectes en secondes, de 1 à 1800. Chaque source impose son minimum.
+# additions règle le rythme commun des galeries. Exemple
+# collectes: {weather: 900, additions: 300}
+#
+# BookOrbit
+# Ajoutez uniquement les identifiants numériques des bibliothèques
+# autorisées. Une rubrique omise ne doit charger aucun ouvrage.
+# Les identifiants doivent être positifs et distincts. Aucune bibliothèque
+# audio ne doit être autorisée. Ces identifiants restent privés.
+# bookorbit: {bd: 11, comics: 12, livres: 13, manga: 14}
+# Chaque clé vérifie le nom exact. Pour « Bandes dessinées », remplacez
+# bd par bandes_dessinees. Pour « Mangas », remplacez manga par mangas.
+# Une seule clé par rubrique. Les titres publics restent BD et Manga.
+#
+# Alertes
+# Les seuils de cpu, ram et stockage s’expriment en pourcentage.
+# Exemple de seuils et de plage silencieuse en heure locale
+# seuils: [{mesure: cpu, avertissement: 80, critique: 95}]
+# plages_silencieuses: [{debut: "23:00", fin: "07:30"}]
+# Les durées sont en secondes. confirmation_s et retablissement_s valent
+# au moins une seconde. regroupement_s et silence_s acceptent aussi zéro.
+# avis_retablissement permet de couper les avis de retour à la normale
+# sans retirer ce renseignement du bilan. Aucun canal privé par défaut.
+# Canaux possibles avec autorisation privée dans .env
+# telegram, discord, ntfy, smtp, webhook. La liste vide désactive les envois.
+
+version: 1
+apparence:
+  titre: "Next Portail"
+  theme: sombre
+  fond: "#101522"
+  accent: "#93dbff"
+  flou_px: 12
+  espacement_px: 8
+  animations: true
+  animation_fond: pulse
+  matiere_fond: plastique
+  # image_fond: graphite.jpg
+categories:
+  - {id: accueil, nom: Accueil, ordre: 1}
+modules:
+  - {id: clock, categorie: accueil}
+  - {id: weather, categorie: accueil}
+raccourcis: []
+collectes: {}
+alertes:
+  seuils: []
+  confirmation_s: 120
+  retablissement_s: 120
+  avis_retablissement: true
+  regroupement_s: 300
+  silence_s: 3600
+  plages_silencieuses: []
+  canaux: []
+...

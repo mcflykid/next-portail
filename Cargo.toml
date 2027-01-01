@@ -1,16 +1,20 @@
 [package]
 name = "next-portal"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
 description = "Self-hosted modular dashboard"
 
 [dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }
+getrandom = "0.4.4"
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 serde = { version = "1", features = ["derive"] }
-chrono = "0.4"
-chrono-tz = "0.10"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always", "perf-inline"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize", "serialize", "path_map"] }
 url = "2"
 base64 = "0.22"
 roxmltree = "0.21"
@@ -20,7 +24,11 @@ hmac = "0.12"
 ureq = { version = "2.12", features = ["json", "gzip"] }
 libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["ring","std","tls12"] }
-rustls-pemfile = "2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+
+[build-dependencies]
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
