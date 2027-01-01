@@ -347,9 +347,12 @@ function present(button,id,name) {
     const count=data[source]?.count;
     panel.style.setProperty('--item-count',Number.isSafeInteger(count)?Math.max(1,count):1);
     if(link && widget?.openLabel) {
-      const open=link.cloneNode(false);
-      open.removeAttribute('data-key');
-      open.removeAttribute('aria-haspopup');
+      // Ne pas importer la translation et la découpe radiales de l’alvéole.
+      const open=document.createElement('a');
+      open.href=link.href;
+      open.target=link.target;
+      open.rel=link.rel;
+      open.title=link.title;
       open.className='open-app';
       open.textContent='Ouvrir';
       open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
