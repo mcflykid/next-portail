@@ -146,6 +146,24 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.boot.textContent,/démarrage/);
   assert.equal(dom.chart.children.find(n=>n.class==='line').d.split('M').length,3);
   assert.match(dom.cursor['aria-valuetext'],/15 %/);
+  const aria=dom.cursor.setAttribute;
+  let writes=0;
+  dom.cursor.setAttribute=function(k,v){
+    if(k==='aria-valuetext')writes++;
+    aria.call(this,k,v);
+  };
+  for(let i=0;i<60;i++)dom.chart.onpointermove({clientX:5+i,pointerType:'mouse'});
+  assert.equal(writes,1);
+  assert.match(dom.cursor['aria-valuetext'],/0 %/);
+  dom.chart.onpointerleave();
+  assert.equal(dom.tooltip.hidden,true);
+  dom.chart.onpointermove({clientX:30,pointerType:'mouse'});
+  assert.equal(dom.tooltip.hidden,false);
+  assert.equal(writes,1);
+  dom.cursor.value='2';
+  dom.cursor.oninput();
+  assert.equal(writes,2);
+  assert.match(dom.cursor['aria-valuetext'],/15 %/);
   dom.period.value='60d';
   await dom.period.onchange();
   assert.equal(calls.at(-1)[0],'/api/monitoring/cpu/busy/60d');
@@ -211,7 +229,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   for(const n of [rows,dom.drives,dom.values,dom.chart,dom.overview,dom.channels,dom.boot,dom['smart-date']])assert.equal(n.children.length,0);
 });
 
-import {arrayStatus,gauges,privateSnapshot,rotation,trend,volumes} from '../site/portal/synthese.js';
+import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes} from '../site/portal/synthese.js';
 
 test('La synthèse joint CPU et RAM et préserve le zéro et les mesures indépendantes',()=>{
   const data={timestamp:100,observed:{system:98,raid:98},status:{raid:{state:'partial'}},
@@ -230,6 +248,16 @@ test('La synthèse joint CPU et RAM et préserve le zéro et les mesures indépe
   assert(Object.values(gauges(data,190000)).every(v=>v.text==='—'));
   data.stale={raid:80};
   assert.equal(arrayStatus(data,101000).text,'Inconnu');
+});
+
+test('Stockage • chaque quantité s’accorde avec son unité affichée',()=>{
+  assert.equal(size(0,'disponible'),'0 Gio disponible');
+  assert.equal(size(.01,'libre'),'< 0,1 Gio libre');
+  assert.equal(size(1,'disponible'),'1 Gio disponible');
+  assert.equal(size(2,'utilisé'),'2 Gio utilisés');
+  assert.equal(size(1024,'utilisé'),'1 Tio utilisé');
+  assert.equal(size(2048,'libre'),'2 Tio libres');
+  assert.equal(size(3072),'3 Tio');
 });
 
 test('Les trois capacités suivent leur rôle, le volume en défaut et le délai indépendant',()=>{
@@ -255,6 +283,12 @@ test('Les trois capacités suivent leur rôle, le volume en défaut et le délai
 });
 
 test('Une lacune sépare les courbes et un relevé isolé reste un point',()=>{
+  const at=16000;
+  const full=Array.from({length:480},(_,i)=>[at-(479-i)*30,8,38]);
+  for(const field of [1,2]){
+    assert.equal(trend(full,field,at,30,100)[0].length,120);
+    assert.deepEqual(trend([[at-14400,4,36],...full],field,at,30,100),[]);
+  }
   const rows=[[120,0],[150,1],[180,null],[210,14],[360,20]];
   assert.deepEqual(trend(rows,1,365,30,100),[[[120,0],[150,1]],[[210,14]],[[360,20]]]);
   assert.deepEqual(trend([[90,1],[150,2],[280,3]],1,300,60,100),[[[90,1],[150,2]],[[280,3]]]);

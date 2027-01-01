@@ -11,7 +11,7 @@ export function detailView({ x, data, list, line, compare, source, now }) {
   for(const [,v,label,metric,tone] of rows) {
     if(!v){line(label,'Mesure indisponible');continue}
     const row=capacity(list,{label,value:v.percent,thresholds,tone,stale:!!data.stale?.storage,
-      used:size(v.used)+' utilisés sur '+size(v.total),free:size(v.free)+' disponibles'});
+      used:size(v.used,'utilisé')+' sur '+size(v.total),free:size(v.free,'disponible')});
     compare(row,{metric,label:'Écarts d’espace libre · '+label,value:v.free,unit:'Gio'});
   }
 }

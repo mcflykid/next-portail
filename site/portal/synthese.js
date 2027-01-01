@@ -28,9 +28,11 @@ export function validVolume(v) {
     v.total>0 && v.used>=0 && v.free>=0 && v.used<=v.total && v.free<=v.total &&
     v.used+v.free<=v.total+.02 && measured(v.percent,100)?v:null;
 }
-export function size(v){
+const agreement=new Intl.PluralRules('fr-FR',{maximumFractionDigits:1});
+export function size(v,adjective){
   const n=v>=1024?v/1024:v;
-  return (n>0 && n<.1?'< 0,1':decimal.format(n))+(v>=1024?' Tio':' Gio');
+  const text=(n>0 && n<.1?'< 0,1':decimal.format(n))+(v>=1024?' Tio':' Gio');
+  return adjective?text+' '+adjective+(agreement.select(n)==='one'?'':'s'):text;
 }
 const roles={root:['Système','local_free'],home:['Home','portal_free'],data:['Data','host_free']};
 export function volumes(data,now) {
@@ -41,7 +43,7 @@ export function volumes(data,now) {
     const name=s.names?.[key]??title;
     if(typeof name!=='string' || !name || name.length>24 || name.includes('/'))return [];
     const value=fresh?validVolume(s[key]):null;
-    const free=value?size(value.free)+(value.free>1?' libres':' libre'):'Indisponible';
+    const free=value?size(value.free,'libre'):'Indisponible';
     return [{key,name,metric,value,free,tone:toneOf(value,value?.tone)}];
   });
 }

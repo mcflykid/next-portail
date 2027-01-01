@@ -119,7 +119,10 @@ function draw({from,to,points},unit,large) {
   const marker=svg('circle',{r:5,class:'mark'});
   const cursor=byId('cursor'),tip=byId('tooltip');
   cursor.max=String(points.length-1);
+  let shown=-1;
   function show(i) {
+    if(i===shown)return;
+    shown=i;
     const p=points[i], [at,step,value,low,high,n]=p;
     const text=stamp(at)+' · '+(step ? 'moy. ':'')+format(value,unit,true)+
       (step?' · min. '+format(low,unit,true)+' · max. '+format(high,unit,true)+' · '+n+' relevé'+(n>1?'s':''):'');
