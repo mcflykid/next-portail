@@ -27,6 +27,29 @@ function images(classic=false) {
   return {scan,build,inspection:[local],arch,revision,version};
 }
 
+test('Docker 28 · le manifeste d’export provient de la configuration locale vérifiée',async()=>{
+  const {imageProof} = await import('../scripts/evidence.mjs');
+  const f=images(true);
+  f.scan.manifest={...descriptor};
+  f.build['containerimage.digest']=config;
+  assert.throws(()=>imageProof(f));
+  f.scan.legacyExport=true;
+  assert.equal(imageProof(f).id,config);
+  for (const change of [
+    x=>{delete x.build['containerimage.digest'];},
+    x=>{x.build['containerimage.digest']=digest;},
+    x=>{x.build['containerimage.descriptor']=descriptor;},
+    x=>{x.inspection[0].Descriptor=descriptor;},
+    x=>{x.inspection[0].RootFS.Layers.reverse();},
+    x=>{x.scan.manifest.digest=config;},
+    x=>{delete x.scan.manifest;}
+  ]) {
+    const altered=structuredClone(f);
+    change(altered);
+    assert.throws(()=>imageProof(altered));
+  }
+});
+
 for (const classic of [true,false]) {
   test('recoupe l’archive et le constructeur ' + (classic?'classique':'OCI'),async()=>{
     const {imageProof} = await import('../scripts/evidence.mjs');

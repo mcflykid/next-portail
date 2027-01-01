@@ -7,7 +7,7 @@ import {join,resolve} from 'node:path';
 import test from 'node:test';
 
 const marker = 'private-sentinel-test';
-const refusal = 'Inventaire de l’image refusé.\n';
+const refusal = /^Inventaire de l’image refusé · (?:arguments et destination|lecture de l’archive et des métadonnées|contrôle de l’archive Docker|concordance des preuves de construction|préparation de Syft|exécution de Syft|validation du rapport SPDX|écriture et contrôle du rapport)\.\n$/;
 const version = '0.2.0';
 const revision = 'a'.repeat(40);
 const config = 'sha256:'+'b'.repeat(64);
@@ -288,7 +288,7 @@ JS`);
 function refused(result,code=1) {
   assert.equal(result.status,code);
   assert.equal(result.stdout,'');
-  assert.equal(result.stderr,refusal);
+  assert.match(result.stderr,refusal);
 }
 
 for (const arch of ['amd64','arm64']) {
@@ -309,8 +309,10 @@ for (const failure of ['absent','symlink','invalid','too-large','status','signal
   'replace','temporary','metadata','occupied','stamp','altered']) {
   test('un échec pendant ou après Syft ne dépose aucun inventaire · '+failure,t=>{
     const f = fixture(t,'arm64',failure);
-    refused(f.run(),failure === 'interrupt' ? 143 : 1);
+    const result = f.run();
+    refused(result,failure === 'interrupt' ? 143 : 1);
     assert(fs.existsSync(f.trace));
+    if (failure === 'status') assert.match(result.stderr,/· exécution de Syft\./);
     if (failure === 'occupied') assert.equal(fs.readFileSync(f.destination,'utf8'),'other');
     else assert(!fs.existsSync(f.destination));
   });
@@ -355,13 +357,13 @@ for (const mutation of ['rewrite','removed','replaced','mode','linked']) {
   });
 }
 
-for (const [label,change] of [
+for (const [label,change,phase] of [
   ['argument manquant',f=>f.args.pop()],
   ['argument en trop',f=>f.args.push('unknown')],
   ['architecture',f=>{f.args[3]='amd64';}],
   ['révision',f=>{f.args[4]='c'.repeat(40);}],
   ['version',f=>{f.args[5]='0.2.1';}],
-  ['métadonnées tronquées',f=>fs.writeFileSync(f.meta,'{')],
+  ['métadonnées tronquées',f=>fs.writeFileSync(f.meta,'{'),'concordance des preuves de construction'],
   ['métadonnées contradictoires',f=>{
     const data = fs.readFileSync(f.meta,'utf8');
     fs.writeFileSync(f.meta,'{"containerimage.digest":"'+marker+'",'+data.slice(1));
@@ -371,19 +373,22 @@ for (const [label,change] of [
     f.local.RootFS.Layers[5] = config;
     fs.writeFileSync(f.inspect,JSON.stringify([f.local]));
   }],
-  ['archive absente',f=>fs.unlinkSync(f.source)],
+  ['archive absente',f=>fs.unlinkSync(f.source),'lecture de l’archive et des métadonnées'],
   ['lien sur l’archive',f=>{fs.renameSync(f.source,f.source+'.real');fs.symlinkSync(f.source+'.real',f.source);}],
-  ['outil absent',f=>fs.unlinkSync(f.tool)],
+  ['outil absent',f=>fs.unlinkSync(f.tool),'préparation de Syft'],
   ['outil non exécutable',f=>fs.chmodSync(f.tool,0o600)],
   ['outil modifiable par un tiers',f=>fs.chmodSync(f.tool,0o777)],
   ['outil lié',f=>{fs.renameSync(f.tool,f.tool+'.real');fs.symlinkSync(f.tool+'.real',f.tool);}],
   ['répertoire d’outils lié',f=>{fs.renameSync(f.bin,f.bin+'.real');fs.symlinkSync(f.bin+'.real',f.bin);}],
-  ['archive non Docker',f=>fs.copyFileSync('scripts/image-scan.mjs',join(f.scripts,'image-scan.mjs'))]
+  ['archive non Docker',f=>fs.copyFileSync('scripts/image-scan.mjs',join(f.scripts,'image-scan.mjs')),
+    'contrôle de l’archive Docker']
 ]) {
   test('refus avant Syft · '+label,t=>{
     const f = fixture(t);
     change(f);
-    refused(f.run());
+    const result = f.run();
+    refused(result);
+    if (phase) assert.equal(result.stderr,'Inventaire de l’image refusé · '+phase+'.\n');
     assert(!fs.existsSync(f.trace));
     assert(!fs.existsSync(f.destination));
   });

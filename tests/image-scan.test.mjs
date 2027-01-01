@@ -50,9 +50,37 @@ const media = 'application/vnd.docker.';
 const blob = digest => 'blobs/sha256/' + digest.slice(7);
 const descriptor = (mediaType, data) => ({mediaType, size:data.length, digest:hash(data)});
 
+// Docker 28 avec overlay2 exporte un manifeste OCI et une fiche v1 par couche.
+function docker28(files,config,compat,manifest,edit) {
+  const blank = {Hostname:'',Domainname:'',User:'',AttachStdin:false,AttachStdout:false,AttachStderr:false,
+    Tty:false,OpenStdin:false,StdinOnce:false,Env:null,Cmd:null,Image:'',Volumes:null,WorkingDir:'',
+    Entrypoint:null,OnBuild:null,Labels:null};
+  const ids = config.rootfs.diff_ids;
+  compat.LayerSources = Object.fromEntries(ids.map((id,i)=>[id,manifest.layers[i]]));
+  const refs = {'next-portail':{test:ids.at(-1).slice(7)}};
+  edit.refs?.(refs);
+  files.push(file('repositories',json(refs)));
+  let chain, parent;
+  for (const [i,diff] of ids.entries()) {
+    chain = chain ? hash(chain+' '+diff) : diff;
+    const last = i === ids.length-1;
+    const legacy = {architecture:last ? config.architecture : undefined,
+      config:last ? {...blank,...config.config} : undefined,container_config:{...blank},
+      created:last ? config.created : '1970-01-01T00:00:00Z',layer_id:chain,
+      os:last ? 'linux' : undefined,parent};
+    const id = hash(json(legacy));
+    const record = {...legacy,os:'linux',id:id.slice(7),parent:parent?.slice(7)};
+    delete record.layer_id;
+    edit.record?.(record,i);
+    const bytes = json(record);
+    files.push(file(blob(hash(bytes)),bytes));
+    parent = id;
+  }
+}
+
 function fixture(edit={}, format='containerd') {
   const classic = format === 'classic';
-  const native = format === 'oci';
+  const native = format === 'oci' || format === 'docker28';
   const binary = Buffer.alloc(64);
   binary.write('\x7fELF\x02\x01\x01');
   binary.writeUInt16LE(native ? 62 : 183, 18);
@@ -84,6 +112,7 @@ function fixture(edit={}, format='containerd') {
         'org.opencontainers.image.source':'https://github.com/mcflykid/next-portail'}
     }
   };
+  if (format==='docker28') config.created='2027-01-01T00:00:00Z';
   edit.config?.(config);
   const bytes = edit.json?.(json(config)) ?? json(config);
   const saved = layers.map(layer => classic || native ? layer : gzipSync(layer));
@@ -110,15 +139,52 @@ function fixture(edit={}, format='containerd') {
     edit.manifest?.(manifest);
     const ref = descriptor(manifest.mediaType,json(manifest));
     ref.annotations = {'config.digest':hash(bytes)};
+    if (format==='docker28') {
+      ref.annotations = {'org.opencontainers.image.ref.name':'test','io.containerd.image.name':'docker.io/library/next-portail:test'};
+      docker28(files,config,compat,manifest,edit);
+    }
     const index = {schemaVersion:2, mediaType:oci+'index.v1+json', manifests:[ref]};
     files.push(file(blob(ref.digest),json(manifest)));
     edit.index?.(index);
     files.push(file('index.json',json(index)), file('oci-layout',json({imageLayoutVersion:'1.0.0'})));
   }
   edit.compat?.(compat);
-  if (!native) files.push(file('manifest.json',json([compat])));
+  if (format!=='oci') files.push(file('manifest.json',json([compat])));
   edit.outer?.(files);
   return tar(files);
+}
+
+test('Docker 28 · les onze fiches v1 et les étiquettes recoupent les couches OCI',()=>{
+  const scan = scanImage(fixture({},'docker28'),{amd64:trusted});
+  assert.equal(scan.legacyExport,true);
+  assert.equal(scan.layers,11);
+  assert.notEqual(scan.manifest.digest,scan.config);
+});
+for (const [name,edit] of [
+  ['mauvaise étiquette',{refs:r=>{r['next-portail'].other=r['next-portail'].test;}}],
+  ['mauvaise couche terminale',{refs:r=>{r['next-portail'].test='0'.repeat(64);}}],
+  ['autre source',{compat:c=>{delete c.LayerSources[Object.keys(c.LayerSources)[0]];}}],
+  ['plateforme de source contradictoire',{compat:c=>{
+    const [key]=Object.keys(c.LayerSources);
+    c.LayerSources[key]={...c.LayerSources[key],platform:{os:'linux',architecture:'arm64'}};
+  }}],
+  ['annotation de source superflue',{compat:c=>{
+    const [key]=Object.keys(c.LayerSources);
+    c.LayerSources[key]={...c.LayerSources[key],annotations:{extra:'opaque'}};
+  }}],
+  ['filiation modifiée',{record:(r,i)=>{if(i===4)r.parent='b'.repeat(64);}}],
+  ['empreinte v1 modifiée',{record:(r,i)=>{if(i===10)r.id='c'.repeat(64);}}],
+  ['commande ajoutée',{record:(r,i)=>{if(i===1)r.container_config.Cmd=['other'];}}],
+  ['identifiant privé',{record:(r,i)=>{if(i===2)r.container_config.Hostname=marker;}}],
+  ['surcharge finale',{record:(r,i)=>{if(i===10)r.config.User='0';}}],
+  ['fiche manquante',{outer:f=>{f.splice(f.findIndex(x=>x.name==='repositories')+2,1);}}],
+  ['fiche hors inventaire',{outer:f=>{const b=json({id:'extra'});f.push(file(blob(hash(b)),b));}}],
+  ['fiche renommée',{outer:f=>{f[f.findIndex(x=>x.name==='repositories')+2].name=blob(hash('autre'));}}],
+]) {
+  test('Docker 28 · refuse '+name,()=>{
+    assert.throws(()=>scanImage(fixture(edit,'docker28'),{amd64:trusted}),
+      error=>error.name==='ImageError' && !error.message.includes(marker));
+  });
 }
 
 for (const format of ['classic','containerd','oci']) {

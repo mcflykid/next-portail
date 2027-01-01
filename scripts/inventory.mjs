@@ -116,16 +116,23 @@ function verifyReport(file,{own,bytes},links) {
   return unchanged;
 }
 
+let phase = 'arguments et destination';
+
 async function inventory(args) {
   check(args.length === 7);
   const [tar,meta,inspect,arch,revision,version,output] = args;
   const destination = resolve(output);
   check(!lstatSync(destination,{throwIfNoEntry:false}));
+  phase = 'lecture de l’archive et des métadonnées';
   const archive = snapshot(tar,readArchive);
   const build = snapshot(meta);
   const inspection = snapshot(inspect);
-  const proof = imageProof({scan:scanImage(archive.bytes),build:metadata(build.bytes),
+  phase = 'contrôle de l’archive Docker';
+  const scan = scanImage(archive.bytes);
+  phase = 'concordance des preuves de construction';
+  const proof = imageProof({scan,build:metadata(build.bytes),
     inspection:metadata(inspection.bytes),arch,revision,version});
+  phase = 'préparation de Syft';
   const toolUnchanged = watch(syft);
   check(realpathSync(syft) === syft && !(stat(syft).mode & 0o022n));
   accessSync(syft,constants.X_OK);
@@ -139,6 +146,7 @@ async function inventory(args) {
       writeFileSync(source,archive.bytes,{flag:'wx',mode:0o600});
       const unchanged = watch(source);
       await checkpoint();
+      phase = 'exécution de Syft';
       await runSyft(work,['scan','docker-archive:'+source,'--platform','linux/'+arch,
         '--source-name','next-portail-'+arch,'--source-version',[version,revision,proof.config.slice(7)].join('-'),
         '-o','spdx-json='+result]);
@@ -146,6 +154,7 @@ async function inventory(args) {
       unchanged();
       check(readArchive(source).equals(archive.bytes));
       unchanged();
+      phase = 'validation du rapport SPDX';
       const report = snapshot(result);
       check(stat(result).nlink === 1n);
       const line = checkSBOM(report.bytes,{arch,revision,version,config:proof.config,layer:proof.binary_layer});
@@ -155,6 +164,7 @@ async function inventory(args) {
       build.verify();
       inspection.verify();
       await checkpoint();
+      phase = 'écriture et contrôle du rapport';
       // Lien atomique sur le même système de fichiers, sans écrasement possible.
       const approved = join(work,'verified.spdx.json');
       writeFileSync(approved,report.bytes,{flag:'wx',mode:0o600});
@@ -198,6 +208,6 @@ for (const [name,code] of Object.entries({SIGHUP:129,SIGINT:130,SIGTERM:143})) {
 }
 inventory(process.argv.slice(2)).then(lines=>console.log(lines)).catch(async()=>{
   await receiveSignals();
-  console.error('Inventaire de l’image refusé.');
+  console.error('Inventaire de l’image refusé · '+phase+'.');
   process.exitCode = interrupted.signal.reason ?? 1;
 });

@@ -25,7 +25,12 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
   const local = inspection[0].Descriptor;
   const manifest = scan.manifest;
   if (local) check(manifest && manifest.digest === id);
-  if (manifest) {
+  if (scan.legacyExport) {
+    // Docker 28 avec overlay2 annonce l’ID de configuration à la construction.
+    // Le manifeste OCI est créé à l’export et vérifié avec ses onze fiches v1.
+    check(manifest && manifest.digest !== config && !local && !build['containerimage.descriptor'] &&
+      id === config && build['containerimage.digest'] === config);
+  } else if (manifest) {
     check(manifest.digest === build['containerimage.digest']);
     for (const other of [local,build['containerimage.descriptor']]) {
       if (other) check(manifest.mediaType === other.mediaType && manifest.size === other.size);

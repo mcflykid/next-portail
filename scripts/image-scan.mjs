@@ -219,6 +219,57 @@ function classic(files, take, names) {
   }
 }
 
+// Moby 28 (image/tarexport/save.go) ajoute à l’export OCI les fiches v1
+// destinées aux vieux clients. Chaque fiche doit décrire exactement sa couche.
+function legacyRecords(files,take,names,config,manifest) {
+  const ids = config.rootfs.diff_ids;
+  const tag = single(names.RepoTags);
+  const split = tag.lastIndexOf(':');
+  check(split > 0 && split < tag.length-1 &&
+    same(json(take('repositories')),{[tag.slice(0,split)]:{[tag.slice(split+1)]:ids.at(-1).slice(7)}}),
+    'références historiques contradictoires');
+  check(files.size === ids.length && same(Object.keys(names.LayerSources).sort(),[...ids].sort()) &&
+    ids.every((id,i)=>manifest.layers[i].digest === id && same(names.LayerSources[id],manifest.layers[i])),
+  'sources historiques incomplètes ou contradictoires');
+  const records = new Map();
+  for (const path of files.keys()) {
+    const bytes = take(path);
+    check(path === 'blobs/sha256/'+hash(bytes).slice(7), 'empreinte de fiche historique incorrecte');
+    const record = json(bytes);
+    check(!records.has(record.parent), 'filiation historique ambiguë');
+    records.set(record.parent,record);
+  }
+  const empty = {Hostname:'',Domainname:'',User:'',AttachStdin:false,AttachStdout:false,AttachStderr:false,
+    Tty:false,OpenStdin:false,StdinOnce:false,Env:null,Cmd:null,Image:'',Volumes:null,WorkingDir:'',
+    Entrypoint:null,OnBuild:null,Labels:null};
+  let parent, chain;
+  for (const [i,diff] of ids.entries()) {
+    const record = records.get(parent);
+    records.delete(parent);
+    const last = i === ids.length-1;
+    check(record && record.os === 'linux' && same(record.container_config,empty) &&
+      only(record,['id','parent','created','container_config','os',...(last ? ['config','architecture','variant'] : [])]),
+    'fiche historique invalide');
+    if (last) {
+      check(record.created === config.created && record.architecture === config.architecture &&
+        record.variant === config.variant && same(record.config,{...empty,...config.config}),
+      'configuration historique contradictoire');
+    } else {
+      check(/^\d{4}-\d\d-\d\dT\d\d:\d\d:00(?:Z|[+-]\d\d:\d\d)$/.test(record.created) &&
+        Date.parse(record.created) === 0, 'date historique inattendue');
+    }
+    // v1.CreateID sérialise les clés de tête triées. Le système est ajouté
+    // après le calcul de l’identifiant des couches intermédiaires.
+    chain = chain ? hash(chain+' '+diff) : diff;
+    const key = {architecture:record.architecture,config:record.config,container_config:record.container_config,
+      created:record.created,layer_id:chain,os:last ? record.os : undefined,
+      parent:parent && 'sha256:'+parent,variant:record.variant};
+    check(record.id === hash(JSON.stringify(key)).slice(7), 'identifiant historique incorrect');
+    parent = record.id;
+  }
+  check(!records.size, 'fiche historique non reliée');
+}
+
 function inventory(files) {
   function take(name,ref) {
     const entry = files.get(name);
@@ -285,8 +336,10 @@ function inventory(files) {
     check(i >= 0 && paths[i] === descriptorPath(source) && source.size === saved[i].data.length &&
       source.mediaType === manifest.layers[i].mediaType, 'source de couche incohérente');
   }
+  const legacyExport = Boolean(manifest && files.has('repositories'));
+  if (legacyExport) legacyRecords(files,take,names,config,manifest);
   check(files.size === 0, 'membre hors inventaire');
-  return {arch,ids,digest,saved,ref,labels:config.config.Labels};
+  return {arch,ids,digest,saved,ref,legacyExport,labels:config.config.Labels};
 }
 
 function source(path) {
@@ -349,7 +402,7 @@ function projectLayer(bytes, expected, arch) {
 export function scanImage(bytes, trusted=caddy) {
   try {
     check(bytes.length <= limit, 'archive trop grande');
-    const {arch,ids,digest,saved,ref,labels} = inventory(tar(bytes));
+    const {arch,ids,digest,saved,ref,legacyExport,labels} = inventory(tar(bytes));
     check(hash(JSON.stringify(ids.slice(0,5))) === trusted[arch], 'base Caddy différente');
     const expected = project();
     let budget = limit;
@@ -361,7 +414,7 @@ export function scanImage(bytes, trusted=caddy) {
       // compris. Vérifier chaque ajout séparément, sans appliquer les suppressions.
       if (i >= 5) projectLayer(layer,expected[i-5],arch);
     }
-    return {arch,layers:saved.length,ids,config:digest,manifest:ref,labels};
+    return {arch,layers:saved.length,ids,config:digest,manifest:ref,legacyExport,labels};
   } catch (error) {
     if (error instanceof ImageError) throw error;
     throw new ImageError('archive illisible ou incompatible');

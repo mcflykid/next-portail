@@ -58,8 +58,11 @@ function checkPlatform(descriptor,arch) {
   if (p !== undefined) check(p.os === 'linux' && p.architecture === arch &&
     (p.variant === undefined || p.variant === (arch === 'arm64' ? 'v8' : 'v1')));
 }
+// Docker 28.0 ne connaît pas encore cette option. Toujours comparer l’architecture lue.
+let canSelectPlatform;
 async function image(ref,expected) {
-  const selection = env.DOCKER_DEFAULT_PLATFORM ? ['--platform',env.DOCKER_DEFAULT_PLATFORM] : [];
+  canSelectPlatform ??= (await docker(['image','inspect','--help'])).includes('--platform');
+  const selection = canSelectPlatform && env.DOCKER_DEFAULT_PLATFORM ? ['--platform',env.DOCKER_DEFAULT_PLATFORM] : [];
   const found = JSON.parse(await docker(['image','inspect',...selection,ref]));
   const [item] = found;
   check(found.length === 1 && item.Os === 'linux' && ['arm64','amd64'].includes(item.Architecture));

@@ -18,6 +18,37 @@ const {verify,probe,publicJSON} = runInNewContext(
   between('const scenarios = [','async function run()')+'\n({verify,probe,publicJSON})',
   {createHash}, {timeout:1000,codeGeneration:{strings:false,wasm:false}});
 
+const rehearsal = readFileSync(new URL('../scripts/rehearse.sh',import.meta.url),'utf8');
+for (const [name,source,entry] of [
+  ['rotation',between('async function inspect(', 'async function owned('),'checkImage()'],
+  ['restauration',rehearsal.slice(rehearsal.indexOf('function checkPlatform('),
+    rehearsal.indexOf('async function checkImages(')),"image('candidate')"]
+]) {
+  for (const supports of [false,true]) {
+    test(name+' · inspection avec sélection de plateforme '+(supports?'disponible':'indisponible'),async()=>{
+      const expected=['image','inspect',...(supports ? ['--platform','linux/amd64'] : []),'candidate'];
+      let architecture='amd64';
+      const calls=[];
+      const inspect = runInNewContext(source+'\nasync()=>'+entry,{
+        platform:undefined,
+        env:{DOCKER_DEFAULT_PLATFORM:'linux/amd64'},image:'candidate',candidate:'id',version:'0.4.0',
+        check:assert.ok,digest:x=>x==='id',emptyMap:x=>!x,hash:x=>x,
+        docker:async args=>{
+          if (args.join(' ')==='image inspect --help') return supports?'  --platform string':'  --format string';
+          calls.push([...args]);
+          assert.deepEqual([...args],expected);
+          return JSON.stringify([{Id:'id',Os:'linux',Architecture:architecture,
+            Config:{Labels:{'org.opencontainers.image.version':'0.4.0'}}}]);
+        }
+      },{timeout:1000,codeGeneration:{strings:false,wasm:false}});
+      await inspect();
+      architecture='arm64';
+      await assert.rejects(inspect());
+      assert.deepEqual(calls,[expected,expected]);
+    });
+  }
+}
+
 // Témoins indépendants des tableaux de rotation et d'états du script.
 const stages = [
   ['unconfigured',0], ['fresh',1], ['stale',1], ['fresh',1],
