@@ -755,6 +755,7 @@ pub(super) mod tests {
         };
         let (old, old_csrf) = login(&mut store);
         let (cookie, csrf) = login(&mut store);
+        assert!(store.check_patch(request(&cookie, &csrf)).is_ok());
         refused(store.read(request(&old, &old_csrf)), Unauthorized);
         refused(store.check_patch(request(&cookie, &old_csrf)), Forbidden);
         let active = store.active.as_mut().unwrap();
