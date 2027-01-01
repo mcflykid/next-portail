@@ -125,11 +125,13 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   });
   const calls=[];
   let locked=false,enabled=false;
-  const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},docker:{running:1,total:3}};
+  const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
     calls.push([url,options.credentials,options.cache]);
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
-    return {status:locked?401:200,json:async()=>metric?{from:0,to:300,points:[raw(0),raw(60),raw(240,15)]}:
+    const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
+      ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
+    return {status:locked?401:200,json:async()=>metric?{from:0,to:300,points}:
       {values:live[section],at:200,now:200,expires:300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
@@ -174,6 +176,19 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom['md-column'].hidden,true);
   assert.equal(dom.drives.children[0].children[1].textContent,'Échec');
   assert.match(dom['smart-date'].textContent,/SMART/);
+  for(const [section,metrics] of [
+    ['storage',['read','read_bytes','write_bytes']],['ram',['used']],['network',['rx_bytes','tx_bytes']]
+  ]){
+    location.hash='#'+section;
+    window.dispatchEvent(new Event('hashchange'));
+    await tick();
+    for(const key of metrics){
+      dom.series.value=key;
+      await dom.series.onchange();
+      const line=dom.chart.children.find(n=>n.class==='line');
+      assert.equal(line.d.match(/M/g).length,key.endsWith('_bytes')?2:1,key);
+    }
+  }
   enabled=true;
   for(const name of ['ram','storage','raid','docker']){
     location.hash='#'+name;

@@ -90,7 +90,7 @@ function svg(tag,attrs,text){
   return item;
 }
 
-function draw({from,to,points},unit,large) {
+function draw({from,to,points},unit,large,key) {
   const chart=byId('chart');
   chart.replaceChildren();
   const width=Math.max(254,Math.floor(chart.getBoundingClientRect().width)), height=large?400:215;
@@ -111,7 +111,7 @@ function draw({from,to,points},unit,large) {
     svg('text',{x:X(t),y:height+25,'text-anchor':i===0?'start':i===ticks?'end':'middle'},tick.format(t*1000));
   }
   const pos=p=>x(p).toFixed(2)+','+y(p[2]).toFixed(2);
-  const groups=segments(points,unit==='s');
+  const groups=segments(points,key==='uptime'||key.endsWith('_bytes'));
   const area=groups.filter(g=>g.length>1).map(g=>'M'+x(g[0])+','+height+'L'+g.map(pos).join('L')+'L'+x(g.at(-1))+','+height+'Z');
   const line=groups.map(g=>'M'+g.map(pos).join('L')+(g.length===1?'h.01':''));
   const range=points.filter(p=>p[1]&&p[3]!==p[4]).map(p=>'M'+x(p)+','+y(p[3])+'V'+y(p[4]));
@@ -210,7 +210,7 @@ function install(){
   byId('newer').onclick=()=>{offset=Math.max(0,offset-40);rows();};
   byId('table').ontoggle=()=>{if(byId('table').open)rows();};
   function redraw(){
-    if(values?.points.length)draw(values,unit,large);
+    if(values?.points.length)draw(values,unit,large,series.value);
   }
   byId('expand').onclick=()=>{
     large=!large;
