@@ -9,12 +9,14 @@ export const categories=[];
 export const shortcuts=[];
 export let samplePlayers=false;
 
-export function configure(catalog) {
+export function configure(catalog,decor) {
   const clock=catalog.find(m=>m.id==='clock');
   const view=clock?.interface;
   samplePlayers=view?.apercu_lectures===true && catalog.some(m=>
     m.id==='plex' && m.url==='https://plex.example.invalid/');
   let settings=view?.apparence;
+  // La grille autorise déjà le nouveau thème pendant la publication du catalogue.
+  if(decor!==undefined)settings={...settings,theme_decor:decor};
   appliquerDecor(settings?.theme_decor===undefined?'espace':settings.theme_decor);
   if(settings) {
     if(typeof settings.titre==='string' && settings.titre.trim()) {

@@ -10,7 +10,7 @@ const code='(async()=>{const {initialise,detailView,enregistrer,grilleModifiee}=
   source('modules.js')+'\n'+source('placement.js')+
   '\nreturn {deverrouiller,watchWidgets,checkModules,widgets,enregistrer}})()';
 
-async function fixture(status=200,open=true) {
+async function fixture(status=200,open=true,decor=null) {
   const reference=Array.from({length:37},(_,i)=>'module-'+i);
   const libres=[6,9,14,28,32];
   for(const i of libres)reference[i]=null;
@@ -46,7 +46,7 @@ async function fixture(status=200,open=true) {
       ...plan,themes:[],reste_ms:300000,valeurs:{matiere_fond:'plastique',couleur_lueur:'jaune',
       animation_fond:'pulse',animations:true,theme_decor:null}})};
     await state.wait;
-    return {status:state.status,headers:{get:k=>k==='X-Portal-Grid'?stamp:null},
+    return {status:state.status,headers:{get:k=>k==='X-Portal-Grid'?stamp:k==='X-Portal-Decor'?decor:null},
       json:()=>({positions:state.positions})};
   }
   function readPortal(){
@@ -59,7 +59,7 @@ async function fixture(status=200,open=true) {
   }
   const api=await runInNewContext(code,{document,window,Event,TextDecoder,atob,URL,AbortController,AbortSignal,
     location:{protocol:'https:',reload(){state.reloads++}},reference,readPortal,fetch,
-    completer(){},configure(){},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
+    completer(){},configure(_,v){state.decor=v},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
     appliquerPositions(p){p.forEach((key,i)=>{tiles[i].dataset.key=key});return true}
   });
   dialog.open=open;
@@ -87,6 +87,17 @@ async function fixture(status=200,open=true) {
     leave:()=>window.dispatchEvent(new Event('pagehide')),
     cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
 }
+
+test('Le décor public suit les positions dès la première lecture malgré un ancien catalogue',async()=>{
+  for(const [header,expected] of [['nature','nature'],['atelier-2','atelier-2'],['-',null],
+    ['../secret',undefined],['a,b',undefined],['a'.repeat(33),undefined],[null,undefined]]) {
+    const {state}=await fixture(200,false,header);
+    assert.equal(state.decor,expected);
+    assert.deepEqual(state.requests,[['/api/positions','GET','omit']]);
+    assert.equal(state.reloads,0);
+  }
+  assert.equal((await fixture(503,false,'nature')).state.decor,undefined);
+});
 
 test('sans service de placement, le profil historique conserve une seule lecture',async()=>{
   const f=await fixture(404,false);

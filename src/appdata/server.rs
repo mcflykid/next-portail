@@ -78,6 +78,7 @@ impl Handler {
                 return Answer {
                     body: positions.clone(),
                     grid: Some(grid.clone()),
+                    decor: Some(view.public_decor(packs).unwrap_or("-").to_owned()),
                     ..Answer::empty(200)
                 };
             }
@@ -336,6 +337,52 @@ mod tests {
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
         );
         Some(tag.to_owned())
+    }
+
+    #[test]
+    fn public_decor_follows_the_authorized_collection_and_never_the_private_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let site = std::path::Path::new("site").canonicalize().unwrap();
+        let mut packs = Collections::default();
+        packs.refresh_with_defaults(&root.path().canonicalize().unwrap(), &site);
+        let mut handler = Handler {
+            root: root.path().to_owned(),
+            key: [1; 32],
+            access: None,
+            edits: 0,
+            published: None,
+        };
+        for (requested, expected) in [("nature", "nature"), ("absent-local", "espace"), ("-", "-")]
+        {
+            if requested == "-" {
+                packs = Collections::default();
+            }
+            let mut cfg = crate::appdata::validate(EXAMPLE.as_bytes()).unwrap();
+            if requested != "-" {
+                cfg.apparence.theme_decor = requested.to_owned().try_into().unwrap();
+            }
+            let catalog = Catalog::capture(BTreeSet::new(), 1, &packs);
+            let bytes = crate::appdata::normalized(&cfg).unwrap();
+            let view = View::read(&bytes, &catalog, &[1; 32]).unwrap();
+            handler.published = Some(Published::new(catalog, view, packs.clone()));
+            for method in ["GET", "HEAD"] {
+                let answer = handler.route(&request(method, "/api/positions"));
+                let mut wire = Vec::new();
+                transport::send(&mut wire, &answer, method == "HEAD").unwrap();
+                let text = std::str::from_utf8(&wire).unwrap();
+                assert!(!text.contains("absent-local"));
+                assert_eq!(text.matches("X-Portal-Decor: ").count(), 1);
+                assert!(text.contains(&format!("X-Portal-Decor: {expected}\r\n")));
+            }
+            for slug in ["nature", "espace", "absent-local"] {
+                let path = format!("/decors/{slug}/01.webp");
+                let answer = handler.route(&request("GET", &path));
+                assert_eq!(answer.status, if slug == expected { 200 } else { 404 });
+                let mut wire = Vec::new();
+                transport::send(&mut wire, &answer, true).unwrap();
+                assert!(!String::from_utf8(wire).unwrap().contains("X-Portal-Decor"));
+            }
+        }
     }
 
     #[test]

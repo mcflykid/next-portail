@@ -434,13 +434,17 @@ async function lirePositions() {
     // Les anciennes projections statiques n'ont pas de service de placement.
     // Une indisponibilité temporaire (réseau, 5xx) conserve la prochaine tentative.
     if(response.status===404 && !attente.signal.aborted && repere===undefined)repere=null;
-    if(response.status!==200) return false;
+    if(response.status!==200) return;
     const data=await response.json();
     if(attente.signal.aborted || repere!==undefined || document.querySelector('dialog[open],dialog[data-placement],body[data-placement]') ||
-       !data || Object.keys(data).length!==1 || !appliquerPositions(data.positions))return false;
+       !data || Object.keys(data).length!==1 || !appliquerPositions(data.positions))return;
     repere=reperePublic(response);
-    return true;
-  } catch {return false} // L'ordre de référence demeure utilisable sans projection publique.
+    if(!repere)return;
+    const decor=response.headers.get('X-Portal-Decor');
+    // Un tiret indique une collection vide. Une ancienne API ne fournit aucun en-tête.
+    if(decor==='-')return null;
+    if(decor && /^[a-z][a-z0-9-]{0,31}$/.test(decor))return decor;
+  } catch {} // L'ordre de référence demeure utilisable sans projection publique.
   finally {attente.fin()}
 }
 

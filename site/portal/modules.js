@@ -43,7 +43,7 @@ async function readCatalog() {
   return 'catalog-v1\n' + text.trim().split('\n').slice(1).sort().join('\n');
 }
 
-const [initial] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
+const [initial,decor] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
   try { const spec=decode(line); return spec && spec.id!=='settings' ? spec : []; } catch { return []; }
 });
@@ -52,7 +52,7 @@ const visibles=catalog.slice();
 const locaux=new Map();
 completer(visibles,locaux);
 locaux.set('settings',{allowEmpty:true,refresh(){},detailView});
-configure(visibles);
+configure(visibles,decor);
 
 // Un composant défectueux ne doit pas masquer le lien de son application.
 export const modules=visibles;
