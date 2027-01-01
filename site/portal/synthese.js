@@ -112,7 +112,8 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
       const response=await fetch('/api/monitoring/'+route,{signal:request.signal,credentials:'same-origin',
         cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'});
       if(response.status!==200){
-        state.denied=[401,403,404,409].includes(response.status);
+        // Une révision concurrente (409) permet une nouvelle lecture au prochain relevé.
+        state.denied=[401,403,404].includes(response.status);
         throw Error();
       }
       const result=await response.json();

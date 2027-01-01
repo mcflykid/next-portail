@@ -369,6 +369,19 @@ test('Le dialogue révoque les détails privés en cas de refus, masquage et fer
   document.dispatchEvent(new Event('visibilitychange'));
   await tick();
   assert.equal(privateSnapshot(opts).uptime,800);
+  // Une publication concurrente a invalidé la lecture, pas la session.
+  deferred=Promise.resolve({status:409});
+  opts.data.observed.system++;
+  privateSnapshot(opts);
+  await tick();
+  assert.equal(privateSnapshot(opts),null);
+  assert.equal(calls.length,3);
+  deferred=null;
+  opts.data.observed.system++;
+  privateSnapshot(opts);
+  await tick();
+  assert.equal(privateSnapshot(opts)?.uptime,800);
+  assert.equal(calls.length,4);
   closed=true;
   opts.data.observed.system++;
   privateSnapshot(opts);
@@ -376,7 +389,7 @@ test('Le dialogue révoque les détails privés en cas de refus, masquage et fer
   assert.equal(privateSnapshot(opts),null);
   opts.data.observed.system++;
   assert.equal(privateSnapshot(opts),null);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,5);
   controller.abort();
   let resolve;
   deferred=new Promise(r=>resolve=r);
