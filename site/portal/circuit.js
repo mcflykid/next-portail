@@ -59,12 +59,15 @@ export function circuit() {
     parent.append(child);
     return child;
   };
-  host.querySelector('#pistes')?.remove();
-  const group=svg(host,'svg',{id:'pistes','aria-hidden':'true',focusable:'false',fill:'none',
-    'stroke-linecap':'round','stroke-linejoin':'round'});
-  host.insertBefore(group,mesh.ownerSVGElement);
-  const defs=svg(group,'defs');
-  const result=[];
+  // Garder les groupes animés pendant un redimensionnement évite de
+  // redémarrer les chenillards et de reconstruire les 36 traits du sillage.
+  let group=host.querySelector('#pistes');
+  if(!group){
+    group=svg(host,'svg',{id:'pistes','aria-hidden':'true',focusable:'false',fill:'none',
+      'stroke-linecap':'round','stroke-linejoin':'round'});
+    host.insertBefore(group,mesh.ownerSVGElement);
+  }
+  const defs=group.firstElementChild??svg(group,'defs');
   // Un décalage animé par groupe. Les traits fixes superposés partagent sa
   // phase et donnent au sillage davantage de lumière à l'approche de sa tête.
   const bands=[
@@ -74,27 +77,20 @@ export function circuit() {
   ];
   lines.forEach((cells,i)=>{
     const id='circuit-'+i;
-    const wire=svg(defs,'path',{id,d:path(cells,i===1)});
-    const distance=wire.getTotalLength(),track=svg(group,'g');
+    const wire=defs.children[i]??svg(defs,'path',{id});
+    wire.setAttribute('d',path(cells,i===1));
+    const distance=wire.getTotalLength(),track=group.children[i+1]??svg(group,'g');
     track.style.setProperty('--longueur',distance+'px');
     track.style.setProperty('--phase',[-1.2,-6.8,-3.6][i]+'s');
     // Deux passages opposés sur la piste centrale, avec la même phase,
     // la même vitesse de défilement et les douze traits déjà présents.
     const spacing=i===1 ? distance/2 : distance;
-    for(const [factor,width,opacity,tip] of bands) {
+    bands.forEach(([factor,width,opacity,tip],j)=>{
       const length=factor*step;
-      svg(track,'use',{href:'#'+id,stroke:tip?'var(--pointe)':'var(--trace)',
-        'stroke-width':width*step/124,'stroke-opacity':opacity,
-        'stroke-dasharray':length+' '+(spacing-length)});
-    }
-    let clearance=Infinity;
-    for(let d=0;d<distance;d+=2){
-      const p=wire.getPointAtLength(d);
-      const c=near(p.x,p.y);
-      const x=Math.abs(c.x-p.x),y=Math.abs(c.y-p.y);
-      clearance=Math.min(clearance,Math.max(x,x/2+Math.sqrt(3)*y/2)-50.75*Math.max(matrix.a,matrix.d));
-    }
-    result.push({distance,clearance});
+      const stroke=track.children[j]??svg(track,'use',{href:'#'+id,stroke:tip?'var(--pointe)':'var(--trace)',
+        'stroke-opacity':opacity});
+      stroke.setAttribute('stroke-width',width*step/124);
+      stroke.setAttribute('stroke-dasharray',length+' '+(spacing-length));
+    });
   });
-  return result;
 }

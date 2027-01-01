@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {apparence} from '../site/portal/lumiere.js';
+import {apparence,installer} from '../site/portal/lumiere.js';
 
 test('matières et quatre lueurs existantes, intensités fixes sans entrée de réglage',()=>{
   const gains={plastique:1,metal_texture:.79,metal_brosse:.84,carbone:1.13};
@@ -16,6 +16,51 @@ test('matières et quatre lueurs existantes, intensités fixes sans entrée de r
   const code=readFileSync('site/portal/lumiere.js','utf8');
   assert.doesNotMatch(code,/shaft\(|\.volume\b|\.metal\b|\.clock\b|location\.|localStorage/);
   assert.match(code,/drawArraysInstanced/);
+});
+
+test('la plaque éclairée suit la géométrie dans la même image, même en pause',t=>{
+  const events=new EventTarget(), frames=new Map(),layers=[];
+  let next=0,panel=false;
+  const host={dataset:{mode:'circuit'},append:n=>layers.push(n)};
+  const surfaces={};
+  const paint={setTransform(){},clearRect(){},translate(){},scale(){},stroke(){},drawImage(){},
+    createRadialGradient(){return {addColorStop(){}}},fillRect(){surfaces.width=globalThis.innerWidth}};
+  const mesh={getCTM:()=>({a:1,d:1,e:0,f:0}),childElementCount:1,
+    children:[{getAttribute:()=>'#plate-grain-0',x:{baseVal:{value:40}},y:{baseVal:{value:30}}}]};
+  const dom=Object.assign(new EventTarget(),{
+    hidden:false,body:{hasAttribute:()=>false},documentElement:{dataset:{}},
+    getElementById:()=>host,createElement:()=>({dataset:{},style:{},setAttribute(){},getContext:()=>paint}),
+    querySelector:selector=>{
+      if(selector==='#plate-mesh')return mesh;
+      if(selector==='#portal-backdrop')return host;
+      if(selector==='#plate-cell')return {getAttribute:()=>''};
+      if(selector==='main')return events;
+      if(selector==='dialog[open]')return panel;
+      return {getBoundingClientRect:()=>({x:0,y:0,width:80,height:80})};
+    }
+  });
+  const globals={document:dom,innerWidth:700,innerHeight:500,Path2D:class{},
+    MutationObserver:class{observe(){}},addEventListener:events.addEventListener.bind(events),
+    matchMedia:query=>({matches:query.includes('reduce'),addEventListener(){}}),
+    requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)};
+  const saved=Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis,globals);
+  t.after(()=>{for(const key of Object.keys(globals)){
+    if(saved[key])Object.defineProperty(globalThis,key,saved[key]);else delete globalThis[key];
+  }});
+  installer(()=> 'espace');
+  for(const frame of [...frames.values()])frame(0);
+  assert.equal(layers[0].width,700);
+  for(const width of [840,930,700]){
+    panel=width===930;
+    globalThis.innerWidth=width;
+    events.dispatchEvent(new Event('resize'));
+    events.dispatchEvent(new Event('portal-geometry'));
+    assert.equal(surfaces.width,width);
+    assert.equal(layers[0].width,width);
+    assert.equal(layers.length,1);
+    assert.equal(frames.size,0);
+  }
 });
 
 test('aucune source arbitraire et aucune animation implicite pour une image personnelle',async()=>{

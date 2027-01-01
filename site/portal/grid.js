@@ -113,7 +113,7 @@ export function initGrid(dials) {
   let pages=[],page=0,saved;
   // Les six voisins sont à la même distance. Une seule échelle pour toutes
   // les rangées, y compris les pages qui comptent moins de 31 tuiles.
-  let pending;
+  let pending,measuredWidth,measuredHeight;
   function geometry() {
     pending=0;
     const row=pages[page]?.rows[0];
@@ -135,8 +135,10 @@ export function initGrid(dials) {
     const group=pages[page];
     if(!group) return;
     const {columns,rows}=group;
-    const height=viewport.clientHeight-(pager.hidden ? 0 : 2*(pager.offsetHeight+6));
-    const maxWidth=(viewport.clientWidth-8)/columns;
+    measuredWidth=viewport.clientWidth;
+    measuredHeight=viewport.clientHeight;
+    const height=measuredHeight-(pager.hidden ? 0 : 2*(pager.offsetHeight+6));
+    const maxWidth=(measuredWidth-8)/columns;
     const margin=innerWidth>=700 && height>=650 ? Math.round(height*.072) : 8;
     const maxHeight=(height-margin)/((rows.length-1)*Math.sqrt(3)/2+2/Math.sqrt(3));
     const cap=columns<=3 && rows.length<=3 ? 208 : 154;
@@ -216,7 +218,10 @@ export function initGrid(dials) {
     }
   }
   portrait.onchange = short.onchange = arrange;
-  new ResizeObserver(resize).observe(viewport);
+  // La notification de taille peut suivre le même resize avant composition.
+  new ResizeObserver(()=>{
+    if(viewport.clientWidth!==measuredWidth || viewport.clientHeight!==measuredHeight) resize();
+  }).observe(viewport);
   viewport.addEventListener('scroll',alignPlate,{passive:true});
   window.addEventListener('resize',resize);
   arrange();

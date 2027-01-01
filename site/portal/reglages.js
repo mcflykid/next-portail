@@ -431,17 +431,13 @@ export async function enregistrer(plan,{csrf,signal}) {
 }
 
 export async function initialise() {
-  let scheduled;
   function refreshCircuit(){
-    cancelAnimationFrame(scheduled);
-    scheduled=requestAnimationFrame(()=>{
-      const host=document.getElementById('portal-backdrop');
-      if(host?.dataset.mode!=='circuit'){
-        host?.querySelector('#pistes')?.remove();
-        return;
-      }
-      circuit();
-    });
+    const host=document.getElementById('portal-backdrop');
+    if(host?.dataset.mode!=='circuit'){
+      host?.querySelector('#pistes')?.remove();
+      return;
+    }
+    circuit();
   }
   window.addEventListener('portal-grid-ready',()=>{
     window.addEventListener('portal-geometry',refreshCircuit);

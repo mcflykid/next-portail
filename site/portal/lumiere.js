@@ -292,7 +292,7 @@ export function installer(getTheme){
   }
   function render(){
     stop();
-    if(blocked())return;
+    if(document.hidden)return;
     const s=layout(apparence(getTheme(),layer.dataset));
     if(!s||contrast.matches||layer.dataset.mode==='image'){
       if(glCanvas)glCanvas.hidden=true;
@@ -313,7 +313,10 @@ export function installer(getTheme){
           glCanvas.hidden=false;raster(glCanvas,s);
           pass??=surface(gpu);pass.prepare(s);
           if(canvas)canvas.hidden=true;
-          tick(performance.now());return;
+          // Un dialogue ou l’édition suspend le mouvement, pas l’alignement.
+          if(blocked())pass.draw(s,layer.dataset.mode==='fixe'?0:seconds,point);
+          else tick(performance.now());
+          return;
         }
       }catch{gpu=null;pass=null}
     }
@@ -358,8 +361,8 @@ export function installer(getTheme){
   observer.observe(root,{attributes:true,attributeFilter:['data-motion']});
   observer.observe(layer,{attributes:true,attributeFilter:['data-material','data-mode','data-glow']});
   addEventListener('portal-appearance',visibility);
-  addEventListener('portal-geometry',queue);
-  addEventListener('resize',queue);
-  document.querySelector('main').addEventListener('scroll',queue,{passive:true});
+  // Le cœur a déjà regroupé les changements de taille et de défilement.
+  // Une deuxième attente étirerait la plaque précédente sur la nouvelle grille.
+  addEventListener('portal-geometry',render);
   visibility();
 }
