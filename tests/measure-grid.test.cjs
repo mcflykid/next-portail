@@ -69,11 +69,12 @@ test('Les deux bancs partagent les mêmes routes en lecture seule et les vrais v
   const grid=gridService(catalog('espace'),file);
   const errors=[],requests=[];
   let handler;
-  const context={routeWebSocket(){},route(_,fn){handler=fn},newPage(){
-    return {setDefaultTimeout(){},on(){},clock:{setFixedTime(){}}};
-  }};
+  const {EventEmitter}=require('node:events');
+  const page=Object.assign(new EventEmitter(),{setDefaultTimeout(){},clock:{setFixedTime(){}}});
+  const context={routeWebSocket(){},route(_,fn){handler=fn},newPage:()=>page,close:()=>page.emit('close')};
+  const browser={browserType:()=>({name:()=>'chromium'}),newContext:()=>context};
   const demo={fixtures:{timestamp:100},grid,resolve:()=>assert.fail('lecture hors du service')};
-  await localPage({newContext:()=>context},demo,'desktop',errors,(...row)=>{requests.push(row)});
+  await localPage(browser,demo,'desktop',errors,(...row)=>{requests.push(row)});
   const call=(name,method='GET')=>handler({request:()=>({url:()=>origin+name,method:()=>method}),
     fulfill:result=>result,abort:()=>false});
   const positions=await call('/api/positions'),image=await call('/decors/espace/05.webp');
@@ -87,6 +88,12 @@ test('Les deux bancs partagent les mêmes routes en lecture seule et les vrais v
   assert.equal(await call('/api/reglages'),false);
   assert.equal(await call('/decors/espace/07.webp'),false);
   assert.equal(errors.length,3);
+  page.emit('console',{type:()=>'warning',args:()=>['grille'],text:()=>'grille'});
+  assert.equal(errors.length,4);
+  assert.equal(errors.at(-1),'warning grille');
+  assert.equal(page.listenerCount('close'),1);
+  await context.close();
+  assert.equal(page.listenerCount('close'),0);
 });
 
 test('T8 garde 352 parcours avec les 21 cibles dont Réglages, et refuse une grille déplacée',()=>{
