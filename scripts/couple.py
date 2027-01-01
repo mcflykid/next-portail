@@ -143,7 +143,7 @@ def start(image, probe):
             "--tmpfs",
             "/appdata:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000,mode=0700",
             "-e",
-            "PORTAL_MODULES=clock",
+            "PORTAL_MODULES=clock,alerts",
             "-e",
             "PORTAL_SETTINGS_USER",
             "-e",
