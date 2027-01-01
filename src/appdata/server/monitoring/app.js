@@ -181,14 +181,19 @@ function install(){
     byId('filter').oninput=null;
     cleanGraph();
   }
-  function denied(){
+  function refused(code){
+    if(![401,403,404,409].includes(code))return false;
     hide();
-    status.textContent='Session terminée. Reconnectez-vous dans Réglages, puis rouvrez le monitoring.';
+    if(code===409)status.textContent='La configuration a changé. Actualisez le monitoring.';
+    else if(code===404){
+      status.textContent='Section indisponible. ';
+      if(section!=='cpu')el('a',status,'Revenir au CPU').href='#cpu';
+    }else status.textContent='Session terminée. Reconnectez-vous dans Réglages, puis rouvrez le monitoring.';
+    return true;
   }
   async function get(path,signal){
     const response=await fetch('/api/monitoring/'+path,{method:'GET',signal,cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
-    if([401,403,404,409].includes(response.status))throw Error('session');
-    if(response.status!==200)throw Error('unavailable');
+    if(response.status!==200)throw Object.assign(Error('unavailable'),{status:response.status});
     const data=await response.json();
     if(signal.aborted)throw Error();
     return data;
@@ -245,8 +250,7 @@ function install(){
       graph.hidden=false;
       redraw();
     }catch(error){
-      if(signal.aborted)return;
-      if(error.message==='session')return denied();
+      if(signal.aborted||refused(error.status))return;
       byId('empty').textContent='Historique indisponible.';
     }
   }
@@ -349,7 +353,7 @@ function install(){
     try{
       const data=await get(section,signal);
       const left=Math.floor(data.reste_ms-(performance.now()-started));
-      if(!(left>0&&left<=300000))return denied();
+      if(!(left>0&&left<=300000))return refused(401);
       timer=setTimeout(()=>{
         hide();
         status.textContent='Vue privée masquée. Actualisez pour vérifier votre session.';
@@ -396,8 +400,7 @@ function install(){
       monitor.hidden=false;
       await plot();
     }catch(error){
-      if(signal.aborted)return;
-      if(error.message==='session')return denied();
+      if(signal.aborted||refused(error.status))return;
       hide();
       status.textContent='Monitoring indisponible. Réessayez dans quelques instants.';
     }

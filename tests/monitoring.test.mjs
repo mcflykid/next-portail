@@ -124,14 +124,15 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     globalThis.fetch=original;
   });
   const calls=[];
-  let locked=false,enabled=false;
+  let locked=false,enabled=false,conflict=false;
   const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
     calls.push([url,options.credentials,options.cache]);
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
-    return {status:locked?401:200,json:async()=>metric?{from:0,to:300,points}:
+    const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
+    return {status,json:async()=>metric?{from:0,to:300,points}:
       {values:live[section],at:200,now:200,expires:300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
@@ -200,6 +201,14 @@ test('La page privée suit la section, filtre en mémoire et efface les données
       assert.equal(line.d.match(/M/g).length,key.endsWith('_bytes')?2:1,key);
     }
   }
+  // Un ancien favori RAID peut survivre au retrait de la grappe.
+  location.hash='#raid';
+  window.dispatchEvent(new Event('hashchange'));
+  await tick();
+  assert.equal(dom.monitor.hidden,true);
+  assert.match(dom.status.textContent,/indisponible/);
+  assert.doesNotMatch(dom.status.textContent,/Session terminée/);
+  assert.equal(dom.status.children[0].href,'#cpu');
   enabled=true;
   for(const name of ['ram','storage','raid','docker']){
     location.hash='#'+name;
@@ -242,6 +251,17 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(rows.children.length,1);
   assert.match(dom.coverage.textContent,/1 sur 3 · Inventaire partiel/);
   assert.equal(rows.children[0].children[2].textContent,'Inconnue');
+  conflict=true;
+  await dom.period.onchange();
+  assert.equal(dom.monitor.hidden,true);
+  assert.equal(rows.children.length,0);
+  assert.equal(dom.filter.value,'');
+  assert.match(dom.status.textContent,/configuration/i);
+  assert.doesNotMatch(dom.status.textContent,/Session terminée/);
+  conflict=false;
+  await dom.refresh.onclick();
+  assert.equal(dom.monitor.hidden,false);
+  assert.equal(rows.children.length,2);
   locked=true;
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,true);
