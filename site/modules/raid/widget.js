@@ -51,7 +51,7 @@ function drives(list,disks,stale) {
       ({standby:'En veille',stale:'SMART périmé',denied:'Accès SMART refusé',timeout:'Délai SMART dépassé',
         unsupported:'SMART non pris en charge'})[disk.smart]??'SMART indisponible';
     const name=disk.slot?'Emplacement '+disk.slot:'Disque '+(++external);
-    const label=[name,disk.model,disk.device].filter(Boolean).join(' · ');
+    const label=disk.display || [name,disk.model,disk.device].filter(Boolean).join(' · ');
     const row=node(list,'article','drive');
     const info=node(row,'div');
     const heading=node(info,'strong','',label);

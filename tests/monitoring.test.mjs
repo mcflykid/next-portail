@@ -137,7 +137,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
-       raid:'unknown',disks:[{slot:1,ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',health:null},{name:'autre',health:false}]}};
+       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',health:null},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
   await tick();
@@ -240,6 +240,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     if(name==='raid'){
       assert.equal(dom['md-column'].hidden,false);
       assert.equal(dom.overview.children[0].children[0].textContent,'Inconnu');
+      assert.equal(dom.drives.children[0].children[0].textContent,'Atlas A12 · n° 1');
       assert.deepEqual(dom.drives.children.map(row=>row.children[2].textContent),
         ['Échec','En veille','Absent','Inaccessible','Délai dépassé','Accès refusé','Non pris en charge','Périmé','Inconnu']);
     }

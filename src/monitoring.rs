@@ -86,6 +86,31 @@ pub(crate) fn smart_observation(
     }
 }
 
+// Réservé à la projection privée en mémoire. Aucun chemin, identifiant
+// de bloc, champ du fournisseur SMART ou nom de disque dans les séries.
+fn raid_disk(d: &Value) -> Value {
+    let mut row = json!({"slot":d["slot"],"state":d["state"],"ok":d["ok"],"temp":d["temp"],
+        "size":d["size"],"smart":d["smart"],"smartAt":d["smartAt"]});
+    if let (Some(slot @ 1..=1024), Some(name)) = (d["slot"].as_u64(), d["label"].as_str())
+        && matches!(d["state"].as_str(), Some("sync" | "fault" | "pending"))
+        && (2..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" _.()+-".contains(&c))
+        && name.bytes().any(|c| c.is_ascii_alphabetic())
+        && !name.split_ascii_whitespace().any(|part| {
+            let token = part.to_ascii_lowercase();
+            ["serial", "wwn", "eui.", "sn-", "0x", "unknown", "inconnu"]
+                .iter()
+                .any(|prefix| token.starts_with(prefix))
+                || (token.len() >= 12 && token.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+    {
+        row["display"] = json!(format!("{name} · n° {slot}"));
+    }
+    row
+}
+
 struct Batch {
     now: i64,
     at: i64,
@@ -281,9 +306,16 @@ impl Recorder {
         }
         if source == "volumes" && ctx.owns("volumes", "raid") {
             current["raid"] = frame["raid"].clone();
-            current["disks"]=Value::Array(frame["disks"].as_array().into_iter().flatten()
-                .filter(|d| d["state"]!="other").take(128)
-                .map(|d|json!({"slot":d["slot"],"state":d["state"],"ok":d["ok"],"temp":d["temp"],"size":d["size"],"smart":d["smart"],"smartAt":d["smartAt"]})).collect());
+            current["disks"] = Value::Array(
+                frame["disks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|d| d["state"] != "other")
+                    .take(128)
+                    .map(raid_disk)
+                    .collect(),
+            );
         }
         if source == "services"
             && ctx.owns("services", "dockhand")

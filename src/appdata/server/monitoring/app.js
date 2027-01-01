@@ -299,7 +299,7 @@ function install(){
       const labels={sync:'Synchronisé',missing:'Absent',pending:'En attente',spare:'Réserve',fault:'Défaillant'};
       for(const [i,disk] of (view.disks||[]).entries()){
         const row=el('tr',drives);
-        el('th',row,disk.slot?'Emplacement '+disk.slot:'Disque '+(i+1)).scope='row';
+        el('th',row,disk.display || (disk.slot?'Emplacement '+disk.slot:'Disque '+(i+1))).scope='row';
         if(md)el('td',row,labels[disk.state]||'Inconnu');
         el('td',row,disk.ok===false?'Échec':disk.ok===true?'Réussi':issue(disk.smart));
         el('td',row,format(disk.temp,'°C'));

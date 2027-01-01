@@ -90,6 +90,10 @@ fn smart(ctx: &Context, now: i64) -> Result<Vec<Value>> {
         // contradiction seul un échec récent est concluant.
         let mut disk = if let Some(at) = checked {
             let mut item = row;
+            // Une source de transition n’est pas propriétaire du nom matériel.
+            if let Some(attrs) = item.as_object_mut() {
+                attrs.remove("model");
+            }
             item["_checked"] = json!(at);
             item
         } else {
@@ -413,6 +417,62 @@ mod tests {
             ("dev-sda/slot", "0"),
         ] {
             fs::write(md.join(file), value).unwrap();
+        }
+    }
+
+    #[test]
+    fn raid_model_follows_the_actual_block_only_in_the_private_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        seed(root, "md0");
+        let md = root.join("md0/md");
+        fs::write(md.join("raid_disks"), "6").unwrap();
+        for (index, (member, disk, model)) in [
+            ("sda", "sda", "Atlas   A12"),
+            ("sdb1", "sdb", "Atlas A12"),
+            ("nvme0n1p2", "nvme0n1", "Mini SSD 2"),
+            ("sdc", "sdd", "Mauvais disque"),
+            ("sde", "sde", "wwn-00000000deadbeef"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let device = root.join(disk);
+            fs::create_dir_all(device.join("device")).unwrap();
+            fs::write(device.join("device/model"), model).unwrap();
+            fs::write(device.join("device/serial"), "PRIVE").unwrap();
+            let entry = md.join(format!("dev-{member}"));
+            fs::create_dir_all(&entry).unwrap();
+            fs::write(entry.join("state"), "in_sync").unwrap();
+            fs::write(entry.join("slot"), index.to_string()).unwrap();
+            let block = if member.ends_with(['1', '2']) {
+                let part = device.join(member);
+                fs::create_dir(&part).unwrap();
+                fs::write(part.join("partition"), "1").unwrap();
+                part
+            } else {
+                device
+            };
+            std::os::unix::fs::symlink(block, entry.join("block")).unwrap();
+        }
+        let mut ctx = Context::mock(200, |_, _| Err("offline"));
+        ctx.blocks = Some(root.to_owned());
+        ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+        let mut frame = collect(&ctx, root, 200).unwrap();
+        let mut recorder = crate::monitoring::Recorder::start(root);
+        recorder.observe(&ctx, "volumes", &mut frame, 200, 30);
+        let cached = ctx.cache_get("monitoring.live.volumes").unwrap();
+        let disks = cached["disks"].as_array().unwrap();
+        assert_eq!(disks.len(), 6);
+        assert_eq!(disks[0]["display"], "Atlas A12 · n° 1");
+        assert_eq!(disks[1]["display"], "Atlas A12 · n° 2");
+        assert_eq!(disks[2]["display"], "Mini SSD 2 · n° 3");
+        assert!(disks[3..].iter().all(|d| d["display"].is_null()));
+        assert_eq!(disks[5]["state"], "missing");
+        for marker in [
+            "PRIVE", "wwn-", "Mauvais", "sda", "nvme", "device", "serial",
+        ] {
+            assert!(!cached.to_string().contains(marker));
         }
     }
 

@@ -717,6 +717,62 @@ mod tests {
     }
 
     #[test]
+    fn private_monitoring_raid_names_require_a_session_and_never_enter_history() {
+        let (root, state, cookie, _) = fixture();
+        let now = jiff::Timestamp::now().as_second();
+        // La démo simulée accepte des disques fictifs. Tester ici la projection
+        // gérée, en soumettant directement la trame, sans appeler de collecteur.
+        let mut ctx = crate::Context::network();
+        ctx.active = Some(Arc::new(["raid".to_owned()].into()));
+        ctx.appdata = Some(Default::default());
+        let mut frame = json!({"raid":"healthy","disks":[
+            {"state":"sync","slot":1,"label":"Atlas A12","device":"sda","serial":"secret","wwn":"secret"},
+            {"state":"fault","slot":2,"label":"serial-1234"},
+            {"state":"missing","slot":3,"label":"Ancien disque"},
+            {"state":"pending","slot":4,"label":"/dev/sdx"},
+            {"state":"sync","slot":5,"label":"5698cdef12344567"},
+            {"state":"other","slot":6,"label":"Autre système"}],
+            "_monitoring":{"raid.synced":1}});
+        let mut recorder = crate::monitoring::Recorder::start(root.path());
+        recorder.observe(&ctx, "volumes", &mut frame, now, 30);
+        drop(recorder);
+        let public = crate::public::project(&ctx, &frame);
+        assert!(public.get("disks").is_none());
+        assert!(!public.to_string().contains("Atlas"));
+        let db = std::fs::read(root.path().join(FILE)).unwrap();
+        assert!(!db.windows(5).any(|s| s == b"Atlas"));
+        let mut get = request("GET", "/api/monitoring/raid");
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 401);
+        get.headers.push(("Cookie".into(), cookie));
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 404);
+        state
+            .lock()
+            .unwrap()
+            .published
+            .as_mut()
+            .unwrap()
+            .catalog
+            .active
+            .insert("raid".into());
+        let answer = serve(&state, &ctx.cache, &get, || {});
+        assert_eq!(answer.status, 200);
+        let body = String::from_utf8(answer.body).unwrap();
+        let data: Value = serde_json::from_str(&body).unwrap();
+        let disks = data["disks"].as_array().unwrap();
+        assert_eq!(disks.len(), 5);
+        assert_eq!(disks[0]["display"], "Atlas A12 · n° 1");
+        assert!(disks[1..].iter().all(|d| d["display"].is_null()));
+        for private in [
+            "sda", "secret", "wwn", "serial", "Ancien", "Autre", "/dev/", "5698",
+        ] {
+            assert!(!body.contains(private));
+        }
+        get.path = "/api/monitoring/storage".into();
+        let storage = serve(&state, &ctx.cache, &get, || {});
+        assert!(!String::from_utf8(storage.body).unwrap().contains("Atlas"));
+    }
+
+    #[test]
     fn private_monitoring_inventory_is_ephemeral_and_scoped_to_dockhand() {
         use crate::monitoring::Recorder;
         let (root, state, cookie, _) = fixture();

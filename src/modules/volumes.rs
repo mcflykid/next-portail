@@ -53,6 +53,48 @@ fn label(s: &str) -> String {
         .take(80)
         .collect()
 }
+// Le modèle suit le lien du membre md. Ne jamais associer une partition
+// à un autre disque en déduisant simplement son nom de son numéro.
+fn member_model(entry: &Path, name: &str, parent: Option<&str>) -> Option<String> {
+    use crate::monitoring::linux::text;
+    let block = entry.join("block");
+    let device = if block.is_symlink() {
+        let target = fs::canonicalize(block).ok()?;
+        if target.file_name()? != name {
+            return None;
+        }
+        if let Some(parent) = parent {
+            let disk = target.parent()?;
+            if !target.join("partition").is_file() || disk.file_name()? != parent {
+                return None;
+            }
+            disk.join("device")
+        } else {
+            target.join("device")
+        }
+    } else {
+        block.join("device")
+    };
+    let model = label(&text(&device.join("model"), 96)?);
+    if model.is_empty() {
+        return None;
+    }
+    if let Some(vendor) = text(&device.join("vendor"), 24) {
+        let brand = vendor.trim();
+        if !matches!(brand, "" | "ATA" | "NVMe" | "SCSI")
+            && brand
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b' ')
+            && !model
+                .to_ascii_lowercase()
+                .starts_with(&brand.to_ascii_lowercase())
+        {
+            return Some(format!("{brand} {model}"));
+        }
+    }
+    Some(model)
+}
+
 fn round(n: f64) -> f64 {
     (n * 10.).round() / 10.
 }
@@ -141,8 +183,8 @@ fn scan_array(md: &Path) -> Option<Array> {
         let parent = parent_device(&name, &e.path());
         if device(&name) || parent.is_some() {
             member["device"] = json!(name);
-            if let Some(model) = read(&e.path().join("block/device/model")) {
-                member["label"] = json!(label(&model))
+            if let Some(model) = member_model(&e.path(), &name, parent.as_deref()) {
+                member["label"] = json!(model);
             }
             if let Some(size) =
                 read(&e.path().join("block/size")).and_then(|s| s.parse::<u64>().ok())
