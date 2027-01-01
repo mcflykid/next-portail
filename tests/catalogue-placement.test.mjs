@@ -261,7 +261,7 @@ test('aucun rechargement sans changement ou en quittant la page',async()=>{
   }
 });
 
-test('Seedbox utilise le logo personnel de C411 affiché sans changer de destination',()=>{
+test('Seedbox et le lien C411 conservent leurs icônes et leurs destinations propres',()=>{
   const builtin='/modules/c411/c411.svg';
   const site={id:'c411-site',icon:'c411-site.svg',customIcon:'custom-0123456789abcdef.svg'};
   const service={id:'c411',icon:'c411.svg',url:'https://seedbox.example.invalid/'};
@@ -275,10 +275,11 @@ test('Seedbox utilise le logo personnel de C411 affiché sans changer de destina
   };
   assert.equal(image([service]).src,builtin);
   assert.equal(image([service,{...site,customIcon:undefined}]).src,builtin);
-  const shared=image([site,service]);
-  assert.equal(shared.src,'/modules/c411-site/'+site.customIcon);
-  shared.onerror();
-  assert.equal(shared.src,builtin);
+  assert.equal(image([site,service]).src,builtin);
+  assert.equal(image([service,site],site).src,'/modules/c411-site/'+site.customIcon);
+  const own=image([service,site],{...service,customIcon:'custom-fedcba9876543210.png'});
+  own.onerror();
+  assert.equal(own.src,builtin);
   assert.equal(image([service,site],{...service,customIcon:'custom-fedcba9876543210.png'}).src,
     '/modules/c411/custom-fedcba9876543210.png');
   assert.equal(service.url,'https://seedbox.example.invalid/');
