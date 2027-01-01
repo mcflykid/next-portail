@@ -118,7 +118,6 @@ function draw({from,to,points},unit,large,key) {
   for(const [kind,path] of [['area',area],['range',range],['line',line]])if(path.length)svg('path',{class:kind,d:path.join(' ')});
   const marker=svg('circle',{r:5,class:'mark'});
   const cursor=byId('cursor'),tip=byId('tooltip');
-  cursor.max=String(points.length-1);
   let shown=-1;
   function show(i) {
     if(i===shown)return;
@@ -142,7 +141,7 @@ function draw({from,to,points},unit,large,key) {
     tip.hidden=false;
   };
   chart.onpointerleave=()=>{tip.hidden=true;};
-  show(points.length-1);
+  show(Number(cursor.value));
 }
 
 export function filtered(containers,query){
@@ -239,6 +238,10 @@ function install(){
       byId('legend').textContent=stamp(values.from)+' – '+stamp(values.to-1)+' · '+zone+
         (values.points.some(p=>p[1])?' · Moyennes horaires et étendue min.–max. Les heures incomplètes restent isolées.':' · Les interruptions de mesure restent visibles.');
       offset=0;
+      // Seule une nouvelle série repart de la dernière mesure.
+      const cursor=byId('cursor');
+      cursor.max=String(values.points.length-1);
+      cursor.value=cursor.max;
       graph.hidden=false;
       redraw();
     }catch(error){

@@ -166,9 +166,20 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   dom.cursor.oninput();
   assert.equal(writes,2);
   assert.match(dom.cursor['aria-valuetext'],/15 %/);
+  dom.cursor.value='1';
+  dom.cursor.oninput();
+  const chosen=dom.reading.textContent;
+  for(const pressed of ['true','false']){
+    dom.expand.onclick();
+    assert.equal(dom.expand['aria-pressed'],pressed);
+    assert.equal(Number(dom.cursor.value),1);
+    assert.equal(dom.reading.textContent,chosen);
+    assert.equal(dom.cursor['aria-valuetext'],chosen);
+  }
   dom.period.value='60d';
   await dom.period.onchange();
   assert.equal(calls.at(-1)[0],'/api/monitoring/cpu/busy/60d');
+  assert.equal(Number(dom.cursor.value),2);
   location.hash='#storage';
   window.dispatchEvent(new Event('hashchange'));
   await tick();
