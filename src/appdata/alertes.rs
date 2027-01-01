@@ -310,6 +310,34 @@ mod tests {
     }
 
     #[test]
+    fn hiding_a_volume_keeps_incomplete_service_coverage_visible_and_unactionable() {
+        let dir = temp();
+        let mut d = Display::open(dir.path()).unwrap();
+        let source = Some([3; 32]);
+        let mut s = nas();
+        s.modules.push(Module::new("airvpn"));
+        let mut first = incident(&s, 3);
+        d.project(dir.path(), source, &mut first);
+        let id = d.entries[0]["id"].as_str().unwrap().to_owned();
+        apply(&mut d, dir.path(), &id, true).unwrap();
+
+        let input = json!({"timestamp":1090, "observed":{"vpn":1090,"dsm":1090},
+            "status":{"airvpn":{"state":"partial","attempt":1090,"lastSuccess":1090},
+                      "dsm":{"state":"fresh","attempt":1090,"lastSuccess":1090}},
+            "vpn":"healthy", "dsm":{"cpu":8,"ram":11,"volume":{
+                "total":100_000_000_000_u64,"free":3_000_000_000_u64}}});
+        let mut r = report::build(&input, &s, &first);
+        assert_eq!(r["_incidentCodes"], json!(["nas_free", null]));
+        d.project(dir.path(), source, &mut r);
+        assert_eq!(r["report"]["level"], "unknown");
+        assert_eq!(r["report"]["incidents"].as_array().unwrap().len(), 1);
+        assert_eq!(r["report"]["incidents"][0]["module"], "airvpn");
+        assert_eq!(d.entries.len(), 1);
+        assert_eq!(d.entries[0]["id"], id);
+        assert_eq!(d.entries[0]["masquee"], true);
+    }
+
+    #[test]
     fn nas_acknowledgement_survives_restart_without_silencing_incidents() {
         let dir = temp();
         let root = dir.path();

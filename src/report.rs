@@ -717,7 +717,12 @@ pub(crate) fn update(
     // La fraîcheur date la dernière vérification des faits et des détails,
     // indépendamment de la dernière reformulation de la synthèse.
     report["summary"] = json!(cache.summary);
+    // Seuls les incidents suivis peuvent être acquittés. Conserver un emplacement
+    // nul pour les autres lignes afin de ne pas décaler les décisions du propriétaire.
+    let codes: Vec<_> = problems
+        .iter()
+        .map(|r| memory.get(r.code).map(|_| r.code))
+        .collect();
     json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,
-        "occurrences":occurrences,"legacy":legacy,
-        "_incidentCodes":problems.iter().map(|r|r.code).collect::<Vec<_>>()})
+        "occurrences":occurrences,"legacy":legacy,"_incidentCodes":codes})
 }
