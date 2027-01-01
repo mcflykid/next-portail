@@ -43,6 +43,13 @@ release_step() {
   esac
   if test "$FAILURE" = "$1"; then exit "$2"; fi
 }
+same_engine() {
+  if test "$DUAL/$DOCKER_DEFAULT_PLATFORM" = 1/linux/amd64; then
+    test "$DOCKER_CONTEXT" = invité
+  else
+    test "$DOCKER_CONTEXT" = banc-fictif
+  fi
+}
 proof_id() {
   case "$DOCKER_CONTEXT/$DOCKER_DEFAULT_PLATFORM" in
     banc-fictif/linux/amd64) echo sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
@@ -142,7 +149,7 @@ case "$name $1" in
           ln -s "$HOME/initial" "$file"
         fi
         if test "$2" = image; then
-          test "$DOCKER_CONTEXT" = banc-fictif
+          same_engine
           echo "id=$(proof_id)"
           echo config=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           echo layers=11
@@ -311,16 +318,18 @@ case "$name $1" in
       release_step resolution 66
     fi ;;
   'docker buildx')
+    if test "$2" = version; then exit 0; fi
     if test "$2" = inspect; then
       echo 'Driver: docker'
-      if test "$FAILURE" = builder; then
+      test "$3" = "$DOCKER_CONTEXT"
+      if test "$FAILURE" = builder || test "$FAILURE/$DOCKER_CONTEXT" = builder-guest/invité; then
         echo 'Endpoint: autre'
       else
-        echo 'Endpoint: banc-fictif'
+        echo "Endpoint: $DOCKER_CONTEXT"
       fi
     else
       test "$2" = build
-      test "$DOCKER_CONTEXT" = banc-fictif
+      same_engine
       arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
       shift 2
       test "$1" = --builder
@@ -339,7 +348,11 @@ case "$name $1" in
     case "$2" in
       inspect)
         test "$3" = "next-portail:verify-$revision-$arch"
-        if test "$#" -gt 3; then
+        same_engine
+        if test "\${5-}" = '{{.Id}}'; then
+          if test "$FAILURE" = identity; then echo changé; else proof_id; fi
+          release_step "identité-$arch" 72
+        elif test "$#" -gt 3; then
           echo "$DOCKER_DEFAULT_PLATFORM"
           release_step "plateforme-$arch" 69
         else
@@ -349,7 +362,7 @@ case "$name $1" in
       save)
         test "$3" = -o
         test "$5" = "next-portail:verify-$revision-$arch"
-        test "$DOCKER_CONTEXT" = banc-fictif
+        same_engine
         echo "save-$arch" > "$4"
         case "$FAILURE" in
           save-HUP) kill -HUP "$PPID" ;;
@@ -357,16 +370,19 @@ case "$name $1" in
           save-TERM) kill -TERM "$PPID" ;;
         esac
         release_step "save-$arch" 71 ;;
-      load)
-        test "$DOCKER_CONTEXT" = invité
-        test "$3" = -i
-        test "$(cat "$4")" = save-amd64
-        release_step chargement 72 ;;
+      load) exit 99 ;;
       *) exit 96 ;;
     esac ;;
   'docker '*)
     if test "$FAILURE" = final || test "$FAILURE" = builder || test "$DUAL" = 1; then
-      case "$1" in version|compose) exit 0 ;; esac
+      case "$1" in
+        version)
+          if test "$DOCKER_CONTEXT" = invité && test "$FAILURE" != architecture; then
+            echo linux/amd64
+          else echo linux/arm64; fi
+          exit 0 ;;
+        info|compose) exit 0 ;;
+      esac
     fi
     exit 27 ;;
   'sh -n'|'sh scripts/browser.sh') exec /bin/sh "$@" ;;
@@ -659,21 +675,35 @@ const checks = [
   ['format-sonde',73],['clippy-sonde',26],['rust-sonde',75],['node',52],['ressources',76],
   ['metadata',50],['notices',53],['compilation',51],['binary',54],
   ['exemples',57],['version',55],['security',62],['moving',58],['honeycomb',89],['windows',90],['moving-alerts',59],['t8',60],
-  ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
-  ['save-amd64',71],['inventaire-banc-fictif-amd64',81],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
-  ['id-invité-amd64',56],['référence-invité-amd64',63],['smoke-invité-amd64',64],
+  ['construction-amd64',68],['inspect-invité-amd64',70],['plateforme-amd64',69],
+  ['save-amd64',71],['inventaire-invité-amd64',81],['id-invité-amd64',56],['identité-amd64',72],
+  ['référence-invité-amd64',63],['smoke-invité-amd64',64],
   ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
-  ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],
+  ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],['identité-arm64',72],
   ['référence-banc-fictif-arm64',63],['smoke-banc-fictif-arm64',64],
   ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['head-final',67]
 ];
 const controls = result => [...result.trace.matchAll(/^contrôle (\S+)$/gm)].map(match=>match[1]);
 
-test('deux bancs, l’image transférée est contrôlée avant chaque répétition',t=>{
+for(const failure of ['builder-guest','architecture','identity']){
+  test('un banc amd64 incohérent bloque avant la recette · '+failure,t=>{
+    const result=fixture(t,failure,{dual:true})('--release');
+    assert.equal(result.code,1,result.err);
+    assert.doesNotMatch(result.trace,/image load|sh scripts\/smoke|docker push|imagetools create/);
+    if(failure==='identity')assert.equal(controls(result).at(-1),'identité-amd64');
+    else assert.doesNotMatch(result.trace,/docker buildx build|cargo check/);
+    assert.deepEqual(result.files,['sentinelle']);
+  });
+}
+
+test('deux bancs, chaque image est construite, exportée et vérifiée sur son propre moteur',t=>{
   const result=fixture(t,'',{dual:true})('--release');
   assert.equal(result.code,0,result.err);
   assert.deepEqual(result.files,['sentinelle']);
   assert.deepEqual(controls(result),checks.map(([name])=>name));
+  assert.match(result.trace,/docker buildx build --builder invité --platform linux\/amd64/);
+  assert.match(result.trace,/docker buildx build --builder banc-fictif --platform linux\/arm64/);
+  assert.doesNotMatch(result.trace,/docker image load/);
   assert.doesNotMatch(result.trace,/docker push|imagetools create/);
 });
 for (const [index,[failure,code]] of checks.entries()) {
@@ -694,7 +724,7 @@ for (const failure of ['rapport-absent','rapport-remplacé','rapport-lien','inve
   test('un inventaire inutilisable bloque les essais et l’envoi · '+failure,t=>{
     const result=fixture(t,failure,{dual:true})('--release');
     assert.equal(result.code,1,result.err);
-    assert.ok(controls(result).includes('inventaire-banc-fictif-amd64'));
+    assert.ok(controls(result).includes('inventaire-invité-amd64'));
     assert.doesNotMatch(result.trace,/image load|sh scripts\/reference|docker push|imagetools create/);
     assert.deepEqual(result.files,['sentinelle']);
   });
@@ -788,7 +818,7 @@ for (const args of [['--push'],['--push','--release'],['--push','HEAD'],['--secu
 }
 
 for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
-  for (const stage of ['chargement','référence-invité-amd64','smoke-invité-amd64','rotation-invité-amd64','rehearse-invité-amd64']) {
+  for (const stage of ['identité-amd64','référence-invité-amd64','smoke-invité-amd64','rotation-invité-amd64','rehearse-invité-amd64']) {
     test('F11, le sous-shell interrompt la recette sur '+signal+' à '+stage,t=>{
       const result=fixture(t,stage+'-'+signal,{dual:true})('--release');
       assert.equal(result.code,code,result.err);

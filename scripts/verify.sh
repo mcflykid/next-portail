@@ -39,15 +39,28 @@ if [ "$release" = 1 ]; then
   command -v docker >/dev/null || { echo "Banc Docker requis." >&2; exit 1; }
   # Le choix du banc est local. Aucune connexion par défaut à un hôte distant.
   : "${NEXT_TEST_DOCKER_CONTEXT:?Indiquer explicitement le contexte Docker de test isolé}"
-  unset DOCKER_HOST BUILDX_BUILDER
+  unset DOCKER_HOST BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM
+  check_builder() (
+    export DOCKER_CONTEXT="$1"
+    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+    if [ "$#" = 2 ]; then test "$platform" = "$2"; fi
+    builder=$(docker buildx inspect "$DOCKER_CONTEXT")
+    printf '%s\n' "$builder" | awk -v expected="$DOCKER_CONTEXT" '
+      $1=="Driver:" && $2=="docker" { local_driver=1 }
+      $1=="Endpoint:" { count++; if ($2==expected) matched=1 }
+      END { exit !(local_driver && count==1 && matched) }
+    '
+    echo "Moteur de test $platform"
+    docker version --format 'Docker client={{.Client.Version}} serveur={{.Server.Version}}'
+    docker info --format 'Stockage={{.Driver}}'
+    docker buildx version
+    printf '%s\n' "$builder" | awk '/^Driver:|^BuildKit version:/ {print $1, $NF}'
+  )
   export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_CONTEXT"
-  docker version >/dev/null
-  builder=$(docker buildx inspect "$DOCKER_CONTEXT")
-  printf '%s\n' "$builder" | awk -v expected="$DOCKER_CONTEXT" '
-    $1=="Driver:" && $2=="docker" { local_driver=1 }
-    $1=="Endpoint:" { count++; if ($2==expected) matched=1 }
-    END { exit !(local_driver && count==1 && matched) }
-  '
+  check_builder "$DOCKER_CONTEXT"
+  if [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
+    check_builder "$NEXT_TEST_DOCKER_AMD64_CONTEXT" linux/amd64
+  fi
   docker compose --env-file .env.example config --quiet
 fi
 
@@ -173,6 +186,11 @@ if [ "$release" = 1 ]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   for arch in amd64 arm64; do
+    # Construire, exporter et exécuter sur le même moteur, sans transfert.
+    DOCKER_CONTEXT="$NEXT_TEST_DOCKER_CONTEXT"
+    if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
+      DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
+    fi
     image="next-portail:verify-$revision-$arch"
     export DOCKER_DEFAULT_PLATFORM="linux/$arch"
     build="$evidence/build-$arch.json"
@@ -190,20 +208,14 @@ if [ "$release" = 1 ]; then
       "$evidence/$arch.spdx.json" > "$evidence/$arch.proof"
     tested=$(sed -n 's/^id=//p' "$evidence/$arch.proof")
     test -n "$tested"
-    # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
     (
       # Le sous-shell réinitialise les pièges, y compris pour un signal qui
       # ne touche que lui. Le parent garde le nettoyage des archives.
       trap 'exit 129' HUP
       trap 'exit 130' INT
       trap 'exit 143' TERM
-      if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
-        export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
-        docker image load -i "$archive"
-        docker image inspect "$image" > "$evidence/guest.json"
-        tested=$(node scripts/evidence.mjs id "$archive" "$build" "$evidence/guest.json" \
-          "$arch" "$revision" "$version")
-      fi
+      current=$(docker image inspect "$image" --format '{{.Id}}')
+      test "$current" = "$tested"
       sh scripts/reference.sh
       sh scripts/smoke.sh "$image" "$tested"
       sh scripts/rotation.sh "$image" "$tested"
