@@ -197,8 +197,9 @@ export function checkDistribution(bytes = readFileSync) {
     'Version de Next Sonde ou dépendance non couverte par les notices Rust');
   const build = bytes('sonde/Dockerfile').toString().replaceAll('\r\n','\n');
   const probeBases = build.split('\n').filter(line => /^ *FROM\s/i.test(line));
-  requireThat(probeBases.length===2 && probeBases[0]===from[0] &&
-    probeBases[1]==='FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf' &&
+  requireThat(probeBases.length===4 && probeBases[0]===from[0] &&
+    probeBases[1]==='FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base' &&
+    probeBases[2]==='FROM base AS tools' && probeBases[3]==='FROM base' &&
     /^RUN apk add --no-cache smartmontools=7\.5-r0 && test -x \/usr\/sbin\/smartctl$/m.test(build) &&
     sha(bytes('tools/sources/sonde/packages.tsv'))===probePackages &&
     sha(bytes(probeNotice.path))===probeNotice.sha256 && doc.includes(']('+probeNotice.path+')') &&

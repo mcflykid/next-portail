@@ -27,7 +27,7 @@ Une mesure non attestée reste indisponible. Tout montage supplémentaire exige 
 
 ## Construction locale
 
-Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buildx build --pull --load --provenance=false -f sonde/Dockerfile -t next-sonde:local .`. L’image utilise l’index multiarchitecture épinglé d’Alpine 3.24.4 et le paquet smartmontools 7.5-r0. La construction vérifie la présence de `/usr/sbin/smartctl` sans exécuter de commande sur un disque. Garder les attributs de licence et les sources correspondantes de l’image de la sonde séparés de l’inventaire du Portail. Le nom local est réservé au banc. Utiliser uniquement une image vérifiée par empreinte pour une configuration réelle.
+Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buildx build --pull --load --provenance=false -f sonde/Dockerfile -t next-sonde:local .`. L’image utilise l’index multiarchitecture épinglé d’Alpine 3.24.4 et le paquet smartmontools 7.5-r0. La construction conserve le lecteur `/usr/sbin/smartctl`, la base des modèles de disque, les bibliothèques nécessaires et la traçabilité APK. Les fichiers d’administration de smartd, la mise à jour des modèles et le journal de construction Alpine restent hors de l’image finale. Aucun disque n’est consulté pendant cette étape. Garder les attributs de licence et les sources correspondantes de l’image de la sonde séparés de l’inventaire du Portail. Le nom local est réservé au banc. Utiliser uniquement une image vérifiée par empreinte pour une configuration réelle.
 
 ## Configuration privée du banc
 

@@ -8,10 +8,26 @@ COPY src/monitoring/physical.rs src/monitoring/
 ENV RUSTFLAGS="-Cstrip=symbols --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN cargo build --release --locked --manifest-path sonde/Cargo.toml --bin next-portail-smart
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
+FROM base AS tools
 RUN apk add --no-cache smartmontools=7.5-r0 && test -x /usr/sbin/smartctl
+# Garder la base APK pour la traçabilité, sans service smartd ni mise à jour.
+# Même couche de lecture à provenance identique, quel que soit le jour du build.
+RUN mkdir -p /suite/etc/apk /suite/lib/apk /suite/usr/lib /suite/usr/sbin /suite/usr/share/smartmontools \
+ && cp /etc/apk/world /suite/etc/apk/ \
+ && cp -a /lib/apk/db /suite/lib/apk/ \
+ && cp -a /usr/lib/libgcc_s.so.1 /usr/lib/libstdc++.so.6* /suite/usr/lib/ \
+ && cp /usr/sbin/smartctl /suite/usr/sbin/ \
+ && cp /usr/share/smartmontools/drivedb.h /suite/usr/share/smartmontools/ \
+ && find /suite -exec touch -h -t 200001010000 {} +
+
+FROM base
+COPY --link --from=tools /suite/ /
 COPY --from=builder --chmod=0555 /build/sonde/target/release/next-portail-smart /usr/local/bin/next-sonde
 COPY --chmod=0444 LICENSE licenses/cargo.txt licenses/rust/rust-runtime.txt \
     licenses/alpine-3.24.4-NOTICE.txt licenses/alpine-3.24.4-sonde-NOTICE.txt /usr/share/licenses/next-sonde/
+LABEL org.opencontainers.image.title="Next Sonde" \
+      org.opencontainers.image.source="https://github.com/mcflykid/next-portail" \
+      org.opencontainers.image.licenses="Apache-2.0"
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/next-sonde"]

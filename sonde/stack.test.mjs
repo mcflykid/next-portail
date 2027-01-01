@@ -73,7 +73,13 @@ test('construction de la sonde sans configuration, secret ni code du portail web
     '!licenses/alpine-3.24.4-NOTICE.txt','!licenses/alpine-3.24.4-sonde-NOTICE.txt']);
   const build=text('sonde/Dockerfile');
   assert(!/curl|wget|socket|privileged|sys_admin|rawio|\/dev\/|EXPOSE|--mount|--network=host/i.test(build));
-  assert.match(build,/^FROM alpine:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/m);
+  assert.match(build,/^FROM base AS tools$/m);
+  assert.match(build,/^FROM base\nCOPY --link --from=tools \/suite\/ \/$/m);
+  const selected=build.split('RUN mkdir -p /suite/')[1]?.split('FROM base\n')[0]||'';
+  assert.match(selected,/cp \/usr\/sbin\/smartctl \/suite\/usr\/sbin\//);
+  assert.match(selected,/\/usr\/share\/smartmontools\/drivedb\.h/);
+  assert.doesNotMatch(selected,/smartd|update-smart|\/usr\/sbin\/\*/);
+  assert.match(build,/^FROM alpine:\d+\.\d+\.\d+@sha256:[0-9a-f]{64} AS base$/m);
   assert.match(build,/^RUN apk add --no-cache smartmontools=\d+\.\d+(?:\.\d+)?-r\d+ && test -x \/usr\/sbin\/smartctl$/m);
   assert.match(build,/licenses\/alpine-3\.24\.4-NOTICE\.txt licenses\/alpine-3\.24\.4-sonde-NOTICE\.txt/);
   assert.match(build,/USER 1000:1000\nENTRYPOINT \["\/usr\/local\/bin\/next-sonde"\]/);
