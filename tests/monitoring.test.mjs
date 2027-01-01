@@ -169,6 +169,20 @@ test('La page privée suit la section, filtre en mémoire et efface les données
       assert.equal(dom.overview.children.at(-1).children[0].textContent,'Accès refusé');
       assert(!dom.series.children.some(n=>n.value.startsWith('root')));
       assert.equal(dom.series.children.find(n=>n.value==='data_free').textContent,'Images · libre');
+      dom.series.value='data_free';
+      await dom.series.onchange();
+      const last=calls.length;
+      document.hidden=true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('hashchange'));
+      await tick();
+      const cached=dom.series.children.some(n=>n.textContent.includes('Images'));
+      assert.deepEqual([cached,dom.metric.textContent,calls.length-last,dom.monitor.hidden],[false,'',0,true]);
+      document.hidden=false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await tick();
+      assert.equal(dom.series.value,'data_free');
+      assert.equal(dom.period.value,'60d');
     }
     if(name==='raid'){
       assert.equal(dom['md-column'].hidden,false);
@@ -190,6 +204,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.status.textContent,/Session terminée/);
   assert.equal(dom.filter.value,'');
   assert.equal(dom.filter.oninput,null);
+  for(const name of ['metric','source','series','sections']){
+    assert.equal(dom[name].children.length,0);
+    assert.equal(dom[name].textContent,'');
+  }
   for(const n of [rows,dom.drives,dom.values,dom.chart,dom.overview,dom.channels,dom.boot,dom['smart-date']])assert.equal(n.children.length,0);
 });
 

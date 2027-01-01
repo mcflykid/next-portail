@@ -298,9 +298,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
         }
         [section, metric, period] if allowed(section, metric) && permitted(metric) => {
             if *section == "docker"
-                && !cache.get("monitoring.live.services").is_some_and(|v| {
-                    v["expires"].as_i64().is_some_and(|t| t > now) && v["containers"].is_array()
-                })
+                && !live(cache, "services", now).is_some_and(|v| v["containers"].is_array())
             {
                 return Err(503);
             }
@@ -670,6 +668,13 @@ mod tests {
         assert_eq!(data["containers"][0]["name"], "only-private");
         get.path = "/api/monitoring/docker/total/1h".into();
         assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 200);
+        ctx.cache.put(
+            "monitoring.live.services",
+            json!({"at":now+120,"expires":now+240,"containers":[]}),
+            60,
+            None,
+        );
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 503);
         ctx.cache.invalidate("monitoring.live.services");
         let revoked = serve(&state, &ctx.cache, &get, || {});
         assert_eq!(revoked.status, 503);

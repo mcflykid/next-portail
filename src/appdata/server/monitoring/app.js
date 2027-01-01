@@ -150,7 +150,7 @@ export function filtered(containers,query){
 function install(){
   const monitor=byId('monitor'),status=byId('status'),series=byId('series'),period=byId('period');
   const graph=byId('graph'),tip=byId('tooltip'),chart=byId('chart');
-  let section,values,unit,timer,expiry,request,update,offset=0;
+  let section,selected,values,unit,timer,expiry,request,update,offset=0;
   let large=false;
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   function cleanGraph(){
@@ -166,6 +166,8 @@ function install(){
     request?.abort();
     clearTimeout(timer);
     clearTimeout(expiry);
+    if(series.value)selected=series.value;
+    for(const id of ['metric','source','series','sections'])byId(id).replaceChildren();
     monitor.hidden=true;
     status.textContent='';
     byId('overview').replaceChildren();
@@ -328,11 +330,13 @@ function install(){
     }
   }
   async function load(){
+    if(document.hidden)return hide();
     const id=location.hash.slice(1);
     const next=Object.hasOwn(sections,id)?id:'cpu';
-    const old=section===next ? series.value : '';
-    section=next;
     hide();
+    const old=section===next ? selected : '';
+    selected='';
+    section=next;
     const signal=controller();
     const started=performance.now();
     status.textContent='Lecture des mesures…';
