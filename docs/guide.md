@@ -2,7 +2,7 @@
 
 [Accueil](../README.fr.md) · [Modules](../README.fr.md#modules) · [Compose](../compose.yaml) · [Variables](../.env.example) · [Sauvegarde et restauration](restauration.md)
 
-Ce guide décrit la cible **0.4.0**. Vérifiez la version de votre image avant d’appliquer ces réglages. La 0.3.0 reste une étape de développement.
+Ce guide décrit la cible **0.5.0** en préparation. Vérifiez la version de votre image avant d’appliquer ces réglages. La 0.3.0 reste une étape de développement.
 
 ## Première installation
 

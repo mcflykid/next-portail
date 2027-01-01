@@ -17,9 +17,9 @@ L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. N
 | --- | --- | --- |
 | ![Météo sur téléphone](docs/weather.png) | ![Quatre bibliothèques de démonstration](docs/previews/bookorbit.png) | ![Bilan public de démonstration](docs/previews/alerts.png) |
 
-**Une image, un conteneur.** Rust collecte et filtre les données. Caddy sert le portail en français. La consultation est anonyme et chaque visiteur voit les mêmes informations. Par défaut, seul l’hôte y accède. Pour un portail public, choisissez les informations à partager avant de configurer le proxy HTTPS. L’accès aux [Réglages privés](docs/guide.md#accès-privé-aux-réglages) demande une connexion distincte.
+**Un conteneur par défaut.** Le profil facultatif [Next Sonde](docs/sonde.md) isole la lecture du matériel. Rust collecte et filtre les données. Caddy sert le portail en français. La consultation est anonyme et chaque visiteur voit les mêmes informations. Par défaut, seul l’hôte y accède. Pour un portail public, choisissez les informations à partager avant de configurer le proxy HTTPS. L’accès aux [Réglages privés](docs/guide.md#accès-privé-aux-réglages) demande une connexion distincte.
 
-Cette branche prépare la **0.4.0**. Les captures ci-dessus illustrent la démo précédente. Suivez les instructions de la version installée.
+Cette branche prépare la **0.5.0**. Le [Monitoring détaillé](docs/guide.md#monitoring-du-serveur) partage la session des Réglages. Les captures ci-dessus illustrent la démo précédente. Suivez les instructions de la version installée.
 
 ## Installation
 
@@ -44,7 +44,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Ouvrez [le portail local](http://127.0.0.1:8080). Les relevés et les destinations sont fictifs. La grille 0.4.0 compte 37 positions, dont l’horloge centrale. Horloge, Météo, Alertes et Réglages ont un liseré jaune permanent. La démo garde les modifications privées désactivées. Ajoutez [Alertes](docs/modules/alerts.md) à la liste `modules` du fichier `config.yaml` généré pour produire le bilan.
+Ouvrez [le portail local](http://127.0.0.1:8080). Les relevés et les destinations sont fictifs. La grille de démonstration compte 37 positions, dont l’horloge centrale. Horloge, Météo, Alertes et Réglages ont un liseré jaune permanent. La démo garde les modifications privées désactivées. Ajoutez [Alertes](docs/modules/alerts.md) à la liste `modules` du fichier `config.yaml` généré pour produire le bilan.
 
 Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
