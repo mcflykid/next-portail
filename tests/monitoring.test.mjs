@@ -499,3 +499,30 @@ test('Ciel • composition du cadran, prévision unique et Lune nommée sans dou
   assert.deepEqual(text('tonight').map(([,s])=>s),['Ce soir','Indisponible']);
   assert.deepEqual(text('sun').map(([,s])=>s),[view.progress,view.schedule]);
 });
+
+test('Horloge • un seul rendu par minute et rattrapage au retour de veille',async t=>{
+  globalThis.document={documentElement:{dataset:{zone:'Europe/Paris'}},hidden:false};
+  t.mock.timers.enable({apis:['Date','setInterval'],now:Date.parse('2026-12-31T22:59:30Z')});
+  const clock=await import('../site/modules/clock/widget.js');
+  t.after(()=>{clock.suspend();delete globalThis.document});
+  const hour={},day={},dial={querySelector:()=>hour};
+  let voice,writes=0;
+  clock.dialView({button:{
+    querySelector:k=>k==='.dial'?dial:day,
+    getAttribute:()=>voice,setAttribute:(_,v)=>{voice=v;writes++}
+  }});
+  assert.equal(hour.textContent,'23:59');
+  assert.match(voice,/jeudi 31 décembre 2026/);
+  t.mock.timers.tick(29000);
+  assert.equal(writes,1);
+  t.mock.timers.tick(1000);
+  assert.equal(hour.textContent,'00:00');
+  assert.match(day.textContent,/1 janv/);
+  assert.match(voice,/vendredi 1 janvier 2027/);
+  clock.suspend();
+  t.mock.timers.tick(125000);
+  assert.equal(writes,2);
+  clock.resume();
+  assert.equal(hour.textContent,'00:02');
+  assert.equal(writes,3);
+});

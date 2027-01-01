@@ -139,6 +139,7 @@ nav [data-key=myelectricaldata] .caption {
 }
 nav [data-key=clock] .caption {
   --compact-label:clamp(6.6px,calc(var(--size)*.12),8px);
+  top:64%;
   white-space:nowrap;letter-spacing:-.04em
 }
 nav .bubble:has(.monogram) .caption {

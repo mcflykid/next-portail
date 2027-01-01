@@ -21,6 +21,7 @@ function face(button) {
     const capitalized=label[0].toLocaleUpperCase('fr')+label.slice(1);
     if(hours.textContent!==value) hours.textContent=value;
     if(calendar.textContent!==capitalized) calendar.textContent=capitalized;
+    return 'Horloge · '+value+' · '+date.format(now);
   };
 }
 
@@ -38,10 +39,14 @@ export function resume() {
 export function dialView({button}) {
   if(tick) return;
   const update=face(button);
+  let minute,label;
   tick=()=>{
-    const now=new Date();
-    update(now);
-    button.setAttribute('aria-label','Horloge · '+time.format(now)+' · '+date.format(now));
+    const now=Date.now(),current=Math.floor(now/60000);
+    if(minute!==current){
+      label=update(now);
+      minute=current;
+    }
+    if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
   };
   resume();
 }
