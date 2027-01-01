@@ -25,6 +25,10 @@ Charger un complément modifie aussi les variables du Portail. Pour renoncer au 
 
 Une mesure non attestée reste indisponible. Tout montage supplémentaire exige une décision préalable et une réduction démontrée de la surface d’accès.
 
+## Choisir l’image
+
+Dans les [versions du projet](https://github.com/mcflykid/next-portail/releases), relever les deux empreintes d’index Linux pour la même révision. L’étiquette du Portail porte le numéro de version, celle de la sonde le préfixe `sonde-` suivi du même numéro. Dans `PORTAL_SONDE_IMAGE`, utiliser `ghcr.io/mcflykid/next-portail@sha256:` suivi des 64 chiffres hexadécimaux de l’index de la sonde. L’étiquette `latest` désigne uniquement le Portail. En l’absence d’empreinte vérifiée, garder la composition sans sonde. Consulter les [notices et les deux archives de sources](../THIRD_PARTY.md).
+
 ## Construction locale
 
 Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buildx build --pull --load --provenance=false -f sonde/Dockerfile -t next-sonde:local .`. L’image utilise l’index multiarchitecture épinglé d’Alpine 3.24.4 et le paquet smartmontools 7.5-r0. La construction conserve le lecteur `/usr/sbin/smartctl`, la base des modèles de disque, les bibliothèques nécessaires et la traçabilité APK. Les fichiers d’administration de smartd, la mise à jour des modèles et le journal de construction Alpine restent hors de l’image finale. Aucun disque n’est consulté pendant cette étape. Garder les attributs de licence et les sources correspondantes de l’image de la sonde séparés de l’inventaire du Portail. Le nom local est réservé au banc. Utiliser uniquement une image vérifiée par empreinte pour une configuration réelle.

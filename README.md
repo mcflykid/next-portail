@@ -19,7 +19,7 @@ Check the free space on your NAS, browse this morning’s new films, or see when
 
 **One container by default.** The optional [Next Sonde](docs/sonde.md) profile isolates hardware access. Rust filters readings and Caddy serves the French interface. Visitors share the same anonymous view. The optional **Réglages** panel requires a separate sign-in. Access is limited to the host by default. Review the public data before enabling an HTTPS reverse proxy.
 
-This branch targets **0.5.0**. [Detailed monitoring](docs/guide.md#monitoring-du-serveur) shares the settings session. The screenshots above show the earlier demo. Use the instructions that match your installed release.
+In **0.5.0**, [detailed monitoring](docs/guide.md#monitoring-du-serveur) shares the settings session. The screenshots above show the earlier demo. Use the instructions that match your installed release.
 
 ## Installation
 

@@ -24,7 +24,7 @@ La [bibliothèque standard, les objets de liaison et musl](licenses/rust/rust-ru
 
 La [notice Alpine](licenses/alpine-3.24.4-NOTICE.txt) couvre les 32 [paquets](https://pkgs.alpinelinux.org/) de la base finale et deux bibliothèques nécessaires à la construction de BusyBox. Les deux architectures utilisent les mêmes versions. Pour obtenir les sources, les [recettes Alpine](https://github.com/alpinelinux/aports), les correctifs et les réglages de compilation, y compris ceux de [BusyBox](https://busybox.net/license.html), télécharger l’archive de la version qui correspond à l’image.
 
-La cible 0.5.0 est en préparation. Le lien ci-dessous est réservé à sa future publication. Les sources du Portail conservent la même empreinte que pour la 0.4.0. Elles ne couvrent pas les paquets supplémentaires de Next Sonde.
+Les deux archives de la version 0.5.0 doivent être jointes à sa préversion publique. Les sources du Portail conservent la même empreinte que pour la 0.4.0. Pour Next Sonde, conserver également le complément décrit plus bas.
 
 - [Sources Alpine 3.24.4 pour Next Portail 0.5.0](https://github.com/mcflykid/next-portail/releases/download/v0.5.0/alpine-3.24.4-sources.tar) · 82 585 600 octets, pour Linux amd64 et arm64.
 - SHA-256 `36b766d8b177c258fb621fe93cf2f6eddfdccdd82ff4adb751f2d0b57b40fdd3`.

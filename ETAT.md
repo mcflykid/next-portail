@@ -1,8 +1,10 @@
-# Préparation isolée 0.5.0
+# Candidat 0.5.0
 
-Le travail sur la signature et la lumière de la remise `b010b3e`, issue de `9bf3fb9`, a été repris sur la copie de banc `801c62b` avec Réglages et Monitoring. Les preuves de l’ancienne remise restent attachées à leur révision. La version d’application est celle de la base provisoire. Aucune publication 0.5.0.
+Base publiée [v0.4.0](https://github.com/mcflykid/next-portail/releases/tag/v0.4.0), révision `eb01ccaf12a3c95e8620e0ef518012fa40f1046c`. La [référence de retour](scripts/rollback-release.json) identifie les deux images de cette version. Le [prototype](scripts/previous-release.json) reste une source distincte pour la migration historique.
 
-Les lots ciblés utilisent des données fictives et des dossiers privés temporaires. Voir [les critères 0.5](TESTS.md#qualification-isolée-050) avant le rapprochement sur le SHA 0.4.0 publié. Les résultats du banc local ne valident ni la chaîne de construction du runner, ni les droits sur l’hôte, ni une migration réelle. Le point 0.4 de P1 reste ci-dessous.
+Sur un premier banc ARM64, la configuration, le schéma principal et les positions ont été vérifiés à la migration, à la restauration puis au retour à l’image publiée. Le banc a vérifié la perte de la sonde, les refus anonymes et la révocation. L’essai utilise des données fictives, sans accès matériel. Il reste à qualifier le matériel et la portée des mesures chez chaque exploitant avant remplacement d’une source existante.
+
+Suivre la [qualification isolée](TESTS.md#qualification-isolée-050) sur la révision candidate et les contrôles protégés sur la révision intégrée. Seule la [procédure de publication](CONTRIBUTING.md#publier-une-version) établit la disponibilité des images. Le point 0.4.0 ci-dessous est historique.
 
 ---
 
