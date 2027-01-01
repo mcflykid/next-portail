@@ -22,7 +22,7 @@ for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
   files.set('/'+path.relative(root,file),file);
 }
 const {timestamp}=JSON.parse(read('cadrans.json'));
-const demo={fixtures:{timestamp},resolve(url) {
+const demo={fixtures:{timestamp},nativeFrames:reflection,resolve(url) {
   const target=new URL(url);
   if(target.origin===origin) return files.get(target.pathname==='/'?'/index.html':target.pathname);
 }};

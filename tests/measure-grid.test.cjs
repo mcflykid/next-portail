@@ -65,6 +65,29 @@ test('Les natifs persistent, le thème nul laisse la matière et une absence ren
   assert.throws(()=>gridService(catalog('../prive'),file));
 });
 
+test('Diagnostic du mouvement, seule la date de la démo doit être figée',async()=>{
+  const {runInNewContext}=require('node:vm');
+  const {EventEmitter}=require('node:events');
+  const native={performance:{},setTimeout(){},requestAnimationFrame(){},cancelAnimationFrame(){}};
+  const globals={...native};
+  const page=Object.assign(new EventEmitter(),{
+    setDefaultTimeout(){},
+    clock:{setFixedTime(){assert.fail('Cette horloge remplace aussi les trames du navigateur')}},
+    addInitScript(fn,at){runInNewContext('('+fn.toString()+')('+at+')',globals)}
+  });
+  const context={routeWebSocket(){},route(){},newPage:()=>page,close(){}};
+  const browser={browserType:()=>({name:()=>'chromium'}),newContext:()=>context};
+  const demo={fixtures:{timestamp:100},nativeFrames:true,grid:{}};
+  await localPage(browser,demo,'desktop',[],()=>{});
+  for(const [name,value] of Object.entries(native))assert.equal(globals[name],value);
+  const clock=globals.Date;
+  assert.equal(clock.now(),100000);
+  assert.equal(+new clock(),100000);
+  assert.equal(clock(),new Date(100000).toString());
+  assert.equal(+new clock(0),0);
+  assert.equal(+new clock('2027-01-01T00:00:00Z'),clock.UTC(2027,0,1));
+});
+
 test('Les deux bancs partagent les mêmes routes en lecture seule et les vrais volumes',async()=>{
   const grid=gridService(catalog('espace'),file);
   const errors=[],requests=[];

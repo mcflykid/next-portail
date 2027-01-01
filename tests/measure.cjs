@@ -723,7 +723,18 @@ async function localPage(browser, demo, viewport, errors, requestStarted, device
       if (readbacks) console.log('NP_WEBGL '+JSON.stringify({engine,viewport,readbacks}));
     });
     page.on('requestfailed', request => errors.push('Échec ' + request.resourceType() + ' ' + request.failure()?.errorText));
-    await page.clock.setFixedTime(clock);
+    // L’horloge Playwright remplace aussi requestAnimationFrame par un minuteur.
+    // Les diagnostics de trajectoire exigent la chronologie native du rendu.
+    if(demo.nativeFrames) {
+      await page.addInitScript(at=>{
+        const now=()=>at;
+        globalThis.Date=new Proxy(Date,{
+          apply:DateClass=>new DateClass(at).toString(),
+          construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[at],ctor),
+          get:(target,key,receiver)=>key==='now'?now:Reflect.get(target,key,receiver)
+        });
+      },clock.getTime());
+    } else await page.clock.setFixedTime(clock);
     return {page, context, touch};
   } catch (e) {
     await context.close();
