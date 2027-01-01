@@ -23,6 +23,6 @@ nav button[data-key=alerts] .bubble .orbit, nav button[data-key=alerts] .dial b 
 }
 @media(orientation:landscape) and (max-height:360px) {
   .alerts-actions {align-content:start;margin:5px 0 0}
-  .alerts-actions:has(+ .report-groups[data-page=""] [data-primary]) {grid-area:1/2/3/3;margin:0}
+  .alerts-actions:has(+ .report-groups[data-page=""] [data-primary]) {grid-area:2/2/4/3;margin:0}
   .alerts-actions button::before {display:none}
 }

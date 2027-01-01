@@ -443,9 +443,7 @@ async function rehearse() {
     const stable = raw=>JSON.parse(raw).files.split('\n').filter(line=>!line.endsWith('  ./portail.sqlite3')).join('\n');
     check(stable(after) === stable(original) && JSON.stringify(JSON.parse(after).stack) === JSON.stringify(JSON.parse(original).stack));
   }
-  phase = 'retour arrière 0.1.0';
-  const rollback = await restore(old,'rollback');
-  await start(previous,rollback.data,rollback.dir);
+  phase = 'intégrité des originaux et des sauvegardes';
   check(await snapshot(previous,oldData,oldDir) === await inspect(old));
   check(await snapshot(candidate,modernData,dir) === await inspect(current));
   await checkImages();
@@ -482,7 +480,7 @@ async function main() {
       process.exitCode = 1;
     }
   }
-  if (!process.exitCode) console.log(platform+' : migration, deux restaurations et retour arrière vérifiés.');
+  if (!process.exitCode) console.log(platform+' · Migration depuis '+prior.version+' vers '+version+' et deux restaurations de '+version+' vérifiées.');
 }
 main();
 NODE

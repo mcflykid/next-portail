@@ -346,11 +346,18 @@ dialog .report-link {min-height:28px;color:#a8daff}
   .report-groups:not([data-page=""]) .report-group {border-top:0}
   .report:has(> .report-groups[data-page=""] [data-primary]) {
     display:grid;grid-template-columns:minmax(0,1.4fr) minmax(164px,1fr);
-    grid-template-rows:auto minmax(0,1fr) auto;column-gap:12px
+    grid-template-rows:auto auto minmax(0,1fr) auto;column-gap:12px
+  }
+  /* Le titre occupe sa propre ligne. Un titre sur deux lignes dans la
+     colonne étroite priverait le conseil d'incident de sa zone de lecture. */
+  .report-intro:has(~ .report-groups[data-page=""] [data-primary]) {display:contents}
+  .report-intro h3 {grid-column:1/-1}
+  @container(max-width:420px) {
+    .report-intro:has(~ .report-groups[data-page=""] [data-primary]) h3 {font-size:16px}
   }
   .report-groups[data-page=""]:has([data-primary]) {display:contents}
-  .report-groups[data-page=""] [data-primary] {grid-area:2/1/4/2;border-top:0}
-  .report-groups[data-page=""]:has([data-primary]) .report-index {grid-area:3/2}
+  .report-groups[data-page=""] [data-primary] {grid-area:3/1/5/2;border-top:0}
+  .report-groups[data-page=""]:has([data-primary]) .report-index {grid-area:4/2}
   .report-navigation {padding-block:2px}
   dialog .report-back {font-size:12px;padding-inline:6px}
   .report-navigation:has(.report-back) {flex-wrap:wrap}

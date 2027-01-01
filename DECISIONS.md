@@ -4,7 +4,9 @@ Les exigences fonctionnelles restent dans [SPEC](SPEC.md). Ce journal explique l
 
 ## 2026-12-31 · Passage direct à la 0.4.0
 
-Les arbitrages suivants remplacent les points incompatibles des étapes 0.2.0 et 0.3.0 conservées ci-dessous. La référence de retour reste la 0.1.0 installée, avec ses données et son image identifiées en privé.
+Les arbitrages suivants remplacent les points incompatibles des étapes 0.2.0 et 0.3.0 conservées ci-dessous.
+
+**1er janvier 2027 · premier point de restauration.** Le prototype 0.1.0 fournit les données de départ de la migration. On conserve ses fichiers, ses sauvegardes et ses références d’image. Le premier retour en service à éprouver repose sur l’image immuable, la pile et les données de la 0.4.0. Le contrôle porte sur le démarrage effectif des copies restaurées et l’intégrité des originaux. Aucun redémarrage du prototype ne conditionne la livraison.
 
 - Garder une grille de 37 positions indépendante du nombre de modules activés. Les réservations privées évitent de déplacer les services lors d’un retrait. Le menu contextuel de Réglages conserve les raccourcis déjà publics et leurs protections.
 - Servir les lectures publiques et le panneau privé via Caddy et le collecteur Rust sur un socket local. Aucun port de gestion supplémentaire. L’origine HTTPS et la paire de connexion proviennent de `.env` à la création du conteneur. Le service géré en mode réseau reste seul autorisé à accepter les modifications.

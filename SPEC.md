@@ -4,7 +4,7 @@ L’objectif est un tableau de bord public francophone, fluide et configurable, 
 
 ## Priorité 0.4.0 · 31 décembre 2026
 
-La livraison visée passe directement de la 0.1.0 à la 0.4.0. Les critères suivants priment sur les choix historiques de la 0.3.0. Conserver les fenêtres, les gestes applicables, les collectes, les protections et les maquettes validées.
+La livraison migre les données du prototype 0.1.0 directement vers la 0.4.0. Cette dernière devient la première référence de restauration après vérification sur copie. Les critères suivants priment sur les choix historiques de la 0.3.0. Conserver les fenêtres, les gestes applicables, les collectes, les protections et les maquettes validées.
 
 - Une grille unique de 37 positions, rangées 4-5-6-7-6-5-4 et espacement radial de référence de 9,3 à 8 px. Sur téléphone en portrait, utiliser 3-4-5-4-5-4-5-4-3 dans le même ordre de lecture. Horloge fixe au centre. Horloge, Météo, Alertes et Réglages ont un liseré jaune et restent présents. Conserver les autres couleurs.
 - Les cases libres et réservées sont purement décoratives en consultation, sans cadre, halo, survol ni action. Les tuiles fonctionnelles gardent le reflet du cadre. Réutiliser les quatre matières, l’onde issue de l’horloge derrière les tuiles, Circuit et la lueur intérieure de 20 s. Proposer le jaune par défaut, le bleu, le rouge et le vert. Préserver le mouvement réduit.

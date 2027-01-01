@@ -12,7 +12,7 @@ Pour chaque ligne, reproduire l’écart par un test ciblé sur copie, constater
 
 ## Intégration 0.4.0
 
-Préparer une seule livraison depuis la 0.1.0. Rapprocher chaque lot du SHA exact retenu. E16a désigne la base d’intégration de développement. Les anciens lots de publication ci-dessous sont historiques. Suivre la [procédure de revue et de version](docs/procedure-04.md) et les [critères de recette](TESTS.md#recette-intégrée-040).
+Préserver les données du prototype 0.1.0. Migrer sur copie et vérifier la première restauration applicative sur la 0.4.0. Rapprocher chaque lot du SHA exact retenu. E16a désigne la base d’intégration de développement. Les anciens lots de publication ci-dessous sont historiques. Suivre la [procédure de revue et de version](docs/procedure-04.md) et les [critères de recette](TESTS.md#recette-intégrée-040).
 
 | Lot | Contrôle indépendant attendu |
 |---|---|

@@ -118,7 +118,7 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
-      - name: Éprouver l’image native et son retour arrière
+      - name: Éprouver l’image native, la migration et les deux restaurations
         run: |
           VERSION=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
           candidate="next-portail:verify-$GITHUB_SHA-$ARCH"

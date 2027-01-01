@@ -12,7 +12,7 @@
 |---|---|
 | Chaque PR | Tests déterministes du lot et de ses interfaces, y compris les refus et les cas dégradés. |
 | Cœur, accès ou données | Étendre aux modules dépendants, aux droits, à la révocation, aux données publiques et privées, aux interactions et aux anciens formats concernés. |
-| Candidat à la livraison | Recette complète sur AMD64 et ARM64, installation neuve, migration depuis la version prise en charge, confidentialité des sorties, sauvegarde et retour arrière réellement exercé. |
+| Candidat à la livraison | Recette complète sur AMD64 et ARM64, installation neuve, migration depuis le prototype 0.1.0, confidentialité des sorties, sauvegarde et démarrage sur copie restaurée de la 0.4.0. |
 
 Sur GitHub, exécuter sur Ubuntu avec WebKit et Chromium les tests obligatoires des gestes et des données. Publier séparément pour chaque moteur le verdict du diagnostic provisoire de rendu et de cadence. Un échec du diagnostic reste visible et ne bloque pas la PR. Une mesure absente ne vaut jamais réussite. Lier le [ticket de réactivation nº 7](https://github.com/mcflykid/next-portail/issues/7), les conditions de reproduction et les critères de retour au contrôle obligatoire. Séparer les latences du pilote distant des temps mesurés dans le navigateur. Conserver les seuils de la recette représentative sur Mac et sur le banc Linux.
 
@@ -30,5 +30,5 @@ Mesurer aussi la fluidité et la performance du banc. Conserver les rapports, m�
 
 - **0.4.0** pour les nouvelles fonctionnalités. **0.4.1** pour un correctif de la 0.4.0. **1.0.0** pour la première version stable. Ensuite, incrémenter la version majeure en cas de rupture de compatibilité.
 - Protéger les tags de version et les rendre immuables. Promouvoir uniquement les artefacts vérifiés, identifiés par empreinte, sans reconstruction. Publier après accord explicite.
-- Conserver par version un dossier de preuves avec SHA intégré, revue, exécutions CI, empreintes des images et de leur index, résultats, procédure de migration et preuve du retour arrière. Séparer les sauvegardes privées des preuves partageables. Exclure secrets, journaux bruts et données réelles.
+- Conserver par version un dossier de preuves avec SHA intégré, revue, exécutions CI, empreintes des images et de leur index, résultats, procédure de migration et preuve de démarrage après restauration. La première référence de reprise est la 0.4.0. Les données du prototype sont conservées pour la migration. Séparer les sauvegardes privées des preuves partageables. Exclure secrets, journaux bruts et données réelles.
 - Avant la bascule, identifier l’image précédente par empreinte et vérifier la sauvegarde restaurable des données et réglages. En cas d’échec, appliquer la procédure répétée sur banc, contrôler l’accès et l’intégrité des données, puis consigner le résultat.

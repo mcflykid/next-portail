@@ -435,6 +435,15 @@ async function landscapeMessages(browser,name) {
     await step(page,'Incidents').tap();
     await read('rotation-incident',report.incidents[1].text,'incidents');
     await read('rotation-suite',report.incidents[1].advice,'incidents','aside');
+    // Dans le petit cadre, un titre plus long peut aussi repousser le
+    // conseil sous le pagineur. Vérifier la lecture après le changement.
+    await step(page,'Incidents',false).tap();
+    report.level=report.incidents[0].level='warning';
+    report.title='Un point demande votre attention';
+    install(state,report);
+    await refresh(page);
+    await page.getByRole('heading',{name:report.title,exact:true}).waitFor();
+    await read('rotation-attention',report.incidents[0].advice,'incidents','aside');
     await close(page);
   },{mock:true,reduced:true});
 }

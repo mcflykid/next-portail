@@ -366,7 +366,7 @@ function fakeRehearsal(candidate) {
   };
   const version = fs.readFileSync('Cargo.toml','utf8').match(/^version = "([^"]+)"$/m)[1];
   const volumes = new Map(), containers = new Map();
-  let active, serial=0, step=0, after=false, signaled=false, retry=false;
+  let active, oldOriginal, modernOriginal, serial=0, step=0, after=false, signaled=false, retry=false;
   const newId = () => (++serial).toString(16).padStart(64,'0');
   const options = {ReadonlyRootfs:true,NetworkMode:'none',Privileged:false,CapDrop:['ALL'],
     SecurityOpt:['no-new-privileges:true']};
@@ -383,7 +383,7 @@ function fakeRehearsal(candidate) {
     if (!legacy && change('unsafe-image-volume')) item.Config.Volumes = {'/host':{}};
     if (!legacy && change('tag-'+step)) item.Id = bad;
     if (!legacy && change('descriptor')) item.Descriptor.digest = bad;
-    if (legacy && step === 5 && change('labels')) item.Config.Labels = {};
+    if (legacy && step === 4 && change('labels')) item.Config.Labels = {};
     if (!legacy && step === 4 && change('candidate-labels')) item.Config.Labels['org.opencontainers.image.version'] = '0.1.0';
     return [item];
   }
@@ -431,17 +431,22 @@ function fakeRehearsal(candidate) {
     if (cmd.includes('cp -a')) {
       const selection = cmd.match(/cp -a (.*) \/out\//)[1];
       const target = volumes.get(c.Mounts[1].Name).files;
+      if (selection === '.' && data.has('versions.json')) trace('prototype-copy');
       for (const name of selection === '.' ? data : selection.split(' ')) target.add(name);
     } else if (cmd.includes('/out/nouveautes.json')) {
       volumes.get(c.Mounts[1].Name).files.add('nouveautes.json');
     } else if (cmd.includes('/out/themes/jardin')) {
       const target = volumes.get(c.Mounts[1].Name).files;
+      modernOriginal = target;
       target.add('themes/jardin/theme.yaml');
       for (let n=1;n<=36;n++) target.add('themes/jardin/'+String(n).padStart(2,'0')+'.webp');
       if (change('missing-decor')) target.delete('themes/jardin/36.webp');
     } else if (cmd.includes('sha256sum')) {
       return [...data].sort().map(key => {
-        const mutated = step===4 && key==='themes/jardin/theme.yaml' && change('changed-theme');
+        const mutated = step===4 && (
+          (key==='themes/jardin/theme.yaml' && change('changed-theme')) ||
+          (data===oldOriginal && key==='cadrans.json' && change('changed-prototype')) ||
+          (data===modernOriginal && key==='config.yaml' && change('changed-modern')));
         return (mutated ? 'b' : 'a').repeat(64)+'  ./'+key;
       }).join('\n');
     } else if (cmd.includes('base64')) {
@@ -469,7 +474,7 @@ function fakeRehearsal(candidate) {
       if (a[1] === 'inspect') return [{Name:last,Driver:'local',
         Options:change('volume-bind') ? {o:'bind',type:'none',device:'/synthetic'} :
           change('volume-malformed') ? [] : null,Labels:{
-        'next-portail.test':(step === 5 && change('foreign-volume')) ||
+        'next-portail.test':(step === 4 && change('foreign-volume')) ||
           (step === 1 && change('foreign-helper')) ? 'other' : volumes.get(last).label
       }}];
       if (a[1] === 'rm') {
@@ -502,6 +507,13 @@ function fakeRehearsal(candidate) {
       if (svc.pull_policy !== 'never' || svc.network_mode !== 'none') throw Error();
       const Name = cfg.volumes.copy.name;
       const data = volumes.get(Name).files;
+      if (legacy) {
+        oldOriginal ??= data;
+        trace('boot-prototype');
+      } else if (data.has('themes/jardin/theme.yaml')) {
+        const dir = require('node:path').dirname(a[a.indexOf('--env-file')+1]);
+        trace(fs.existsSync(dir+'/../previous/Caddyfile') ? 'boot-with-caddy' : 'boot-without-caddy');
+      } else trace('boot-migration');
       const names = legacy ? ['.next-portal-rust','cadrans.json','versions.json'] :
         ['.portal.lock','config.yaml','portail.sqlite3'];
       for (const name of names) data.add(name);
@@ -542,6 +554,7 @@ function fakeRehearsal(candidate) {
       return helper(item);
     }
     if (a[0] === 'exec') {
+      if (last === '--health') trace('health-'+step);
       if (last.endsWith('/cadrans.json')) return {failures:{},status:{plex:{state:'unconfigured'}}};
       if (last.endsWith('/api/positions')) {
         const positions = Array(37).fill(null);
@@ -607,30 +620,36 @@ for (const mode of ['classic','containerd']) {
   test('répétition complète simulée avec '+mode, t => {
     const result = run(t,'rehearse',mode);
     assert.equal(result.status,0,result.stderr+result.trace.slice(-5));
-    assert(result.stdout.includes('retour arrière vérifiés'));
-    assert.equal(result.trace.filter(k => k.startsWith('service-')).length,5);
+    assert.deepEqual(result.trace.filter(k => k.startsWith('boot-')),
+      ['boot-prototype','boot-migration','boot-without-caddy','boot-with-caddy']);
+    assert.equal(result.trace.filter(k => k === 'prototype-copy').length,1);
+    assert.deepEqual(result.trace.filter(k => k.startsWith('health-')),['health-1','health-2','health-3','health-4']);
+    assert.equal(result.trace.filter(k => k.startsWith('service-')).length,4);
+    const version = fs.readFileSync('Cargo.toml','utf8').match(/^version = "([^"]+)"$/m)[1];
+    assert.equal(result.stdout.trim(),'linux/arm64 · Migration depuis 0.1.0 vers '+version+' et deux restaurations de '+version+' vérifiées.');
     assert(result.trace.includes('helper'));
     assert.equal(result.trace.filter(k => k === 'helper').length,result.trace.filter(k => k === 'start-helper').length);
     assert.equal(result.trace.filter(k => k === 'volume').length,result.trace.filter(k => k === 'removed').length);
-    assert.equal(result.trace.filter(k => k === 'clean').length,result.trace.filter(k => k === 'helper').length+5);
+    assert.equal(result.trace.filter(k => k === 'clean').length,result.trace.filter(k => k === 'helper').length+4);
   });
 }
 
 for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifest-service-1',
   'image-service-2','manifest-service-2','tag-2','image-helper','manifest-helper','image-finished',
-  'manifest-finished','exit','start','create','tag-5','labels','candidate-labels','after','writable',
+  'image-service-3','manifest-service-3','image-service-4','manifest-service-4',
+  'manifest-finished','exit','start','create','tag-4','labels','candidate-labels','after','writable',
   'inspect-helper','inspect-service','index-classic','unsafe-image-volume','extra-write','duplicate-target',
   'cap-helper','cap-service','host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
   'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
   'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
   'bad-create-id','pre-origin-schema','wrong-version','enabled-settings','missing-decor',
-  'changed-theme','unrestored-order','unrestored-theme','unrestored-art']) {
+  'changed-prototype','changed-modern','changed-theme','unrestored-order','unrestored-theme','unrestored-art']) {
   test('la répétition bloque et nettoie les ressources du banc · '+failure, t => {
     const result = run(t,'rehearse',failure);
     assert.equal(result.status,1);
     assert(result.trace.includes('fault'),result.trace.slice(-5).join());
     assert(!result.trace.includes('unexpected'));
-    assert(!result.stdout.includes('retour arrière vérifiés'));
+    assert.equal(result.stdout,'');
     assert.equal(result.trace.filter(k => k === 'volume').length,result.trace.filter(k => k === 'removed').length);
     const launched = result.trace.filter(k => k === 'helper' || k.startsWith('service-')).length;
     assert.equal(result.trace.filter(k => k === 'clean').length,launched);

@@ -1,8 +1,10 @@
 # Sauvegarder, migrer et restaurer Next Portail
 
-[Guide](guide.md) · [Compose](../compose.yaml) · [Référence 0.1.0](../scripts/previous-release.json) · [Recette sur copie](../scripts/rehearse.sh)
+[Guide](guide.md) · [Compose](../compose.yaml) · [Prototype 0.1.0](../scripts/previous-release.json) · [Recette sur copie](../scripts/rehearse.sh)
 
 **Gardez toujours trois ensembles séparés** pendant une opération. Le premier est l’installation arrêtée, le deuxième sa sauvegarde vérifiée et le troisième la copie de travail. Ne démarrez jamais un collecteur sur la sauvegarde. Toute bascule doit pouvoir revenir à l’image, à la pile et aux données d’une même date.
+
+**La 0.4.0 est le premier point de restauration applicatif.** La 0.1.0 est un prototype qui sert à préparer la migration. Protégez son image, sa pile et ses fichiers pendant toute l’opération. Avant de retirer un ancien artefact, vérifiez l’intégrité de la sauvegarde 0.4.0 et le démarrage effectif de sa copie. Conservez les sauvegardes utiles.
 
 Les chemins d’un volume ou d’un montage appartiennent à l’hôte du moteur Docker. Les exemples ci-dessous supposent une pile et un moteur sur le même hôte Linux. Si vous pilotez un moteur distant, sauvegardez les données du côté du moteur. Seuls les contrôles d’identité et les copies utilisent les outils de l’hôte. Compose reste responsable du démarrage et de l’arrêt.
 
@@ -10,8 +12,8 @@ Les chemins d’un volume ou d’un montage appartiennent à l’hôte du moteur
 
 1. Relevez en privé le projet Compose, le mode, le port, le volume ou le dossier monté, le fuseau, les protections du proxy et la date UTC. Vérifiez le contexte Docker. Identifiez l’image du **conteneur actif**, même si la pile mentionne `latest`.
 2. Conservez l’image pour l’architecture utilisée, sa version, sa révision Git, l’empreinte de l’index publié, celle du manifeste de plateforme et l’identifiant local. Recoupez-les avec la publication retenue. Ne déduisez pas le contenu d’une ancienne image de l’étiquette actuelle. Le [fichier de référence](../scripts/previous-release.json) décrit la distribution publique 0.1.0 sur Linux amd64 et arm64.
-3. Vérifiez que vous pourrez redémarrer l’ancienne image sans la télécharger. Gardez une copie locale protégée et l’ancienne pile. Notez également la version du schéma de données de chaque sauvegarde. Une image plus ancienne peut refuser une base migrée.
-4. Répétez d’abord la mise à niveau et le retour sur un banc isolé, sans publication de port, sans accès réseau aux services, sans identifiant réel, sans envoi et sans dépense. Réservez des noms de projet et de stockage distincts. N’exécutez jamais les scripts de recette sur l’installation en service.
+3. Conservez les images, les piles et les versions de schéma associées à chaque sauvegarde. Vérifiez que l’image retenue pour la reprise est disponible localement, par empreinte. Pour la migration du prototype, préparez la 0.4.0 avant toute interruption.
+4. Répétez d’abord la migration et la restauration de la version cible sur un banc isolé, sans publication de port, sans accès réseau aux services, sans identifiant réel, sans envoi et sans dépense. Réservez des noms de projet et de stockage distincts. N’exécutez jamais les scripts de recette sur l’installation en service.
 
 ## Sauvegarde à l’arrêt
 
@@ -133,13 +135,13 @@ Un manifeste absent ou altéré et un fichier manquant, modifié ou supplémenta
 2. Préparez un **nouveau dossier de pile** à partir du Compose et du modèle `.env` de la version cible. Reportez le mode d’origine, les ports, `TZ` et les autorisations nécessaires. Vérifiez les anciennes valeurs `PORTAL_MODULES`, `NEXT_LINK_*` et `NEXT_REFRESH_*` avant le premier démarrage. Corrigez les liens qui contiennent une requête, un fragment ou une donnée confidentielle.
 3. Créez un **nouveau dossier privé** sur l’hôte du moteur, vide, en mode `0700` et appartenant à `1000:1000`. Indiquez son chemin dans `PORTAL_APPDATA_DIR`. Depuis la copie de travail vérifiée, copiez uniquement `.next-portal-rust` et `cadrans.json` dans ce dossier. Vérifiez leur contenu par empreinte et donnez à `1000:1000` les droits de lecture en mode `0600`.
 4. Le marqueur doit correspondre au mode d’origine. Un fichier `cadrans.json` valide permet de reprendre le début des incidents reconnus. Les anciennes fiches et jaquettes ne prouvent pas les droits actuels et ne sont pas importées. Le serveur constitue une nouvelle base et génère `config.yaml`. Vérifiez les deux entrées obligatoires du YAML (Horloge et Météo), les quatre tuiles natives à l’écran (Horloge, Météo, Alertes et Réglages), les liens, les intervalles et les [bibliothèques BookOrbit](modules/bookorbit.md), à autoriser explicitement.
-5. Contrôlez le démarrage puis un second démarrage sur la copie. Confirmez que les fichiers d’origine sont inchangés et que la pile fonctionne avec son nouveau stockage. Pour une sauvegarde au format moderne, conservez toujours une copie intégrale à l’arrêt. Les anciennes données de 0.1.0 restent disponibles dans leur propre archive.
+5. Contrôlez le démarrage sur la copie. Sauvegardez ensuite la pile 0.4.0 et son stockage complet à l’arrêt. Restaurez le tout dans des emplacements distincts, vérifiez les empreintes, puis démarrez cette restauration sur la même image 0.4.0. Contrôlez le schéma SQLite, les réglages, les relevés repris et les ressources attendues après démarrage. Confirmez que les fichiers du prototype sont inchangés. Conservez-les dans leur propre archive.
 
 ## Tester la restauration
 
 Sur le banc, utilisez uniquement une sauvegarde de démonstration ou des données synthétiques du mode visé. Une sauvegarde de production reste dans son périmètre privé. Vérifiez son intégrité hors ligne. Ne transmettez jamais les fichiers privés au banc, à une revue ou à un dépôt.
 
-- Restaurez le couple `compose.yaml` et `.env` dans un dossier de pile neuf et les données vérifiées vers un stockage distinct. Pour une pile moderne, réglez `PORTAL_APPDATA_DIR` sur cette copie et vérifiez `1000:1000`, `0700` et les fichiers privés en `0600`. Pour 0.1.0, restaurez un nouveau volume nommé complet et renseignez son nom dans `PORTAL_VOLUME`.
+- Restaurez le couple `compose.yaml` et `.env` dans un dossier de pile neuf et les données vérifiées vers un stockage distinct. Réglez `PORTAL_APPDATA_DIR` sur cette copie et vérifiez `1000:1000`, `0700` et les fichiers privés en `0600`.
 - Utilisez un nom de projet de test distinct et l’image locale du manifeste vérifié, sans compilation ni nouveau téléchargement. Dans la copie Compose du banc uniquement, retirez les ports publiés et les réseaux attachés, puis imposez `network_mode: none`. Gardez l’utilisateur, les montages privés, la racine en lecture seule, toutes les capacités retirées et `no-new-privileges`. Désactivez les notifications et les fournisseurs facultatifs.
 - Depuis le dossier de pile restauré, avec le contexte du banc explicitement sélectionné, lancez les vérifications suivantes. Attendez l’état sain avant la sonde.
 
@@ -158,12 +160,12 @@ docker compose exec -T next-portail next-portal --check-config /appdata/config.y
 
 Confirmez l’image réellement utilisée, le mode et les montages. Contrôlez les liens et les périodes attendus sur les données fictives. Vérifiez le refus des routes privées et des méthodes d’écriture comme dans la [recette HTTP](../scripts/smoke.sh). Une sonde saine ne suffit pas à valider les sources. Contrôlez aussi le comportement sans API et après redémarrage. Vérifiez de nouveau le YAML et la pile à l’arrêt. La base peut évoluer après démarrage.
 
-La [répétition de migration](../scripts/rehearse.sh) utilise l’[image de référence épinglée](../scripts/reference.sh), une restauration avec et sans ancien Caddyfile et un retour vers 0.1.0. Elle reste indépendante de vos données. Après succès, appliquez la [mise à jour](guide.md#mise-à-jour) avec les protections et l’accès habituels, sans reprendre les réglages du banc.
+La [répétition de migration](../scripts/rehearse.sh) génère les données de départ avec le [prototype épinglé](../scripts/reference.sh). Elle refuse les sauvegardes sans manifeste ou altérées, puis restaure et démarre deux copies de la version candidate, avec et sans ancien Caddyfile. Elle contrôle aussi les données d’origine et reste indépendante de vos données. Après succès, appliquez la [mise à jour](guide.md#mise-à-jour) avec les protections et l’accès habituels, sans reprendre les réglages du banc.
 
 ## Retour arrière
 
 1. En cas de doute, identifiez le conteneur, l’image réellement active et le stockage monté. Vérifiez quel service reçoit les visites avant de rejouer une commande. Consignez l’heure et le dernier résultat connu.
 2. Arrêtez la pile à remplacer avec `docker compose stop next-portail`. Protégez ses données les plus récentes avec une **nouvelle sauvegarde** et un manifeste distinct, même si vous comptez revenir à l’ancienne version.
-3. Restaurez la pile précédente et une **copie vérifiée** de son stockage dans des emplacements libres. Pour 0.1.0, rétablissez son Compose avec un volume ancien restauré sous un autre nom et monté sur `/out`. Conservez l’original à part. Ne présentez jamais une base plus récente à une ancienne image.
-4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Avant le démarrage, rétablissez les montages externes et vérifiez les adresses, les clés encore autorisées et leurs droits de lecture. Depuis la pile précédente, démarrez avec `docker compose config --quiet && docker compose up -d --pull never --no-build`. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
+3. Dans des emplacements libres, restaurez une **copie vérifiée** de la pile, des paramètres privés et du stockage associés à la même image immuable. Pour la première mise en service, utilisez la référence 0.4.0 vérifiée. Si la préparation de cette référence échoue, interrompez la bascule et préservez l’installation active. Ne présentez jamais une base plus récente à une ancienne image.
+4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Avant le démarrage, rétablissez les montages externes et vérifiez les adresses, les clés encore autorisées et leurs droits de lecture. Depuis la pile restaurée, démarrez avec `docker compose config --quiet && docker compose up -d --pull never --no-build`. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
 5. Contrôlez la version, `docker compose ps`, `portal-start --health`, l’accès prévu, les liens et les dates de mesure. Après remise en service, limitez les vérifications à des lectures légères. Recontrôlez les empreintes des sauvegardes préservées et gardez les deux générations jusqu’à validation de la reprise.
