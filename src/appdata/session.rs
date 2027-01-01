@@ -62,7 +62,7 @@ impl Credentials<'_> {
                         NonspacingMark | EnclosingMark | SpacingMark
                     )
             })
-            && (12..=128).contains(&password.chars().count())
+            && (8..=128).contains(&password.chars().count())
             && password.trim() == password
             && !password.chars().any(|c| {
                 matches!(
@@ -526,10 +526,37 @@ pub(super) mod tests {
         ] {
             assert!(!credentials(&user, &format!("{password}{suffix}")).valid());
         }
-        assert!(!credentials(&user, &password[..11]).valid());
+        assert!(!credentials(&user, &password[..7]).valid());
         assert!(!credentials(&user, &password.repeat(3)).valid());
         assert!(!credentials(&user, &password[..5].repeat(4)).valid());
         assert!(!credentials(&user.repeat(2), &password).valid());
+    }
+
+    #[test]
+    fn eight_character_boundary_and_session_revocation() {
+        let (user, _) = generate();
+        for symbols in ["A2h5m9m9", "è文à界œßœß"] {
+            for length in [7, 8, 11, 12, 128, 129] {
+                let value: String = symbols.chars().cycle().take(length).collect();
+                assert_eq!(
+                    credentials(&user, &value).valid(),
+                    (8..=128).contains(&length)
+                );
+            }
+            let mut store = SessionStore::new(ORIGIN).unwrap();
+            let pair = credentials(&user, symbols);
+            store.sync(Some(pair)).unwrap();
+            let (cookie, csrf) = connect(&mut store, pair);
+            assert!(store.check_patch(request(&cookie, &csrf)).is_ok());
+            refused(
+                store.sync(Some(credentials(&user, "QwErTy!?"))),
+                Error::Disabled,
+            );
+            refused(store.read(request(&cookie, "")), Error::Disabled);
+        }
+        for weak in ["QwErTy!?", "123456!?", "A2h5m5m5", " abcxy12", "Xb1234y "] {
+            assert!(!credentials(&user, weak).valid());
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ Les trois variables facultatives du modèle restent vides par défaut. Pour modi
 | --- | --- |
 | `PORTAL_SETTINGS_ORIGIN` | Origine HTTPS exacte vue par le navigateur, avec le port si non standard, sans barre finale, chemin, requête ni fragment |
 | `PORTAL_SETTINGS_USER` | 3 à 64 caractères. Commencez par une lettre ou un chiffre. Les signes `.`, `_`, `@` et `-` sont aussi permis ensuite. |
-| `PORTAL_SETTINGS_PASSWORD` | 12 à 128 caractères, au moins six distincts. Utilisez un mot de passe unique généré, sans l’identifiant, suite banale, caractère de contrôle ou espace aux extrémités. |
+| `PORTAL_SETTINGS_PASSWORD` | 8 à 128 caractères, dont au moins six distincts. Préférez un mot de passe long et unique, généré par un gestionnaire. Le Portail refuse l’identifiant dans le mot de passe, les suites banales reconnues, les caractères de contrôle et les espaces aux extrémités. |
 
 Préservez l’hôte et l’origine sur le proxy HTTPS. La saisie et l’envoi des identifiants sont désactivés en HTTP. Après tout changement de ces variables, [recréez le conteneur](#changer-un-accès). Un accès incomplet ou invalide laisse l’édition fermée. La démo et l’exécution ponctuelle ne l’activent jamais.
 
