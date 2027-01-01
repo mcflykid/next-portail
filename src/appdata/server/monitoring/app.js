@@ -344,7 +344,10 @@ function install(){
       const data=await get(section,signal);
       const left=Math.floor(data.reste_ms-(performance.now()-started));
       if(!(left>0&&left<=300000))return denied();
-      timer=setTimeout(denied,left);
+      timer=setTimeout(()=>{
+        hide();
+        status.textContent='Vue privée masquée. Actualisez pour vérifier votre session.';
+      },left);
       const light=data.theme==='clair'||(data.theme==='auto'&&matchMedia('(prefers-color-scheme: light)').matches);
       document.documentElement.dataset.theme=light?'clair':'sombre';
       monitor.style.setProperty('--series',colors[section][light?1:0]);

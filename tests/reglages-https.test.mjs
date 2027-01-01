@@ -112,7 +112,8 @@ test('HTTPS, le GET retrouve la session existante sans nouvelle connexion',async
 test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
   const {calls,list,find,submit,signal}=await fixture(t,'https:',401,200,200,200,204);
   const fields=list.all().filter(n=>n.tag==='input');
-  assert.deepEqual(fields.map(n=>n.type),['text','password']);
+  assert.deepEqual(fields.map(n=>n.type),['text','password','checkbox']);
+  assert(!fields[2].checked);
   for(const n of fields)n.value=n.type;
   await submit();
   assert(fields.every(n=>n.value===''));
@@ -131,6 +132,22 @@ test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
   assert(calls.every(c=>c.credentials==='same-origin' && c.redirect==='error' && c.cache==='no-store'));
   assert(calls.slice(2).every(c=>c.headers['X-CSRF-Token']===session.csrf));
   assert.equal(find('form').className,'reg-login');
+});
+
+test('La durée de sept jours ne part que sur choix explicite à la connexion HTTPS',async t=>{
+  const {calls,list,submit}=await fixture(t,'https:',401,200);
+  const fields=list.all().filter(n=>n.tag==='input');
+  assert.equal(fields[2]?.type,'checkbox');
+  assert(!fields[2].required);
+  assert(fields.every(n=>n.autocomplete==='off'));
+  fields[0].value='utilisateur';
+  fields[1].value='exemple de test';
+  fields[2].checked=true;
+  await submit();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].path,'/api/reglages/login');
+  assert.equal(JSON.parse(calls[1].body).appareil_prive,true);
+  assert.equal(fields[1].value,'');
 });
 
 test('un seul PATCH porte les seuils et les modules modifiés, sans les accès privés',async t=>{

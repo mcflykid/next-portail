@@ -40,6 +40,68 @@ fn headers() -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
+fn private_browser_only_on_request_and_never_renewed_by_read() {
+    let (dir, cat, mut store, user, password) = setup();
+    let pair = Credentials {
+        user: &user,
+        password: &password,
+    };
+    let mut headers = headers();
+    let mut api = Endpoint {
+        root: dir.path(),
+        catalog: &cat,
+        store: &mut store,
+        key: &[8; 32],
+    };
+    let login = |flag: Value| {
+        serde_json::to_vec(&json!({
+            "utilisateur":user, "mot_de_passe":password, "appareil_prive":flag
+        }))
+        .unwrap()
+    };
+    for invalid in [Value::Null, json!(1), json!("true")] {
+        assert_eq!(
+            api.handle("POST", LOGIN, &headers, &login(invalid), || Some(pair))
+                .status,
+            400
+        );
+    }
+    let short = api.handle("POST", LOGIN, &headers, &login(json!(false)), || Some(pair));
+    assert_eq!(short.status, 200);
+    assert!(short.cookie.unwrap().ends_with("Max-Age=600"));
+    let reply = api.handle("POST", LOGIN, &headers, &login(json!(true)), || Some(pair));
+    assert_eq!(reply.status, 200);
+    let value = reply.cookie.unwrap();
+    let (cookie, attrs) = value.split_once("; ").unwrap();
+    assert_eq!(
+        attrs,
+        "Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800"
+    );
+    let token = cookie.strip_prefix("__Host-reglages=").unwrap();
+    assert_eq!(token.len(), 43);
+    let csrf = reply.body["csrf"].as_str().unwrap();
+    assert!(!reply.body.to_string().contains(token));
+    assert_eq!(reply.body["reste_ms"], 300_000);
+    headers.push(("Cookie", cookie));
+    let read = api.handle("GET", API, &headers, b"", || Some(pair));
+    assert_eq!(read.status, 200);
+    assert!(read.cookie.is_none());
+    assert_eq!(
+        api.handle("POST", LOGOUT, &headers, b"{}", || Some(pair))
+            .status,
+        403
+    );
+    headers.push(("X-Csrf-Token", csrf));
+    let exit = api.handle("POST", LOGOUT, &headers, b"{}", || Some(pair));
+    assert_eq!(exit.status, 204);
+    assert!(exit.cookie.unwrap().ends_with("Max-Age=0"));
+    assert_eq!(
+        api.handle("GET", API, &headers, b"", || Some(pair)).status,
+        401
+    );
+}
+
+#[test]
 fn login_edit_conflict_read_logout_and_revocation_in_one_session() {
     let (dir, cat, mut store, user, password) = setup();
     let pair = Credentials {

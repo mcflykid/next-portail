@@ -153,12 +153,19 @@ export function detailView({list, signal, content}) {
     }
     const user = field('Identifiant','text');
     const passwordField = field('Mot de passe','password');
+    const device = node(form,'label','reg-device');
+    const remember = node(device,'input');
+    remember.type = 'checkbox';
+    remember.autocomplete = 'off';
+    remember.checked = false;
+    node(device,'span','','Rester connecté 7 jours sur cet appareil privé');
     const submit = node(form,'button','reg-btn reg-main','Se connecter');
     submit.type = 'submit';
     form.onsubmit = event => {
       event.preventDefault();
       if (busy) return;
-      const payload = JSON.stringify({utilisateur:user.value,mot_de_passe:passwordField.value});
+      const payload = JSON.stringify({utilisateur:user.value,mot_de_passe:passwordField.value,
+        ...(remember.checked ? {appareil_prive:true} : {})});
       form.reset();
       request('POST','/login',payload);
     };

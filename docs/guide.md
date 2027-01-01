@@ -57,7 +57,11 @@ Les trois variables facultatives du modèle restent vides par défaut. Pour modi
 
 Préservez l’hôte et l’origine sur le proxy HTTPS. La saisie et l’envoi des identifiants sont désactivés en HTTP. Après tout changement de ces variables, [recréez le conteneur](#changer-un-accès). Un accès incomplet ou invalide laisse l’édition fermée. La démo et l’exécution ponctuelle ne l’activent jamais.
 
-Ouvrez **Réglages** et choisissez **Se connecter**. Une nouvelle connexion remplace la précédente. La session expire après cinq minutes sans accès privé réussi ou dix minutes au total. Après cinq échecs en une minute, attendez une minute avant de réessayer. Terminez par **Se déconnecter**.
+Ouvrez **Réglages** et choisissez **Se connecter**. Par défaut, la session expire après cinq minutes sans accès privé réussi ou dix minutes au total. Après cinq échecs en une minute, attendez une minute avant de réessayer.
+
+Sur votre navigateur personnel, vous pouvez cocher **Rester connecté 7 jours sur cet appareil privé**. Toute personne utilisant ce profil aura accès aux réglages et aux vues privées. Le navigateur conserve un cookie opaque HTTPS inaccessible au JavaScript. Le Portail n’enregistre pas le mot de passe dans le navigateur. Les sept jours courent dès la connexion, même si vous fermez le navigateur. Une consultation ne repousse jamais cette échéance. Les vues de suivi sont masquées après cinq minutes au plus. Actualisez pour revérifier la session.
+
+**Se déconnecter**, une nouvelle connexion, un redémarrage du service ou un changement d’identifiants pris en compte invalident la session précédente. La suppression des cookies retire aussi l’accès de ce navigateur.
 
 ### Fournir un accès par fichier
 

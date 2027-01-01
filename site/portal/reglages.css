@@ -66,6 +66,8 @@ dialog[open][data-module=settings]>section {display:block;padding-bottom:12px}
 .reg-intro h3 {font-size:23px;letter-spacing:-.03em;color:white;margin:0}
 .reg-intro p {line-height:1.45;color:#bccbdb;font-weight:425;max-width:340px;margin:0 auto 5px}
 .reg-field {display:grid;gap:7px;color:#ebeff5}
+.reg-device {display:flex;align-items:center;gap:10px;min-height:44px;color:#ebeff5;cursor:pointer}
+.reg-device input {flex:none;width:19px;height:19px;margin:0;accent-color:var(--gold)}
 .reg-field input {border:1px solid #ffffff2a;border-radius:12px;width:100%;height:46px;background:#050b1580;color:white;font:16px system-ui;padding:0 13px}
 @media (max-width:515px) {
   dialog[open][data-module=settings] {--pad:16px}
