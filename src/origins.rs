@@ -48,6 +48,15 @@ fn capture_with(
     };
     let selected = |id: &str| settings.modules.iter().any(|m| m.id == id);
     let mut inputs = BTreeMap::new();
+    let mut sonde_smart = false;
+    if ctx.monitoring() {
+        let n = read("PORTAL_SMART_COUNT");
+        if !matches!(n, Err("unavailable")) {
+            sonde_smart = !matches!(&n,Ok((count,_)) if count=="0");
+            inputs.insert("PORTAL_SMART_COUNT", n);
+            inputs.insert("PORTAL_PROBE_KEY", read("PORTAL_PROBE_KEY"));
+        }
+    }
     let mut store = |key| {
         inputs.entry(key).or_insert_with(|| read(key));
     };
@@ -61,6 +70,16 @@ fn capture_with(
                 }
                 _ => selected(plugin.id),
             };
+            if ctx.monitoring() && matches!(source, "system" | "volumes") {
+                // Seule la transition SMART peut encore utiliser le compte existant.
+                if source == "volumes" && plugin.id == "raid" && needed && !sonde_smart {
+                    for &key in required(source).unwrap_or_default() {
+                        store(key);
+                    }
+                    store("BESZEL_SYSTEM_ID");
+                }
+                continue;
+            }
             if needed {
                 for &name in required(source)
                     .unwrap_or_default()
@@ -100,7 +119,12 @@ pub(crate) fn allowed(ctx: &Context, source: &str, owner: &str, spec: &Value) ->
     let Some(keys) = required(source) else {
         return false;
     };
-    if !keys.iter().all(|key| crate::config::ready(ctx, key)) {
+    let native = ctx.monitoring()
+        && matches!(
+            (source, owner),
+            ("system", "cpu" | "ram") | ("volumes", "storage" | "raid")
+        );
+    if !native && !keys.iter().all(|key| crate::config::ready(ctx, key)) {
         return false;
     }
     // Une exigence supplémentaire du manifeste reste restrictive. Les noms
@@ -115,12 +139,13 @@ pub(crate) fn allowed(ctx: &Context, source: &str, owner: &str, spec: &Value) ->
     }
     // Sans sélecteur explicite, conserver le choix par défaut. Un fichier
     // configuré mais absent n’autorise pas un repli vers une autre cible.
-    optional(source).iter().all(|&name| {
-        (name == "BESZEL_VOLUME" && owner != "storage")
-            || (name == "GLUETUN_CONTAINER" && owner != "airvpn")
-            || name == "WEATHER_DAYS"
-            || matches!(ctx.env(name), Ok(_) | Err("unavailable"))
-    })
+    native
+        || optional(source).iter().all(|&name| {
+            (name == "BESZEL_VOLUME" && owner != "storage")
+                || (name == "GLUETUN_CONTAINER" && owner != "airvpn")
+                || name == "WEATHER_DAYS"
+                || matches!(ctx.env(name), Ok(_) | Err("unavailable"))
+        })
 }
 
 fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
@@ -134,12 +159,42 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
     // Un sélecteur privé du cadran ne change pas l'identité de son voisin
     // lorsque les deux lectures utilisent le même compte.
     let source = key.split_once('.').map_or(key, |(s, _)| s);
+    let host_storage = key == "volumes.storage"
+        && ctx.monitoring()
+        && ctx.settings.as_ref().is_some_and(|s| !s.volumes.is_empty());
+    if host_storage {
+        part(b"volumes/sonde/v1");
+        for role in ctx
+            .settings
+            .as_ref()
+            .into_iter()
+            .flat_map(|s| s.volumes.keys())
+        {
+            part(role.as_bytes());
+        }
+    }
+    let via_probe = ctx.monitoring()
+        && ((source == "system" && key != "system.ram" && ctx.sonde_configured())
+            || (key == "volumes.raid" && ctx.sonde_smart())
+            || host_storage);
+    if ctx.monitoring() && matches!(source, "system" | "volumes") {
+        // Interdire la restauration de relevés Beszel en tant que données natives.
+        part(b"monitoring/linux/v1");
+        if key != "volumes.raid" && !via_probe {
+            return Ok(mac.finalize().into_bytes().into());
+        }
+    }
     let mut names = required(source).ok_or("origin")?.to_vec();
-    names.extend_from_slice(match key {
-        "volumes" | "volumes.raid" => &["BESZEL_SYSTEM_ID"],
-        "services" => &[],
-        _ => optional(source),
-    });
+    if via_probe {
+        part(b"sonde/v1");
+        names = vec!["PORTAL_SMART_COUNT", "PORTAL_PROBE_KEY"];
+    } else {
+        names.extend_from_slice(match key {
+            "volumes" | "volumes.raid" => &["BESZEL_SYSTEM_ID"],
+            "services" => &[],
+            _ => optional(source),
+        });
+    }
     if matches!(key, "releases" | "requests") {
         for (id, keys) in POSTERS {
             if ctx.poster_available(id) {
@@ -179,6 +234,8 @@ pub(crate) fn scope(ctx: &Context, plan: &Plan, seed: &[u8; 32]) -> Result<(Map,
             && ctx.owns(source, owner)
         {
             let scoped = match label {
+                // Une rotation de la sonde ne change pas la mémoire lue localement.
+                "system.ram" if ctx.monitoring() => token(ctx, seed, label)?,
                 "volumes.raid" | "volumes.storage" | "services.airvpn" => token(ctx, seed, label)?,
                 _ => origin,
             };
@@ -369,6 +426,10 @@ pub(crate) fn invalidate(ctx: &Context, changes: &Changes, before: Option<&Input
             }
         }
     }
+    if changes.contains("volumes.raid") || changed(&["PORTAL_SMART_COUNT", "PORTAL_PROBE_KEY"]) {
+        ctx.cache.invalidate("monitoring.sonde");
+        ctx.cache.invalidate("monitoring.nic");
+    }
     for &source in changes {
         let prefixes: &[&str] = match source {
             "system" | "volumes" if changed(required(source).unwrap_or_default()) => {
@@ -412,6 +473,69 @@ mod tests {
         let mut ctx = Context::network();
         ctx.settings = Some(Arc::new(crate::appdata::validate(yaml.as_bytes()).unwrap()));
         ctx
+    }
+
+    #[test]
+    fn sonde_scope_rotates_probe_without_relabeling_ram_or_storage() {
+        let mut ctx = configured();
+        let data = tempfile::tempdir().unwrap();
+        ctx.appdata = Some(data.path().into());
+        Arc::make_mut(ctx.settings.as_mut().unwrap()).modules = ["cpu", "ram", "raid", "storage"]
+            .map(crate::settings::Module::new)
+            .into();
+        let inputs = |ctx: &Context, count: Option<&str>, key: &str| {
+            capture_with(ctx, |name| match name {
+                "PORTAL_SMART_COUNT" => count.map(|n| (n.to_owned(), None)).ok_or("unavailable"),
+                "PORTAL_PROBE_KEY" => Ok((key.repeat(16), None)),
+                _ => Err("unavailable"),
+            })
+        };
+        let task = crate::catalog::Task {
+            read: |_, _| panic!("aucune collecte"),
+            interval: 5,
+            owners: Default::default(),
+        };
+        let plan = [("system", task.clone()), ("volumes", task)].into();
+        let legacy = inputs(&ctx, None, "b510");
+        assert!(!legacy.contains_key("PORTAL_PROBE_KEY"));
+        assert!(legacy.contains_key("BESZEL_SYSTEM_ID"));
+        let host = inputs(&ctx, Some("0"), "b510");
+        assert!(host.contains_key("PORTAL_PROBE_KEY") && host.contains_key("BESZEL_SYSTEM_ID"));
+        let old = inputs(&ctx, Some("2"), "b510");
+        assert!(!old.keys().any(|k| k.contains("BESZEL")));
+        ctx.inputs = Some(Arc::new(old.clone()));
+        let (before, _) = scope(&ctx, &plan, &[7; 32]).unwrap();
+        for name in ["monitoring.sonde", "monitoring.nic", "other"] {
+            ctx.cache_put(name, json!(true), 90);
+        }
+        ctx.inputs = Some(Arc::new(inputs(&ctx, Some("2"), "32fe")));
+        let (after, _) = scope(&ctx, &plan, &[7; 32]).unwrap();
+        let changes = differences(Some(&before), &Value::Null, &after);
+        assert_eq!(changes, ["system", "system.cpu", "volumes.raid"].into());
+        invalidate(&ctx, &changes, Some(&old));
+        assert!(ctx.cache_get("monitoring.sonde").is_none());
+        assert!(ctx.cache_get("monitoring.nic").is_none());
+        assert_eq!(ctx.cache_get("other"), Some(json!(true)));
+        let mut mounted = ctx.clone();
+        let config = Arc::make_mut(mounted.settings.as_mut().unwrap());
+        config.volumes.insert("root".into(), "Système".into());
+        let attached = token(&mounted, &[7; 32], "volumes.storage").unwrap();
+        assert_ne!(attached, token(&ctx, &[7; 32], "volumes.storage").unwrap());
+        mounted.inputs = Some(Arc::new(old.clone()));
+        assert_ne!(
+            attached,
+            token(&mounted, &[7; 32], "volumes.storage").unwrap()
+        );
+        // Un simple renommage ne change pas la provenance.
+        let prior = token(&mounted, &[7; 32], "volumes.storage").unwrap();
+        Arc::make_mut(mounted.settings.as_mut().unwrap())
+            .volumes
+            .insert("root".into(), "OS".into());
+        assert_eq!(prior, token(&mounted, &[7; 32], "volumes.storage").unwrap());
+        ctx.inputs = Some(Arc::new(host));
+        assert!(ctx.sonde_configured() && !ctx.sonde_smart());
+        ctx.inputs = Some(Arc::new(legacy));
+        assert!(!ctx.sonde_configured() && !ctx.sonde_smart());
     }
 
     #[test]

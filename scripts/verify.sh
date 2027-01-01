@@ -39,15 +39,28 @@ if [ "$release" = 1 ]; then
   command -v docker >/dev/null || { echo "Banc Docker requis." >&2; exit 1; }
   # Le choix du banc est local. Aucune connexion par défaut à un hôte distant.
   : "${NEXT_TEST_DOCKER_CONTEXT:?Indiquer explicitement le contexte Docker de test isolé}"
-  unset DOCKER_HOST BUILDX_BUILDER
+  unset DOCKER_HOST BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM
+  check_builder() (
+    export DOCKER_CONTEXT="$1"
+    platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+    if [ "$#" = 2 ]; then test "$platform" = "$2"; fi
+    builder=$(docker buildx inspect "$DOCKER_CONTEXT")
+    printf '%s\n' "$builder" | awk -v expected="$DOCKER_CONTEXT" '
+      $1=="Driver:" && $2=="docker" { local_driver=1 }
+      $1=="Endpoint:" { count++; if ($2==expected) matched=1 }
+      END { exit !(local_driver && count==1 && matched) }
+    '
+    echo "Moteur de test $platform"
+    docker version --format 'Docker client={{.Client.Version}} serveur={{.Server.Version}}'
+    docker info --format 'Stockage={{.Driver}}'
+    docker buildx version
+    printf '%s\n' "$builder" | awk '/^Driver:|^BuildKit version:/ {print $1, $NF}'
+  )
   export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_CONTEXT"
-  docker version >/dev/null
-  builder=$(docker buildx inspect "$DOCKER_CONTEXT")
-  printf '%s\n' "$builder" | awk -v expected="$DOCKER_CONTEXT" '
-    $1=="Driver:" && $2=="docker" { local_driver=1 }
-    $1=="Endpoint:" { count++; if ($2==expected) matched=1 }
-    END { exit !(local_driver && count==1 && matched) }
-  '
+  check_builder "$DOCKER_CONTEXT"
+  if [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
+    check_builder "$NEXT_TEST_DOCKER_AMD64_CONTEXT" linux/amd64
+  fi
   docker compose --env-file .env.example config --quiet
 fi
 
@@ -59,12 +72,12 @@ for suite in tests/grid_contract.rs tests/grid_migration.rs tests/ressources-gri
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
-  tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
+  tests/identite-lumiere.test.mjs tests/monitoring.test.mjs tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
   tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/input-timing.cjs tests/moving-close.cjs tests/journal.rs \
   tests/media.test.mjs tests/sbom.test.mjs tests/inventory.test.mjs tests/ownership.rs tests/provenance.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs tests/visibility.rs \
   tests/personal_assets.rs tests/complications.test.mjs tests/honeycomb.cjs tests/windows.cjs tests/components.test.mjs tests/rotation.test.mjs \
-  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs; do
+  tests/catalog_process.rs tests/integrations.rs tests/config.rs tests/state.rs tests/appdata.rs sonde/tests.rs sonde/stack.test.mjs; do
   test -f "$suite" && test ! -L "$suite" && test -s "$suite" || {
     echo "Suite obligatoire absente ou invalide · $suite" >&2
     exit 1
@@ -75,6 +88,7 @@ done
 # concerne aussi l’ancien chemin. Un chemin inattendu élargit la recette.
 all=1
 rust=0
+sonde=0
 guides=0
 process=0
 images=0
@@ -98,6 +112,7 @@ if [ "$push" = 1 ]; then
         .githooks/pre-push|scripts/verify.sh|tests/verify.test.mjs) process=1 ;;
         scripts/attest.sh|scripts/inventory.mjs|scripts/image-scan.mjs|scripts/evidence.mjs|scripts/sbom.mjs|\
         tests/inventory.test.mjs|tests/image-scan.test.mjs|tests/evidence.test.mjs|tests/sbom.test.mjs) images=1 ;;
+        src/smart_wire.rs|src/monitoring/physical.rs) rust=1; sonde=1 ;;
         src/*.rs|tests/*.rs) rust=1 ;;
         *) all=1 ;;
       esac
@@ -113,13 +128,20 @@ if [ "$all" = 1 ] || [ "$rust" = 1 ]; then
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked
 fi
+# Le binaire séparé partage le protocole et la validation des montages.
+if [ "$all" = 1 ] || [ "$sonde" = 1 ]; then
+  cargo fmt --manifest-path sonde/Cargo.toml -- --check
+  cargo clippy --manifest-path sonde/Cargo.toml --locked --all-targets -- -D warnings
+  cargo test --manifest-path sonde/Cargo.toml --locked
+fi
 if [ "$all" = 1 ]; then
-  node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
+  node --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs sonde/stack.test.mjs
 else
   set -- tests/examples.test.mjs tests/assets.test.mjs
   if [ "$rust" = 1 ]; then
     set -- "$@" scripts/test_portal_cache.mjs tests/complications.test.mjs tests/components.test.mjs
   fi
+  if [ "$sonde" = 1 ]; then set -- "$@" sonde/stack.test.mjs; fi
   if [ "$process" = 1 ] || [ "$images" = 1 ]; then set -- "$@" tests/verify.test.mjs; fi
   if [ "$images" = 1 ]; then
     set -- "$@" tests/inventory.test.mjs tests/image-scan.test.mjs tests/evidence.test.mjs \
@@ -164,6 +186,11 @@ if [ "$release" = 1 ]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   for arch in amd64 arm64; do
+    # Construire, exporter et exécuter sur le même moteur, sans transfert.
+    DOCKER_CONTEXT="$NEXT_TEST_DOCKER_CONTEXT"
+    if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
+      DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
+    fi
     image="next-portail:verify-$revision-$arch"
     export DOCKER_DEFAULT_PLATFORM="linux/$arch"
     build="$evidence/build-$arch.json"
@@ -181,24 +208,20 @@ if [ "$release" = 1 ]; then
       "$evidence/$arch.spdx.json" > "$evidence/$arch.proof"
     tested=$(sed -n 's/^id=//p' "$evidence/$arch.proof")
     test -n "$tested"
-    # Un banc x86 distinct peut être requis pour tester /proc sans traduction de processus.
     (
       # Le sous-shell réinitialise les pièges, y compris pour un signal qui
       # ne touche que lui. Le parent garde le nettoyage des archives.
       trap 'exit 129' HUP
       trap 'exit 130' INT
       trap 'exit 143' TERM
-      if [ "$arch" = amd64 ] && [ -n "${NEXT_TEST_DOCKER_AMD64_CONTEXT:-}" ]; then
-        export DOCKER_CONTEXT="$NEXT_TEST_DOCKER_AMD64_CONTEXT"
-        docker image load -i "$archive"
-        docker image inspect "$image" > "$evidence/guest.json"
-        tested=$(node scripts/evidence.mjs id "$archive" "$build" "$evidence/guest.json" \
-          "$arch" "$revision" "$version")
-      fi
+      current=$(docker image inspect "$image" --format '{{.Id}}')
+      test "$current" = "$tested"
       sh scripts/reference.sh
       sh scripts/smoke.sh "$image" "$tested"
       sh scripts/rotation.sh "$image" "$tested"
       sh scripts/rehearse.sh "$image" "$tested"
+      sh scripts/sonde.sh "next-sonde:verify-$revision-$arch" "$tested" "$arch" "$revision" "$version" \
+        "$evidence/sonde-$arch"
     )
   done
 fi

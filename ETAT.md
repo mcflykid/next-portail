@@ -1,3 +1,13 @@
+# Candidat 0.5.0
+
+Base publiée [v0.4.0](https://github.com/mcflykid/next-portail/releases/tag/v0.4.0), révision `eb01ccaf12a3c95e8620e0ef518012fa40f1046c`. La [référence de retour](scripts/rollback-release.json) identifie les deux images de cette version. Le [prototype](scripts/previous-release.json) reste une source distincte pour la migration historique.
+
+Sur un premier banc ARM64, la configuration, le schéma principal et les positions ont été vérifiés à la migration, à la restauration puis au retour à l’image publiée. Le banc a vérifié la perte de la sonde, les refus anonymes et la révocation. L’essai utilise des données fictives, sans accès matériel. Il reste à qualifier le matériel et la portée des mesures chez chaque exploitant avant remplacement d’une source existante.
+
+Suivre la [qualification isolée](TESTS.md#qualification-isolée-050) sur la révision candidate et les contrôles protégés sur la révision intégrée. Seule la [procédure de publication](CONTRIBUTING.md#publier-une-version) établit la disponibilité des images. Le point 0.4.0 ci-dessous est historique.
+
+---
+
 # Point de reprise · passage direct à la 0.4.0
 
 **1er janvier 2027 · E21 · PR nº 10.** En tête de la branche, `302a06b` a réussi le pré-envoi complet, dont 599 tests Rust, 1 004 tests Node et 36 contrôles complémentaires. Les deux architectures ont éprouvé le premier démarrage, la migration et deux restaurations. L’exécution GitHub `53074272510` confirme les sources et la correction Alertes. La rotation du reflet dans la ruche et une requête annulée du parcours de fenêtres bloquent la distribution. Le diagnostic nº 7 reste séparé.

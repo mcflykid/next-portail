@@ -1,4 +1,4 @@
-import {fact,indicators} from '../../portal/components.js';
+import {facts,indicators} from '../../portal/components.js';
 
 export const openLabel='Ouvrir AirVPN';
 export const readingSource='vpn';
@@ -35,9 +35,9 @@ export function detailView({list,x,data,line,format,rate}) {
   const summary=[{label:'Gluetun',value:label,tone},subscription];
   if(list) indicators(list,summary,{variant:'compact'});
   else for(const item of summary) line(item.label,item.value);
-  const show=(label,value,detail,tone)=>{
-    if(list) fact(list,{label,value,detail,tone});
-    else {
+  const show=rows=>{
+    if(list) facts(list,rows);
+    else for(const {label,value,detail} of rows) {
       line(label,value);
       if(detail) line(detail);
     }
@@ -47,20 +47,21 @@ export function detailView({list,x,data,line,format,rate}) {
     const mins=Math.floor((data.timestamp-account.since)/60);
     session='Session depuis '+Math.floor(mins/60)+' h '+mins%60+' min';
   }
-  show('Tunnel',text,session,tone);
+  show([{label:'Tunnel',value:text,detail:session,tone}]);
   if(ok) {
     const place=data.stale?.location!=null?null:data.location;
     if(list) mapLocation(list,place);
-    show('Sortie',place?.country?formatLocation(place):'Indisponible');
+    show([{label:'Sortie',value:place?.country?formatLocation(place):'Indisponible'}]);
   }
   if(!account) return;
   const measured=n=>Number.isSafeInteger(n) && n>=0;
   const current=matched && measured(account.download) && measured(account.upload);
-  show('Débit actuel',current?'↓ '+rate(account.download)+' · ↑ '+rate(account.upload):'Indisponible');
+  const rows=[{label:'Débit actuel',value:current?'↓ '+rate(account.download)+' · ↑ '+rate(account.upload):'Indisponible'}];
   if(matched && measured(account.received) && measured(account.sent)) {
     const size=n=>n>=1e9?format(n/1e9)+' Go':format(n/1e6)+' Mo';
-    show('Trafic de la session','↓ '+size(account.received)+' · ↑ '+size(account.sent));
+    rows.push({label:'Trafic de la session',value:'↓ '+size(account.received)+' · ↑ '+size(account.sent)});
   }
+  show(rows);
 }
 
 let lastCountry, region;

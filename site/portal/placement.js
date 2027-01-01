@@ -15,6 +15,8 @@ export function valide(plan) {
 export function edition(plan,visible) {
   if(!valide(plan) || !Array.isArray(visible) || visible.length!==37)return;
   const active=new Set(visible.filter(Boolean));
+  const ciel=active.has('sun');
+  if(ciel) active.add('ram');
   if(!['clock','settings','alerts','weather'].every(k=>active.has(k)))return;
   const original=copy(plan);
   let draft=copy(plan),rank=0;
@@ -26,6 +28,11 @@ export function edition(plan,visible) {
       const libre=p.libres.indexOf(i);
       return ranks[libre<0?i:original.libres[libre]];
     });
+    if(ciel){
+      positions[positions.indexOf('ram')]='sun';
+      positions[p.libres[0]]='moon';
+      positions[p.libres[1]]='tonight';
+    }
     return {positions,ordre};
   }
   if(!same(project().positions,visible))return;
@@ -89,10 +96,12 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   const originals=new Map();
   const area=document.createElement('div');
   area.className='order-tools';
-  area.innerHTML='<header><strong>Disposition de la grille</strong>'+
-    '<span id="order-status" role="status" aria-live="polite"></span></header>'+
+  area.innerHTML='<span id="order-status" role="status" aria-live="polite"></span>'+
     '<footer><button type="button" class="order-cancel">Annuler</button>'+
-    '<button type="button" class="order-save"><span aria-hidden="true"></span>Verrouiller et enregistrer</button></footer>'+
+    '<button type="button" class="order-save">'+
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">'+
+    '<path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M12 15v2"/></svg>'+
+    'Verrouiller et enregistrer</button></footer>'+
     '<span class="order-ghost" hidden aria-hidden="true"></span>';
   const message=area.querySelector('[role=status]'),ghost=area.querySelector('.order-ghost');
   const cancel=area.querySelector('.order-cancel'),save=area.querySelector('.order-save');
@@ -120,9 +129,22 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
       node.dataset.modifiable=draft[i]?'widget':'libre';
       node.removeAttribute('aria-hidden');
       node.setAttribute('role','button');
-      if(!draft[i]) node.setAttribute('aria-label','Case libre '+(i+1));
+      if(!draft[i] && !node.dataset.key) node.setAttribute('aria-label','Case libre '+(i+1));
       node.setAttribute('aria-pressed',String(i===chosen));
       node.setAttribute('aria-describedby','order-status');
+    }
+  }
+  // Mesurer seulement à l’entrée et lors d’un changement de géométrie.
+  // Les commandes se déplacent, la surface de calcul de la ruche reste fixe.
+  function dock(){
+    const boxes=slots().map(n=>n.getBoundingClientRect());
+    const overlaps=node=>{
+      const b=node.getBoundingClientRect();
+      return boxes.some(r=>r.right>b.left && r.left<b.right && r.bottom>b.top && r.top<b.bottom);
+    };
+    for(const mode of ['centre','droite','colonne','coins','compact']){
+      area.dataset.dock=mode;
+      if(!overlaps(cancel) && !overlaps(save))break;
     }
   }
   function focusAt(i){
@@ -298,6 +320,7 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   listen(window,'portal-geometry',()=>{
     if(!same(model.project().positions,read()))return finish(false,'La grille a changé.');
     decorate();
+    dock();
   });
   listen(window,'pagehide',()=>finish(false,'Édition interrompue.',true));
   cancel.addEventListener('click',abort,{signal});
@@ -309,5 +332,6 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   const first=slots().find(el=>model.movable(index(el))&&el.dataset.key);
   focus=index(first);
   decorate();
+  dock();
   focusAt(focus);
 }

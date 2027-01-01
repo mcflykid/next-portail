@@ -54,6 +54,13 @@ export function detailView({list, x, data}) {
 
 Les fonctions de base se trouvent dans [components.js](../site/portal/components.js). Les styles appartiennent au [cadre](../site/portal/panels.css), aux [composants](../site/portal/components.css) et au [carrousel](../site/portal/carousel.css). Le style 1 est l’unique style de barre livré. Si un style 2 devient utile, définissez sa variante ici, conservez le style 1 par défaut et vérifiez les deux dans les modules consommateurs. Les variantes sont des paramètres JavaScript du composant.
 
+## Résumé, période et états courts
+
+- Fournissez à `indicators` le compteur mesuré, y compris zéro, ou une valeur absente. `stale: true` neutralise les couleurs. Les options `period` et `note` placent le titre de la série qui suit, comme dans les vues historiques CPU et RAM.
+- Calculez `percentage(part, total)` uniquement sur le même périmètre. Si le total est nul ou le rapport incohérent, le résultat est `null`. `bar` ne dessine alors aucun taux. Expliquez l’absence ou l’origine du compteur avec `fact`. Dockhand garde ainsi les mises à jour distinctes du nombre de conteneurs du relais.
+- Utilisez `hourMinute(stamp)` avec l’instant du relevé en secondes Unix et `duration(seconds)` pour une durée. `showSeconds: true` conserve les secondes sous la minute. Par défaut, la durée courte indique moins d’une minute. L’heure du test de connexion et celle de la mesure restent deux informations distinctes. Ne substituez jamais l’heure d’ouverture de la fenêtre.
+- Pour une liste courte, `facts(list, rows, {stale})` place chaque `{label, value, detail, tone}` dans le fragment de `renderDetail`. Une valeur absente ou ancienne prend la couleur inconnue. Gardez une raison lisible et le libellé de la source. Comme pour Seedbox et AirVPN, `mountPages` reçoit les lignes séparées et conserve la pagination existante. `present` et `viewSession` restent responsables de la fenêtre et de sa durée de vie.
+
 ## Couleurs et unités
 
 Le premier seuil inclus déclenche l’orange, le second le rouge. Le vert s’applique au-dessous pour une mesure vérifiée. Ces seuils d’affichage ne déclenchent aucune notification. Les conditions du [bilan public](alertes.md) restent indépendantes.

@@ -12,41 +12,30 @@ body {
   margin:0;color:var(--ink);background:var(--bg);height:100svh;height:100dvh;
   display:flex;flex-direction:column;font-variant-numeric:tabular-nums
 }
-/* Le rayon est solidaire de la signature, indépendant du fond choisi. */
-#signature {
-  position:fixed;z-index:1;pointer-events:none;user-select:none;overflow:hidden;
-  left:max(env(safe-area-inset-left),clamp(2px,1.3vw - 5px,16px));
-  top:max(env(safe-area-inset-top),clamp(1px,1vw - 4px,12px));
-  height:clamp(46.64px,5.83vw,85.51px);width:auto;
-  filter:drop-shadow(0 2px 3px #0009)
+/* Une cellule du fond, indépendante des 37 positions de navigation. */
+#signature{position:fixed;display:block;z-index:1;pointer-events:none;user-select:none;-webkit-user-select:none;overflow:hidden;visibility:hidden;left:0;top:0}
+#signature *{pointer-events:none}
+body:has(nav.ready):not([data-placement]):not(:has(dialog[open])) #signature[data-placed]{visibility:visible}
+#signature:not([data-style="maison"]) #proprietaire,#signature:not([data-style="neutre"]) #installation,#signature:not([data-style="perso"]) #perso{display:none}
+#butineuse{transform:translate(34px,92px) rotate(24deg)}
+/* Les animations sont des transformations vectorielles internes à la découpe. */
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+  html:not([data-motion=off]) #signature[data-style=maison] #butineuse{animation:vol-libre 90s linear infinite var(--etat-logo,running)}
+  html:not([data-motion=off]) #signature[data-style=maison] #bourdonnement{animation:petit-vol .5s ease-in-out infinite alternate var(--etat-logo,running)}
 }
-body:not(:has(nav.ready)) #signature, body:has(dialog[open]) #signature,
-#signature[data-covered] {visibility:hidden}
-#signature[data-symbol] #np-entier {display:none}
-#np-abeille {filter:drop-shadow(0 2px 3px #4f1b0099)}
-#np-nom {filter:drop-shadow(0 1px 2px #351200)}
-@media (prefers-reduced-motion:no-preference) {
-  body:has(nav.ready) #np-perle {animation:np-etirement 7.8s ease-in-out infinite}
-  /* La visite dure 1,6 s. Le bord droit reste le repère du format compact. */
-  body:has(nav.ready) #np-vol {animation:np-envol 64s linear 8s infinite}
-  #portal-backdrop[data-paused] ~ #signature :is(#np-perle,#np-vol),
-  body:has(dialog[open]) #signature :is(#np-perle,#np-vol),
-  #signature[data-covered] :is(#np-perle,#np-vol) {animation-play-state:paused}
+#portal-backdrop[data-paused] ~ #signature, body:has(dialog[open]) #signature,
+body[data-placement] #signature, #signature:not([data-placed]) {--etat-logo:paused}
+@keyframes petit-vol{from{transform:translateY(-1.5px) scale(.93,1)}to{transform:translateY(1.5px) scale(1.03,.96)}}
+
+
+@keyframes ailes-en-vol {
+  0%,100% {transform:rotate(-9deg) scaleX(.91)}
+  50% {transform:rotate(15deg) scaleX(.68)}
 }
-@keyframes np-etirement {
-  0%,100% {transform:translateY(-11px)}
-  56% {transform:translateY(4px)}
-}
-@keyframes np-envol {
-  0% {opacity:0;transform:translate(calc(100% - 88px),148px) rotate(63deg) scale(.07)}
-  .28% {opacity:1;transform:translate(calc(100% - 67px),137px) rotate(53deg) scale(.18)}
-  .63% {transform:translate(calc(100% - 46px),123px) rotate(42deg) scale(.26)}
-  .93% {transform:translate(calc(100% - 33px),106px) rotate(21deg) scale(.29)}
-  1.22% {transform:translate(calc(100% - 29px),88px) rotate(2deg) scale(.28)}
-  1.54% {transform:translate(calc(100% - 31px),72px) rotate(-8deg) scale(.26)}
-  1.8% {transform:translate(calc(100% - 32px),55px) rotate(4deg) scale(.25)}
-  2.1% {opacity:1;transform:translate(calc(100% - 27px),35px) rotate(21deg) scale(.22)}
-  2.5%,100% {opacity:0;transform:translate(calc(100% - 13px),10px) rotate(33deg) scale(.07)}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html:not([data-motion=off]) #signature[data-style=maison] .battement {
+    animation:ailes-en-vol .125s ease-in-out infinite var(--etat-logo,running)
+  }
 }
 button {font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;appearance:none}
 :focus-visible {outline:3px solid currentColor;outline-offset:4px}
@@ -174,8 +163,8 @@ nav .grid-glint {pointer-events:none}
     fill:color-mix(in srgb,currentColor calc(var(--proximity,0)*5%),#000);
     transition:fill .16s ease-out
   }
-  html:not([data-motion=off]) nav :is(a,button) :is(.dial,.face) > :is(img,svg) {
-    transform:scale(calc(1 + .06*var(--proximity,0)));
+  html:not([data-motion=off]) body:not(.pointer-open) nav :is(a,button):focus-visible :is(.dial,.face) > :is(img,svg) {
+    transform:scale(1.042);
     transform-origin:50% 70%;transition:transform .16s cubic-bezier(.2,.8,.3,1)
   }
   html:not([data-motion=off]) body:not(.pointer-open) nav :is(a,button):focus-visible {--proximity:.7}
@@ -316,8 +305,6 @@ nav .hex-decor img {width:100%;height:100%;object-fit:cover;pointer-events:none}
 }
 
 nav [data-key=settings] .dial > svg {width:38%;height:34%;top:38%}
-body[data-placement] {--edit-margin:76px}
-body[data-placement] main {margin-block:var(--edit-margin)}
 body[data-placement] nav {touch-action:pinch-zoom}
 body[data-placement] nav [data-position] {
   touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
@@ -329,14 +316,7 @@ body[data-placement] nav [data-modifiable]::after {
   clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%,50% 0,50% 1.8%,1.8% 26%,1.8% 74%,50% 98.2%,98.2% 74%,98.2% 26%,50% 1.8%);
   background:#d6e5f326
 }
-body[data-placement] nav [data-modifiable=libre] {cursor:crosshair}
 body[data-placement] nav [data-modifiable=libre]::after {background:#ffdf7b83}
-body[data-placement] nav [data-modifiable=libre]::before {
-  content:"";position:absolute;left:50%;top:50%;translate:-50% -50%;width:26%;aspect-ratio:1;border-radius:50%;
-  z-index:2;pointer-events:none;box-shadow:0 0 0 1px #ffd65a66;
-  background:linear-gradient(#ffdc7f,#ffdc7f) center/48% 2px no-repeat,
-             linear-gradient(#ffdc7f,#ffdc7f) center/2px 48% no-repeat,#13191fec
-}
 body[data-placement] nav [data-modifiable]:is(:focus-visible,[aria-pressed=true],[data-drop],[data-drag])::after {
   background:#ffdf74;filter:drop-shadow(0 0 4px #ffbf4288)
 }
@@ -348,54 +328,50 @@ body[data-placement] nav [data-modifiable]:is([aria-pressed=true],[data-drag])::
 body[data-placement] nav [data-modifiable][data-drop]::after {background:#6ef5d0}
 body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness(1.24)}
 .order-tools {position:fixed;inset:0;pointer-events:none;z-index:20;color:#f6f7fb}
-.order-tools :is(header,footer),.order-result,.order-ghost {
+.order-tools footer,.order-result,.order-ghost {
   position:fixed;left:50%;transform:translateX(-50%);display:flex;align-items:center;
   width:max-content;max-width:calc(100vw - 24px);background:#121c29f5;
   box-shadow:0 10px 24px #02050852,inset 0 1px #ffffff08;border:1px solid #ffffff26
 }
-.order-tools header {
-  top:12px;gap:15px;min-height:48px;padding:10px 19px;border-radius:19px;
-  font:500 13px/1.35 system-ui;color:#d1dfed;text-align:center
+#order-status {
+  position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap;clip-path:inset(50%)
 }
-.order-tools header strong {font-weight:680;letter-spacing:-.02em;color:#ffe08c;font-size:15px}
-.order-tools header span {border-left:1px solid #ffffff26;padding-left:15px}
-.order-tools footer {bottom:10px;padding:6px;border-radius:21px;gap:6px;pointer-events:auto}
+.order-tools footer {bottom:max(6px,env(safe-area-inset-bottom));padding:3px;border-radius:19px;gap:6px;pointer-events:auto}
+.order-tools:is([data-dock=droite],[data-dock=colonne]) footer {
+  left:auto;right:max(8px,env(safe-area-inset-right));transform:none
+}
+.order-tools[data-dock=colonne] footer {width:150px;flex-direction:column}
+.order-tools:is([data-dock=coins],[data-dock=compact]) footer {
+  width:calc(100vw - 10px);max-width:none;padding:0;justify-content:space-between;align-items:flex-end;
+  pointer-events:none;background:none;box-shadow:none;border:0
+}
+.order-tools:is([data-dock=coins],[data-dock=compact]) button {pointer-events:auto}
+.order-tools:is([data-dock=coins],[data-dock=compact]) .order-cancel {background:#121c29fa;padding:0 6px;font-size:12px}
+.order-tools:is([data-dock=coins],[data-dock=colonne]) .order-save {width:118px;padding:4px 6px;font-size:12px;gap:4px}
+.order-tools[data-dock=compact] .order-save {width:44px;padding:0;font-size:0;gap:0;justify-content:center}
 .order-tools button {border-radius:15px;padding:0 17px;min-height:44px;font:620 14px/1.2 system-ui}
 .order-tools button:focus-visible {outline:2px solid #96ceff;outline-offset:2px}
 .order-tools .order-cancel {color:white}
 .order-cancel:hover {background:#ffffff10}
 .order-tools .order-save {display:flex;align-items:center;gap:10px;color:#292210;background:linear-gradient(#ffe281,#ffd34b)}
 .order-tools .order-save:hover {background:#ffe486}
-.order-tools .order-save span {
-  position:relative;width:14px;height:11px;margin-top:3px;border-radius:3px;background:currentColor
-}
-.order-tools .order-save span:before {
-  content:"";position:absolute;left:2px;top:-6px;width:10px;height:9px;
-  border:2px solid;border-radius:7px 7px 0 0
-}
+.order-tools .order-save svg {display:block;flex:none;width:20px;height:20px}
 .order-tools [disabled] {opacity:.65}
 .order-result,.order-ghost {pointer-events:none;font:560 14px/1.3 system-ui;text-align:center}
 .order-result {bottom:16px;padding:12px 20px;z-index:30;border-radius:18px}
 .order-ghost {top:0;left:0;padding:8px 14px;border:1px solid #ffdc7f;border-radius:16px;color:#ffdf7f}
 .order-ghost[hidden] {display:none}
-@media (max-width:900px){
-  .order-tools header {flex-direction:column;gap:2px;top:7px;padding:8px 14px}
-  .order-tools header span {border-left:0;padding-left:0}
-}
 @media (max-width:620px){
-  body[data-placement] {--edit-margin:86px}
-  body[data-placement] #signature {visibility:hidden}
-  .order-tools header {width:calc(100vw - 24px);max-width:365px}
-  .order-tools footer {bottom:max(10px,env(safe-area-inset-bottom))}
   .order-tools button {padding:0 10px;font-size:13px}
   .order-tools .order-save {gap:7px}
   .reg-animation_fond .reg-option {font-size:12px}
 }
-@media (max-height:435px) and (min-width:545px){
-  body[data-placement] {--edit-margin:0px}
-  body[data-placement] #signature {visibility:hidden}
-  .order-tools header,.order-tools footer {width:min(170px,calc((100vw - 7 * 44px)/2 - 15px));flex-direction:column}
-  .order-tools header {left:6px;top:50%;transform:translateY(-50%)}
-  .order-tools footer {left:auto;right:6px;bottom:50%;transform:translateY(50%)}
-  .order-tools button {width:100%;padding:5px;font-size:13px}
+
+/* Cadrans illustrés. Garder la cible, le liseré et la légende de placement. */
+nav [data-illustrated] .bubble > :is(.dial,.face,.caption){display:none}
+nav .dial-art,nav .dial-art>svg{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+nav .dial-art{letter-spacing:normal;color:#fff}
+body:not(.pointer-open) nav [data-illustrated]:focus-visible .dial-art{filter:brightness(1.3)}
+@media (forced-colors:active){
+  nav .dial-art text{fill:CanvasText;stroke:Canvas;stroke-width:1.6;paint-order:stroke}
 }

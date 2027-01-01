@@ -9,6 +9,8 @@ mod dispatch;
 pub mod engine;
 mod files;
 pub mod journal;
+mod monitoring;
+pub mod monitoring_history;
 mod notifications;
 mod origins;
 mod personal_art;
@@ -19,6 +21,7 @@ pub mod report;
 mod runtime;
 pub mod settings;
 mod sheets;
+mod smart_wire;
 pub mod state;
 pub use context::Context;
 #[path = "modules/services.rs"]

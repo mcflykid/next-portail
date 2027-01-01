@@ -397,3 +397,29 @@ dialog .report-link {min-height:28px;color:#a8daff}
 @container (max-width:380px) or (max-height:250px) {
   .watch-history .watch-summary {flex-direction:column;gap:8px}
 }
+
+/* Synthèse dans le cadre commun. Les barres conservent les tons du moteur. */
+dialog:has(.summary-host) > header small{display:none}
+dialog:has(.summary-host) > footer.readings{justify-content:flex-start;min-height:42px}
+.summary-host .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.summary-host .summary-card{background:linear-gradient(145deg,#ffffff0d,#ffffff05);border:1px solid #ffffff17;border-radius:17px;padding:12px 14px;min-width:0}
+.summary-host .summary-card strong{display:block;color:#cad3df;font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.summary-host .summary-card b{font-size:clamp(17px,4vw,25px);letter-spacing:-.04em;overflow-wrap:anywhere}
+.summary-host .summary-card svg,.summary-host .trend-empty{width:100%;height:43px;display:block;margin-top:6px;color:var(--tone)}
+.summary-host .trend-empty{display:flex;align-items:center;color:var(--muted)}
+.summary-host .context{color:#c5cfdd;font-size:12px;margin:0 0 12px}
+.summary-host .summary-card small{color:#d2dae4;font-size:12px}
+.summary-host .pair{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.summary-host .pair b{font-size:16px}
+.summary-host .alert{color:#ffac98;font-weight:600;margin-bottom:10px}
+.summary-host .volumes{grid-column:1/-1;display:grid;gap:6px}
+.summary-host .volumes .summary-card{padding:7px 13px;border-radius:12px}
+.summary-host .volumes progress.level[data-bar]{margin:5px 0 0;height:5px}
+@media (max-width:520px),(max-height:680px){
+  .summary-host .metrics{gap:7px}
+  .summary-host .summary-card{padding:8px 10px}
+  .summary-host .summary-card strong{font-size:12px}
+  .summary-host .summary-card svg,.summary-host .trend-empty{height:34px;margin-top:3px}
+  .summary-host .volumes .summary-card{padding:6px 10px}
+  .summary-host .pair b{font-size:14px}
+}

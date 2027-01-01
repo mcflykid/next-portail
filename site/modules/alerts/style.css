@@ -8,7 +8,7 @@ nav button[data-key=alerts] .bubble .orbit, nav button[data-key=alerts] .dial b 
 .alerts-actions button[aria-pressed=true] {
   background:color-mix(in srgb,var(--hi) 13%,transparent);border-color:color-mix(in srgb,var(--hi) 43%,transparent)
 }
-.alerts-actions button::before {content:"";width:13px;height:13px;margin-right:6px;background:currentColor}
+.alerts-actions .alerts-notify::before {content:"";width:13px;height:13px;margin-right:6px;background:currentColor}
 .alerts-actions .alerts-notify::before {
   clip-path:polygon(3% 82%,17% 61%,17% 41%,22% 26%,35% 13%,44% 11%,44% 0,56% 0,56% 11%,65% 13%,78% 26%,83% 41%,83% 61%,97% 82%,3% 82%,24% 72%,76% 72%,71% 62%,71% 41%,65% 28%,50% 22%,35% 28%,29% 41%,29% 62%,24% 72%,3% 82%,37% 88%,63% 88%,58% 98%,42% 98%,37% 88%)
 }
@@ -25,4 +25,20 @@ nav button[data-key=alerts] .bubble .orbit, nav button[data-key=alerts] .dial b 
   .alerts-actions {align-content:start;margin:5px 0 0}
   .alerts-actions:has(+ .report-groups[data-page=""] [data-primary]) {grid-area:2/2/4/3;margin:0}
   .alerts-actions button::before {display:none}
+}
+
+dialog[data-module=alerts] .report[hidden],.alerts-owner[hidden] {display:none}
+.alerts-owner {height:100%;display:flex;flex-direction:column;gap:12px}
+.alerts-owner>.report-back {align-self:flex-start;flex:none}
+.alerts-owner p {font-size:14px;line-height:1.35;color:#ceddf0;margin:0}
+.alerts-items {min-height:0;overflow:auto;overscroll-behavior:contain}
+.alerts-item {display:flex;align-items:center;gap:10px;border-top:1px solid var(--edge);padding:11px 1px}
+.alerts-item div {flex:1;min-width:0;overflow-wrap:anywhere}
+.alerts-item small {display:block;color:var(--muted);margin-top:4px}
+.alerts-item .action {flex:none;min-height:40px}
+@media (max-width:480px),(max-height:360px) {
+  .alerts-owner {gap:6px}
+  .alerts-owner p,.alerts-item {font-size:13px}
+  .alerts-item {padding-block:7px}
+  .alerts-item .action {font-size:12px;padding-inline:8px}
 }

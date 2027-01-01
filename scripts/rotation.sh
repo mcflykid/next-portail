@@ -275,9 +275,9 @@ function sessions(data,sheet,count) {
 function verify(raw) {
   check(!privateMarker.test(raw));
   const lines = raw.split('\n');
-  // Sur ce banc, seule la collecte Plex est configurée. L'horloge et la
-  // météo natives n'apportent ni fiche ni relevé supplémentaire.
-  const keys = ['timestamp','status','observed','stale','failures','versions','catalogScopes','plex'];
+  // Seul Plex peut fournir une fiche. Les trois cadrans natifs conservent
+  // leur projection numérique fermée pendant la rotation.
+  const keys = ['timestamp','status','observed','stale','failures','versions','catalogScopes','plex','system','storage'];
   let previous;
   for (const [index,[label,,state,count]] of scenarios.entries()) {
     phase = label;
@@ -286,9 +286,36 @@ function verify(raw) {
     const sheet = lines.shift();
     const status = data.status.plex;
     check(Object.keys(data).every(key=>keys.includes(key)) && !Object.keys(data.failures).length &&
-      Object.keys(data.status).every(key=>['plex','clock','weather'].includes(key)) &&
-      [data.versions,data.observed,data.stale,data.catalogScopes ?? {}]
-        .every(group=>Object.keys(group).every(key=>key === 'plex')));
+      Object.keys(data.status).every(key=>['plex','clock','weather','cpu','ram','storage'].includes(key)) &&
+      [data.versions,data.catalogScopes ?? {}].every(group=>Object.keys(group).every(key=>key === 'plex')) &&
+      [data.observed,data.stale].every(group=>Object.entries(group).every(([key,t])=>
+        ['plex','system','storage'].includes(key) && Number.isSafeInteger(t))));
+    for (const id of ['cpu','ram','storage']) {
+      const row = data.status[id];
+      check(Object.keys(row).sort().join() === 'attempt,lastSuccess,state' &&
+        ['waiting','fresh','unavailable','partial','stale'].includes(row.state) &&
+        [row.attempt,row.lastSuccess].every(t=>t===null || Number.isSafeInteger(t)));
+    }
+    const number = v=>v===null || Number.isFinite(v);
+    const object = v=>v!==null && typeof v==='object' && !Array.isArray(v);
+    const tone = (level,value)=>Number.isFinite(value)
+      ? ['good','warning','critical','unknown'].includes(level) : level==='unknown';
+    for(const key of ['system','storage']) if(key in data)check(object(data[key]));
+    for(const [key,value] of Object.entries(data.system ?? {})){
+      if (key === 'history' || key === 'temperatures') {
+        check(Array.isArray(value) && value.every(row=>Array.isArray(row) &&
+          row.length === (key==='history'?3:2) && row.every(number)));
+      } else if (key === 'tones') {
+        check(object(value) && Object.entries(value).every(([metric,level])=>
+          ['cpu','ram','temp'].includes(metric) && Number.isFinite(data.system[metric]) &&
+          tone(level,data.system[metric])));
+      } else check(['cpu','ram','total','free','used','hours','temp'].includes(key) && number(value));
+    }
+    for(const [key,value] of Object.entries(data.storage ?? {})) {
+      if (key==='shared') check(typeof value==='boolean');
+      else check(['home','root'].includes(key) && object(value) && Object.entries(value).every(([field,n])=>
+        field==='tone' ? tone(n,value.percent) : ['percent','free','used','total'].includes(field) && number(n)));
+    }
     const scope = data.catalogScopes?.plex;
     check(count ? typeof scope === 'string' && /^[a-f0-9]{16}$/.test(scope) : scope === undefined);
     // L’action suit la publication précédente, y compris lors d’un redémarrage.

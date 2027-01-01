@@ -102,16 +102,22 @@ test('AirVPN ne fabrique ni trafic, ni débit, ni échéance en cas de compte in
   assert.ok(!stale.some(t=>t.includes('Session depuis')));
 });
 
-test('Stockage distingue les mesures du conteneur, du portail et de Beszel', async () => {
+test('Stockage distingue les mesures du conteneur, du portail et de l’hôte', async () => {
   const {storageVolumes} = await import('../site/modules/storage/widget.js');
   const volume = {percent:50, total:10, used:5, free:5};
-  const distinct = storageVolumes({root:volume, home:volume, data:volume, shared:false});
-  assert.deepEqual(distinct.map(([name])=>name), ['Conteneur','Portail','Hôte']);
-  const common = storageVolumes({root:volume, home:null, shared:true, data:volume});
-  assert.equal(common.length, 2);
-  assert.match(common[0][2], /conteneur.*portail/i);
-  assert.equal(common[1][0], 'Hôte');
-  assert.match(common[1][2], /Beszel/);
+  const home = {percent:60, total:10, used:6, free:4};
+  const data = {percent:70, total:10, used:7, free:3};
+  const distinct = storageVolumes({root:volume, home, data, shared:false});
+  assert.deepEqual(distinct, [
+    ['Conteneur',volume,'Racine du conteneur','local_free'],
+    ['Portail',home,'Données du portail','portal_free'],
+    ['Hôte',data,'Volume de l’hôte','host_free']
+  ]);
+  const common = storageVolumes({root:volume, home:null, shared:true, data});
+  assert.deepEqual(common, [
+    ['Local',volume,'Conteneur et portail · volume commun','local_free'],
+    distinct[2]
+  ]);
 });
 
 test('Stockage laisse une mesure absente ou incohérente indisponible', async () => {

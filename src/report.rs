@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 pub(crate) mod collection;
 mod readings;
 mod resources;
+pub(crate) use resources::tone;
 #[cfg(test)]
 mod tests;
 
@@ -33,11 +34,14 @@ struct Reading {
     detail: String,
     advice: Option<&'static str>,
     resource: bool,
+    probe: bool,
 }
 impl Reading {
     fn lifetime(&self, settings: &Settings) -> i64 {
         // Beszel horodate la température indépendamment de la charge CPU.
-        if self.code == "temperature" {
+        if self.probe {
+            crate::smart_wire::MAX_AGE
+        } else if self.code == "temperature" {
             181
         } else {
             readings::lifetime(settings, self.module)
@@ -84,6 +88,7 @@ impl Reading {
             since: None,
             advice: None,
             resource: false,
+            probe: false,
         }
     }
     fn code(mut self, code: &'static str) -> Self {
@@ -712,6 +717,12 @@ pub(crate) fn update(
     // La fraîcheur date la dernière vérification des faits et des détails,
     // indépendamment de la dernière reformulation de la synthèse.
     report["summary"] = json!(cache.summary);
+    // Seuls les incidents suivis peuvent être acquittés. Conserver un emplacement
+    // nul pour les autres lignes afin de ne pas décaler les décisions du propriétaire.
+    let codes: Vec<_> = problems
+        .iter()
+        .map(|r| memory.get(r.code).map(|_| r.code))
+        .collect();
     json!({"report":report,"memory":memory,"revision":revision,"facts":facts,"events":events,
-        "occurrences":occurrences,"legacy":legacy})
+        "occurrences":occurrences,"legacy":legacy,"_incidentCodes":codes})
 }

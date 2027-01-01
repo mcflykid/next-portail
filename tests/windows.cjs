@@ -341,6 +341,18 @@ async function exercise(browser,engine,viewport) {
       await page.waitForFunction(()=>document.querySelector('dialog[open] > section')?.firstElementChild);
       await page.waitForFunction(()=>!document.querySelector('dialog[open]')?.getAnimations().some(a=>a.playState==='running'));
       const size=await check(id);
+      const open=panel.locator('h2 .open-app');
+      if(['dsm','radarr','freebox-delta'].includes(id))assert.equal(await open.count(),1);
+      if(await open.count()) {
+        assert(await open.evaluate((a,id)=>{
+          const tile=document.querySelector('nav [data-key="'+id+'"]');
+          const h=a.parentElement, s=getComputedStyle(a), r=a.getBoundingClientRect();
+          return s.translate==='none' && s.clipPath==='none' && h.scrollWidth<=h.clientWidth+1 &&
+            a.href===tile.href && a.target==='_blank' && a.relList.contains('noopener') &&
+            a.relList.contains('noreferrer') && [r.left+1.5,r.right-1.5].every(x=>
+              document.elementFromPoint(x,r.top+r.height/2)?.closest('a')===a);
+        },id),id+' · les deux extrémités du lien Ouvrir sont actives dans le titre');
+      }
       const text=async()=>panel.locator('section').textContent();
       if(id==='c411') {
         assert.equal(await key.getAttribute('aria-label'),'Seedbox · 1 en réception · 1 en envoi');

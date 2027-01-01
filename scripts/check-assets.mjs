@@ -20,7 +20,7 @@ function visit(dir) {
       visit(file);
     } else {
       assert(entry.isFile(), 'Ressource spéciale interdite');
-      assert(Object.hasOwn(artworkDigests,file) || /^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
+      assert(Object.hasOwn(artworkDigests,file) || /^(?:src\/[a-z_0-9/-]+\.(?:rs|sql)|src\/appdata\/server\/monitoring\/(?:index\.html|app\.css|app\.js)|src\/demo-art\/[1-7]0[1-4]\.jpg|site\/(?:index\.html|icons\/[a-z0-9_-]+\.svg|portal\/(?:[a-z0-9_-]+\.(?:js|css|svg)|(?:metal-(?:brosse|texture)|carbone)\.png)|modules\/[a-z0-9-]+\/(?:module\.json|widget\.js|style\.css|[a-z0-9_-]+\.(?:png|svg))))$/.test(file),
         'Ressource hors contrat dans la construction');
       expected.add(file);
     }

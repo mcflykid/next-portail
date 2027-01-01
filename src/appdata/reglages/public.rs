@@ -11,6 +11,7 @@ impl Catalog {
     pub fn capture(active: BTreeSet<String>, generation: u64, packs: &Collections) -> Self {
         Self {
             active,
+            monitoring: false,
             generation,
             themes: packs.names().clone(),
             images: packs.revision(),
@@ -19,14 +20,22 @@ impl Catalog {
     }
 }
 impl View {
+    // Même décision pour l’en-tête de grille, son empreinte et les images.
+    // Ne jamais envoyer une collection demandée mais absente du catalogue.
+    pub fn public_decor<'p>(&self, packs: &'p Collections) -> Option<&'p str> {
+        if self.catalog.images != packs.revision() {
+            return None;
+        }
+        packs.selected(&self.settings.apparence.theme_decor)
+    }
+
     /// Seules les empreintes des WebP réencodées, dans leur ordre public,
     /// suivent le JSON servi. Les empreintes des fichiers sources restent privées.
     pub fn public_grid(&self, packs: &Collections) -> (Vec<u8>, String) {
         let body = self.public_positions().to_string().into_bytes();
         let mut hash = Sha256::new();
         hash.update(&body);
-        if self.catalog.images == packs.revision()
-            && let Some(slug) = packs.selected(&self.settings.apparence.theme_decor)
+        if let Some(slug) = self.public_decor(packs)
             && let Ok(id) = DecorTheme::try_from(slug.to_owned())
         {
             let projection = self
@@ -55,8 +64,7 @@ impl View {
         let digits = file.strip_suffix(".webp")?;
         if digits.len() != 2
             || !digits.bytes().all(|n| n.is_ascii_digit())
-            || Some(slug) != packs.selected(&self.settings.apparence.theme_decor)
-            || self.catalog.images != packs.revision()
+            || Some(slug) != self.public_decor(packs)
         {
             return None;
         }

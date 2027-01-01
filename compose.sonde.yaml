@@ -1,0 +1,29 @@
+# Profil de mesures hôte, sans périphérique brut ni donnée privée du Portail.
+services:
+  next-portail:
+    networks: [default, sonde]
+    environment:
+      PORTAL_SMART_COUNT: "0"
+      PORTAL_PROBE_KEY: "${PORTAL_PROBE_KEY:?Clé privée de la sonde requise}"
+  next-sonde:
+    profiles: [sonde]
+    image: "${PORTAL_SONDE_IMAGE:?Image de la sonde par empreinte requise}"
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [sonde]
+    pids_limit: 24
+    mem_limit: 48m
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+    environment:
+      PORTAL_PROBE_KEY: "${PORTAL_PROBE_KEY:?Clé privée de la sonde requise}"
+      PORTAL_SMART_COUNT: "0"
+networks:
+  sonde:
+    internal: true

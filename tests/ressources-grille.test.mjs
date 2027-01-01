@@ -10,10 +10,10 @@ assert.ok(code);
 const core = [...code[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
 const rules = readFileSync('.dockerignore','utf8').split(/\r?\n/);
 const grid = [
-  'accueil.js', 'backdrop.css', 'backdrop.js', 'circuit.js', 'core.js',
-  'grid.css', 'grid.js', 'grille.js', 'modules.js', 'natifs.js', 'onde.js',
+  'accueil.js', 'backdrop.css', 'backdrop.js', 'cadrans.js', 'circuit.js', 'core.js',
+  'grid.css', 'grid.js', 'grille.js', 'identite.js', 'lumiere.js', 'modules.js', 'natifs.js', 'onde.js',
   'placement.js', 'preferences.js', 'radial.js', 'reglages.css', 'reglages.js',
-  'roue.svg', 'verticale.js',
+  'roue.svg', 'synthese.js', 'verticale.js',
 ].map(name => 'portal/' + name);
 grid.push('index.html');
 
@@ -29,8 +29,9 @@ test('la ruche est distribuée une seule fois par le moteur, le contexte et la r
 
 test('la liste statique reste fermée aux chemins privés et aux ressources étrangères', () => {
   for (const name of [
-    '.env', 'config.yaml', 'appdata/config.yaml', 'portal/reglages.yaml', 'portal/aide.svg',
+    '.env', 'config.yaml', 'appdata/config.yaml', 'appdata/logo.webp', 'logo.png', 'logo.next', 'portal/lumiere.js.map', 'portal/reglages.yaml', 'portal/aide.svg',
     'portal/roue.svg.bak', 'portal/reglages.js.map', 'themes/prive/theme.yaml',
+    'monitoring','monitoring/app.js','monitoring/app.css','api/monitoring/cpu/busy/1h',
     'api/positions', 'api/reglages', 'api/reglages/login', 'api/reglages/logout', 'decors/espace/01.webp',
   ]) {
     assert.equal(publicFile.test('/' + name), false, name);
@@ -58,8 +59,9 @@ test('le frontal limite les routes dynamiques au canal local et aux méthodes pr
   const text=readFileSync('Caddyfile','utf8');
   const expected=[
     ['readGrid','GET HEAD','/api/positions /decors/*'],
-    ['readSettings','GET','/api/reglages'],
-    ['writeSettings','PATCH','/api/reglages'],
+    ['readMonitoring','GET','/monitoring /monitoring/app.js /monitoring/app.css /api/monitoring/*'],
+    ['readSettings','GET','/api/reglages /api/alertes'],
+    ['writeSettings','PATCH','/api/reglages /api/alertes'],
     ['session','POST','/api/reglages/login /api/reglages/logout']
   ];
   const rules=[...text.matchAll(/^\s*reverse_proxy\s+(\S+)\s+(\S+)\s*$/gm)];

@@ -15,7 +15,10 @@ body:has(nav.loading) #portal-backdrop, #portal-backdrop:not(:has(#plate-mesh > 
   height:100%;
   object-fit:cover;
 }
-#portal-backdrop[data-mode=image] svg, #portal-backdrop img[hidden] {display:none}
+/* La signature suit encore la trame SVG sous une photo. Le retrait de la
+   mise en page ferait perdre la matrice de la grille à getCTM(). */
+#portal-backdrop[data-mode=image] svg {visibility:hidden}
+#portal-backdrop img[hidden] {display:none}
 #portal-backdrop[data-mode=image]::before {content:none}
 
 html[data-theme=clair] #plate-face stop:nth-child(1) {stop-color:#e4e6ea}

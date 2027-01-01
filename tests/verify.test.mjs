@@ -43,6 +43,13 @@ release_step() {
   esac
   if test "$FAILURE" = "$1"; then exit "$2"; fi
 }
+same_engine() {
+  if test "$DUAL/$DOCKER_DEFAULT_PLATFORM" = 1/linux/amd64; then
+    test "$DOCKER_CONTEXT" = invité
+  else
+    test "$DOCKER_CONTEXT" = banc-fictif
+  fi
+}
 proof_id() {
   case "$DOCKER_CONTEXT/$DOCKER_DEFAULT_PLATFORM" in
     banc-fictif/linux/amd64) echo sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
@@ -53,14 +60,20 @@ proof_id() {
 }
 case "$name $1" in
   'cargo fmt')
-    test "$*" = 'fmt --all -- --check'
-    release_step format 73 ;;
+    case "$*" in
+      'fmt --all -- --check') release_step format 73 ;;
+      'fmt --manifest-path sonde/Cargo.toml -- --check') release_step format-sonde 73 ;;
+      *) exit 98 ;;
+    esac ;;
   'cargo check')
     test "$*" = 'check --locked --all-targets'
     release_step contrôle 74 ;;
   'cargo test')
-    test "$*" = 'test --locked'
-    release_step rust 75 ;;
+    case "$*" in
+      'test --locked') release_step rust 75 ;;
+      'test --manifest-path sonde/Cargo.toml --locked') release_step rust-sonde 75 ;;
+      *) exit 98 ;;
+    esac ;;
   'cargo metadata')
     test "$*" = 'metadata --format-version 1 --locked'
     echo metadata
@@ -71,7 +84,7 @@ case "$name $1" in
     release_step compilation 51 ;;
   'node --test')
     original="$*"
-    set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs
+    set -- --test scripts/test*.mjs tests/*.test.mjs tests/*.test.cjs sonde/stack.test.mjs
     if test -z "$PATHS"; then test "$original" = "$*"; fi
     release_step node 52 ;;
   'node scripts/check-assets.mjs') release_step ressources 76 ;;
@@ -136,7 +149,7 @@ case "$name $1" in
           ln -s "$HOME/initial" "$file"
         fi
         if test "$2" = image; then
-          test "$DOCKER_CONTEXT" = banc-fictif
+          same_engine
           echo "id=$(proof_id)"
           echo config=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           echo layers=11
@@ -171,6 +184,16 @@ case "$name $1" in
     test "$2" = --push
     release_step crochet 61 ;;
   'sh scripts/security.sh') release_step security 62 ;;
+  'sh scripts/sonde.sh')
+    arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+    test "$#" = 7
+    test "$2" = "next-sonde:verify-$revision-$arch"
+    test "$3" = "$(proof_id)"
+    test "$4" = "$arch"
+    test "$5" = "$revision"
+    test "$6" = 0.2.0
+    test "$7" = "$(dirname "$7")/sonde-$arch"
+    release_step "sonde-$DOCKER_CONTEXT-$arch" 82 ;;
   'sh scripts/reference.sh')
     arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
     release_step "référence-$DOCKER_CONTEXT-$arch" 63 ;;
@@ -270,8 +293,11 @@ case "$name $1" in
   'node tests/activate-alerts.cjs')
     if test "$FAILURE" = activate; then exit 36; fi ;;
   'cargo clippy')
-    test "$*" = 'clippy --locked --all-targets -- -D warnings'
-    release_step clippy 26 ;;
+    case "$*" in
+      'clippy --locked --all-targets -- -D warnings') release_step clippy 26 ;;
+      'clippy --manifest-path sonde/Cargo.toml --locked --all-targets -- -D warnings') release_step clippy-sonde 26 ;;
+      *) exit 98 ;;
+    esac ;;
   'git status')
     if test "$FAILURE" = status; then exit 77; fi
     if test "$FAILURE" = final && test -e "$HOME/status"; then exit 78; fi
@@ -302,16 +328,18 @@ case "$name $1" in
       release_step resolution 66
     fi ;;
   'docker buildx')
+    if test "$2" = version; then exit 0; fi
     if test "$2" = inspect; then
       echo 'Driver: docker'
-      if test "$FAILURE" = builder; then
+      test "$3" = "$DOCKER_CONTEXT"
+      if test "$FAILURE" = builder || test "$FAILURE/$DOCKER_CONTEXT" = builder-guest/invité; then
         echo 'Endpoint: autre'
       else
-        echo 'Endpoint: banc-fictif'
+        echo "Endpoint: $DOCKER_CONTEXT"
       fi
     else
       test "$2" = build
-      test "$DOCKER_CONTEXT" = banc-fictif
+      same_engine
       arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
       shift 2
       test "$1" = --builder
@@ -330,7 +358,11 @@ case "$name $1" in
     case "$2" in
       inspect)
         test "$3" = "next-portail:verify-$revision-$arch"
-        if test "$#" -gt 3; then
+        same_engine
+        if test "\${5-}" = '{{.Id}}'; then
+          if test "$FAILURE" = identity; then echo changé; else proof_id; fi
+          release_step "identité-$arch" 72
+        elif test "$#" -gt 3; then
           echo "$DOCKER_DEFAULT_PLATFORM"
           release_step "plateforme-$arch" 69
         else
@@ -340,7 +372,7 @@ case "$name $1" in
       save)
         test "$3" = -o
         test "$5" = "next-portail:verify-$revision-$arch"
-        test "$DOCKER_CONTEXT" = banc-fictif
+        same_engine
         echo "save-$arch" > "$4"
         case "$FAILURE" in
           save-HUP) kill -HUP "$PPID" ;;
@@ -348,16 +380,19 @@ case "$name $1" in
           save-TERM) kill -TERM "$PPID" ;;
         esac
         release_step "save-$arch" 71 ;;
-      load)
-        test "$DOCKER_CONTEXT" = invité
-        test "$3" = -i
-        test "$(cat "$4")" = save-amd64
-        release_step chargement 72 ;;
+      load) exit 99 ;;
       *) exit 96 ;;
     esac ;;
   'docker '*)
     if test "$FAILURE" = final || test "$FAILURE" = builder || test "$DUAL" = 1; then
-      case "$1" in version|compose) exit 0 ;; esac
+      case "$1" in
+        version)
+          if test "$DOCKER_CONTEXT" = invité && test "$FAILURE" != architecture; then
+            echo linux/amd64
+          else echo linux/arm64; fi
+          exit 0 ;;
+        info|compose) exit 0 ;;
+      esac
     fi
     exit 27 ;;
   'sh -n'|'sh scripts/browser.sh') exec /bin/sh "$@" ;;
@@ -646,24 +681,41 @@ test('les trois filières exigent la référence publique avant la restauration'
 });
 
 const checks = [
-  ['format',73],['contrôle',74],['clippy',26],['rust',75],['node',52],['ressources',76],
+  ['format',73],['contrôle',74],['clippy',26],['rust',75],
+  ['format-sonde',73],['clippy-sonde',26],['rust-sonde',75],['node',52],['ressources',76],
   ['metadata',50],['notices',53],['compilation',51],['binary',54],
   ['exemples',57],['version',55],['security',62],['moving',58],['honeycomb',89],['windows',90],['moving-alerts',59],['t8',60],
-  ['construction-amd64',68],['inspect-banc-fictif-amd64',70],['plateforme-amd64',69],
-  ['save-amd64',71],['inventaire-banc-fictif-amd64',81],['id-banc-fictif-amd64',56],['chargement',72],['inspect-invité-amd64',70],
-  ['id-invité-amd64',56],['référence-invité-amd64',63],['smoke-invité-amd64',64],
-  ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
-  ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],
+  ['construction-amd64',68],['inspect-invité-amd64',70],['plateforme-amd64',69],
+  ['save-amd64',71],['inventaire-invité-amd64',81],['id-invité-amd64',56],['identité-amd64',72],
+  ['référence-invité-amd64',63],['smoke-invité-amd64',64],
+  ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['sonde-invité-amd64',82],
+  ['construction-arm64',68],['inspect-banc-fictif-arm64',70],
+  ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],['identité-arm64',72],
   ['référence-banc-fictif-arm64',63],['smoke-banc-fictif-arm64',64],
-  ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['head-final',67]
+  ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['sonde-banc-fictif-arm64',82],
+  ['head-final',67]
 ];
 const controls = result => [...result.trace.matchAll(/^contrôle (\S+)$/gm)].map(match=>match[1]);
 
-test('deux bancs, l’image transférée est contrôlée avant chaque répétition',t=>{
+for(const failure of ['builder-guest','architecture','identity']){
+  test('un banc amd64 incohérent bloque avant la recette · '+failure,t=>{
+    const result=fixture(t,failure,{dual:true})('--release');
+    assert.equal(result.code,1,result.err);
+    assert.doesNotMatch(result.trace,/image load|sh scripts\/smoke|docker push|imagetools create/);
+    if(failure==='identity')assert.equal(controls(result).at(-1),'identité-amd64');
+    else assert.doesNotMatch(result.trace,/docker buildx build|cargo check/);
+    assert.deepEqual(result.files,['sentinelle']);
+  });
+}
+
+test('deux bancs, chaque image est construite, exportée et vérifiée sur son propre moteur',t=>{
   const result=fixture(t,'',{dual:true})('--release');
   assert.equal(result.code,0,result.err);
   assert.deepEqual(result.files,['sentinelle']);
   assert.deepEqual(controls(result),checks.map(([name])=>name));
+  assert.match(result.trace,/docker buildx build --builder invité --platform linux\/amd64/);
+  assert.match(result.trace,/docker buildx build --builder banc-fictif --platform linux\/arm64/);
+  assert.doesNotMatch(result.trace,/docker image load/);
   assert.doesNotMatch(result.trace,/docker push|imagetools create/);
 });
 for (const [index,[failure,code]] of checks.entries()) {
@@ -684,7 +736,7 @@ for (const failure of ['rapport-absent','rapport-remplacé','rapport-lien','inve
   test('un inventaire inutilisable bloque les essais et l’envoi · '+failure,t=>{
     const result=fixture(t,failure,{dual:true})('--release');
     assert.equal(result.code,1,result.err);
-    assert.ok(controls(result).includes('inventaire-banc-fictif-amd64'));
+    assert.ok(controls(result).includes('inventaire-invité-amd64'));
     assert.doesNotMatch(result.trace,/image load|sh scripts\/reference|docker push|imagetools create/);
     assert.deepEqual(result.files,['sentinelle']);
   });
@@ -725,6 +777,9 @@ test('pré-envoi · les vrais exemples des guides passent par le binaire',t=>{
 
 for (const [paths,rust,tests] of [
   ['CONTRIBUTING.md',false,'tests/examples.test.mjs'],
+  ['src/smart_wire.rs',true,'sonde/stack.test.mjs'],
+  ['src/monitoring/physical.rs',true,'sonde/stack.test.mjs'],
+  ['sonde/host.rs',true,'sonde/stack.test.mjs'],
   ['.githooks/pre-push\nscripts/verify.sh\ntests/verify.test.mjs',false,'tests/verify.test.mjs'],
   ['scripts/inventory.mjs',false,'tests/inventory.test.mjs'],
   ['src/modules/volumes.rs\nsrc/runtime.rs',true,'tests/complications.test.mjs'],
@@ -742,6 +797,9 @@ for (const [paths,rust,tests] of [
     assert.ok(result.trace.includes('git diff --name-only --no-renames '+old+' '+'a'.repeat(40)+' --'));
     const command=result.trace.split('\n').find(line=>line.startsWith('node --test '));
     assert.ok(command.includes(tests));
+    for (const control of ['format-sonde','clippy-sonde','rust-sonde']) {
+      assert.equal(controls(result).includes(control),command.includes('sonde/stack.test.mjs'));
+    }
     if (paths.includes('pre-push')) assert.ok(command.includes('tests/verify.test.mjs'));
     if (!rust) assert.ok(!command.includes('scripts/test_portal_cache.mjs'));
     assert.doesNotMatch(result.trace,/docker |sh scripts\/browser|--release/);
@@ -772,7 +830,7 @@ for (const args of [['--push'],['--push','--release'],['--push','HEAD'],['--secu
 }
 
 for (const [signal,code] of [['HUP',129],['INT',130],['TERM',143]]) {
-  for (const stage of ['chargement','référence-invité-amd64','smoke-invité-amd64','rotation-invité-amd64','rehearse-invité-amd64']) {
+  for (const stage of ['identité-amd64','référence-invité-amd64','smoke-invité-amd64','rotation-invité-amd64','rehearse-invité-amd64']) {
     test('F11, le sous-shell interrompt la recette sur '+signal+' à '+stage,t=>{
       const result=fixture(t,stage+'-'+signal,{dual:true})('--release');
       assert.equal(result.code,code,result.err);
@@ -796,6 +854,10 @@ for (const kind of ['répertoire','lien','vide','absent']) {
     t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
     for (const dir of ['scripts','tests','.githooks']) fs.cpSync(dir,path.join(cwd,dir),{recursive:true});
     fs.copyFileSync('portal-start',path.join(cwd,'portal-start'));
+    fs.mkdirSync(path.join(cwd,'sonde'));
+    for (const name of ['stack.test.mjs','tests.rs']) {
+      fs.copyFileSync(path.join('sonde',name),path.join(cwd,'sonde',name));
+    }
     const target=path.join(cwd,'tests','journal.rs');
     fs.unlinkSync(target);
     if (kind==='répertoire') fs.mkdirSync(target);
@@ -823,6 +885,7 @@ test('la recette exige chaque suite de la révision, même si le fichier manque 
   const files=[
     ...fs.readdirSync('scripts').filter(file=>/^test.*\.mjs$/.test(file)).map(file=>'scripts/'+file),
     ...fs.readdirSync('tests').filter(file=>/\.(rs|cjs|mjs)$/.test(file)).map(file=>'tests/'+file),
+    ...fs.readdirSync('sonde').filter(file=>file==='tests.rs'||file.endsWith('.test.mjs')).map(file=>'sonde/'+file),
   ];
   assert.deepEqual(required.sort(),files.sort());
 });
@@ -866,6 +929,12 @@ test('aucune exception sur un parcours obligatoire ou sur la fabrication des ima
   ]) assert.throws(()=>diagnosticBlock(mutated));
 });
 
+test('sécurité · les deux inventaires Rust sont audités sur la même base',()=>{
+  const script=fs.readFileSync('scripts/security.sh','utf8');
+  inOrder(script,['cargo-audit" audit --deny warnings --file Cargo.lock',
+    'cargo-audit" audit --deny warnings --no-fetch --file sonde/Cargo.lock','npm audit']);
+});
+
 test('la distribution et la publication exigent les deux contrôles navigateur',()=>{
   const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
   const linux=job(workflow,'source'),compatibility=diagnosticBlock(workflow);
@@ -906,7 +975,8 @@ for (const [file,task] of [['check','distribution'],['release','native']]) {
       'docker buildx build','docker image inspect "$candidate"',
       'docker image save','sh scripts/attest.sh','tested=$(sed','sh scripts/reference.sh',
       'sh scripts/smoke.sh "$candidate" "$tested"','sh scripts/rotation.sh "$candidate" "$tested"',
-      'sh scripts/rehearse.sh "$candidate" "$tested"'
+      'sh scripts/rehearse.sh "$candidate" "$tested"',
+      'sh scripts/sonde.sh', '"$tested" "$ARCH" "$GITHUB_SHA" "$VERSION"'
     ]);
     if(file==='check') assert.doesNotMatch(workflow,/packages: write|docker (login|push)|upload-artifact/);
     for(const action of workflow.matchAll(/uses: (?!\.\/)(\S+)/g)) assert.match(action[1],/@[a-f0-9]{40}$/);
@@ -934,6 +1004,16 @@ test('la source et les preuves précèdent tout envoi et la promotion ne se rejo
     'docker image pull','node scripts/evidence.mjs id'
   ]);
   assert.match(publish,/INDEX_METADATA:/);
+  assert.match(publish,/SONDE_INDEX_METADATA:/);
+  for (const field of ['id','config','layers','sbom']) assert(native.includes('steps.build.outputs.sonde_'+field+' }}'));
+  for (const ref of ['next-sonde-$ARCH.spdx.json','sonde/native.proof','sonde-$STAGING','sonde-$CANDIDATE']) {
+    assert(workflow.includes(ref),ref);
+  }
+  assert.match(native,/--sonde/);
+  const local=fs.readFileSync('scripts/sonde.sh','utf8');
+  inOrder(local,['docker buildx build','-f sonde/Dockerfile','docker image save',
+    'sh scripts/attest.sh --sonde','test "$current" = "$probe"','python3 -B -I scripts/couple.py']);
+  assert.doesNotMatch(local,/docker (login|push)|imagetools create/);
   inOrder(publish,[
     'node scripts/release-source.mjs check','docker buildx imagetools create',
     '--metadata-file "$INDEX_METADATA"','"$IMAGE@$AMD64" "$IMAGE@$ARM64"','node scripts/promotion.mjs publish'

@@ -84,7 +84,12 @@ function fixture(edit={}, format='containerd') {
   const binary = Buffer.alloc(64);
   binary.write('\x7fELF\x02\x01\x01');
   binary.writeUInt16LE(native ? 62 : 183, 18);
-  const project = [
+  const project = edit.probe ? [
+    [file('usr/local/bin/next-sonde',binary,0o555)],
+    ['LICENSE','licenses/cargo.txt','licenses/rust/rust-runtime.txt','licenses/alpine-3.24.4-NOTICE.txt',
+      'licenses/alpine-3.24.4-sonde-NOTICE.txt'].map(path=>file(
+        'usr/share/licenses/next-sonde/'+path.split('/').at(-1),read(path)))
+  ] : [
     [file('usr/local/bin/next-portal', binary, 0o555)],
     [dir('appdata'), dir('out')],
     [file('usr/local/bin/portal-start', read('portal-start'), 0o555)],
@@ -92,7 +97,7 @@ function fixture(edit={}, format='containerd') {
     structuredClone(site), structuredClone(licenses)
   ];
   edit.files?.(project);
-  const layers = [...base,...project.map(tar)];
+  const layers = [...(edit.probe?base.slice(0,2):base),...project.map(tar)];
   edit.layers?.(layers);
   const config = {
     os:'linux', architecture:native ? 'amd64' : 'arm64',
@@ -112,6 +117,11 @@ function fixture(edit={}, format='containerd') {
         'org.opencontainers.image.source':'https://github.com/mcflykid/next-portail'}
     }
   };
+  if(edit.probe){
+    const {User,Env,Labels}=config.config;
+    Labels['org.opencontainers.image.title']='Next Sonde';
+    config.config={User,Env:Env.slice(0,1),Labels,WorkingDir:'/',Entrypoint:['/usr/local/bin/next-sonde']};
+  }
   if (format==='docker28') config.created='2027-01-01T00:00:00Z';
   edit.config?.(config);
   const bytes = edit.json?.(json(config)) ?? json(config);
@@ -153,6 +163,29 @@ function fixture(edit={}, format='containerd') {
   edit.outer?.(files);
   return tar(files);
 }
+
+test('Sonde • profil explicite, quatre couches, droits et notices sur les trois exports',()=>{
+  const two=hash(json(base.slice(0,2).map(hash)));
+  const roots={amd64:two,arm64:two};
+  for(const format of ['docker28','containerd','classic']){
+    const image=fixture({probe:true},format);
+    assert.equal(scanImage(image,roots,true).layers,4);
+    assert.throws(()=>scanImage(image,roots));
+    assert.throws(()=>scanImage(image,undefined,true));
+    assert.throws(()=>scanImage(fixture({},format),{amd64:trusted,arm64:trusted},true));
+  }
+  for(const edit of [
+    {config:c=>c.config.ExposedPorts={'9625/tcp':{}}},
+    {config:c=>c.config.Env.push('EXTRA=1')},
+    {config:c=>c.config.User='root'},
+    {config:c=>c.config.Entrypoint=['/bin/sh']},
+    {config:c=>c.config.Labels['org.opencontainers.image.title']='Next Portail'},
+    {layers:rows=>{rows[1]=tar([file('etc/alt',json(8))]);}},
+    {files:rows=>rows[0].push(file('usr/sbin/smartd',json(1)))},
+    {files:rows=>rows[1].pop()},
+    {files:rows=>rows[1].unshift(file('usr/share/licenses/next-sonde/',Buffer.alloc(0),0o444,0,'5'))}
+  ])assert.throws(()=>scanImage(fixture({probe:true,...edit}),roots,true));
+});
 
 test('Docker 28 · le site exige des répertoires traversables et signale la couche sans divulguer de chemin',()=>{
   const sample = mode => fixture({files:p=>{

@@ -111,6 +111,7 @@
 !site/portal/boitier-dvd.webp
 !site/portal/boitier-livre.webp
 !site/portal/cache.js
+!site/portal/cadrans.js
 !site/portal/carbone.png
 !site/portal/carousel.css
 !site/portal/carousel.js
@@ -124,8 +125,10 @@
 !site/portal/grid.css
 !site/portal/grid.js
 !site/portal/grille.js
+!site/portal/identite.js
 !site/portal/indicators.js
 !site/portal/layout.js
+!site/portal/lumiere.js
 !site/portal/media.js
 !site/portal/menu.js
 !site/portal/metal-brosse.png
@@ -142,6 +145,7 @@
 !site/portal/reglages.js
 !site/portal/roue.svg
 !site/portal/swipe.js
+!site/portal/synthese.js
 !site/portal/ui.js
 !site/portal/verticale.js
 !site/themes/espace/01.webp
@@ -219,6 +223,7 @@
 !site/themes/nature/36.webp
 !site/themes/nature/theme.yaml
 !src/appdata.rs
+!src/appdata/alertes.rs
 !src/appdata/migration.rs
 !src/appdata/reglages.rs
 !src/appdata/reglages/api.rs
@@ -229,6 +234,10 @@
 !src/appdata/reglages/storage/tests.rs
 !src/appdata/reglages/tests.rs
 !src/appdata/server.rs
+!src/appdata/server/monitoring.rs
+!src/appdata/server/monitoring/index.html
+!src/appdata/server/monitoring/app.css
+!src/appdata/server/monitoring/app.js
 !src/appdata/session.rs
 !src/appdata/transport.rs
 !src/cache.rs
@@ -236,6 +245,7 @@
 !src/comparisons.rs
 !src/config.rs
 !src/context.rs
+!src/context/sonde.rs
 !src/demo-art/101.jpg
 !src/demo-art/102.jpg
 !src/demo-art/103.jpg
@@ -270,6 +280,10 @@
 !src/files.rs
 !src/journal.rs
 !src/lib.rs
+!src/monitoring.rs
+!src/monitoring/linux.rs
+!src/monitoring/physical.rs
+!src/monitoring_history.rs
 !src/notifications.rs
 !src/notifications/delivery.rs
 !src/notifications/delivery/tests.rs
@@ -298,6 +312,7 @@
 !src/settings.rs
 !src/settings/grid.rs
 !src/sheets.rs
+!src/smart_wire.rs
 !src/state.rs
 !src/modules/additions/connector.rs
 !src/modules/additions/finish.rs
@@ -323,4 +338,5 @@
 !src/modules/storage/connector.rs
 !src/modules/tautulli/connector.rs
 !src/modules/volumes.rs
+!src/modules/volumes/native.rs
 !src/modules/weather/connector.rs

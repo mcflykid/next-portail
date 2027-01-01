@@ -1,4 +1,4 @@
-import {bar,fact,indicators,node,title} from '../../portal/components.js';
+import {bar,fact,hourMinute,indicators,node,percentage,title} from '../../portal/components.js';
 
 export const openLabel='Ouvrir Dockhand';
 export const showReading=true;
@@ -29,15 +29,13 @@ export function detailView({x,data,list,highlight}) {
   const relay={
     label:'Relais Docker',detail:stale?'Relevé ancien':'',
     value:known?healthy+' sur '+total+' opérationnels':'État indisponible',
-    percent:known?100*healthy/total:null,tone:tone(known && !stale?total-healthy:null,3)
+    percent:percentage(healthy,total),tone:tone(known && !stale?total-healthy:null,3)
   };
   // Le cumul Dockhand couvre plusieurs environnements, sans total de même périmètre.
   const count=updates(data);
   const stamp=data.observed?.docker_updates;
   const info=data.stale?.docker_updates!=null?'Relevé ancien':
-    Number.isFinite(stamp)?new Date(stamp*1000).toLocaleTimeString('fr-FR',{
-      hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
-    }):'';
+    hourMinute(stamp)??'';
   const dock={label:'Dockhand',detail:info,value:label(count),tone:tone(count,5)};
   if(!list) {
     for(const row of [relay,dock]) highlight(row.value,[row.label,row.detail].filter(Boolean).join(' · '),row.percent);

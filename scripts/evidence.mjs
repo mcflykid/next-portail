@@ -11,10 +11,10 @@ function check(ok) {
   if (!ok) throw new Error('Preuves incomplètes ou contradictoires');
 }
 
-export function imageProof({scan,build,inspection,arch,revision,version}) {
+export function imageProof({scan,build,inspection,arch,revision,version,probe=false}) {
   check(typeof revision === 'string' && typeof version === 'string');
   const {id,config} = localImage(build,inspection,arch,revision,version);
-  check(scan.arch === arch && scan.config === config && scan.layers === 11 &&
+  check(scan.arch === arch && scan.config === config && scan.layers === (probe ? 4 : 11) &&
     scan.labels['org.opencontainers.image.revision'] === revision &&
     scan.labels['org.opencontainers.image.version'] === version);
   const root = inspection[0].RootFS;
@@ -27,7 +27,7 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
   if (local) check(manifest && manifest.digest === id);
   if (scan.legacyExport) {
     // Docker 28 avec overlay2 annonce l’ID de configuration à la construction.
-    // Le manifeste OCI est créé à l’export et vérifié avec ses onze fiches v1.
+    // Le manifeste OCI est créé à l’export et vérifié avec ses fiches v1.
     check(manifest && manifest.digest !== config && !local && !build['containerimage.descriptor'] &&
       id === config && build['containerimage.digest'] === config);
   } else if (manifest) {
@@ -36,8 +36,8 @@ export function imageProof({scan,build,inspection,arch,revision,version}) {
       if (other) check(manifest.mediaType === other.mediaType && manifest.size === other.size);
     }
   }
-  // La sixième couche contient exclusivement le binaire du collecteur.
-  return {id,config,layers:scan.layers,binary_layer:scan.ids[5]};
+  // Le binaire est seul dans la couche qui suit le socle vérifié.
+  return {id,config,layers:scan.layers,binary_layer:scan.ids[probe ? 2 : 5]};
 }
 
 const read = file => JSON.parse(readFileSync(file,'utf8'));
@@ -71,9 +71,11 @@ function binary(metadata,output) {
 function main([mode,...args]) {
   if (mode === 'binary' && args.length === 2) return binary(...args);
   if (mode === 'version' && args.length === 1) return application(args[0]).version;
+  const probe=args[0]==='--sonde';
+  if(probe)args.shift();
   check(['image','id'].includes(mode) && args.length === 6);
   const [tar,build,inspect,arch,revision,version] = args;
-  const proof = imageProof({scan:scanImage(readArchive(tar)),build:read(build),inspection:read(inspect),
+  const proof = imageProof({probe,scan:scanImage(readArchive(tar),undefined,probe),build:read(build),inspection:read(inspect),
     arch,revision,version});
   return mode === 'id' ? proof.id : Object.entries(proof).map(([key,value])=>key+'='+value).join('\n');
 }

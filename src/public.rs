@@ -127,16 +127,47 @@ fn system(ctx: &Context, frame: &Value, out: &mut Value) {
     if source["history"].is_array() {
         measures["history"] = Value::Array(system_history(ctx, &source["history"], times));
     }
+    if ctx.monitoring()
+        && let Some(s) = ctx.settings.as_ref()
+    {
+        for key in ["cpu", "ram", "temp"] {
+            if measures[key].is_number() {
+                measures["tones"][key] = json!(crate::report::tone(s, key, &measures[key]));
+            }
+        }
+    }
     out["system"] = measures;
+}
+
+pub(crate) fn host_volume_time(frame: &Value) -> Option<i64> {
+    let now = frame["timestamp"].as_i64()?;
+    frame["storage"]["_at"]
+        .as_i64()
+        .filter(|t| *t > 0 && *t <= now && now - *t < crate::smart_wire::HOST_AGE)
 }
 
 fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
     let storage = &frame["storage"];
     if ctx.owns("volumes", "storage") && storage.is_object() {
         let mut data = fields(storage, &[], &["shared"]);
-        for key in ["root", "home", "data"] {
+        let settings = ctx.settings.as_ref().filter(|_| ctx.monitoring());
+        let declared = settings.map(|s| &s.volumes).filter(|m| !m.is_empty());
+        let at = host_volume_time(frame);
+        if let Some(names) = declared {
+            data["names"] = json!(names);
+        }
+        for key in crate::smart_wire::VOLUMES {
+            if declared.is_some_and(|names| !names.contains_key(key) || at.is_none())
+                || (declared.is_none() && storage.get("_at").is_some())
+            {
+                continue;
+            }
             if storage[key].is_object() && !(key == "home" && storage["shared"] == true) {
                 data[key] = fields(&storage[key], &["total", "used", "free", "percent"], &[]);
+                if let Some(s) = settings {
+                    data[key]["tone"] =
+                        json!(crate::report::tone(s, "storage", &data[key]["percent"]));
+                }
             }
         }
         out["storage"] = data;
@@ -165,6 +196,55 @@ fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
             &["check", "recover", "repair", "resync", "reshape"],
         );
         out["operation"] = operation;
+    }
+    if ctx.monitoring() {
+        // La grille garde uniquement le résultat global. Un échec confirmé
+        // reste visible même quand la grappe est inconnue. Aucun inventaire.
+        out["raidSmart"] = Value::Null;
+        if frame["observed"]["raid"].is_i64()
+            && frame["stale"]["raid"].is_null()
+            && let Some(disks) = frame["disks"].as_array()
+        {
+            let members = || disks.iter().filter(|d| d["state"] != "other");
+            let slots = || {
+                members().filter(|d| {
+                    d["slot"].as_u64().is_some_and(|n| (1..=1024).contains(&n))
+                        && matches!(
+                            d["state"].as_str(),
+                            Some("sync" | "missing" | "fault" | "pending")
+                        )
+                })
+            };
+            let count = slots().count();
+            if out["raid"] != "unknown"
+                && count > 0
+                && count <= 1024
+                && slots()
+                    .filter_map(|d| d["slot"].as_u64())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == count
+            {
+                out["raidCount"] =
+                    json!({"synced":slots().filter(|d|d["state"]=="sync").count(),"total":count});
+            }
+            let mut all_ok = members().next().is_some();
+            for disk in members() {
+                match crate::monitoring::smart_fact(disk, frame) {
+                    Some((false, _)) => {
+                        out["raidSmart"] = Value::Bool(false);
+                        all_ok = false;
+                        break;
+                    }
+                    Some((true, _)) => (),
+                    None => all_ok = false,
+                }
+            }
+            if all_ok {
+                out["raidSmart"] = Value::Bool(true);
+            }
+        }
+        return;
     }
     if let Some(disks) = frame["disks"].as_array() {
         out["disks"] = Value::Array(
@@ -305,8 +385,11 @@ fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
             .filter(|s| crate::parse_day(s).is_ok())
         && let Some(days) = energy["days"].as_array()
         && days.len() == 7
-        && days.iter().all(Value::is_u64)
-        && energy["previous"].is_u64()
+        && days.iter().any(Value::is_u64)
+        && days
+            .iter()
+            .chain([&energy["previous"]])
+            .all(|v| v.is_u64() || (ctx.monitoring() && v.is_null()))
     {
         out["myelectricaldata"] = json!({"end":day,"days":days,"previous":energy["previous"]});
     }
@@ -550,6 +633,19 @@ pub(crate) fn project(ctx: &Context, frame: &Value) -> Value {
             }
         }
     }
+    if out["storage"]["names"].is_object() {
+        for group in ["observed", "stale"] {
+            if let Some(map) = out[group].as_object_mut()
+                && map.contains_key("storage")
+            {
+                if let Some(at) = host_volume_time(frame) {
+                    map.insert("storage".into(), json!(at));
+                } else {
+                    map.remove("storage");
+                }
+            }
+        }
+    }
     if ctx.owns("airvpn", "airvpn")
         && let Some(at) = frame["stale"]["airvpn"].as_i64()
     {
@@ -571,6 +667,83 @@ mod tests {
                 .into(),
         );
         ctx
+    }
+
+    #[test]
+    fn managed_energy_keeps_missing_days_without_exposing_other_fields() {
+        let mut ctx = Context::network();
+        ctx.appdata = Some(Default::default());
+        ctx.active = active(&["myelectricaldata"]).active;
+        let mut frame = json!({"timestamp":100,"myelectricaldata":{"end":"2026-12-24",
+            "days":[1,2,0,null,5,6,null],"previous":null,"private":"meter"}});
+        let id = "myelectricaldata";
+        let data = project(&ctx, &frame);
+        assert_eq!(
+            data[id],
+            json!({"end":"2026-12-24","days":[1,2,0,null,5,6,null],"previous":null})
+        );
+        assert!(crate::runtime::incomplete(id, &[id].into(), &data));
+        for days in [
+            json!([null, null, null, null, null, null, null]),
+            json!([0, 2, 3, "meter", 5, 6, null]),
+            json!([-1, 1, 2, 3, 4, 5, 6]),
+        ] {
+            frame[id]["days"] = days;
+            assert!(project(&ctx, &frame)[id].is_null());
+        }
+    }
+
+    #[test]
+    fn monitoring_fuses_only_bounded_public_values_at_active_thresholds() {
+        let mut ctx = Context::network();
+        ctx.appdata = Some(Default::default());
+        ctx.active = Some(
+            ["cpu", "ram", "raid", "storage"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into(),
+        );
+        let s=crate::settings::EXAMPLE.replace("collectes: {}", "volumes: {data: Images, home: Home}\ncollectes: {}")
+            .replace("  seuils: []","  seuils: [{mesure: stockage, avertissement: 70, critique: 83}, {mesure: cpu, avertissement: 60, critique: 73}]");
+        ctx.settings = Some(crate::appdata::validate(s.as_bytes()).unwrap().into());
+        let mut frame = json!({"timestamp":3000,"observed":{"raid":2998,"storage":2998,"system":2998},
+          "system":{"cpu":73,"ram":75,"temp":44,"host":"secret","network":120},
+          "storage":{"_at":2977,"root":{"free":3},"data":{"total":100,"free":17,"used":83,"percent":83}},
+          "raid":"degraded","disks":[{"slot":1,"state":"sync","ok":true,"smartAt":1,"device":"secret"},
+             {"slot":2,"state":"fault","ok":false,"smartAt":2991,"model":"secret"}]});
+        let v = project(&ctx, &frame);
+        assert_eq!(
+            v["system"]["tones"],
+            json!({"cpu":"critical","ram":"warning","temp":"good"})
+        );
+        assert_eq!(v["storage"]["data"]["tone"], "critical");
+        assert_eq!(
+            v["storage"]["names"],
+            json!({"data":"Images","home":"Home"})
+        );
+        assert_eq!(v["observed"]["storage"], 2977);
+        assert!(v["storage"]["root"].is_null());
+        assert_eq!(v["raidCount"], json!({"synced":1,"total":2}));
+        assert_eq!(v["raidSmart"], false);
+        for private in [
+            "disks",
+            "device",
+            "secret",
+            "network",
+            "_at",
+            "avertissement",
+            "critique",
+        ] {
+            assert!(!v.to_string().contains(private));
+        }
+        frame["raid"] = json!("unknown");
+        frame["timestamp"] = json!(3067);
+        let v = project(&ctx, &frame);
+        assert!(v.get("raidCount").is_none());
+        assert_eq!(v["raidSmart"], false);
+        assert!(v["storage"]["data"].is_null());
+        assert!(v["observed"]["storage"].is_null());
     }
 
     #[test]

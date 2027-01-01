@@ -90,7 +90,7 @@ function checkNative(manifest, count, blobs=new Map()) {
   }
 }
 
-async function readChildren(client, index, platforms) {
+async function readChildren(client, index, platforms, count) {
   const entries = index.data.manifests;
   requireValid(indexes.includes(index.mediaType) && only(index.data, ['schemaVersion', 'mediaType', 'manifests']) &&
     Array.isArray(entries) && only(platforms, architectures) &&
@@ -109,7 +109,7 @@ async function readChildren(client, index, platforms) {
     const child = await client.read(entry.digest);
     requireValid(entry.mediaType === child.mediaType && entry.size === Buffer.byteLength(child.body),
       'Descripteur natif invalide pour ' + arch);
-    checkNative(child,undefined,blobs);
+    checkNative(child,count,blobs);
     children.set(arch, child);
   }
   requireValid(children.get('amd64').data.config.digest !== children.get('arm64').data.config.digest,
@@ -190,29 +190,44 @@ export async function verifyNative(client, ref, config, pushed, localId, layerCo
 }
 
 export async function promote(client, previous, next, candidate, indexMetadata, verifyRelease) {
-  const built = indexMetadata?.['containerimage.descriptor'];
   requireValid(typeof verifyRelease === 'function', 'Contrôle des sources absent');
-  requireValid(/^candidate-[0-9]+-[0-9]+$/.test(candidate) &&
-    [image,image + ':' + candidate].includes(indexMetadata?.['image.name']) &&
-    descriptor(built, indexes, ['annotations']) &&
-    (indexMetadata['containerimage.digest'] === undefined || indexMetadata['containerimage.digest'] === built.digest),
-    'Métadonnées de l’index assemblé absentes ou contradictoires');
-  async function readIndex() {
-    requireValid((await client.read(candidate)).digest === built.digest, 'Index candidat modifié');
+  requireValid(/^candidate-[0-9]+-[0-9]+$/.test(candidate) && next.probe?.metadata,
+    'Candidat ou métadonnées de l’index de la sonde absents');
+  const revision = 'sha-' + next.revision;
+  const targets = new Map(), versions = new Map();
+
+  async function readIndex(tag, metadata, platforms, count) {
+    const built = metadata?.['containerimage.descriptor'];
+    requireValid([image,image + ':' + tag].includes(metadata?.['image.name']) &&
+      descriptor(built, indexes, ['annotations']) &&
+      (metadata['containerimage.digest'] === undefined || metadata['containerimage.digest'] === built.digest),
+      'Métadonnées de l’index assemblé absentes ou contradictoires');
+    requireValid((await client.read(tag)).digest === built.digest, 'Index candidat modifié');
     const index = await client.read(built.digest);
     requireValid(index.mediaType === built.mediaType && Buffer.byteLength(index.body) === built.size,
       'Descripteur de l’index assemblé incohérent');
-    return index;
+    return {index, children:await readChildren(client, index, platforms, count)};
+  }
+  async function pair() {
+    const portal = await readIndex(candidate, indexMetadata, next.platforms, 11);
+    const probe = await readIndex('sonde-' + candidate, next.probe.metadata, next.probe.platforms, 4);
+    return {portal,probe};
   }
   await checkPrevious(client, previous, next);
-  const index = await readIndex();
-  const revision = 'sha-' + next.revision;
-  const targets = new Map();
-  for (const [arch, child] of await readChildren(client, index, next.platforms)) {
-    requireValid(!Object.values(previous.platforms).includes(child.digest), 'Réemploi d’une image de reprise');
-    targets.set(revision + '-' + arch, child);
+  const {portal,probe} = await pair();
+  const index = portal.index;
+  const used = new Set(Object.values(previous.platforms));
+  for (const [prefix, product] of [['',portal], ['sonde-',probe]]) {
+    for (const [arch, child] of product.children) {
+      requireValid(!used.has(child.digest), 'Réemploi d’une image de reprise ou d’une autre cible');
+      used.add(child.digest);
+      targets.set(prefix + revision + '-' + arch, child);
+    }
   }
+  targets.set('sonde-' + revision, probe.index);
   targets.set(revision, index);
+  versions.set('sonde-' + next.version, probe.index);
+  versions.set(next.version, index);
 
   // Refuser tout conflit avant la première écriture, puis revérifier à chaque étape.
   async function missing(ref, manifest) {
@@ -221,7 +236,7 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     return !current;
   }
   async function aliases(initial) {
-    if (initial) await missing(next.version, index);
+    if (initial) for (const [ref, manifest] of versions) await missing(ref, manifest);
     for (const [ref, manifest] of targets) {
       if (initial) await missing(ref, manifest);
       else requireValid((await client.read(ref)).digest === manifest.digest, 'Tag modifié ' + ref);
@@ -231,26 +246,27 @@ export async function promote(client, previous, next, candidate, indexMetadata, 
     requireValid(await verifyRelease() === true, 'Contrôle des sources refusé');
     // Un téléchargement complet a pu laisser le temps à une autre publication
     // de déplacer un tag. Relire les alias après les contrôles plus coûteux.
-    await readChildren(client, await readIndex(), next.platforms);
+    await pair();
     await checkPrevious(client, previous, next);
     await aliases(initial);
     requireValid((await client.read('latest')).digest === previous.digest, 'Tag latest modifié');
   }
-  await missing(next.version, index);
-  for (const [ref, manifest] of targets) await missing(ref, manifest);
+  await aliases(true);
   await checkRelease(true);
   for (const [ref, manifest] of targets) {
     if (await missing(ref, manifest)) await client.write(ref, manifest);
   }
   await checkRelease();
-  if (await missing(next.version, index)) await client.write(next.version, index);
-  targets.set(next.version, index);
+  for (const [ref, manifest] of versions) {
+    if (await missing(ref, manifest)) await client.write(ref, manifest);
+    targets.set(ref, manifest);
+  }
   await checkRelease();
   await client.write('latest', index);
   // Le registre ne fournit pas de transaction entre étiquettes. En cas de
   // lecture contradictoire après la bascule, arrêter et identifier l’état réel.
   try {
-    await readChildren(client, await readIndex(), next.platforms);
+    await pair();
     await checkPrevious(client, previous, next, index.digest);
     await aliases(false);
     requireValid((await client.read('latest')).digest === index.digest, 'Tag latest modifié');
@@ -272,7 +288,7 @@ async function main(mode, env, args) {
   }
   requireValid(['guard', 'native', 'publish'].includes(mode), 'Mode inconnu');
   requireValid(env.IMAGE === image && env.GITHUB_ACTOR && env.TOKEN, 'Contexte de publication absent');
-  const previous = JSON.parse(readFileSync(new URL('./previous-release.json', import.meta.url)));
+  const previous = JSON.parse(readFileSync(new URL('./rollback-release.json', import.meta.url)));
   const credentials = Buffer.from(env.GITHUB_ACTOR + ':' + env.TOKEN).toString('base64');
   const access = mode === 'publish' ? 'pull,push' : 'pull';
   const auth = await fetch('https://ghcr.io/token?service=ghcr.io&scope=repository:' + repository + ':' + access,
@@ -287,14 +303,20 @@ async function main(mode, env, args) {
     await checkPrevious(client, previous, next);
   } else if (mode === 'native') {
     requireValid(architectures.includes(env.ARCH), 'Architecture inconnue');
-    requireValid(/^[1-9]\d*$/.test(env.LAYERS), 'Nombre de couches du scan absent ou invalide');
+    const probe = env.STAGING?.startsWith('sonde-');
+    requireValid(/^(sonde-)?build-[0-9]+-[0-9]+-(amd64|arm64)$/.test(env.STAGING) &&
+      env.STAGING.endsWith('-' + env.ARCH) && env.LAYERS === (probe ? '4' : '11'),
+      'Cible ou nombre de couches du scan absent ou invalide');
     const pushed = pushDigest(readFileSync(0, 'utf8'));
     const result = await verifyNative(client, env.STAGING, env.CONFIG_DIGEST, pushed, env.TESTED_ID,
       Number(env.LAYERS));
-    appendFileSync(env.GITHUB_OUTPUT, env.ARCH + '=' + result + '\n');
+    appendFileSync(env.GITHUB_OUTPUT, (probe ? 'sonde_' : '') + env.ARCH + '=' + result + '\n');
   } else {
     requireValid(env.INDEX_METADATA, 'Métadonnées de l’index absentes');
     const metadata = JSON.parse(readFileSync(env.INDEX_METADATA));
+    requireValid(env.SONDE_INDEX_METADATA, 'Métadonnées de l’index de la sonde absentes');
+    next.probe = {metadata:JSON.parse(readFileSync(env.SONDE_INDEX_METADATA)),
+      platforms:{amd64:env.SONDE_AMD64,arm64:env.SONDE_ARM64}};
     const result = await promote(client, previous, next, env.CANDIDATE, metadata, async () => {
       const {verifyRelease} = await import('./release-source.mjs');
       return verifyRelease();
@@ -302,7 +324,9 @@ async function main(mode, env, args) {
     appendFileSync(env.GITHUB_STEP_SUMMARY, [
       'Image de reprise ' + previous.version + ' • ' + previous.digest,
       'Image publiée ' + next.version + ' • ' + result,
+      'Sonde ' + next.version + ' • ' + next.probe.metadata['containerimage.descriptor'].digest,
       'Révision ' + next.revision,
+      ...architectures.map(arch => 'next-sonde-' + arch + '.spdx.json • ' + next.probe.platforms[arch]),
       ...architectures.map(arch => 'next-portail-' + arch + '.spdx.json • ' + next.platforms[arch])
     ].join('\n\n') + '\n');
   }

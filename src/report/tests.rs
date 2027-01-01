@@ -774,3 +774,154 @@ fn the_start_of_a_raid_check_never_dates_a_reconstruction() {
             .contains("reconstruction")
     );
 }
+
+#[test]
+fn monitoring_smart_and_raid_follow_independent_confirmed_cycles() {
+    // Moteur pur : aucun canal externe ni transport n’est appelé.
+    let settings = config(&["raid"]);
+    let mut report = Value::Null;
+    let mut at = 1000;
+    for (raid, disks, quality, event) in [
+        (
+            "unknown",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "partial",
+            None,
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "partial",
+            Some(("smart", "open")),
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "repeat",
+            None,
+        ),
+        ("unknown", None, "fresh", None),
+        ("unknown", Some(json!([{"ok":true}])), "partial", None),
+        ("unknown", Some(json!([{"ok":true}])), "partial", None),
+        (
+            "unknown",
+            Some(json!([{"ok":true},{"ok":true}])),
+            "stale",
+            None,
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":true},{"ok":true}])),
+            "stale",
+            None,
+        ),
+        (
+            "degraded",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "fresh",
+            None,
+        ),
+        (
+            "degraded",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "fresh",
+            Some(("raid", "open")),
+        ),
+        (
+            "healthy",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "fresh",
+            None,
+        ),
+        (
+            "healthy",
+            Some(json!([{"ok":false},{"ok":true}])),
+            "fresh",
+            Some(("raid", "recovery")),
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":true},{"ok":true}])),
+            "partial",
+            None,
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":true},{"ok":true}])),
+            "partial",
+            Some(("smart", "recovery")),
+        ),
+        (
+            "unknown",
+            Some(json!([{"ok":true},{"ok":true}])),
+            "repeat",
+            None,
+        ),
+    ] {
+        let mut frame = fresh("raid", "raid", at);
+        frame["raid"] = json!(raid);
+        if let Some(disks) = disks {
+            frame["disks"] = disks;
+        }
+        frame["status"]["raid"]["state"] = json!(if quality == "repeat" {
+            "partial"
+        } else {
+            quality
+        });
+        if quality == "repeat" {
+            frame["observed"]["raid"] = json!(at - 60);
+        }
+        if quality == "stale" {
+            frame["stale"]["raid"] = json!(at - 240);
+        }
+        report = build(&frame, &settings, &report);
+        let events = report["events"].as_array().unwrap();
+        if let Some((code, kind)) = event {
+            assert_eq!(events.len(), 1, "{at}: {events:?}");
+            assert_eq!(events[0]["code"], code, "{at}");
+            assert_eq!(events[0]["kind"], kind, "{at}");
+        } else {
+            assert!(events.is_empty(), "{at}: {events:?}");
+        }
+        if at == 1060 || at == 1660 {
+            assert_eq!(report["report"]["level"], "critical", "{at}");
+        }
+        at += 60;
+    }
+}
+
+#[test]
+fn sonde_one_snapshot_never_confirms_itself() {
+    let settings = config(&["raid"]);
+    let mut previous = Value::Null;
+    for (now, checked, ok, expected) in [
+        (1000, 1000, Some(false), None),
+        (1060, 1000, Some(false), None),
+        (2800, 2800, Some(false), Some("open")),
+        (2860, 2800, Some(false), None),
+        (2920, 2800, None, None),
+        (4600, 4600, Some(true), None),
+        (4660, 4600, Some(true), None),
+        (6400, 6400, Some(true), Some("recovery")),
+    ] {
+        let mut frame = fresh("raid", "raid", now);
+        frame["raid"] = json!("unknown");
+        frame["disks"] = if ok == Some(false) {
+            serde_json::from_slice::<Value>(include_bytes!("../../sonde/raid-01.json")).unwrap()["disks"]
+                .as_array().unwrap().iter().map(|d|json!({"slot":d["slot"],"ok":d["state"]=="passed"})).collect()
+        } else {
+            json!([{"slot":1,"ok":ok}])
+        };
+        frame["_smartAt"] = json!(checked);
+        previous = build(&frame, &settings, &previous);
+        assert_eq!(
+            previous["events"].as_array().unwrap().len(),
+            usize::from(expected.is_some()),
+            "at {now}"
+        );
+        if let Some(kind) = expected {
+            assert_eq!(previous["events"][0]["code"], "smart");
+            assert_eq!(previous["events"][0]["kind"], kind);
+        }
+    }
+}

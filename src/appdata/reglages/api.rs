@@ -23,7 +23,7 @@ pub(in crate::appdata) struct Reply {
     pub body: Value,
 }
 impl Reply {
-    fn empty(status: u16) -> Self {
+    pub(in crate::appdata) fn empty(status: u16) -> Self {
         Self {
             status,
             cookie: None,
@@ -37,7 +37,7 @@ impl Reply {
 use super::{Refusal, storage};
 use crate::appdata::{
     read_once,
-    session::{self, COOKIE_NAME, MAX_AGE_SECONDS, Request, SessionInfo},
+    session::{self, COOKIE_NAME, Request, SessionInfo},
 };
 use serde::Deserialize;
 
@@ -46,6 +46,8 @@ use serde::Deserialize;
 struct Login {
     utilisateur: String,
     mot_de_passe: String,
+    #[serde(default)]
+    appareil_prive: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,7 +89,7 @@ fn response(view: &View, session: SessionInfo<'_>) -> Reply {
         ..Reply::empty(200)
     }
 }
-fn check_json(headers: &[(&str, &str)], body: &[u8]) -> Result<(), Reply> {
+pub(in crate::appdata) fn check_json(headers: &[(&str, &str)], body: &[u8]) -> Result<(), Reply> {
     if body.len() > 2048 {
         return Err(Reply::empty(413));
     }
@@ -149,11 +151,12 @@ impl Endpoint<'_> {
                             user: &login.utilisateur,
                             password: &login.mot_de_passe,
                         },
+                        login.appareil_prive,
                     )?;
                     let saved = current()?;
                     self.store.sync(credentials())?;
                     let mut reply = response(&saved, self.store.confirm_login(req, &token)?);
-                    reply.cookie = Some(cookie(&token, MAX_AGE_SECONDS));
+                    reply.cookie = Some(cookie(&token, session::cookie_age(login.appareil_prive)));
                     Ok(reply)
                 }
                 (API, "GET") => {

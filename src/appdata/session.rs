@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashSet, VecDeque},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,7 +15,17 @@ use sha2::Sha256;
 use url::Url;
 
 pub(super) const COOKIE_NAME: &str = "__Host-reglages";
-pub(super) const MAX_AGE_SECONDS: u64 = 600;
+const SHORT: Duration = Duration::from_secs(600);
+const PRIVATE_DEVICE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+pub(super) fn cookie_age(private_device: bool) -> u64 {
+    if private_device {
+        PRIVATE_DEVICE
+    } else {
+        SHORT
+    }
+    .as_secs()
+}
 const IDLE: Duration = Duration::from_secs(300);
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_FAILURES: usize = 5;
@@ -62,7 +72,7 @@ impl Credentials<'_> {
                         NonspacingMark | EnclosingMark | SpacingMark
                     )
             })
-            && (12..=128).contains(&password.chars().count())
+            && (8..=128).contains(&password.chars().count())
             && password.trim() == password
             && !password.chars().any(|c| {
                 matches!(
@@ -202,6 +212,7 @@ struct Active {
     csrf: String,
     started: Instant,
     touched: Instant,
+    private_until: Option<SystemTime>,
 }
 
 impl Active {
@@ -211,9 +222,19 @@ impl Active {
                 .and_then(|age| duration.checked_sub(age))
                 .ok_or(Error::Unauthorized)
         };
-        let idle = left(self.touched, IDLE)?;
-        let absolute = left(self.started, Duration::from_secs(MAX_AGE_SECONDS))?;
-        let ms = idle.min(absolute).as_millis() as u32;
+        let remaining = match self.private_until {
+            // Le délai de présentation privée reste court. Même sur un appareil
+            // mémorisé, la veille de la machine ne décale pas la date de fin.
+            Some(until) => left(self.started, PRIVATE_DEVICE)?
+                .min(
+                    until
+                        .duration_since(SystemTime::now())
+                        .map_err(|_| Error::Unauthorized)?,
+                )
+                .min(IDLE),
+            None => left(self.touched, IDLE)?.min(left(self.started, SHORT)?),
+        };
+        let ms = remaining.as_millis() as u32;
         (ms > 0).then_some(ms).ok_or(Error::Unauthorized)
     }
 
@@ -312,6 +333,7 @@ impl SessionStore {
         &mut self,
         req: Request<'_>,
         pair: Credentials<'_>,
+        private_device: bool,
     ) -> Result<String, Error> {
         self.check_origin(req, Access::Write)?;
         let now = Instant::now();
@@ -327,6 +349,15 @@ impl SessionStore {
             csrf: random_token()?,
             started: now,
             touched: now,
+            private_until: if private_device {
+                Some(
+                    SystemTime::now()
+                        .checked_add(PRIVATE_DEVICE)
+                        .ok_or(Error::Unavailable)?,
+                )
+            } else {
+                None
+            },
         };
         self.failures.clear();
         self.active = Some(active);
@@ -372,6 +403,11 @@ impl SessionStore {
     /// Vérifier l'accès avant la lecture des données, sans prolonger la session.
     pub(super) fn check_read(&mut self, req: Request<'_>) -> Result<(), Error> {
         self.verify(req, Access::Read).map(|_| ())
+    }
+
+    /// L’affichage du monitoring ne prolonge pas une session inactive.
+    pub(super) fn remaining_ms(&mut self, req: Request<'_>) -> Result<u32, Error> {
+        self.verify(req, Access::Read)?.remaining_ms(Instant::now())
     }
 
     /// Après une lecture réussie, refaire sync puis revérifier et renouveler.
@@ -437,7 +473,7 @@ pub(super) mod tests {
 
     fn connect(store: &mut SessionStore, pair: Credentials<'_>) -> (String, String) {
         let req = request("", "");
-        let token = store.login(req, pair).unwrap();
+        let token = store.login(req, pair, false).unwrap();
         store.sync(Some(pair)).unwrap();
         let session = store.confirm_login(req, &token).unwrap();
         assert_eq!(session.reste_ms, 300_000);
@@ -452,20 +488,20 @@ pub(super) mod tests {
         let pair = credentials(&user, &password);
         let req = request("", "");
         store.sync(Some(pair)).unwrap();
-        let token = store.login(req, pair).unwrap();
+        let token = store.login(req, pair, false).unwrap();
         refused(store.sync(None), Disabled);
         refused(store.confirm_login(req, &token), Disabled);
         store.sync(Some(pair)).unwrap();
         refused(store.confirm_login(req, &token), Unauthorized);
 
-        let token = store.login(req, pair).unwrap();
+        let token = store.login(req, pair, false).unwrap();
         let rotated = format!("{password}!");
         store.sync(Some(credentials(&user, &rotated))).unwrap();
         refused(store.confirm_login(req, &token), Unauthorized);
 
         store.sync(Some(pair)).unwrap();
-        let old = store.login(req, pair).unwrap();
-        let current = store.login(req, pair).unwrap();
+        let old = store.login(req, pair, false).unwrap();
+        let current = store.login(req, pair, false).unwrap();
         store.sync(Some(pair)).unwrap();
         let cookie = format!("{COOKIE_NAME}={current}");
         refused(
@@ -487,7 +523,7 @@ pub(super) mod tests {
         let mut store = SessionStore::new(ORIGIN).unwrap();
         let (user, password) = generate();
         let pair = credentials(&user, &password);
-        refused(store.login(request("", ""), pair), Disabled);
+        refused(store.login(request("", ""), pair, false), Disabled);
         for invalid in [None, Some(credentials(&user, ""))] {
             store.sync(Some(pair)).unwrap();
             let (cookie, csrf) = connect(&mut store, pair);
@@ -521,10 +557,37 @@ pub(super) mod tests {
         ] {
             assert!(!credentials(&user, &format!("{password}{suffix}")).valid());
         }
-        assert!(!credentials(&user, &password[..11]).valid());
+        assert!(!credentials(&user, &password[..7]).valid());
         assert!(!credentials(&user, &password.repeat(3)).valid());
         assert!(!credentials(&user, &password[..5].repeat(4)).valid());
         assert!(!credentials(&user.repeat(2), &password).valid());
+    }
+
+    #[test]
+    fn eight_character_boundary_and_session_revocation() {
+        let (user, _) = generate();
+        for symbols in ["A2h5m9m9", "è文à界œßœß"] {
+            for length in [7, 8, 11, 12, 128, 129] {
+                let value: String = symbols.chars().cycle().take(length).collect();
+                assert_eq!(
+                    credentials(&user, &value).valid(),
+                    (8..=128).contains(&length)
+                );
+            }
+            let mut store = SessionStore::new(ORIGIN).unwrap();
+            let pair = credentials(&user, symbols);
+            store.sync(Some(pair)).unwrap();
+            let (cookie, csrf) = connect(&mut store, pair);
+            assert!(store.check_patch(request(&cookie, &csrf)).is_ok());
+            refused(
+                store.sync(Some(credentials(&user, "QwErTy!?"))),
+                Error::Disabled,
+            );
+            refused(store.read(request(&cookie, "")), Error::Disabled);
+        }
+        for weak in ["QwErTy!?", "123456!?", "A2h5m5m5", " abcxy12", "Xb1234y "] {
+            assert!(!credentials(&user, weak).valid());
+        }
     }
 
     #[test]
@@ -536,9 +599,12 @@ pub(super) mod tests {
         let other = random_token().unwrap();
         let invalid = [credentials(&other, &password), credentials(&user, &other)];
         for n in 0..5 {
-            refused(store.login(request("", ""), invalid[n % 2]), Unauthorized);
+            refused(
+                store.login(request("", ""), invalid[n % 2], false),
+                Unauthorized,
+            );
         }
-        let blocked = store.login(request("", ""), pair);
+        let blocked = store.login(request("", ""), pair, false);
         assert!(matches!(blocked, Err(Error::Limited { .. })));
         let first = store.failures[0];
         let almost = first + Duration::from_millis(59_999);
@@ -584,7 +650,7 @@ pub(super) mod tests {
         let pair = credentials(&user, &password);
         store.sync(Some(pair)).unwrap();
         let missing = Request::from_headers([HOST]).unwrap();
-        refused(store.login(missing, pair), Forbidden);
+        refused(store.login(missing, pair, false), Forbidden);
         let (cookie, csrf) = connect(&mut store, pair);
         let req = request(&cookie, &csrf);
         let wrong_host = Request {
@@ -667,12 +733,63 @@ pub(super) mod tests {
         let rotated = format!("{password}!");
         store.sync(Some(credentials(&user, &rotated))).unwrap();
         refused(store.check_patch(next), Unauthorized);
-        refused(store.login(request("", ""), pair), Unauthorized);
+        refused(store.login(request("", ""), pair, false), Unauthorized);
         store.sync(Some(pair)).unwrap();
         let (cookie, csrf) = connect(&mut store, pair);
         let req = request(&cookie, &csrf);
         store.logout(req).unwrap();
         refused(store.read(req), Unauthorized);
+    }
+
+    #[test]
+    fn private_device_has_bounded_views_and_revocable_seven_day_deadline() {
+        let mut store = SessionStore::new(ORIGIN).unwrap();
+        let (user, password) = generate();
+        let pair = credentials(&user, &password);
+        store.sync(Some(pair)).unwrap();
+        let login = |store: &mut SessionStore| {
+            let req = request("", "");
+            let token = store.login(req, pair, true).unwrap();
+            let view = store.confirm_login(req, &token).unwrap();
+            (format!("{COOKIE_NAME}={token}"), view.csrf.to_owned())
+        };
+        let (old, old_csrf) = login(&mut store);
+        let (cookie, csrf) = login(&mut store);
+        assert!(store.check_patch(request(&cookie, &csrf)).is_ok());
+        refused(store.read(request(&old, &old_csrf)), Unauthorized);
+        refused(store.check_patch(request(&cookie, &old_csrf)), Forbidden);
+        let active = store.active.as_mut().unwrap();
+        let start = active.started;
+        let end = start + Duration::from_secs(604800);
+        assert_eq!(
+            active
+                .refresh(start + Duration::from_secs(86400))
+                .unwrap()
+                .reste_ms,
+            300_000
+        );
+        assert_eq!(
+            active
+                .refresh(end - Duration::from_millis(1))
+                .unwrap()
+                .reste_ms,
+            1
+        );
+        refused(active.refresh(end), Unauthorized);
+        let (cookie, csrf) = login(&mut store);
+        let req = request(&cookie, &csrf);
+        assert!(store.check_patch(req).is_ok());
+        store.active.as_mut().unwrap().private_until = Some(SystemTime::UNIX_EPOCH);
+        refused(store.read(req), Unauthorized);
+        let (cookie, csrf) = login(&mut store);
+        let req = request(&cookie, &csrf);
+        let (other, pass) = generate();
+        store.sync(Some(credentials(&other, &pass))).unwrap();
+        store.sync(Some(pair)).unwrap();
+        refused(store.check_patch(req), Unauthorized);
+        let mut restarted = SessionStore::new(ORIGIN).unwrap();
+        restarted.sync(Some(pair)).unwrap();
+        refused(restarted.read(req), Unauthorized);
     }
 
     #[test]

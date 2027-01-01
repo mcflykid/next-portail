@@ -161,8 +161,14 @@ fn private(meta: &Metadata) -> bool {
 }
 
 fn check_files(root: &Path, identity: (u64, u64)) -> Result<()> {
+    check_database(&root.join(DB_NAME), identity)
+}
+
+pub(crate) fn check_database(path: &Path, identity: (u64, u64)) -> Result<()> {
     for suffix in ["", "-journal", "-wal", "-shm"] {
-        match root.join(format!("{DB_NAME}{suffix}")).symlink_metadata() {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match Path::new(&name).symlink_metadata() {
             Ok(meta)
                 if private(&meta)
                     && (!suffix.is_empty() || (meta.dev(), meta.ino()) == identity) => {}
@@ -173,7 +179,7 @@ fn check_files(root: &Path, identity: (u64, u64)) -> Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path, create: bool) -> Result<File> {
+pub(crate) fn private_file(path: &Path, create: bool) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -969,6 +975,24 @@ impl State {
             [first, meter_first],
         )
         .map_err(db_error)?;
+        // Les comparaisons quotidiennes des deux sources natives respectent
+        // aussi le plafond. Les anciennes origines et les autres modules
+        // gardent leur politique existante.
+        if self.mode == "network"
+            && let Some(scope) = self.origins.as_ref()
+        {
+            tx.execute(
+                "DELETE FROM measures WHERE stamp<?1 AND
+                ((metric IN ('cpu','ram','temperature') AND origin=?2)
+                OR (metric IN ('local-free','portal-free','host-free') AND origin=?3))",
+                params![
+                    latest.saturating_sub(crate::monitoring_history::RETENTION),
+                    scope.metrics.get("cpu"),
+                    scope.metrics.get("portal-free")
+                ],
+            )
+            .map_err(db_error)?;
+        }
         let has_meter: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM measures WHERE metric='energy')",
@@ -1035,16 +1059,31 @@ impl State {
         } else {
             now
         };
+        let since = if self.mode == "network"
+            && origin.is_some()
+            && matches!(
+                metric,
+                Metric::Cpu
+                    | Metric::Ram
+                    | Metric::Temperature
+                    | Metric::LocalFree
+                    | Metric::PortalFree
+                    | Metric::HostFree
+            ) {
+            limit.saturating_sub(crate::monitoring_history::RETENTION)
+        } else {
+            i64::MIN
+        };
         let mut query = tx
             .prepare(
                 "SELECT stamp,value FROM measures WHERE metric=?1 AND day>=?2 AND stamp<=?3
-             AND (?4 IS NULL OR origin=?4)
+             AND (?4 IS NULL OR origin=?4) AND stamp>=?5
              ORDER BY day LIMIT 366",
             )
             .map_err(db_error)?;
         let mut points: Vec<(i64, f64)> = query
             .query_map(
-                params![metric.name(), first_day(limit), limit, origin],
+                params![metric.name(), first_day(limit), limit, origin, since],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(db_error)?
@@ -1063,6 +1102,76 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn monitoring_daily_comparisons_expire_only_for_native_origins() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path(), false).unwrap();
+        let start = 1750000000;
+        let scope = |ram| [("cpu", [1; 32]), ("ram", [ram; 32]), ("down", [3; 32])].into();
+        state.bind_origins(BTreeMap::new(), scope(2));
+        state
+            .checkpoint(
+                b"fixture",
+                &json!({"timestamp":start}),
+                root.path(),
+                &[],
+                &[
+                    Measure {
+                        metric: Metric::Cpu,
+                        at: start,
+                        value: 55.,
+                    },
+                    Measure {
+                        metric: Metric::Ram,
+                        at: start,
+                        value: 33.,
+                    },
+                    Measure {
+                        metric: Metric::Down,
+                        at: start,
+                        value: 7.,
+                    },
+                ],
+            )
+            .unwrap();
+        state.bind_origins(BTreeMap::new(), scope(4));
+        let next = start + crate::monitoring_history::RETENTION + 1;
+        state
+            .checkpoint(
+                b"fixture",
+                &json!({"timestamp":next}),
+                root.path(),
+                &[],
+                &[],
+            )
+            .unwrap();
+        assert!(state.history(Metric::Cpu, next).unwrap().is_empty());
+        assert_eq!(state.history(Metric::Down, next).unwrap().len(), 1);
+        assert!(state.history(Metric::Ram, next).unwrap().is_empty());
+        assert_eq!(
+            state
+                .db
+                .query_row(
+                    "SELECT COUNT(*) FROM measures WHERE metric='ram'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            state
+                .db
+                .query_row(
+                    "SELECT COUNT(*) FROM measures WHERE metric='cpu'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn interrupted_first_install_does_not_adopt_temporary_or_replace_another_database() {

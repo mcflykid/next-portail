@@ -18,6 +18,7 @@ export function detailView({list, line}) {
 export const phaseAt=time=>((time-Date.UTC(2000,0,6,18,14)/1000)/2551442.9)%1;
 
 import {panel,element} from '/portal/ui.js';
+import {forecastView,paintForecast} from '/portal/cadrans.js';
 import {readPortal,portalClock} from '/portal/cache.js';
 let clock=portalClock;
 const parisDate=new Intl.DateTimeFormat('sv-SE',{timeZone:(document.documentElement.dataset.zone||'Europe/Paris')});
@@ -209,9 +210,22 @@ export function validWeather(result, now=clock.now()/1000) {
 function weatherAvailable() {
   return validWeather(weather);
 }
+let renderedForecast;
+function renderForecast(){
+  const now=clock.now();
+  const valid=weatherAvailable()?weather:null;
+  const minute=Math.floor(now/60000);
+  const zone=document.documentElement.dataset.zone||'Europe/Paris';
+  if(renderedForecast?.sample===valid && renderedForecast.minute===minute && renderedForecast.zone===zone)return;
+  const midnight=Date.parse(parisDate.format(now)+'T00:00:00Z');
+  const solar=valid?solarTimes(midnight):{};
+  paintForecast(forecastView(valid,now,zone,sky,solar,phaseAt(now/1000)),valid?.day);
+  renderedForecast={minute,sample:valid,zone};
+}
 function renderWeather() {
   const b=document.querySelector('[data-key="weather"]');
   if (!b) return;
+  if(b.getAttribute('role')==='img')return renderForecast();
   const stale=!weatherAvailable();
   b.classList.toggle('unknown',stale);
   updateRing();
@@ -256,8 +270,11 @@ function scheduleWeather(onChange) {
 }
 async function refreshWeather(onChange) {
   if(document.hidden) return;
-  updateRing();
-  if(weather && renderedDay!==cycle?.day) renderWeather();
+  if(document.querySelector('[data-key="weather"]')?.getAttribute('role')==='img')renderForecast();
+  else {
+    updateRing();
+    if(weather && renderedDay!==cycle?.day) renderWeather();
+  }
   const feast=panel.querySelector('[data-feast]');
   if(feast)feast.textContent=celebration(parisDate.format(clock.now()));
   const first=panel.querySelector('.hours')?.dataset.first;

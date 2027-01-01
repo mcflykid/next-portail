@@ -2,7 +2,7 @@ import { modules } from './modules.js';
 import { retryLogo } from './cache.js';
 import {shortcuts,personalize} from './preferences.js';
 const services = [...modules.filter(m => m.url),...shortcuts];
-const definitions = modules.filter(m => m.dial).map(m => m.dial);
+const definitions = modules.filter(m => m.dial && !(m.id==='ram' && m.monitoring===true)).map(m => m.dial);
 // Une image personnelle défaillante laisse la ressource intégrée disponible.
 // La forme du nom public est vérifiée au chargement du catalogue.
 export function addLogo(face,{id,icon,customIcon,name}) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {reference} from '../site/portal/grille.js';
-import {detailView,enregistrer} from '../site/portal/reglages.js';
+import {detailView,enregistrer,forPatch,validate} from '../site/portal/reglages.js';
 
 const session={
   valeurs:{matiere_fond:'carbone',couleur_lueur:'jaune',animation_fond:'pulse',animations:true,theme_decor:null},
@@ -10,12 +10,28 @@ const session={
   revision:'r'.repeat(43),csrf:'c'.repeat(43),reste_ms:300000
 };
 
+test('Apparence 0.5 valide le titre et le thème et conserve le contrat ancien', () => {
+  const values = {...session.valeurs,titre:'Mon portail',theme:'clair'};
+  const data = {...session,valeurs:values};
+  assert.equal(validate(data).valeurs.theme,'clair');
+  assert.equal(forPatch(validate(data).valeurs,false).titre,'Mon portail');
+  assert.equal(validate(session).valeurs.titre,undefined);
+  assert.equal(validate({...data,raid_declare:true}).raidDeclare,true);
+  assert.equal(validate({...data,raid_declare:false}).raidDeclare,false);
+  assert.throws(() => validate({...data,raid_declare:'true'}));
+  for (const patch of [{titre:''},{titre:'x'.repeat(121)},{theme:'inconnu'}]) {
+    assert.throws(() => validate({...data,valeurs:{...values,...patch}}));
+  }
+});
+
 function element(tag) {
   return {
     tag,children:[],style:{},isConnected:true,
     append(child){this.children.push(child)},
     replaceChildren(){this.children=[]},
-    setAttribute(){},focus(){},
+    setAttribute(){},focus(){},setCustomValidity(message){this.validationMessage=message;},
+    get valueAsNumber(){return this.value===''?NaN:Number(this.value)},
+    set valueAsNumber(n){this.value=String(n)},
     all(){return [this,...this.children.flatMap(n=>n.all())]},
     querySelector(selector){
       assert.equal(selector,'input:checked');
@@ -35,7 +51,9 @@ async function fixture(t,protocol,...statuses) {
   t.mock.method(globalThis,'fetch',async(path,options)=>{
     const call={path,...options,read:false};
     calls.push(call);
-    return {status:statuses.shift(),async json(){call.read=true;return session}};
+    const entry=statuses.shift();
+    const thisPayload=typeof entry==='object'?entry:session;
+    return {status:typeof entry==='object'?200:entry,async json(){call.read=true;return thisPayload}};
   });
   const signal=new AbortController().signal;
   detailView({list,signal,content:{}});
@@ -94,7 +112,8 @@ test('HTTPS, le GET retrouve la session existante sans nouvelle connexion',async
 test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
   const {calls,list,find,submit,signal}=await fixture(t,'https:',401,200,200,200,204);
   const fields=list.all().filter(n=>n.tag==='input');
-  assert.deepEqual(fields.map(n=>n.type),['text','password']);
+  assert.deepEqual(fields.map(n=>n.type),['text','password','checkbox']);
+  assert(!fields[2].checked);
   for(const n of fields)n.value=n.type;
   await submit();
   assert(fields.every(n=>n.value===''));
@@ -113,4 +132,94 @@ test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
   assert(calls.every(c=>c.credentials==='same-origin' && c.redirect==='error' && c.cache==='no-store'));
   assert(calls.slice(2).every(c=>c.headers['X-CSRF-Token']===session.csrf));
   assert.equal(find('form').className,'reg-login');
+});
+
+test('La durée de sept jours ne part que sur choix explicite à la connexion HTTPS',async t=>{
+  const {calls,list,submit}=await fixture(t,'https:',401,200);
+  const fields=list.all().filter(n=>n.tag==='input');
+  assert.equal(fields[2]?.type,'checkbox');
+  assert(!fields[2].required);
+  assert(fields.every(n=>n.autocomplete==='off'));
+  fields[0].value='utilisateur';
+  fields[1].value='exemple de test';
+  fields[2].checked=true;
+  await submit();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].path,'/api/reglages/login');
+  assert.equal(JSON.parse(calls[1].body).appareil_prive,true);
+  assert.equal(fields[1].value,'');
+});
+
+test('un seul PATCH porte les seuils et les modules modifiés, sans les accès privés',async t=>{
+  const data={...session,raid_declare:true,affichage:[{id:'plex',afficher:true}],
+    seuils_alertes:[{mesure:'cpu',avertissement:80,critique:95}]};
+  const {list,calls,find,submit}=await fixture(t,'https:',data,data);
+  assert.deepEqual(list.all().filter(n=>n.tag==='h3').map(n=>n.textContent),['Apparence','Affichage','Alertes']);
+  const check=list.all().find(n=>n.name==='module-plex');
+  check.checked=false;
+  const critical=list.all().find(n=>n.name==='cpu-critique');
+  critical.valueAsNumber=80;
+  find('form').onchange();
+  assert.equal(list.all().find(n=>n.textContent==='Enregistrer').disabled,true);
+  await submit();
+  assert.equal(calls.length,1);
+  critical.valueAsNumber=90;
+  find('form').onchange();
+  await submit();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].headers['X-CSRF-Token'],data.csrf);
+  assert.deepEqual(JSON.parse(calls[1].body),{revision:data.revision,
+    affichage:[{id:'plex',afficher:false}],seuils_alertes:[{mesure:'cpu',avertissement:80,critique:90}]});
+});
+
+test('Le titre validé passe à chaud, un logo extérieur et les champs secrets restent exclus',async t=>{
+  const data={...session,valeurs:{...session.valeurs,titre:'Mon portail',theme:'clair'}};
+  const next={...data,valeurs:{...data.valeurs,titre:'Mon réseau'}};
+  const {list,calls,submit}=await fixture(t,'https:',401,data,next);
+  let src='https://invalide.example/logo-aaaaaaaaaaaaaaaa.png',displayed;
+  document.getElementById=id=>id==='signature'?{
+    dataset:{style:'perso'},querySelector:()=>({getAttribute:()=>src})}:null;
+  window.addEventListener('portal-appearance',e=>displayed=e.detail);
+  await submit();
+  assert(!list.all().some(n=>n.tag==='img'));
+  assert(list.all().some(n=>n.textContent==='Votre logo ici'));
+  const save=list.all().find(n=>n.textContent==='Enregistrer');
+  const title=list.all().find(n=>n.name==='titre');
+  title.value='  ';
+  title.oninput();
+  assert.equal(save.disabled,true);
+  await submit();
+  assert.equal(calls.length,2);
+  src='/modules/clock/logo-aaaaaaaaaaaaaaaa.png';
+  title.value='Mon réseau';
+  title.oninput();
+  assert.equal(save.disabled,false);
+  await submit();
+  assert.equal(calls[2].headers['X-CSRF-Token'],data.csrf);
+  assert.deepEqual(JSON.parse(calls[2].body),{revision:data.revision,valeurs:forPatch(next.valeurs,false)});
+  assert.equal(displayed.titre,'Mon réseau');
+  assert.equal(list.all().find(n=>n.tag==='img')?.src,src);
+  assert(!list.all().some(n=>n.type==='file'));
+});
+
+test('Deux éclairages successifs gardent le formulaire et les nouvelles preuves de session',async t=>{
+  const first={...session,valeurs:{...session.valeurs,animation_fond:'balayage'},
+    revision:'z'.repeat(43),csrf:'e'.repeat(43)};
+  const second={...first,valeurs:{...first.valeurs,animation_fond:'circuit'}};
+  const {list,calls,find,submit}=await fixture(t,'https:',session,first,second);
+  const form=find('form');
+  for(const next of [first,second]){
+    const mode=next.valeurs.animation_fond;
+    const radio=list.all().find(n=>n.name==='animation_fond' && n.value===mode);
+    radio.checked=true;
+    radio.onchange();
+    form.onchange();
+    await submit();
+    assert.equal(JSON.parse(calls.at(-1).body).valeurs.animation_fond,mode);
+    assert(find('form')===form);
+    assert(list.all().find(n=>n.textContent==='Enregistrer').disabled);
+  }
+  assert.equal(calls.length,3);
+  assert.equal(JSON.parse(calls[2].body).revision,first.revision);
+  assert.equal(calls[2].headers['X-CSRF-Token'],first.csrf);
 });

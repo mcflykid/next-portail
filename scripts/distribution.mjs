@@ -6,6 +6,16 @@ export const source = Object.freeze({
   bytes:82585600,
   sha256:'36b766d8b177c258fb621fe93cf2f6eddfdccdd82ff4adb751f2d0b57b40fdd3',
 });
+export const probeSource = Object.freeze({
+  name:'alpine-3.24.4-sonde-sources.tar',
+  bytes:102512640,
+  sha256:'4028f50b2fdada184721afe4316948019029ff019f6f011b35bb92bdf725b470',
+});
+export const probeNotice = Object.freeze({
+  path:'licenses/alpine-3.24.4-sonde-NOTICE.txt',
+  sha256:'817ba7894f359af1c807f61928ef921ae4cfe19feef0a80110dc8a665bb362b3',
+});
+export const probePackages = '615d0a0eb8f7cb9fb6c44ce197a4f8581d2bbef6cc9e276030adff31c8986c44';
 // Liste fermée des quatre boîtiers et des deux collections intégrées.
 // Aucun fichier des thèmes privés ou du dossier de données n’est distribuable.
 export const artworkDigests = Object.freeze({
@@ -94,9 +104,10 @@ export const noticeDigests = Object.freeze({
   'licenses/rust/rust-runtime.txt':'a87e654e7ba4c2ac8a66cccde0bf786314fc9dc69b399cbc4b5ebfbc09b6750d',
 });
 
-export function releaseURL(version) {
+export function releaseURL(version,name=source.name) {
+  if(name!==source.name && name!==probeSource.name)throw new Error('Archive de distribution inattendue');
   if (typeof version !== 'string' || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) {
     throw new Error('Version de distribution invalide');
   }
-  return 'https://github.com/' + repository + '/releases/download/v' + version + '/' + source.name;
+  return 'https://github.com/' + repository + '/releases/download/v' + version + '/' + name;
 }

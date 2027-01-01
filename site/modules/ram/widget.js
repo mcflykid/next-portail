@@ -11,8 +11,8 @@ export function detailView({ x, chart, format, list, data }) {
   const metric={label:'Taux d’occupation',value:x.ram,unit:'%',thresholds:[75,90]};
   const stale=!!data?.stale?.system;
   if(list) {
-    indicators(list,[metric,{label:'Mémoire utilisée',value:x.used,total:x.total,unit:'Go'}],{stale});
-    title(list,'4 dernières heures');
+    indicators(list,[metric,{label:'Mémoire utilisée',value:x.used,total:x.total,unit:'Go'}],
+      {stale,period:'4 dernières heures'});
   }
   chart({...metric,points:x.history,field:2,title:'Mémoire utilisée'});
   if(!list) return;

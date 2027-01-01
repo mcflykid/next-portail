@@ -10,12 +10,13 @@ const code='(async()=>{const {initialise,detailView,enregistrer,grilleModifiee}=
   source('modules.js')+'\n'+source('placement.js')+
   '\nreturn {deverrouiller,watchWidgets,checkModules,widgets,enregistrer}})()';
 
-async function fixture(status=200,open=true) {
+async function fixture(status=200,open=true,decor=null) {
   const reference=Array.from({length:37},(_,i)=>'module-'+i);
   const libres=[6,9,14,28,32];
   for(const i of libres)reference[i]=null;
   Object.assign(reference,{0:'cpu',1:'ram',3:'settings',12:'weather',18:'clock',36:'alerts'});
   const el=()=>Object.assign(new EventTarget(),{dataset:{},remove(){},focus(){},append(){},
+    getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0}},
     getAttribute(){return null},setAttribute(){},removeAttribute(){},querySelector(){return null}});
   const tiles=reference.map((key,i)=>Object.assign(el(),{dataset:{position:String(i),key},closest(){return this}}));
   const select=i=>tiles[i];
@@ -46,20 +47,20 @@ async function fixture(status=200,open=true) {
       ...plan,themes:[],reste_ms:300000,valeurs:{matiere_fond:'plastique',couleur_lueur:'jaune',
       animation_fond:'pulse',animations:true,theme_decor:null}})};
     await state.wait;
-    return {status:state.status,headers:{get:k=>k==='X-Portal-Grid'?stamp:null},
+    return {status:state.status,headers:{get:k=>k==='X-Portal-Grid'?stamp:k==='X-Portal-Decor'?decor:null},
       json:()=>({positions:state.positions})};
   }
   function readPortal(){
     const lines=state.ids.map(id=>{
       const spec={name:id,url:'https://example.invalid/',access:'web',icon:'test.svg'};
-      if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune'}};
+      if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune',animation_fond:state.mode||'pulse'}};
       return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
     });
     return {value:'catalog-v1\n'+lines.join('\n')};
   }
   const api=await runInNewContext(code,{document,window,Event,TextDecoder,atob,URL,AbortController,AbortSignal,
     location:{protocol:'https:',reload(){state.reloads++}},reference,readPortal,fetch,
-    completer(){},configure(){},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
+    completer(){},configure(_,v){state.decor=v},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
     appliquerPositions(p){p.forEach((key,i)=>{tiles[i].dataset.key=key});return true}
   });
   dialog.open=open;
@@ -82,11 +83,22 @@ async function fixture(status=200,open=true) {
     }
     assert.equal(tiles[0].dataset.key,'ram');
   }
-  return {state,body,dialog,session,unlock,close,swap,tiles,check:api.checkModules,
+  return {state,body,dialog,apply:mode=>window.dispatchEvent(new CustomEvent('portal-appearance',{detail:{animation_fond:mode}})),session,unlock,close,swap,tiles,check:api.checkModules,
     confirm:()=>api.enregistrer(plan,plan),
     leave:()=>window.dispatchEvent(new Event('pagehide')),
     cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
 }
+
+test('Le décor public suit les positions dès la première lecture malgré un ancien catalogue',async()=>{
+  for(const [header,expected] of [['nature','nature'],['atelier-2','atelier-2'],['-',null],
+    ['../secret',undefined],['a,b',undefined],['a'.repeat(33),undefined],[null,undefined]]) {
+    const {state}=await fixture(200,false,header);
+    assert.equal(state.decor,expected);
+    assert.deepEqual(state.requests,[['/api/positions','GET','omit']]);
+    assert.equal(state.reloads,0);
+  }
+  assert.equal((await fixture(503,false,'nature')).state.decor,undefined);
+});
 
 test('sans service de placement, le profil historique conserve une seule lecture',async()=>{
   const f=await fixture(404,false);
@@ -247,4 +259,59 @@ test('aucun rechargement sans changement ou en quittant la page',async()=>{
     assert.equal(f.state.reloads,0);
     assert.equal(f.body.dataset.placement,undefined);
   }
+});
+
+test('Seedbox et le lien C411 conservent leurs icônes et leurs destinations propres',()=>{
+  const builtin='/modules/c411/c411.svg';
+  const site={id:'c411-site',icon:'c411-site.svg',customIcon:'custom-0123456789abcdef.svg'};
+  const service={id:'c411',icon:'c411.svg',url:'https://seedbox.example.invalid/'};
+  const image=(modules,seed=service)=>{
+    const add=runInNewContext(source('catalog.js').split('const links =')[0]+';addLogo',{
+      modules,shortcuts:[],Image:class {},document:{createTextNode:()=>({remove(){}})}
+    });
+    const face={append(img){this.logo=img}};
+    add(face,seed);
+    return face.logo;
+  };
+  assert.equal(image([service]).src,builtin);
+  assert.equal(image([service,{...site,customIcon:undefined}]).src,builtin);
+  assert.equal(image([site,service]).src,builtin);
+  assert.equal(image([service,site],site).src,'/modules/c411-site/'+site.customIcon);
+  const own=image([service,site],{...service,customIcon:'custom-fedcba9876543210.png'});
+  own.onerror();
+  assert.equal(own.src,builtin);
+  assert.equal(image([service,site],{...service,customIcon:'custom-fedcba9876543210.png'}).src,
+    '/modules/c411/custom-fedcba9876543210.png');
+  assert.equal(service.url,'https://seedbox.example.invalid/');
+  assert.equal(service.customIcon,undefined);
+});
+
+test('Le catalogue confirme le seul éclairage enregistré sans recharger au retour',async()=>{
+  for(const early of [false,true]){
+    const f=await fixture();
+    f.state.mode='circuit';
+    if(early)await f.check();
+    f.apply('circuit');
+    if(!early)await f.check();
+    f.dialog.open=false;
+    f.close();
+    assert.equal(f.state.reloads,0);
+    f.state.version++;
+    await f.check();
+    assert.equal(f.state.reloads,1);
+  }
+});
+test('Une publication tardive ne remplace pas le dernier éclairage confirmé',async()=>{
+  const f=await fixture(200,false);
+  f.apply('balayage');
+  await f.check();
+  f.state.mode='balayage';
+  f.apply('circuit');
+  await f.check();
+  f.state.mode='circuit';
+  await f.check();
+  assert.equal(f.state.reloads,0);
+  f.state.mode='pulse';
+  await f.check();
+  assert.equal(f.state.reloads,1);
 });

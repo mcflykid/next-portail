@@ -1,4 +1,4 @@
-import {capacity,fact,indicators,legend} from '../../portal/components.js';
+import {capacity,fact,indicators,legend,percentage} from '../../portal/components.js';
 
 export const openLabel='Ouvrir DSM';
 export const showReading=true;
@@ -17,9 +17,10 @@ export function detailView({list,x,format,data,compare}) {
     tone:stale?'unknown':'good'
   });
   const {free,total}=x.volume ?? {};
-  if(Number.isFinite(total) && total>0 && Number.isFinite(free) && free>=0 && free<=total) {
+  const percent=Number.isFinite(free) && free>=0?percentage(total-free,total):null;
+  if(percent!=null) {
     const size=n=>n>=1e12?format(n/1e12)+' To':n>=1e9?format(n/1e9)+' Go':format(n/1e6)+' Mo';
-    const volume=capacity(list,{label:'Occupation du volume',value:100*(total-free)/total,
+    const volume=capacity(list,{label:'Occupation du volume',value:percent,
       used:'Espace libre',free:size(free)+' sur '+size(total),thresholds:usage,stale});
     legend(list,usage);
     compare(volume,{metric:'nas_free',label:'Écarts d’espace libre',value:free,unit:'Go',factor:1e-9});

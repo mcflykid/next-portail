@@ -72,12 +72,16 @@ fn check_local_http(sync: bool, repetitions: usize) {
         )
         .unwrap();
     }
-    // La distribution gérée requiert les deux cadrans natifs. L’absence de
+    // La distribution gérée requiert aussi CPU, RAM et Stockage. L’absence de
     // METEO_URL garantit que les cinq requêtes de ce test restent locales.
-    for id in ["clock", "weather"] {
+    for id in ["clock", "weather", "cpu", "ram", "storage"] {
         let target = modules.join(id);
         fs::create_dir(&target).unwrap();
-        for resource in ["module.json", "widget.js", "style.css"] {
+        let resources: &[_] = match id {
+            "clock" | "weather" => &["module.json", "widget.js", "style.css"],
+            _ => &["module.json", "widget.js"],
+        };
+        for resource in resources {
             fs::copy(
                 std::path::Path::new("site/modules").join(id).join(resource),
                 target.join(resource),
@@ -101,6 +105,7 @@ fn check_local_http(sync: bool, repetitions: usize) {
         "portal/boitier-dvd.webp",
         "portal/boitier-livre.webp",
         "portal/cache.js",
+        "portal/cadrans.js",
         "portal/carbone.png",
         "portal/carousel.css",
         "portal/carousel.js",
@@ -114,8 +119,10 @@ fn check_local_http(sync: bool, repetitions: usize) {
         "portal/grid.css",
         "portal/grid.js",
         "portal/grille.js",
+        "portal/identite.js",
         "portal/indicators.js",
         "portal/layout.js",
+        "portal/lumiere.js",
         "portal/media.js",
         "portal/menu.js",
         "portal/metal-brosse.png",
@@ -132,6 +139,7 @@ fn check_local_http(sync: bool, repetitions: usize) {
         "portal/reglages.js",
         "portal/roue.svg",
         "portal/swipe.js",
+        "portal/synthese.js",
         "portal/ui.js",
         "portal/verticale.js",
     ] {

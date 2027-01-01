@@ -20,6 +20,9 @@
 # Pour une image fixe, ajoutez par exemple image_fond: graphite.jpg dans
 # apparence et déposez le fichier dans appdata/backgrounds/. Une image
 # valide remplace entièrement la matière et son éclairage.
+# La signature publique utilise appdata/logo.webp ou appdata/logo.png.
+# Choisissez une image fixe de 1 Mio et 1 024 pixels par côté au maximum.
+# Sans image, appdata/logo.next contenant next-portail active la variante animée.
 # Une icône personnelle dans appdata/icons/ porte l’id du module,
 # par exemple plex.svg, plex.png ou plex.webp, dans cet ordre de priorité.
 # Les images acceptées sont visibles par tous les visiteurs du portail.
@@ -32,6 +35,10 @@
 # Gardez clock et weather dans modules. Sans API météo, les mesures restent absentes.
 # Ajoutez alerts pour activer le bilan. Réglages est intégré à la grille.
 # Ajoutez les modules souhaités à la liste, un seul par application.
+# En mode réseau géré, CPU, RAM et Stockage restent toujours présents.
+# Déclarez une grappe par une entrée {id: raid, categorie: accueil}.
+# Une entrée raid reste active même si afficher vaut false. Retirez cette
+# entrée pour retirer le cadran et ses contrôles. PORTAL_MD reste dans .env.
 # Dans une entrée facultative, afficher: false désactive le module.
 # Avec afficher: true ou sans ce champ, il reste actif.
 # Les réglages du module doivent rester valides dans les deux cas.
@@ -71,8 +78,15 @@
 # bd par bandes_dessinees. Pour « Mangas », remplacez manga par mangas.
 # Une seule clé par rubrique. Les titres publics restent BD et Manga.
 #
+# Capacités de l’hôte, uniquement après qualification des témoins de Next Sonde.
+# Sélection facultative par nom public de 1 à 12 caractères, sans chemin.
+# Supprimer les clés des volumes non utilisés. Sans ce bloc, mesures locales.
+# volumes: {root: Système, home: Home, data: Data}
+#
 # Alertes
 # Les seuils de cpu, ram et stockage s’expriment en pourcentage.
+# Réglages permet de modifier les paires déjà présentes dans cette liste.
+# Monitoring garde au plus 60 jours, dans une base locale distincte.
 # Exemple de seuils et de plage silencieuse en heure locale
 # seuils: [{mesure: cpu, avertissement: 80, critique: 95}]
 # plages_silencieuses: [{debut: "23:00", fin: "07:30"}]

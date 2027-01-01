@@ -1,9 +1,18 @@
 import {indicators,node,bar,toneAt} from '../../portal/components.js';
+import {privateSnapshot} from '../../portal/synthese.js';
+import {current} from '../../portal/complications.js';
 export const slot=3;
+export const allowEmpty=true;
 export const showReading = true;
 
-export function detailView({ x, data, list }) {
-  const disks=data.disks||[];
+export function detailView(options) {
+  const {data,list,now,source}=options;
+  const native=source?.monitoring===true;
+  const live=!native || current(data,'raid',now);
+  const x=live?options.x:null;
+  const privateData=native?privateSnapshot(options):null;
+  const disks=native?(Array.isArray(privateData?.disks)?privateData.disks:[]):data.disks||[];
+  const smart=live?data.raidSmart:null;
   const members=disks.filter(d=>d.slot);
   const synced=members.filter(d=>d.state==='sync').length;
   const title={healthy:'Fonctionnel',warning:'À vérifier',busy:'Opération en cours',degraded:'Dégradé',offline:'Hors ligne'};
@@ -11,10 +20,13 @@ export function detailView({ x, data, list }) {
   const stale=!!data.stale?.raid;
   indicators(list,[
     {label:'État du RAID',value:title[x]??'Inconnu',tone:tone[x]??'unknown'},
+    native || Object.hasOwn(data,'raidSmart') ?
+    {label:'SMART des disques',value:smart===false?'Échec':smart===true?'Réussi':'Inconnu',
+      tone:smart===false?'critical':smart===true?'good':'unknown'} :
     {label:members.length?'Disques synchronisés':'Emplacements indisponibles',
       value:members.length?synced:null,total:members.length||null,tone:members.length?'neutral':'unknown'}
   ],{variant:'compact',stale});
-  const op=data.operation;
+  const op=live?data.operation:null;
   if(op) {
     const name={check:'Vérification',recover:'Reconstruction',repair:'Réparation',resync:'Resynchronisation',reshape:'Réorganisation'};
     const label=name[op.action]||'Opération en cours';
@@ -24,16 +36,20 @@ export function detailView({ x, data, list }) {
     node(head,'span','',Number.isFinite(op.percent)?op.percent.toLocaleString('fr-FR')+' % terminés':'Progression inconnue');
     bar(row,{label,value:op.percent,stale});
   }
+  if(native && !disks.length)node(list,'p','note',privateData?'Aucun relevé disque disponible.':
+    'Détails privés indisponibles. Vérifiez votre connexion dans Réglages.');
   drives(list,disks.filter(d=>d.state!=='other'),stale);
 }
 
-export const related=['disks','operation'];
+export const related=['disks','operation','raidSmart'];
 function drives(list,disks,stale) {
   let external=0;
   for(const disk of disks) {
     const role={missing:'Absent',fault:'En défaut',pending:'Synchronisation en attente',
       sync:'Synchronisé',spare:'Réserve'}[disk.state]||'Appartenance inconnue';
-    const smart=disk.ok===true?'SMART OK':disk.ok===false?'Erreur SMART':'SMART indisponible';
+    const smart=disk.ok===true?'SMART OK':disk.ok===false?'Erreur SMART':
+      ({standby:'En veille',stale:'SMART périmé',denied:'Accès SMART refusé',timeout:'Délai SMART dépassé',
+        unsupported:'SMART non pris en charge'})[disk.smart]??'SMART indisponible';
     const name=disk.slot?'Emplacement '+disk.slot:'Disque '+(++external);
     const label=[name,disk.model,disk.device].filter(Boolean).join(' · ');
     const row=node(list,'article','drive');

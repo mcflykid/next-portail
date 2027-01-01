@@ -1,0 +1,403 @@
+//! Un seul relevé par tâche du moteur. Seules les séries autorisées vont dans
+//! SQLite. Les données instantanées privées expirent avec la collecte.
+pub(crate) mod linux;
+mod physical;
+
+use crate::{
+    Context,
+    journal::Collection,
+    monitoring_history::{FILE, History, Sample},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::mpsc::{self, SyncSender},
+    thread,
+    time::Instant,
+};
+
+pub(crate) fn allowed(section: &str, name: &str) -> bool {
+    match (section, name) {
+        (
+            "cpu",
+            "uptime" | "busy" | "user" | "nice" | "system" | "idle" | "iowait" | "irq" | "softirq"
+            | "steal" | "load1" | "load5" | "load15" | "temperature",
+        )
+        | ("ram", "percent" | "used" | "free" | "total" | "cache" | "swap" | "swap_total")
+        | (
+            "storage",
+            "home" | "home_used" | "home_total" | "home_free" | "root" | "root_used" | "root_total"
+            | "root_free" | "data" | "data_free" | "data_used" | "data_total",
+        )
+        | (
+            "storage" | "raid",
+            "read" | "write" | "iops" | "queue" | "io_ms" | "busy" | "latency" | "read_bytes"
+            | "write_bytes",
+        )
+        | ("docker", "running" | "total")
+        | ("raid", "progress" | "synced")
+        | ("network", "rx" | "tx" | "rx_bytes" | "tx_bytes") => true,
+        ("cpu", core) => core
+            .strip_prefix("core")
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| n < 32 && core == format!("core{n}")),
+        _ => false,
+    }
+}
+
+/// Même critère de fraîcheur pour le cadran et le moteur d’incidents.
+pub(crate) fn smart_fact(disk: &Value, frame: &Value) -> Option<(bool, i64)> {
+    let checked = disk["smartAt"].as_i64()?;
+    let observed = frame["observed"]["raid"].as_i64()?;
+    let now = frame["timestamp"].as_i64()?;
+    if checked > observed || observed > now || !crate::smart_wire::fresh(checked, now) {
+        return None;
+    }
+    Some((disk["ok"].as_bool()?, checked))
+}
+
+// Le contrat privé ne transmet que le numéro d’emplacement et les valeurs vérifiées.
+// Le noyau et la sonde peuvent fournir des capacités de portée différente.
+pub(crate) fn smart_observation(
+    entry: &mut Value,
+    disk: &crate::smart_wire::Disk,
+    checked: i64,
+    now: i64,
+    matched: bool,
+) {
+    use crate::smart_wire::{Health, fresh};
+    let state = if !fresh(checked, now) {
+        Health::Stale
+    } else if !matched {
+        Health::Unknown
+    } else {
+        disk.state
+    };
+    entry["smart"] = json!(state);
+    entry["ok"] = Value::Null;
+    if matches!(state, Health::Failed | Health::Passed) {
+        entry["smartAt"] = json!(checked);
+        entry["ok"] = json!(state == Health::Passed);
+        entry["temp"] = json!(disk.celsius);
+        if let Some(bytes) = disk.bytes {
+            entry["size"] = json!((bytes as f64 * 10. / 1073741824.).round() / 10.);
+        }
+    }
+}
+
+struct Batch {
+    now: i64,
+    at: i64,
+    host_at: Option<i64>,
+    fields: Value,
+}
+
+fn persist(
+    db: &mut Option<History>,
+    path: &Path,
+    batch: Batch,
+) -> Result<(), crate::monitoring_history::Error> {
+    if db.is_none() {
+        *db = Some(History::open(path)?);
+    }
+    let points = batch
+        .fields
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, value)| {
+            Some(Sample {
+                at: if matches!(id.as_str(), "cpu.temperature" | "cpu.uptime")
+                    || id.starts_with("network.")
+                    || id.starts_with("host.storage.")
+                {
+                    batch.host_at.unwrap_or(batch.at)
+                } else {
+                    batch.at
+                },
+                series: id,
+                value: value.as_f64()?,
+            })
+        })
+        .collect::<Vec<_>>();
+    db.as_mut().unwrap().record(batch.now, &points)?;
+    Ok(())
+}
+
+// Une file bornée empêche le compactage de retarder la publication. La perte
+// d’un lot entraîne un trou. Aucun rejeu des instantanés au redémarrage.
+pub(crate) struct Recorder {
+    sender: Option<SyncSender<Batch>>,
+    worker: Option<thread::JoinHandle<()>>,
+    next: BTreeMap<&'static str, i64>,
+    maintenance: i64,
+    journal: Collection,
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Recorder {
+    pub fn start(root: &Path) -> Self {
+        let path = root.join(FILE);
+        let (sender, receiver) = mpsc::sync_channel(4);
+        let worker = thread::Builder::new()
+            .name("monitoring-sqlite".into())
+            .spawn(move || {
+                let mut db = None;
+                let mut journal = Collection::default();
+                for batch in receiver {
+                    let start = Instant::now();
+                    let failed = persist(&mut db, &path, batch).is_err();
+                    if failed {
+                        db = None;
+                    }
+                    journal.record(
+                        "monitoring",
+                        start.elapsed(),
+                        failed.then_some("unavailable"),
+                        !failed,
+                    );
+                }
+            })
+            .ok();
+        Self {
+            sender: Some(sender),
+            worker,
+            next: BTreeMap::new(),
+            maintenance: 0,
+            journal: Collection::default(),
+        }
+    }
+
+    fn send(&mut self, batch: Batch) {
+        self.maintenance = batch.now.saturating_add(60);
+        let start = Instant::now();
+        let failed = self
+            .sender
+            .as_ref()
+            .is_none_or(|q| q.try_send(batch).is_err());
+        self.journal.record(
+            "monitoring",
+            start.elapsed(),
+            failed.then_some("unavailable"),
+            !failed,
+        );
+    }
+
+    pub fn maintain(&mut self, now: i64) {
+        if now >= self.maintenance {
+            self.send(Batch {
+                now,
+                at: now,
+                host_at: None,
+                fields: Value::Null,
+            });
+        }
+    }
+
+    pub fn observe(
+        &mut self,
+        ctx: &Context,
+        source: &'static str,
+        frame: &mut Value,
+        at: i64,
+        interval: u64,
+    ) {
+        let Some(mut fields) = frame.as_object_mut().and_then(|v| v.remove("_monitoring")) else {
+            return;
+        };
+        let now = ctx.now();
+        let ttl = interval.min(1800) + 60;
+        if !(0..=ttl as i64).contains(&(now - at)) {
+            return;
+        }
+        let Some(metrics) = fields.as_object_mut() else {
+            return;
+        };
+        let containers = metrics.remove("containers");
+        let standalone = metrics.remove("standalone").filter(|_| {
+            source == "system"
+                && ctx.sonde_smart()
+                && ctx.owns("volumes", "storage")
+                && !ctx.owns("volumes", "raid")
+        });
+        let host = metrics
+            .remove("host")
+            .filter(|_| source == "system" && ctx.owns("system", "cpu"));
+        let storage = source == "volumes"
+            && ctx.owns("volumes", "storage")
+            && ctx.settings.as_ref().is_some_and(|s| !s.volumes.is_empty());
+        let volume_at = metrics
+            .remove("volume_at")
+            .and_then(|v| v.as_i64())
+            .filter(|t| storage && *t > 0 && *t <= at && now - *t < crate::smart_wire::HOST_AGE);
+        let volume_status = metrics.remove("volume_status");
+        let host_at = host
+            .as_ref()
+            .and_then(|v| v["at"].as_i64())
+            .filter(|stamp| (1..=at).contains(stamp))
+            .or(volume_at);
+        metrics.retain(|id, v| {
+            let Some((section, name)) = id.split_once('.') else {
+                return false;
+            };
+            let owner = if section == "network" { "cpu" } else { section };
+            let active = match (source, owner) {
+                ("system", "cpu") => ctx.owns("system", "cpu"),
+                ("system", "ram") => ctx.owns("system", "ram"),
+                ("volumes", "raid") => ctx.owns("volumes", "raid"),
+                ("services", "docker") => ctx.owns("services", "dockhand"),
+                ("volumes", "storage") => {
+                    ctx.owns("volumes", "storage")
+                        && (!storage
+                            || (volume_at.is_some()
+                                && ctx.settings.as_ref().is_some_and(|s| {
+                                    s.volumes
+                                        .contains_key(name.split('_').next().unwrap_or_default())
+                                })))
+                }
+                _ => false,
+            };
+            active && allowed(section, name) && v.as_f64().is_some_and(|x| x.is_finite() && x >= 0.)
+        });
+        let mut current = json!({"at":at,"expires":at.saturating_add(ttl as i64),"values":fields});
+        if storage {
+            current["volume_at"] = json!(volume_at);
+            current["volume_status"] = json!(volume_status);
+        }
+        if let Some(host) = host {
+            current["host"] = host;
+        }
+        if let Some(disks) = standalone {
+            current["standalone"] = disks;
+        }
+        if source == "volumes" && ctx.owns("volumes", "raid") {
+            current["raid"] = frame["raid"].clone();
+            current["disks"]=Value::Array(frame["disks"].as_array().into_iter().flatten()
+                .filter(|d| d["state"]!="other").take(128)
+                .map(|d|json!({"slot":d["slot"],"state":d["state"],"ok":d["ok"],"temp":d["temp"],"size":d["size"],"smart":d["smart"],"smartAt":d["smartAt"]})).collect());
+        }
+        if source == "services"
+            && ctx.owns("services", "dockhand")
+            && let Some(inventory) = containers
+        {
+            current["containers"] = inventory;
+        }
+        ctx.cache_put(&format!("monitoring.live.{source}"), current, ttl);
+        if self.next.get(source).is_some_and(|t| at < *t) {
+            return;
+        }
+        self.next.insert(source, at.saturating_add(60));
+        if storage && let Some(map) = fields.as_object_mut() {
+            // Les anciens relevés locaux ne décrivent pas les montages de l'hôte.
+            *map = std::mem::take(map)
+                .into_iter()
+                .map(|(key, value)| {
+                    let key = if key.starts_with("storage.") {
+                        format!("host.{key}")
+                    } else {
+                        key
+                    };
+                    (key, value)
+                })
+                .collect();
+        }
+        self.send(Batch {
+            now,
+            at,
+            host_at,
+            fields,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn host_storage_history_never_mixes_ambient_and_configured_filesystems() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Context::mock(210, |_, _| panic!("réseau interdit"));
+        let mut s = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+        s.volumes.insert("data".into(), "Sauvegarde".into());
+        ctx.settings = Some(s.into());
+        let mut recorder = Recorder::start(dir.path());
+        for at in [150, 210] {
+            let mut v = json!({"_monitoring":{"storage.home":80,"storage.data":12,"volume_at":128,"raid.synced":3}});
+            recorder.observe(&ctx, "volumes", &mut v, at, 30);
+        }
+        drop(recorder);
+        let current = ctx.cache_get("monitoring.live.volumes").unwrap();
+        assert_eq!(current["volume_at"], 128);
+        assert!(current["values"]["storage.home"].is_null());
+        let db = History::reader(dir.path()).unwrap();
+        assert!(db.read("storage.data", 210, 100, 211).unwrap().is_empty());
+        assert!(
+            db.read("host.storage.home", 210, 100, 211)
+                .unwrap()
+                .is_empty()
+        );
+        let series = db.read("host.storage.data", 210, 100, 211).unwrap();
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].at, 128);
+        assert_eq!(db.read("raid.synced", 210, 100, 211).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sonde_history_uses_the_acquisition_time_of_the_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::mock(210, |_, _| panic!("réseau interdit"));
+        let mut recorder = Recorder::start(dir.path());
+        for at in [150, 210] {
+            let mut v = json!({"_monitoring":{"cpu.busy":15,"cpu.uptime":35,"network.rx_bytes":23,"host":{"at":130,"link":{"Ok":"up"}}}});
+            recorder.observe(&ctx, "system", &mut v, at, 5);
+            assert!(v.get("_monitoring").is_none());
+        }
+        drop(recorder);
+        let db = History::reader(dir.path()).unwrap();
+        assert_eq!(db.read("cpu.busy", 210, 100, 211).unwrap().len(), 2);
+        for metric in ["cpu.uptime", "network.rx_bytes"] {
+            let series = db.read(metric, 210, 100, 211).unwrap();
+            assert_eq!(series.len(), 1);
+            assert_eq!(series[0].at, 130);
+        }
+    }
+
+    #[test]
+    fn monitoring_ingests_once_after_acceptance_without_exposing_or_replaying_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::mock(200, |_, _| panic!("réseau interdit"));
+        let mut recorder = Recorder::start(dir.path());
+        for at in [140, 145, 200] {
+            let mut frame = json!({"system":{"ram":25},"_monitoring":{"ram.percent":25,"ram.free":0,"cpu.core0":50,"cpu.core32":2,"network.token":456,"raid.synced":1}});
+            recorder.observe(&ctx, "system", &mut frame, at, 5);
+            assert!(frame.get("_monitoring").is_none());
+        }
+        let cached = ctx.cache_get("monitoring.live.system").unwrap();
+        assert_eq!(
+            cached["values"],
+            json!({"ram.percent":25,"ram.free":0,"cpu.core0":50})
+        );
+        drop(recorder);
+        let reader = History::reader(dir.path()).unwrap();
+        assert_eq!(reader.read("ram.free", 200, 100, 201).unwrap().len(), 2);
+        for id in ["cpu.core32", "network.token", "raid.synced"] {
+            assert!(reader.read(id, 200, 100, 201).unwrap().is_empty());
+        }
+        drop(reader);
+        let mut recorder = Recorder::start(dir.path());
+        let next = 200 + crate::monitoring_history::RETENTION + 1;
+        recorder.maintain(next);
+        drop(recorder);
+        let reader = History::reader(dir.path()).unwrap();
+        assert!(reader.read("ram.free", next, 201, next).unwrap().is_empty());
+    }
+}

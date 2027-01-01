@@ -40,6 +40,68 @@ fn headers() -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
+fn private_browser_only_on_request_and_never_renewed_by_read() {
+    let (dir, cat, mut store, user, password) = setup();
+    let pair = Credentials {
+        user: &user,
+        password: &password,
+    };
+    let mut headers = headers();
+    let mut api = Endpoint {
+        root: dir.path(),
+        catalog: &cat,
+        store: &mut store,
+        key: &[8; 32],
+    };
+    let login = |flag: Value| {
+        serde_json::to_vec(&json!({
+            "utilisateur":user, "mot_de_passe":password, "appareil_prive":flag
+        }))
+        .unwrap()
+    };
+    for invalid in [Value::Null, json!(1), json!("true")] {
+        assert_eq!(
+            api.handle("POST", LOGIN, &headers, &login(invalid), || Some(pair))
+                .status,
+            400
+        );
+    }
+    let short = api.handle("POST", LOGIN, &headers, &login(json!(false)), || Some(pair));
+    assert_eq!(short.status, 200);
+    assert!(short.cookie.unwrap().ends_with("Max-Age=600"));
+    let reply = api.handle("POST", LOGIN, &headers, &login(json!(true)), || Some(pair));
+    assert_eq!(reply.status, 200);
+    let value = reply.cookie.unwrap();
+    let (cookie, attrs) = value.split_once("; ").unwrap();
+    assert_eq!(
+        attrs,
+        "Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800"
+    );
+    let token = cookie.strip_prefix("__Host-reglages=").unwrap();
+    assert_eq!(token.len(), 43);
+    let csrf = reply.body["csrf"].as_str().unwrap();
+    assert!(!reply.body.to_string().contains(token));
+    assert_eq!(reply.body["reste_ms"], 300_000);
+    headers.push(("Cookie", cookie));
+    let read = api.handle("GET", API, &headers, b"", || Some(pair));
+    assert_eq!(read.status, 200);
+    assert!(read.cookie.is_none());
+    assert_eq!(
+        api.handle("POST", LOGOUT, &headers, b"{}", || Some(pair))
+            .status,
+        403
+    );
+    headers.push(("X-Csrf-Token", csrf));
+    let exit = api.handle("POST", LOGOUT, &headers, b"{}", || Some(pair));
+    assert_eq!(exit.status, 204);
+    assert!(exit.cookie.unwrap().ends_with("Max-Age=0"));
+    assert_eq!(
+        api.handle("GET", API, &headers, b"", || Some(pair)).status,
+        401
+    );
+}
+
+#[test]
 fn login_edit_conflict_read_logout_and_revocation_in_one_session() {
     let (dir, cat, mut store, user, password) = setup();
     let pair = Credentials {
@@ -60,7 +122,21 @@ fn login_edit_conflict_read_logout_and_revocation_in_one_session() {
     assert!(
         !response.contains(&user) && !response.contains(&password) && !response.contains("canaux")
     );
-    assert_eq!(reply.body.as_object().unwrap().len(), 7);
+    let allowed = [
+        "revision",
+        "valeurs",
+        "themes",
+        "positions",
+        "libres",
+        "csrf",
+        "reste_ms",
+        "raid_declare",
+        "seuils_alertes",
+        "affichage",
+    ];
+    let fields = reply.body.as_object().unwrap();
+    assert_eq!(fields.len(), allowed.len());
+    assert!(allowed.iter().all(|&key| fields.contains_key(key)));
     let cookie = reply.cookie.unwrap();
     for value in [
         "Secure",
@@ -213,4 +289,104 @@ fn login_revoked_or_rotated_during_read_never_yields_a_cookie_or_private_body() 
         assert_eq!(sources.len(), 0);
     }
     assert!(fs::read(dir.path().join("config.yaml")).unwrap() == legacy());
+}
+
+#[test]
+fn settings_sections_share_session_revision_and_atomic_write() {
+    let (dir, cat, mut store, user, password) = setup();
+    let pair = Credentials {
+        user: &user,
+        password: &password,
+    };
+    let login = serde_json::to_vec(&json!({"utilisateur":user,"mot_de_passe":password})).unwrap();
+    let path = dir.path().join("config.yaml");
+    let source=String::from_utf8(legacy()).unwrap()
+        .replace("seuils: []","seuils: [{mesure: cpu, avertissement: 70, critique: 85}]")
+        .replace("canaux: [smtp]","canaux: []")
+        .replace("raccourcis: [", "  - {id: raid, categorie: accueil, afficher: false}\n  - {id: plex, categorie: accueil, lien: 'https://example.invalid/'}\nraccourcis: [");
+    fs::write(&path, &source).unwrap();
+    let mut headers = headers();
+    let mut api = Endpoint {
+        root: dir.path(),
+        catalog: &cat,
+        store: &mut store,
+        key: &[8; 32],
+    };
+    let session = api.handle("POST", LOGIN, &headers, &login, || Some(pair));
+    assert_eq!(session.status, 200);
+    let view = session.body;
+    assert_eq!(view["raid_declare"], true);
+    assert_eq!(view["affichage"], json!([{"id":"plex","afficher":true}]));
+    assert_eq!(view["seuils_alertes"][0]["critique"], 85);
+    let cookie = session.cookie.unwrap();
+    headers.push(("Cookie", cookie.split(';').next().unwrap()));
+    let mut appearance = values();
+    appearance["titre"] = json!("Portail test");
+    appearance["theme"] = json!("clair");
+    let mut body = json!({"revision":view["revision"],"valeurs":appearance,
+        "affichage":[{"id":"plex","afficher":false}],
+        "seuils_alertes":[{"mesure":"cpu","avertissement":75,"critique":90}]});
+    let valid = body.to_string();
+    assert_eq!(
+        api.handle("PATCH", API, &headers, valid.as_bytes(), || Some(pair))
+            .status,
+        403
+    );
+    headers.push(("X-Csrf-Token", view["csrf"].as_str().unwrap()));
+    for id in ["cpu", "ram", "raid", "storage", "clock", "alerts", "absent"] {
+        body["affichage"][0]["id"] = json!(id);
+        assert_eq!(
+            api.handle(
+                "PATCH",
+                API,
+                &headers,
+                body.to_string().as_bytes(),
+                || Some(pair)
+            )
+            .status,
+            400
+        );
+    }
+    body["affichage"][0]["id"] = json!("plex");
+    for invalid in [
+        json!([]),
+        json!(null),
+        json!([{"mesure":"ram","avertissement":5,"critique":10}]),
+        json!([{"mesure":"cpu","avertissement":90,"critique":89}]),
+        json!([{"mesure":"cpu","avertissement":75,"critique":90},{"mesure":"cpu","avertissement":10,"critique":90}]),
+    ] {
+        body["seuils_alertes"] = invalid;
+        assert_eq!(
+            api.handle(
+                "PATCH",
+                API,
+                &headers,
+                body.to_string().as_bytes(),
+                || Some(pair)
+            )
+            .status,
+            400
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    let result = api.handle("PATCH", API, &headers, valid.as_bytes(), || Some(pair));
+    assert_eq!(result.status, 200);
+    let saved = crate::appdata::validate(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved.apparence.titre, "Portail test");
+    assert_eq!(saved.alertes.seuils[0].critique, 90);
+    assert!(saved.alertes.canaux.is_empty());
+    assert!(
+        !saved
+            .modules
+            .iter()
+            .find(|m| m.id == "plex")
+            .unwrap()
+            .afficher
+    );
+    assert_eq!(result.body["valeurs"]["theme"], "clair");
+    assert_eq!(
+        api.handle("PATCH", API, &headers, valid.as_bytes(), || Some(pair))
+            .status,
+        409
+    );
 }

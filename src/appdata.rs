@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(crate) mod alertes;
 pub mod migration;
 mod reglages;
 pub(crate) mod server;
@@ -175,7 +176,7 @@ fn read_once(path: &Path) -> std::result::Result<Vec<u8>, Diagnostic> {
 pub fn check(path: &Path) -> Result<()> {
     let start = Instant::now();
     read_once(path)
-        .and_then(|bytes| checked(&bytes))
+        .and_then(|bytes| checked(&bytes, false))
         .map_err(|error| {
             journal::configuration(start.elapsed(), Some(&error));
             "configuration"
@@ -189,9 +190,10 @@ pub(crate) struct Configuration {
     pub settings: Arc<Settings>,
     pub normalized: Vec<u8>,
     pub(crate) failed: bool,
+    monitoring: bool,
 }
 
-fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
+fn checked(bytes: &[u8], monitoring: bool) -> std::result::Result<(Settings, Vec<u8>), Diagnostic> {
     let mut settings = validate(bytes)?;
     let canonical = normalized(&settings)
         .map_err(|_| invalid("document", "configuration non reproductible"))?;
@@ -202,6 +204,25 @@ fn checked(bytes: &[u8]) -> std::result::Result<(Settings, Vec<u8>), Diagnostic>
     }
     // La sauvegarde reste complète. Tous les lecteurs du catalogue effectif
     // suivent le même parcours qu'après le retrait d'une entrée facultative.
+    if monitoring {
+        // Le fichier reste réversible. L’entrée RAID déclare la grappe, même
+        // sans permission de lire md. Aucun scan ne peut ajouter cette entrée.
+        let category = settings
+            .modules
+            .iter()
+            .find(|m| m.id == "clock")
+            .map(|m| m.categorie.clone())
+            .unwrap_or_else(|| "accueil".to_owned());
+        for id in ["cpu", "ram", "storage", "raid"] {
+            if let Some(item) = settings.modules.iter_mut().find(|m| m.id == id) {
+                item.afficher = true;
+            } else if id != "raid" {
+                let mut item = Module::new(id);
+                item.categorie = category.clone();
+                settings.modules.push(item);
+            }
+        }
+    }
     settings.modules.retain(|module| module.afficher);
     Ok((settings, canonical))
 }
@@ -233,7 +254,8 @@ impl Configuration {
         }
         let read = read_once(&path);
         let fingerprint = read.as_ref().ok().map(|v| Sha256::digest(v).into());
-        let ((settings, normalized), failed) = match read.and_then(|v| checked(&v)) {
+        let monitoring = !ctx.simulated();
+        let ((settings, normalized), failed) = match read.and_then(|v| checked(&v, monitoring)) {
             Ok(settings) => {
                 journal::configuration(start.elapsed(), None);
                 (settings, false)
@@ -241,7 +263,10 @@ impl Configuration {
             Err(error) => {
                 journal::configuration(start.elapsed(), Some(&error));
                 let fallback = previous.as_deref().ok_or("configuration")?;
-                (checked(fallback).map_err(|_| "configuration")?, true)
+                (
+                    checked(fallback, monitoring).map_err(|_| "configuration")?,
+                    true,
+                )
             }
         };
         Ok(Self {
@@ -250,6 +275,7 @@ impl Configuration {
             settings: Arc::new(settings),
             normalized,
             failed,
+            monitoring,
         })
     }
 
@@ -261,7 +287,7 @@ impl Configuration {
             return false;
         }
         self.fingerprint = hash;
-        let latest = read.and_then(|v| checked(&v));
+        let latest = read.and_then(|v| checked(&v, self.monitoring));
         let (settings, bytes) = match latest {
             Ok(valid) => valid,
             Err(error) => {
@@ -294,7 +320,7 @@ mod tests {
             "raccourcis: [{id: settings, nom: Aide, categorie: accueil, ordre: 1, url: 'https://example.invalid/aide'}]"
         )).replace("  canaux: []","  canaux: [smtp]");
         let old = validate(source.as_bytes()).unwrap();
-        let (active, backup) = checked(source.as_bytes()).unwrap();
+        let (active, backup) = checked(source.as_bytes(), false).unwrap();
         assert!(active.alertes.local_uniquement);
         assert!(active.alertes.canaux == old.alertes.canaux);
         assert!(
@@ -307,7 +333,7 @@ mod tests {
         assert_eq!(active.raccourcis[0].id, "settings-2");
         assert!(validate(&backup).unwrap() == old);
         assert!(!old.alertes.local_uniquement);
-        let (again, second) = checked(&backup).unwrap();
+        let (again, second) = checked(&backup, false).unwrap();
         assert!(again == active && second == backup);
     }
 

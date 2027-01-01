@@ -11,6 +11,17 @@ const arch = 'arm64';
 const config = 'sha256:' + 'b'.repeat(64);
 const digest = 'sha256:' + 'c'.repeat(64);
 const descriptor = {digest, size:2124, mediaType:'application/vnd.docker.distribution.manifest.v2+json'};
+test('Sonde • relier la preuve au troisième diff_id sans l’accepter pour le Portail',async()=>{
+  const {imageProof}=await import('../scripts/evidence.mjs');
+  const f=images();
+  f.scan.ids.length=4;
+  f.scan.layers=4;
+  f.inspection[0].RootFS.Layers.length=4;
+  assert.throws(()=>imageProof(f));
+  assert.equal(imageProof({...f,probe:true}).binary_layer,f.scan.ids[2]);
+  assert.throws(()=>imageProof({...images(),probe:true}));
+});
+
 function images(classic=false) {
   const labels = {'org.opencontainers.image.revision':revision,'org.opencontainers.image.version':version};
   const build = {'containerimage.config.digest':config};

@@ -1,5 +1,15 @@
 # Historique
 
+## 0.5.0 en préparation
+
+- La ruche gérée conserve ses 37 positions. CPU, RAM et température partagent une tuile. Les cadrans météo et célestes sont informatifs. La consommation porte sur sept jours complets.
+- Le [Monitoring privé](docs/guide.md#monitoring-du-serveur) partage la session des Réglages et conserve ses propres mesures pendant 60 jours au maximum. La grappe RAID doit être déclarée. [Next Sonde](docs/sonde.md) isole la lecture du matériel lorsqu’elle est configurée.
+- Les Réglages regroupent Apparence, Affichage et Alertes. La signature personnalisable reste hors grille. Le rendu WebGL+ conserve le repli Canvas et la réduction des mouvements.
+- L’accès privé accepte un mot de passe à partir de huit caractères avec les autres contrôles habituels. Préférez un mot de passe long et unique. La connexion de sept jours sur un appareil privé reste facultative.
+- Le propriétaire peut masquer une alerte confirmée et la réafficher. La surveillance continue. Une aggravation confirmée, une nouvelle règle ou une récidive la rend de nouveau visible.
+- L’édition conserve la taille des alvéoles et retire la surimpression sur les décors. Le bouton Ouvrir garde sa zone de clic jusqu’au bord. Les changements de collection et d’éclairage tiennent compte de la dernière sauvegarde.
+- La sonde et le Portail ont des images et des sources distinctes. Les deux architectures passent les mêmes contrôles de couplage et de retour arrière.
+
 ## 0.4.0
 
 - La ruche compte 37 positions, centrées sur l’horloge. Les mêmes tuiles se réorganisent en hauteur sur téléphone. Au survol ou au clavier, le contour de la tuile prend la couleur de sa catégorie. Les images décoratives restent inactives en consultation.

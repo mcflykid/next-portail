@@ -1,6 +1,66 @@
 use crate::{Context, Result, rows, string};
 use serde_json::{Value, json};
 
+// Colonnes affichables de l’inventaire existant, uniquement pour une
+// session privée. Aucun nom d’hôte, commande, adresse ou label du moteur.
+fn summary(container: &Value) -> Value {
+    let token = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 96
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    let name = container["Names"][0]
+        .as_str()
+        .map(|n| n.trim_start_matches('/'))
+        .filter(|n| token(n));
+    let image = container["Image"]
+        .as_str()
+        .filter(|s| !s.contains("://"))
+        .and_then(|s| s.rsplit('/').next())
+        .and_then(|s| s.split('@').next())
+        .filter(|s| {
+            let mut pieces = s.split(':');
+            pieces.next().is_some_and(|n| token(n) && n != "sha256")
+                && pieces.next().is_none_or(token)
+                && pieces.next().is_none()
+        });
+    let state = container["State"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "running" | "created" | "restarting" | "removing" | "paused" | "exited" | "dead"
+        )
+    });
+    let health = if state == Some("running") {
+        container["Status"].as_str().and_then(|info| {
+            if info.ends_with("(unhealthy)") {
+                Some(false)
+            } else if info.ends_with("(healthy)") {
+                Some(true)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let ports = container["Ports"].as_array().map(|list| {
+        list.iter()
+            .take(32)
+            .filter_map(|p| {
+                let port = p["PrivatePort"]
+                    .as_u64()
+                    .filter(|n| (1..=65535).contains(n))?;
+                let kind = p["Type"]
+                    .as_str()
+                    .filter(|t| matches!(*t, "tcp" | "udp" | "sctp"))?;
+                Some(format!("{port}/{kind}"))
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    json!({"name":name,"image":image,"state":state,"health":health,"ports":ports})
+}
+
 pub fn services(ctx: &Context) -> Result<Value> {
     let payload = ctx.api("docker", "/containers/json?all=1")?;
     let containers = rows(&payload)?;
@@ -60,7 +120,31 @@ pub fn services(ctx: &Context) -> Result<Value> {
         "problems":(unknown==0 || problems>0).then_some(problems)
     }});
     super::export::retain_fields("services", ctx, &mut fields);
+    if ctx.monitoring() && ctx.owns("services", "dockhand") {
+        fields["_monitoring"] = json!({"docker.total":total,"docker.running":fields["maintenance"]["running"],
+            "containers":containers.iter().take(128).map(summary).collect::<Vec<_>>()});
+    }
     Ok(fields)
+}
+#[test]
+fn monitoring_filtered_inventory_never_copies_registry_or_connection_fields() {
+    let raw = json!({"Names":["/unit-1","/private"],"State":"running","Status":"Up (healthy)",
+        "Image":"private/org/tool:1","Labels":{"private":"x"},"Command":"private",
+        "Ports":[{"PrivatePort":8000,"Type":"tcp","IP":"private","PublicPort":42},
+            {"PrivatePort":8000,"Type":"tcp"},{"PrivatePort":100000,"Type":"tcp"}]});
+    let row = summary(&raw);
+    assert_eq!(
+        row,
+        json!({"name":"unit-1","state":"running","image":"tool:1","health":true,"ports":["8000/tcp"]})
+    );
+    let absent = summary(
+        &json!({"Names":["/bad name"],"Image":"https://private/api","Status":"Up",
+        "State":"unknown","Ports":null}),
+    );
+    assert_eq!(
+        absent,
+        json!({"name":null,"state":null,"image":null,"health":null,"ports":null})
+    );
 }
 #[test]
 fn no_inventory() {

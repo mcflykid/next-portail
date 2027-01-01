@@ -166,6 +166,7 @@ pub(super) struct Answer {
     pub cookie: Option<String>,
     pub retry: Option<u64>,
     pub grid: Option<String>,
+    pub decor: Option<String>,
 }
 
 impl Answer {
@@ -177,6 +178,7 @@ impl Answer {
             cookie: None,
             retry: None,
             grid: None,
+            decor: None,
         }
     }
 }
@@ -187,10 +189,20 @@ pub(super) fn send(output: impl Write, answer: &Answer, head: bool) -> io::Resul
     if !(200..=599).contains(&status)
         || !matches!(
             mime,
-            "application/json" | "application/json; charset=utf-8" | "image/webp"
+            "application/json"
+                | "application/json; charset=utf-8"
+                | "image/webp"
+                | "text/html; charset=utf-8"
+                | "text/css; charset=utf-8"
+                | "text/javascript; charset=utf-8"
         )
         || cookie
             .is_some_and(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+        || answer.decor.as_ref().is_some_and(|name| {
+            answer.grid.is_none()
+                || (name != "-"
+                    && crate::settings::grid::DecorTheme::try_from(name.clone()).is_err())
+        })
         || answer.grid.as_ref().is_some_and(|tag| {
             status != 200
                 || mime != "application/json"
@@ -213,6 +225,9 @@ pub(super) fn send(output: impl Write, answer: &Answer, head: bool) -> io::Resul
     }
     if let Some(tag) = &answer.grid {
         write!(out, "X-Portal-Grid: {tag}\r\n")?;
+        if let Some(decor) = &answer.decor {
+            write!(out, "X-Portal-Decor: {decor}\r\n")?;
+        }
     }
     if status != 204 {
         write!(
@@ -428,6 +443,20 @@ mod tests {
                 cookie: cookie.map(str::to_owned),
                 ..Answer::empty(200)
             };
+            assert!(send(&mut bytes, &response, false).is_err());
+            assert!(bytes.is_empty());
+        }
+        for (grid, name) in [
+            (None, "nature"),
+            (Some("a".repeat(64)), "a\r\nX: b"),
+            (Some("a".repeat(64)), "../nature"),
+        ] {
+            let response = Answer {
+                grid,
+                decor: Some(name.into()),
+                ..Answer::empty(200)
+            };
+            let mut bytes = Vec::new();
             assert!(send(&mut bytes, &response, false).is_err());
             assert!(bytes.is_empty());
         }

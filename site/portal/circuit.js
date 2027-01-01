@@ -78,11 +78,14 @@ export function circuit() {
     const distance=wire.getTotalLength(),track=svg(group,'g');
     track.style.setProperty('--longueur',distance+'px');
     track.style.setProperty('--phase',[-1.2,-6.8,-3.6][i]+'s');
+    // Deux passages opposés sur la piste centrale, avec la même phase,
+    // la même vitesse de défilement et les douze traits déjà présents.
+    const spacing=i===1 ? distance/2 : distance;
     for(const [factor,width,opacity,tip] of bands) {
       const length=factor*step;
       svg(track,'use',{href:'#'+id,stroke:tip?'var(--pointe)':'var(--trace)',
         'stroke-width':width*step/124,'stroke-opacity':opacity,
-        'stroke-dasharray':length+' '+(distance-length)});
+        'stroke-dasharray':length+' '+(spacing-length)});
     }
     let clearance=Infinity;
     for(let d=0;d<distance;d+=2){

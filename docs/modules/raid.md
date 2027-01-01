@@ -8,21 +8,23 @@ Vérifiez la synchronisation d’une grappe et, séparément, les indications SM
 
 ## Sur la grille
 
-« Sain » exige un relevé récent qui confirme le bon état de la grappe et de chaque disque. Une panne ou un disque manquant donne « Erreur ». Une vérification en cours donne « À vérifier ».
+« Sain » exige un relevé récent qui confirme le bon état de la grappe et des disques contrôlés. Le décompte indique les membres synchronisés sur le total connu. Une panne SMART reste visible même si l’état de la grappe est inconnu.
 
-Cliquez sur le cadran ou touchez-le pour voir l’état du RAID, le nombre de disques synchronisés et la progression de l’opération en cours, si elle est connue. Parcourez les pages avec les flèches pour consulter les emplacements, les rôles, la capacité en Gio et l’état SMART de chaque disque.
+En mode géré, cliquez ou appuyez sur la tuile turquoise pour ouvrir la fenêtre RAID. Au clavier, utilisez Entrée ou Espace. La fenêtre distingue état de la grappe et résultat SMART. Une session valide donne accès aux disques. Pour le tableau détaillé et les courbes, ouvrez la tuile violette, choisissez [Voir le détail](../guide.md#monitoring-du-serveur), puis **RAID**.
 
-Quand la température est disponible, son indicateur passe à l’orange dès 45 °C et au rouge dès 55 °C. Pour les disques identifiés comme NVMe, ces seuils visuels sont de 65 °C et 75 °C.
-
-La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
+L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 
 ## Accès et données
 
-Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD`. Le compte doit pouvoir lire `systems` et `system_stats`. Sélectionnez une seule machine active avec `BESZEL_SYSTEM_ID` si plusieurs sont visibles. Autorisez aussi la lecture de `smart_devices`.
+La session de Réglages est nécessaire pour lire les mesures privées. Seule l’entrée `raid` de `modules` dans `config.yaml` déclare une grappe. Elle reste visible même avec `afficher: false`. Retirer cette entrée supprime la tuile et son contrôle dans le bilan. Si la grappe devient inaccessible, gardez l’entrée et vérifiez la cause.
 
 La collecte commune au RAID et au stockage suit la période la plus courte, 30 s par défaut, 15 s au minimum. La variable initiale est `NEXT_REFRESH_RAID`.
 
-Facultatif, `PORTAL_MD=1` permet la lecture des métadonnées Linux visibles dans `/sys/block`. Aucun montage de disque ni privilège supplémentaire. En présence de plusieurs grappes Linux, la plus préoccupante est retenue. Un membre synchronisé sans mesure SMART individuelle garde une santé inconnue. Un inventaire incomplet peut rendre la source indisponible.
+`PORTAL_MD=1` dans `.env` permet la lecture des métadonnées déjà visibles dans `/sys/block`. Sans accès ou en présence de plusieurs grappes, le portail ne peut pas identifier une grappe unique et affiche un état inconnu. Ne donnez aucun accès aux périphériques bruts.
+
+La page privée indique séparément la dernière mesure SMART disponible. Un disque en veille ou une lecture omise conservent un état indéterminé. Ces tentatives ne confirment ni une panne ni une guérison.
+
+Sans source SMART native activée, la lecture SMART transitoire nécessite l’accès existant à `smart_devices`, `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID` explicite. Une erreur SMART récente reste signalée même si le RAID est inconnu. Une synchronisation réussie ne valide pas SMART.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

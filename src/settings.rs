@@ -40,6 +40,8 @@ pub struct Settings {
     pub modules: Vec<Module>,
     pub raccourcis: Vec<Shortcut>,
     pub collectes: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub volumes: BTreeMap<String, String>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -334,6 +336,12 @@ pub struct Threshold {
     pub critique: u8,
 }
 
+impl Threshold {
+    pub(crate) fn valid(&self) -> bool {
+        self.avertissement < self.critique && self.critique <= 100
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Metric {
@@ -394,6 +402,7 @@ fn yaml_error(text: &str, line: usize) -> Diagnostic {
         "version",
         "apparence",
         "titre",
+        "volumes",
         "theme",
         "fond",
         "animation_fond",
@@ -545,6 +554,22 @@ impl Settings {
             })
         };
         check(self.version == 1, &root, "version")?;
+        let mut names = BTreeSet::new();
+        for (role, name) in &self.volumes {
+            check(
+                crate::smart_wire::VOLUMES.contains(&role.as_str())
+                    && label(name)
+                    && name.trim() == name
+                    && name.chars().count() <= 12
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-'))
+                    && name.chars().any(char::is_alphanumeric)
+                    && names.insert(name.to_lowercase()),
+                &root,
+                "volumes",
+            )?;
+        }
         // Les copies du premier prototype ne portaient pas l'identité des décors.
         // La fixer dans la forme canonique sans réécrire le document original.
         match self.grid() {
@@ -684,11 +709,7 @@ impl Settings {
         for (i, threshold) in a.seuils.iter().enumerate() {
             let p = p.clone().join_key("seuils").join_index(i);
             check(metrics.insert(threshold.mesure), &p, "mesure")?;
-            check(
-                threshold.avertissement < threshold.critique && threshold.critique <= 100,
-                &p,
-                "critique",
-            )?;
+            check(threshold.valid(), &p, "critique")?;
         }
         for (i, hours) in a.plages_silencieuses.iter().enumerate() {
             let p = p.clone().join_key("plages_silencieuses").join_index(i);
@@ -712,7 +733,7 @@ fn id(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
-fn label(value: &str) -> bool {
+pub(crate) fn label(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 120 && !value.chars().any(char::is_control)
 }
 

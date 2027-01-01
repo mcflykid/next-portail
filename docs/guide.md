@@ -2,7 +2,7 @@
 
 [Accueil](../README.fr.md) · [Modules](../README.fr.md#modules) · [Compose](../compose.yaml) · [Variables](../.env.example) · [Sauvegarde et restauration](restauration.md)
 
-Ce guide décrit la cible **0.4.0**. Vérifiez la version de votre image avant d’appliquer ces réglages. La 0.3.0 reste une étape de développement.
+Ce guide décrit la cible **0.5.0** en préparation. Vérifiez la version de votre image avant d’appliquer ces réglages. La 0.3.0 reste une étape de développement.
 
 ## Première installation
 
@@ -21,13 +21,14 @@ docker compose up -d
 docker compose ps
 ```
 
-Attendez l’état sain, puis ouvrez [le portail sur la machine hôte](http://127.0.0.1:8080). Sans API, la grille présente l’heure, la météo sans prévision, Alertes et Réglages. Rust et Caddy partagent un conteneur. Aucun agent, outil de compilation ou serveur de base de données à ajouter.
+Attendez l’état sain, puis ouvrez [le portail sur la machine hôte](http://127.0.0.1:8080). Sans API, la grille présente l’heure, les cadrans météo et célestes, Alertes, Réglages, la tuile commune CPU et RAM et Stockage. Les relevés absents apparaissent sans valeur. RAID exige une déclaration dans la configuration. Rust et Caddy partagent un conteneur. [Next Sonde](sonde.md) est facultative.
 
 | Emplacement | Rôle |
 | --- | --- |
 | `compose.yaml` et `.env` | Image, port, mode, fuseau, adresses d’API, droits et secrets |
 | `/appdata/config.yaml` | Réglages privés de la grille, des collectes et des alertes, modifiables à chaud |
 | `/appdata/portail.sqlite3` | Dernière configuration valide, relevés, historique et fiches conservés par le collecteur |
+| `/appdata/monitoring.sqlite3` | Historique privé neuf, limité à 60 jours, sans import de Beszel |
 | `/out` | Travail temporaire en mémoire. Caddy sert les fichiers publics de `/out/current` et relaie les routes autorisées au collecteur sur un socket privé |
 
 Le dossier indiqué par `PORTAL_APPDATA_DIR` est monté sur `/appdata`. Compose ne le crée pas. Le lanceur refuse les permissions trop ouvertes et les anciens montages persistants sur `/out`. Gardez un dossier par mode, compte et périmètre d’accès. Un seul collecteur peut l’utiliser.
@@ -46,17 +47,21 @@ Une URL de collecte doit être joignable **depuis le conteneur**. Sa boucle loca
 
 ### Accès privé aux Réglages
 
-Les trois variables facultatives du modèle restent vides par défaut. Pour modifier la grille depuis le navigateur, utilisez le service continu de la pile en mode `--network`. Dans le seul `.env` privé, renseignez les trois valeurs ensemble.
+Les trois variables facultatives du modèle restent vides par défaut. Pour modifier les réglages ou consulter le monitoring privé depuis le navigateur, utilisez le service continu de la pile en mode `--network`. Dans le seul `.env` privé, renseignez les trois valeurs ensemble.
 
 | Variable | Valeur attendue |
 | --- | --- |
 | `PORTAL_SETTINGS_ORIGIN` | Origine HTTPS exacte vue par le navigateur, avec le port si non standard, sans barre finale, chemin, requête ni fragment |
 | `PORTAL_SETTINGS_USER` | 3 à 64 caractères. Commencez par une lettre ou un chiffre. Les signes `.`, `_`, `@` et `-` sont aussi permis ensuite. |
-| `PORTAL_SETTINGS_PASSWORD` | 12 à 128 caractères, au moins six distincts. Utilisez un mot de passe unique généré, sans l’identifiant, suite banale, caractère de contrôle ou espace aux extrémités. |
+| `PORTAL_SETTINGS_PASSWORD` | 8 à 128 caractères, dont au moins six distincts. Préférez un mot de passe long et unique, généré par un gestionnaire. Le Portail refuse l’identifiant dans le mot de passe, les suites banales reconnues, les caractères de contrôle et les espaces aux extrémités. |
 
 Préservez l’hôte et l’origine sur le proxy HTTPS. La saisie et l’envoi des identifiants sont désactivés en HTTP. Après tout changement de ces variables, [recréez le conteneur](#changer-un-accès). Un accès incomplet ou invalide laisse l’édition fermée. La démo et l’exécution ponctuelle ne l’activent jamais.
 
-Ouvrez **Réglages** et choisissez **Se connecter**. Une nouvelle connexion remplace la précédente. La session expire après cinq minutes sans accès privé réussi ou dix minutes au total. Après cinq échecs en une minute, attendez une minute avant de réessayer. Terminez par **Se déconnecter**.
+Ouvrez **Réglages** et choisissez **Se connecter**. Par défaut, la session expire après cinq minutes sans accès privé réussi ou dix minutes au total. Après cinq échecs en une minute, attendez une minute avant de réessayer.
+
+Sur votre navigateur personnel, vous pouvez cocher **Rester connecté 7 jours sur cet appareil privé**. Toute personne utilisant ce profil aura accès aux réglages et aux vues privées. Le navigateur conserve un cookie opaque HTTPS inaccessible au JavaScript. Le Portail n’enregistre pas le mot de passe dans le navigateur. Les sept jours courent dès la connexion, même si vous fermez le navigateur. Une consultation ne repousse jamais cette échéance. Les vues de suivi sont masquées après cinq minutes au plus. Actualisez pour revérifier la session.
+
+**Se déconnecter**, une nouvelle connexion, un redémarrage du service ou un changement d’identifiants pris en compte invalident la session précédente. La suppression des cookies retire aussi l’accès de ce navigateur.
 
 ### Fournir un accès par fichier
 
@@ -76,6 +81,18 @@ En mode réseau, le collecteur lit deux fois les fichiers d’accès lors de l�
 
 Pour remettre le service en route, validez puis recréez le conteneur avec `docker compose config --quiet && docker compose up -d --force-recreate`. Faites de même après modification de `.env`, de la pile, d’un fichier monté seul ou d’un secret Compose. Un simple `docker compose restart` ne recharge pas les variables de `.env`. Le dossier privé reste en place.
 
+## Monitoring du serveur
+
+Sur la tuile violette, vous voyez ensemble la charge CPU, l’utilisation de la RAM et la température du processeur. Cliquez ou appuyez sur la tuile pour ouvrir **Monitoring**. Au clavier, utilisez Entrée ou Espace. Les courbes couvrent une heure. Un intervalle sans mesure interrompt le tracé. Les barres indiquent l’occupation et l’espace libre des volumes configurés. Les tuiles [Stockage](modules/storage.md) et [RAID](modules/raid.md) ouvrent chacune leur propre fenêtre.
+
+Connectez-vous dans **Réglages** pour les détails privés. Le bouton **Voir le détail** de la fenêtre Monitoring ouvre `/monitoring` sur le même portail dans un nouvel onglet. La grille reste dans l’onglet initial et le lien de retour conduit à l’accueil. Les lectures du monitoring ne prolongent pas la session. Si elle expire, reconnectez-vous dans Réglages.
+
+Sélectionnez une série et sa période entre une heure et 60 jours. **Agrandir** augmente la hauteur du graphique. Déplacez le curseur au clavier ou au toucher pour lire la date et la valeur exacte. **Valeurs du graphique** affiche les relevés par groupes de 40. Une interruption laisse un trou. Une moyenne horaire indique le minimum, le maximum et le nombre de mesures. Les minutes absentes d’une heure partielle ne sont pas reconstituées. **Actualiser** relit les mesures disponibles sans déclencher de collecte.
+
+En mode réseau géré, la tuile commune CPU et RAM et la tuile Stockage restent présentes même sans mesure. Ajoutez une entrée `- {id: raid, categorie: accueil}` dans `modules` pour [déclarer la grappe](modules/raid.md). Choisissez une catégorie existante. Sa détection matérielle seule ne crée aucune tuile. En cas de perte d’accès, gardez la déclaration pour suivre l’incident. Sans cette entrée, la grille et le bilan omettent le RAID.
+
+Le [profil facultatif Next Sonde](sonde.md) est prévu pour les capteurs et les disques explicitement autorisés. Son accès au matériel doit être qualifié avant activation. Avec ce profil, les disques se consultent en privé dans **RAID**, ou dans **Stockage** sans grappe déclarée. Sur un petit écran, faites défiler le tableau horizontalement pour lire les dernières colonnes.
+
 ## Activer les modules
 
 Au **premier démarrage en mode réseau**, le collecteur crée le YAML à partir du [modèle](../config.example.yaml). `PORTAL_MODULES` sélectionne les modules, `NEXT_LINK_*` fournit les liens publics obligatoires des applications et `NEXT_REFRESH_*` initialise les périodes en secondes. Le YAML initial contient automatiquement `clock` et `weather`. La tuile Alertes reste visible et l’entrée `alerts` active le bilan. Réglages est intégré à la grille. Ne l’ajoutez ni à `PORTAL_MODULES` ni à la liste `modules`. Par exemple, pour préparer le premier démarrage avec GitHub, remplacez les valeurs correspondantes dans `.env`.
@@ -90,9 +107,9 @@ Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes.
 
 ### Désactiver un module
 
-Ajoutez `afficher: false` à l’entrée du module facultatif dans la liste `modules` de `config.yaml`. Par exemple, la ligne `- {id: cpu, categorie: accueil, taille: L, afficher: false}` désactive le cadran CPU. Pour le réactiver, passez à `afficher: true` ou retirez le champ. Les quatre tuiles natives restent présentes. Une ancienne entrée Alertes masquée passe en mode `alertes.local_uniquement` et conserve ses options sans activer de canal externe.
+Dans **Réglages → Affichage**, désactivez un module facultatif déjà configuré ou ajoutez `afficher: false` à son entrée dans `modules`. Par exemple, `- {id: github, categorie: accueil, lien: "https://example.invalid/", afficher: false}` masque GitHub. Réactivez-le depuis Affichage ou retirez le champ. Ce choix ne s’applique ni aux tuiles permanentes ni au RAID déclaré. Une ancienne entrée Alertes masquée passe en mode `alertes.local_uniquement` et conserve ses options sans activer de canal externe.
 
-Le module désactivé ne présente plus d’icône, ne publie plus de données et arrête ses collectes propres. Sa place reste réservée et un décor y apparaît jusqu’à sa réactivation. Les sources partagées restent actives si un autre module en a besoin, comme Beszel pour la RAM. La désactivation conserve le dossier du module, ses réglages dans le YAML et ses clés dans `.env`. La validation porte toujours sur toute la configuration, y compris les réglages du module désactivé.
+Le module désactivé ne présente plus d’icône, ne publie plus de données et arrête ses collectes propres. Sa place reste réservée et un décor y apparaît jusqu’à sa réactivation. Les sources partagées restent actives si un autre module en a besoin. La désactivation conserve le dossier du module, ses réglages dans le YAML et ses clés dans `.env`. La validation porte toujours sur toute la configuration, y compris les réglages du module désactivé.
 
 ## Modifier la configuration
 
@@ -118,10 +135,14 @@ Pour annuler les modifications, interrompez les éditions, sauvegardez le fichie
 
 ## Personnaliser la grille
 
-La grille compte **37 positions** en sept rangées de 4, 5, 6, 7, 6, 5 et 4 cases. Sur téléphone en portrait, les mêmes positions suivent neuf rangées. L’horloge reste au centre. Les cinq cases libres et les emplacements réservés aux modules absents affichent un décor sans action, cadre, halo ni survol.
+La grille compte **37 positions** en sept rangées de 4, 5, 6, 7, 6, 5 et 4 cases. Sur téléphone en portrait, les mêmes positions suivent neuf rangées. L’horloge reste au centre. En mode géré, Soleil prend la place de l’ancien cadran RAM. Lune et Ce soir suivent les deux premières des cinq positions libres. Les trois autres et les réservations des modules absents gardent leur décor.
 
-1. Après [connexion](#accès-privé-aux-réglages), choisissez la matière, le décor, l’éclairage et la couleur. Cliquez sur **Enregistrer** avant de déplacer les tuiles.
-2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cinq décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
+**Apparence** affiche un aperçu de la signature publique située hors des 37 cases. Déposez dans AppData une image fixe `logo.webp` ou `logo.png`, limitée à 1 Mio et 1 024 pixels par côté. Seule la copie PNG réencodée est servie. Sans ces fichiers, le marqueur `logo.next` contenant `next-portail` active la variante à l’abeille. Retirez les trois fichiers pour retrouver « Votre logo ici ».
+
+**Alertes** permet d’ajuster les seuils CPU, RAM et stockage déjà déclarés. Choisissez des pourcentages entiers de 0 à 100. Le seuil critique doit dépasser l’avertissement. Les canaux et identifiants restent hors de l’écran.
+
+1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, le thème, la matière, le décor, l’éclairage et la couleur. **Affichage** permet de choisir les modules facultatifs déjà configurés et de déverrouiller la grille. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
+2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cadrans du ciel et les décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
 3. Choisissez **Verrouiller et enregistrer** pour conserver la disposition commune, ou **Annuler** pour revenir au point de départ. Après un conflit, une expiration ou une réponse incertaine, relisez la grille avant toute autre édition.
 
 Les raccourcis déjà publics restent accessibles dans le menu de **Réglages** par clic droit, appui long ou Maj + F10. Aucune connexion supplémentaire au portail n’est nécessaire pour les suivre. Chaque service garde ses protections. La liste apparaît seulement si elle contient des liens. Seul le propriétaire modifie ces liens dans le YAML privé.
@@ -219,7 +240,7 @@ Une seule fenêtre s’ouvre à la fois. Fermez-la par la croix, le fond ou Éch
 
 Les listes longues sont réparties en pages. Dans [Seerr](modules/seerr.md), la liste indique l’état de chaque demande. Pour lire la description d’un film ou d’une série, choisissez **Ouvrir** et retrouvez la demande dans le nouvel onglet.
 
-Sur les courbes CPU et RAM, survolez un point, touchez-le ou utilisez les flèches du clavier. Sa valeur et son heure apparaissent entre les deux extrémités de l’axe. La moyenne et le maximum restent visibles.
+En mode géré, passez par **Monitoring** puis **Voir le détail** pour consulter les valeurs exactes des courbes CPU et RAM. Dans la démo, survolez un point, touchez-le ou utilisez les flèches du clavier dans la fenêtre du cadran.
 
 Lorsque des références existent, choisissez **Écarts** puis la période souhaitée. Le bouton **Retour** ramène à la vue précédente.
 
@@ -254,13 +275,13 @@ Une donnée courante en retard de plus d’une période et 60 s devient ancienne
 
 ## Historique
 
-SQLite conserve un point par jour UTC et par grandeur pendant 366 jours. Les courbes courtes restent distinctes. Les fenêtres comparent la charge, la mémoire, la température, l’espace libre ou la consommation quotidienne aux points datés à 7, 30 ou 365 jours, à douze heures près. La fenêtre [Freebox](modules/freebox-delta.md) affiche uniquement la durée de fonctionnement, les débits, les capacités et le compteur d’appels manqués non consultés. Sans point suffisamment proche, l’écart reste absent.
+Monitoring démarre avec sa propre base `monitoring.sqlite3` dans AppData, sans importer d’historique Beszel. La rétention maximale est de 60 jours pour les relevés et les agrégats. Les heures complètes de plus de 48 heures sont compactées. Les comparaisons quotidiennes des mesures natives utilisent les points disponibles à 7 et 30 jours. Les autres modules gardent leur historique quotidien jusqu’à 366 jours. Sans point suffisamment proche, l’écart reste absent.
 
 ## Relais Docker
 
-Seuls [AirVPN](modules/airvpn.md) et [Dockhand](modules/dockhand.md) utilisent l’inventaire. Si vous disposez d’un relais privé nommé `proxy-portail`, joignable depuis le conteneur, autorisez uniquement `GET /containers/json?all=1`. `NEXT_DOCKER_URL` accepte ce nom exact en HTTP(S), avec un port éventuel, sans chemin ni requête. Sinon, laissez la variable vide. Le reste du portail fonctionne sans relais.
+[AirVPN](modules/airvpn.md) et [Dockhand](modules/dockhand.md) partagent un inventaire. Avec Dockhand actif, la page privée réutilise cette lecture pour présenter au maximum 128 conteneurs. Les colonnes manquantes restent inconnues. Le relais actuel ne fournit ni charge CPU, ni mémoire, ni trafic par conteneur. Les noms, images et ports restent hors du JSON public et de l’historique. Si vous disposez d’un relais privé nommé `proxy-portail`, joignable depuis le conteneur, autorisez uniquement `GET /containers/json?all=1`. `NEXT_DOCKER_URL` accepte ce nom exact en HTTP(S), avec un port éventuel, sans chemin ni requête. Sinon, laissez la variable vide. Le reste du portail fonctionne sans relais.
 
-Ne montez ni socket Docker ni périphérique brut. Pour le [RAID](modules/raid.md), `PORTAL_MD=1` autorise seulement les métadonnées Linux déjà visibles. Une synchronisation réussie ne suffit pas à confirmer la santé SMART.
+Ne montez ni socket Docker ni périphérique brut dans le service Next Portail. Pour le [RAID](modules/raid.md), `PORTAL_MD=1` autorise seulement les métadonnées Linux déjà visibles. Une synchronisation réussie ne suffit pas à confirmer la santé SMART.
 
 ## Mise à jour
 

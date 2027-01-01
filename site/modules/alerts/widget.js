@@ -41,7 +41,9 @@ function valid(data) {
       // séparément. Seuls les constats actuels engagent la fraîcheur du bilan.
       if(entry.level!=='unknown' && key!=='recoveries' &&
         (!['fresh','partial'].includes(data.status[entry.module]?.state) ||
-          x.validUntil-entry.at>1800+61)) return false;
+          // Les disques suivent la durée SMART de 35 minutes. Le RAID
+          // et les autres relevés conservent leur propre borne.
+          x.validUntil-entry.at>(entry.module==='raid' && entry.title==='Santé des disques'?2100:1800+61))) return false;
     }
   }
   const priority=['critical','warning','unknown'].find(level=>x.incidents.some(r=>r.level===level));
@@ -274,18 +276,23 @@ function timeline(key,row) {
 }
 
 // Seule une modification du contenu ou du sens des dates reconstruit les pages.
-function signature(report) {
-  return JSON.stringify([report.level,report.title,report.summary,sections(report).map(([key,rows])=>
+function signature(report,lists) {
+  return JSON.stringify([report.level,report.title,report.summary,lists.map(([key,rows])=>
     [key,rows.map(r=>[r.module,r.level,r.title,r.text,r.advice,r.since,
       key==='recoveries'?r.at:dateLabel(key,r)])])]);
 }
 
-function updateTimes(root,report) {
+function updateTimes(root,lists) {
   const nodes=root.querySelectorAll('article .report-times');
   let index=0;
-  for(const [key,rows] of sections(report)) {
+  for(const [key,rows] of lists) {
     for(const row of rows) {
       const times=nodes[index++];
+      // Le changement de rubrique ou de libellé recrée les fiches. Pour
+      // une même fiche, seuls ces deux instants modifient la chronologie.
+      const stamp=(row.since??'')+'/'+(row.at??'');
+      if(times.dataset.stamp===stamp)continue;
+      times.dataset.stamp=stamp;
       times.replaceChildren();
       for(const [label,at] of timeline(key,row)) {
         const time=node(times,'time','',label+' '+date(at));
@@ -295,13 +302,107 @@ function updateTimes(root,report) {
   }
 }
 
-function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
+// Une seule lecture, sur geste. Le bilan public ne contient ni les
+// identifiants d’acquittement ni la liste des incidents masqués.
+function ownerView(content,body,actions,signal) {
+  const panel=node(content,'section','alerts-owner');
+  panel.hidden=true;
+  const open=action(actions,'Gérer',()=>read(),'action alerts-manage');
+  open.setAttribute('aria-label','Gérer les alertes');
+  open.title='Masquer ou réafficher une alerte';
+  let request,expiry;
+  function clear(){
+    clearTimeout(expiry);
+    request?.abort();
+    panel.replaceChildren();
+    panel.hidden=true;
+    body.hidden=false;
+  }
+  function back(){
+    clear();
+    open.focus({preventScroll:true});
+  }
+  const lose=()=>{if(!panel.hidden)clear()};
+  signal.addEventListener('abort',clear,{once:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)lose()},{signal});
+  window.addEventListener('pagehide',lose,{signal});
+
+  function start(text){
+    panel.replaceChildren();
+    panel.hidden=false;
+    body.hidden=true;
+    const close=action(panel,'Retour au bilan',back,'action report-back');
+    close.setAttribute('aria-label','Retour au bilan');
+    const note=node(panel,'p','',text);
+    note.setAttribute('role','status');
+    close.focus({preventScroll:true});
+  }
+  async function read(change,csrf){
+    if(signal.aborted || document.hidden)return;
+    request?.abort();
+    const local=request=new AbortController();
+    const headers={Accept:'application/json'};
+    const options={method:'GET',headers,credentials:'same-origin',cache:'no-store',
+      redirect:'error',referrerPolicy:'no-referrer',signal:local.signal};
+    if(change){
+      headers['Content-Type']='application/json';
+      headers['X-CSRF-Token']=csrf;
+      options.method='PATCH';
+      options.body=JSON.stringify(change);
+      for(const button of panel.querySelectorAll('.alerts-item button'))button.disabled=true;
+    }else start('Vérification de la session…');
+    const at=performance.now();
+    const timeout=setTimeout(()=>{if(!local.signal.aborted){
+      local.abort();
+      start('Délai dépassé. Rouvrez la liste pour vérifier le dernier état.');
+    }},8000);
+    try{
+      const answer=await fetch('/api/alertes',options);
+      if(local.signal.aborted)return;
+      if([401,403].includes(answer.status))return start('Connectez-vous dans Réglages pour gérer les alertes.');
+      if(answer.status===409)return start('Le bilan a changé. Rouvrez la liste pour le vérifier.');
+      if(answer.status!==200)throw Error();
+      const data=await answer.json();
+      if(local.signal.aborted)return;
+      const {maintenant,validite,reste_ms,alertes}=data;
+      const left=Math.floor(Math.min(reste_ms,(validite-maintenant)*1000)-(performance.now()-at));
+      if(!stamp(maintenant)||!stamp(validite)||validite>maintenant+180||
+        !Number.isInteger(reste_ms)||reste_ms>300000||!(left>0)||
+        !/^[\w-]{43}$/.test(data.csrf)||!Array.isArray(alertes)||alertes.length>96||
+        alertes.some(r=>!r||!/^[a-f0-9]{64}$/.test(r.id)||!phrase(r.titre)||
+          !['critical','warning','unknown'].includes(r.niveau)||!stamp(r.depuis)||
+          r.depuis>maintenant||typeof r.masquee!=='boolean'))throw Error();
+      clearTimeout(expiry);
+      expiry=setTimeout(back,left);
+      start(change?'Choix enregistré. Le bilan suivra au prochain relevé.':
+        alertes.length?'La surveillance continue pour les alertes masquées.':'Aucune alerte confirmée à gérer.');
+      const list=node(panel,'div','alerts-items');
+      for(const r of alertes){
+        const row=node(list,'div','alerts-item');
+        const text=node(row,'div');
+        node(text,'strong','',r.titre);
+        node(text,'small','',(r.masquee?'Masquée':labels[r.niveau])+' · '+date(r.depuis));
+        const label=r.masquee?'Réafficher':'Masquer';
+        const button=action(row,label,()=>read({id:r.id,masquer:!r.masquee},data.csrf));
+        button.setAttribute('aria-label',label+' · '+r.titre);
+        if(change?.id===r.id)button.focus();
+      }
+    }catch{
+      if(!local.signal.aborted)start(change?'Choix non confirmé. Rouvrez la liste pour le vérifier.':'Gestion des alertes indisponible.');
+    }finally{clearTimeout(timeout)}
+  }
+  return lose;
+}
+
+function createView({signal,content,panel,summary,canOpenDetail,openDetail,source}) {
   const body=node(content,'div','report');
   const intro=node(body,'div','alerts-intro report-intro');
   const heading=node(intro,'h3');
   const lead=node(intro,'p');
   const actions=node(body,'div','alerts-actions');
   const notices=notifications(actions,signal);
+  const closePrivate=source?.acknowledgements===true && location.protocol==='https:' ?
+    ownerView(content,body,actions,signal):null;
   const root=node(body,'div','alerts-groups report-groups');
   // Le nouveau bouton peut réduire la place disponible pour le texte.
   // L’insérer au prochain rendu, en dehors du cycle de mesure.
@@ -312,22 +413,26 @@ function createView({signal,content,panel,summary,canOpenDetail,openDetail}) {
   function refresh(report) {
     summary.textContent=report.updatedAt?date(report.updatedAt):'';
     // L’échéance ou le retrait d’une source peut précéder le prochain index.
-    if(report.unavailable) panel.querySelector(':scope > footer.readings')?.replaceChildren();
+    if(report.unavailable) {
+      closePrivate?.();
+      panel.querySelector(':scope > footer.readings')?.replaceChildren();
+    }
     const color=colors[report.level];
     panel.style.setProperty('--hi',color);
     panel.style.setProperty('--ambient',color);
-    const key=signature(report);
-    const links=sections(report).flatMap(([,rows])=>rows.map(row=>Number(canOpenDetail(row.module)))).join('');
+    const lists=sections(report);
+    const key=signature(report,lists);
+    const links=lists.flatMap(([,rows])=>rows.map(row=>Number(canOpenDetail(row.module)))).join('');
     if(prior!==key) {
       intro.dataset.level=report.level;
       heading.textContent=report.title;
       lead.textContent=report.summary;
     }
     if(prior!==key || links!==targets) reportList(root,{
-      sections:sections(report),labels:groups,primary:'incidents',summary:report.summary,
+      sections:lists,labels:groups,primary:'incidents',summary:report.summary,
       showPreview:report.incidents?.length===0,canOpenDetail,openDetail,observer:messages
     });
-    updateTimes(root,report);
+    updateTimes(root,lists);
     prior=key;
     targets=links;
     notices.refresh();

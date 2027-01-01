@@ -17,9 +17,9 @@ Check the free space on your NAS, browse this morning’s new films, or see when
 | --- | --- | --- |
 | ![Weather on a phone](docs/weather.png) | ![Four sample libraries](docs/previews/bookorbit.png) | ![Sample public report](docs/previews/alerts.png) |
 
-**One image, one container.** Rust filters readings and Caddy serves the French interface. Visitors share the same anonymous view. The optional **Réglages** panel requires a separate sign-in. Access is limited to the host by default. Review the public data before enabling an HTTPS reverse proxy.
+**One container by default.** The optional [Next Sonde](docs/sonde.md) profile isolates hardware access. Rust filters readings and Caddy serves the French interface. Visitors share the same anonymous view. The optional **Réglages** panel requires a separate sign-in. Access is limited to the host by default. Review the public data before enabling an HTTPS reverse proxy.
 
-This branch targets **0.4.0**. The screenshots above show the earlier demo. Use the instructions that match your installed release.
+In **0.5.0**, [detailed monitoring](docs/guide.md#monitoring-du-serveur) shares the settings session. The screenshots above show the earlier demo. Use the instructions that match your installed release.
 
 ## Installation
 
@@ -44,7 +44,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. In 0.4.0 the grid has 37 positions. Clock stays in the center. Clock, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
+Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. The demo grid has 37 positions. Clock stays in the center. Clock, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
 
 To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Add public shortcuts or modules in `config.yaml`. Include [Alerts](docs/modules/alerts.md) in `modules` to generate the report. Keep credentials and collection URLs in `.env`.
 

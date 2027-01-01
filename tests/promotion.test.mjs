@@ -10,6 +10,20 @@ import {registry, localImage, pushDigest, verifyNative, promote} from '../script
 
 const image = 'ghcr.io/mcflykid/next-portail';
 const hash = text => 'sha256:' + createHash('sha256').update(text).digest('hex');
+test('La reprise par empreinte reste indépendante de la migration du prototype',()=>{
+  const read=name=>JSON.parse(readFileSync(new URL('../scripts/'+name+'-release.json',import.meta.url)));
+  const rollback=read('rollback'),legacy=read('previous');
+  assert.equal(legacy.version,'0.1.0');
+  assert.equal(rollback.version,'0.4.0');
+  assert.equal(rollback.image,image);
+  assert.equal(rollback.revision,'eb01ccaf12a3c95e8620e0ef518012fa40f1046c');
+  assert.equal(rollback.digest,'sha256:baabd100d0a3e461fdbf79eca0531a66ad36008ef0993439ecc8fabf438aacf4');
+  assert.deepEqual(Object.keys(rollback.platforms).sort(),['amd64','arm64']);
+  for(const [arch,digest] of Object.entries(rollback.platforms)){
+    assert.match(digest,/^sha256:[0-9a-f]{64}$/);
+    assert.notEqual(digest,legacy.platforms[arch]);
+  }
+});
 const mediaType = 'application/vnd.oci.image.manifest.v1+json';
 const count = 11;
 const nativeManifest = label => ({
@@ -41,6 +55,22 @@ const proof = (body=index(next.platforms)) => ({
   'image.name':image + ':' + candidate,
   'containerimage.descriptor':{digest:hash(body), size:Buffer.byteLength(body), mediaType:JSON.parse(body).mediaType}
 });
+
+const probeBody = arch => {
+  const item=nativeManifest('sonde-'+arch);
+  item.layers.length=4;
+  return JSON.stringify(item);
+};
+const probePlatforms = {amd64:hash(probeBody('amd64')),arm64:hash(probeBody('arm64'))};
+const probeIndex = JSON.parse(index(probePlatforms));
+for (const item of probeIndex.manifests) item.size=Buffer.byteLength(probeBody(item.platform.architecture));
+const probeText = JSON.stringify(probeIndex);
+const probeTag = 'sonde-'+candidate;
+next.probe={platforms:probePlatforms,metadata:{...proof(probeText),'image.name':image+':'+probeTag}};
+const probeEnv = {
+  SONDE_INDEX_METADATA:'sonde.index', SONDE_INDEX:JSON.stringify(next.probe.metadata),
+  SONDE_AMD64:probePlatforms.amd64, SONDE_ARM64:probePlatforms.arm64
+};
 
 function localFixture() {
   const digest = next.platforms.arm64;
@@ -149,9 +179,11 @@ function fixture() {
   const tags = new Map([
     ['latest', index(previous.platforms)], [previous.version, index(previous.platforms)],
     ['sha-' + previous.revision, index(previous.platforms)], [previous.digest, index(previous.platforms)],
+    [probeTag,probeText], [hash(probeText),probeText],
     [candidate, index(next.platforms)], [hash(index(next.platforms)), index(next.platforms)]
   ]);
   for (const arch of ['amd64','arm64']) {
+    tags.set(probePlatforms[arch],probeBody(arch));
     tags.set(previous.platforms[arch], manifest('old-' + arch));
     tags.set(next.platforms[arch], manifest('new-' + arch));
   }
@@ -193,6 +225,9 @@ test('promeut exactement les deux images contrôlées, latest en dernier', async
   }
   await promote(client, previous, next, candidate, proof(), verified);
   assert.equal(writes.at(-1), 'latest');
+  for (const ref of ['sonde-'+next.version,'sonde-'+revision]) assert.equal(tags.get(ref),probeText);
+  for (const arch of ['amd64','arm64']) assert.equal(tags.get('sonde-'+revision+'-'+arch),probeBody(arch));
+  assert.equal(tags.has('sonde-latest'),false);
   for (const ref of [next.version, revision, 'latest']) {
     assert.equal(tags.get(ref), index(next.platforms));
   }
@@ -331,7 +366,7 @@ test('la promotion vérifie la source avant les révisions, la version et latest
   assert.deepEqual(calls, [undefined, revision, next.version]);
 });
 
-for (const alias of [revision, revision+'-arm64', next.version]) {
+for (const alias of ['sonde-'+revision,'sonde-'+next.version,probeTag,revision, revision+'-arm64', next.version]) {
   test('relit '+alias+' après le dernier contrôle de l’index avant latest', async () => {
     const f=fixture();
     f.onRead=ref=>{
@@ -428,6 +463,13 @@ for (const [reason, change] of [
     saved.digest = hash(body);
     tags.set(saved.digest, body);
   }],
+  ['version sonde déjà attribuée', tags=>tags.set('sonde-'+next.version,index(previous.platforms))],
+  ['sonde sans index vérifié', (_,release)=>{delete release.probe;}],
+  ['sonde avec métadonnées étrangères', (_,release)=>{release.probe.metadata=proof();}],
+  ['sonde sans image amd64', tags=>tags.delete(probePlatforms.amd64)],
+  ['sonde avec image arm64 du portail', (_,release)=>{release.probe.platforms.arm64=next.platforms.arm64;}],
+  ['sonde avec une plateforme omise', (_,release)=>{delete release.probe.platforms.arm64;}],
+  ['index sonde modifié', tags=>tags.set(probeTag,index(next.platforms))],
   ['version déjà attribuée', tags => tags.set(next.version, index(previous.platforms))],
   ['révision déjà attribuée', tags => tags.set(revision, index(previous.platforms))],
   ['architecture manquante', tags => tags.set(candidate, index({amd64:next.platforms.amd64}))],
@@ -596,6 +638,7 @@ function runCli(mode, env={}, input='', args=[], script=cli) {
   fs.readFileSync = (file, ...args) => {
     if (file === 'synthetic.meta') return process.env.META;
     if (file === 'synthetic.inspect') return process.env.INSPECT;
+    if (file === 'sonde.index') return process.env.SONDE_INDEX;
     if (file === 'synthetic.index') return process.env.INDEX;
     return read(file, ...args);
   };
@@ -681,23 +724,51 @@ for (const [failure,diagnostic] of [
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     const script = join(dir,'promotion.mjs');
     copyFileSync(cli,script);
-    writeFileSync(join(dir,'previous-release.json'),JSON.stringify(previous));
+    writeFileSync(join(dir,'rollback-release.json'),JSON.stringify(previous));
     writeFileSync(join(dir,'release-source.mjs'),'export async function verifyRelease() { return true; }');
     const result = runCli('publish',{
       INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate,
       VERSION:next.version, AMD64:next.platforms.amd64, ARM64:next.platforms.arm64,
-      TAGS:JSON.stringify([...fixture().tags]), FAILURE:failure, GITHUB_STEP_SUMMARY:'synthetic-output'
+      ...probeEnv, TAGS:JSON.stringify([...fixture().tags]), FAILURE:failure, GITHUB_STEP_SUMMARY:'synthetic-output'
     },'',[],script);
     assert.equal(result.status,1);
     assert.equal(result.stdout,'');
-    const writes = failure === 'before' ? [] : [revision+'-amd64',revision+'-arm64',revision,next.version,'latest'];
+    const writes = failure === 'before' ? [] : [
+      revision+'-amd64',revision+'-arm64','sonde-'+revision+'-amd64','sonde-'+revision+'-arm64',
+      'sonde-'+revision,revision,'sonde-'+next.version,next.version,'latest'];
     assert.deepEqual(result.output[3].trim().split('\n'),[...writes,'lecture interrompue']);
     assert.equal(result.stderr,diagnostic+'\n');
   });
 }
 
+test('aucune écriture sans métadonnées de la sonde',()=>{
+  const result=runCli('publish',{INDEX_METADATA:'synthetic.index',INDEX:JSON.stringify(proof()),CANDIDATE:candidate});
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/index de la sonde/);
+  assert.equal(result.stdout,'');
+  assert.equal(result.output[3],'');
+});
+
+test('la sonde transmet son empreinte dédiée seulement après contrôle de ses quatre couches',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8');
+  for(const arch of ['amd64','arm64']){
+    const ref='sonde-build-123-1-'+arch;
+    const value=probePlatforms[arch];
+    const env={ARCH:arch,STAGING:ref,BODY:probeBody(arch),DIGEST:value,TESTED_ID:value,
+      CONFIG_DIGEST:hash('sonde-'+arch),LAYERS:'4'};
+    const run=options=>runCli('native',{...env,...options},'digest: '+value+' size: 832\n');
+    const ok=run({});
+    assert.equal(ok.status,0,ok.stderr);
+    assert.equal(ok.stdout,'sonde_'+arch+'='+value+'\n');
+    assert.equal(run({STAGING:ref.slice(6)}).status,1);
+    assert.equal(run({LAYERS:'11'}).status,1);
+    assert(workflow.includes('sonde_'+arch+': '+'$'+'{{ steps.push.outputs.sonde_'+arch+' }}'));
+    assert(workflow.includes('SONDE_'+arch.toUpperCase()+': '+'$'+'{{ needs.native.outputs.sonde_'+arch+' }}'));
+  }
+});
+
 test('le processus de publication échoue sans écriture sur un registre inaccessible', () => {
-  const result = runCli('publish', {INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate});
+  const result = runCli('publish', {...probeEnv,INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate});
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Lecture impossible/);
   assert.doesNotMatch(result.stderr, /synthetic/);

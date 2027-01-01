@@ -10,6 +10,9 @@ export const reference=Object.freeze([
 );
 export const longueurs=Object.freeze([4,5,6,7,6,5,4]);
 const natifs=['clock','settings','alerts','weather'];
+const ciel=['sun','moon','tonight'];
+// Ces deux places conservent leur rang de décor pour les autres illustrations.
+const libre=id=>id===null || id==='moon' || id==='tonight';
 let positions=reference;
 const disponibles=new Map(),retires=new Set();
 
@@ -37,7 +40,7 @@ export function numeroDecor(index,plan=disponibles.size?disposition(disponibles)
   if(!Number.isInteger(index) || index<0 || index>36 || index===18 || plan[index]!==null)return null;
   if(ordre?.[index])return String(ordre[index]).padStart(2,'0');
   let rang=0;
-  for(let i=0;i<=index;i++)if(i!==18 && plan[i]===null)rang++;
+  for(let i=0;i<=index;i++)if(i!==18 && libre(plan[i]))rang++;
   return String(rang).padStart(2,'0');
 }
 function illustrer(box,index,plan) {
@@ -78,7 +81,16 @@ function decoration(index,plan) {
 }
 
 export function disposition(ids) {
-  return positions.map(id=>id!==null && ids.has(id)?id:null);
+  let plan=positions;
+  // Démarrage sans /api/positions. Ne déplacer aucune réservation masquée.
+  if(plan===reference && ids.has('sun')) {
+    plan=reference.slice();
+    const [moon,tonight]=plan.flatMap((id,i)=>id===null?[i]:[]);
+    plan[plan.indexOf('ram')]='sun';
+    plan[moon]='moon';
+    plan[tonight]='tonight';
+  }
+  return plan.map(id=>id!==null && ids.has(id)?id:null);
 }
 function placer(node,i,source) {
   node.dataset.position=String(i);
@@ -147,16 +159,18 @@ export function appliquerPositions(value,rangs=null) {
   const seen=new Set();
   for(const id of value){
     if(id===null)continue;
-    if(!reference.includes(id) || seen.has(id))return false;
+    if((!reference.includes(id) && !ciel.includes(id)) || seen.has(id))return false;
     seen.add(id);
   }
   if(!natifs.every(id=>seen.has(id)))return false;
+  if(ciel.some(id=>seen.has(id)) &&
+    (seen.has('ram') || !seen.has('cpu') || !ciel.every(id=>seen.has(id))))return false;
   if(rangs!==null){
     if(!Array.isArray(rangs) || rangs.length!==37)return false;
-    const total=value.filter(id=>id===null).length;
+    const total=value.filter(libre).length;
     const vus=new Set();
     for(const [i,n] of rangs.entries()){
-      if(value[i]!==null){if(n!==null)return false;continue}
+      if(!libre(value[i])){if(n!==null)return false;continue}
       if(!Number.isInteger(n) || n<1 || n>total || vus.has(n))return false;
       vus.add(n);
     }
@@ -164,7 +178,7 @@ export function appliquerPositions(value,rangs=null) {
   if(ordre && !rangs) {
     let rang=0;
     for(const [i,id] of value.entries()) {
-      if(id!==null)continue;
+      if(!libre(id))continue;
       rang++;
       if(ordre[i]!==rang)reaffectes.add(String(rang).padStart(2,'0'));
     }

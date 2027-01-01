@@ -4,7 +4,7 @@ import {closeSync, constants, fstatSync, openSync, readFileSync, readSync, realp
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as same} from 'node:util';
 import * as zlib from 'node:zlib';
-import {artworkDigests, noticeDigests} from './distribution.mjs';
+import {artworkDigests, noticeDigests, probeNotice} from './distribution.mjs';
 
 const MiB = 1024 * 1024;
 const limit = 128 * MiB;
@@ -14,6 +14,12 @@ const hash = data => 'sha256:' + createHash('sha256').update(data).digest('hex')
 const caddy = {
   amd64:'sha256:55ce535e4b0561718d38ad4bff42f46bd4b63e98c2b89c3bca44e69872954db0',
   arm64:'sha256:2d18e74b2c4f2226a3784586da90178844da5ceb538970c50374157bba8a9560'
+};
+// Next Sonde. Base Alpine et copie datée de manière fixe du lecteur SMART,
+// de ses bibliothèques et de leurs métadonnées APK. Même calcul que Caddy.
+const smart = {
+  arm64:'sha256:23cf4b313e834f74aa75669f2323ab709b028095d342be86dfb77fb328e22562',
+  amd64:'sha256:3cdbc6907a9a0ae3177bec3bb9f30fab38b73c9c418d22aeb58460dd3818037b'
 };
 const docker = 'application/vnd.docker.';
 const oci = 'application/vnd.oci.image.';
@@ -162,17 +168,22 @@ function compatible(arch,variant) {
   return variant === undefined || variant === (arch === 'arm64' ? 'v8' : 'v1');
 }
 
-function configuration(config) {
+function configuration(config,count,probe) {
   const {architecture,os,rootfs,history,config:run} = config;
   check(only(config,['architecture','os','variant','config','created','rootfs','history']) &&
     os === 'linux' && ['arm64','amd64'].includes(architecture) && compatible(architecture,config.variant),
     'plateforme ou métadonnées inattendues');
   check(only(rootfs,['type','diff_ids']) && rootfs.type === 'layers' &&
-    Array.isArray(rootfs.diff_ids) && rootfs.diff_ids.length === 11 &&
+    Array.isArray(rootfs.diff_ids) && rootfs.diff_ids.length === count &&
     Array.isArray(history) && history.every(h => only(h,['created','created_by','comment','empty_layer']) &&
       typeof h.created_by === 'string' && (h.empty_layer === undefined || typeof h.empty_layer === 'boolean')) &&
-    history.filter(h => !h.empty_layer).length === 11, 'historique ou inventaire incorrect');
-  check(only(run,['User','Entrypoint','Cmd','Env','Labels','WorkingDir','Healthcheck','ExposedPorts','ArgsEscaped']) &&
+    history.filter(h => !h.empty_layer).length === count, 'historique ou inventaire incorrect');
+  if (probe) {
+    check(only(run,['User','Entrypoint','Env','Labels','WorkingDir']) &&
+      run.User==='1000:1000' && same(run.Entrypoint,['/usr/local/bin/next-sonde']) && run.WorkingDir==='/' &&
+      same(run.Env,['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin']),
+      'configuration de lancement de la sonde inattendue');
+  } else check(only(run,['User','Entrypoint','Cmd','Env','Labels','WorkingDir','Healthcheck','ExposedPorts','ArgsEscaped']) &&
     run.User === '1000:1000' && same(run.Entrypoint,['/usr/local/bin/portal-start']) &&
     same(run.Cmd,['--network']) && run.WorkingDir === '/srv' &&
     same(run.Healthcheck,{Test:['CMD','/usr/local/bin/portal-start','--health'],
@@ -183,14 +194,15 @@ function configuration(config) {
   'configuration de lancement inattendue');
   const prefix = 'org.opencontainers.image.';
   const labels = {
-    title:'Next Portail', licenses:'Apache-2.0', source:'https://github.com/mcflykid/next-portail',
+    title:probe?'Next Sonde':'Next Portail', licenses:'Apache-2.0', source:'https://github.com/mcflykid/next-portail',
     description:'a powerful, enterprise-ready, open source web server with automatic HTTPS written in Go',
     documentation:'https://caddyserver.com/docs', url:'https://caddyserver.com', vendor:'Light Code Labs'
   };
   for (const [key,value] of Object.entries(run.Labels)) {
     const name = key.slice(prefix.length);
     check(key.startsWith(prefix) && typeof value === 'string' &&
-      (value === labels[name] || (name === 'revision' && /^[a-f0-9]{40}$/.test(value)) ||
+      ((value === labels[name] && (!probe || ['title','licenses','source'].includes(name))) ||
+        (name === 'revision' && /^[a-f0-9]{40}$/.test(value)) ||
         (name === 'version' && /^v?\d+\.\d+\.\d+$/.test(value))), 'label inattendu');
   }
   check(['title','licenses','source'].every(k => run.Labels[prefix+k] === labels[k]), 'label requis absent');
@@ -276,7 +288,8 @@ function legacyRecords(files,take,names,config,manifest) {
   check(!records.size, 'fiche historique non reliée');
 }
 
-function inventory(files) {
+function inventory(files,probe) {
+  const count = probe ? 4 : 11;
   function take(name,ref) {
     const entry = files.get(name);
     check(entry && !entry.directory, 'membre manquant ou référencé plusieurs fois');
@@ -289,7 +302,7 @@ function inventory(files) {
   const names = files.has('manifest.json') ? single(json(take('manifest.json'))) : undefined;
   if (names !== undefined) {
     check(only(names,['RepoTags','Config','Layers','LayerSources']) && Array.isArray(names.Layers) &&
-      names.Layers.length === 11 && (!names.RepoTags || Array.isArray(names.RepoTags)),
+      names.Layers.length === count && (!names.RepoTags || Array.isArray(names.RepoTags)),
     'inventaire Docker invalide');
   }
   let ref, manifest;
@@ -312,7 +325,7 @@ function inventory(files) {
       only(manifest,['schemaVersion','mediaType','config','layers']) &&
       manifest.schemaVersion === 2 && manifest.mediaType === ref.mediaType &&
       [oci+'config.v1+json',docker+'container.image.v1+json'].includes(manifest.config.mediaType) &&
-      Array.isArray(manifest.layers) && manifest.layers.length === 11 &&
+      Array.isArray(manifest.layers) && manifest.layers.length === count &&
       [manifest.config,...manifest.layers].every(desc => only(desc,['mediaType','size','digest'])) &&
       manifest.layers.every(layer => layers.has(layer.mediaType)), 'manifeste OCI invalide');
     if (names) check(names.Config === descriptorPath(manifest.config) &&
@@ -325,7 +338,7 @@ function inventory(files) {
   const digest = hash(configBytes);
   if (!manifest) check(names.Config === digest.slice(7)+'.json', 'empreinte Docker incorrecte');
   const config = json(configBytes);
-  const arch = configuration(config);
+  const arch = configuration(config,count,probe);
   const annotation = ref?.annotations?.['config.digest'];
   check((annotation === undefined || digest === annotation) && (ref?.platform === undefined ||
     (only(ref.platform,['os','architecture','variant']) && ref.platform.os === 'linux' &&
@@ -354,8 +367,15 @@ function source(path) {
   return readFileSync(file);
 }
 
-function project() {
+function project(probe) {
   const site = new Map(), licenses = new Map();
+  if(probe){
+    for(const path of ['LICENSE','licenses/cargo.txt','licenses/rust/rust-runtime.txt',
+      'licenses/alpine-3.24.4-NOTICE.txt',probeNotice.path]){
+      licenses.set('usr/share/licenses/next-sonde/'+path.split('/').at(-1),{path});
+    }
+    return [new Map([['usr/local/bin/next-sonde',{mode:0o555}]]),licenses];
+  }
   for (const rule of source('.dockerignore').toString().split(/\r?\n/)) {
     if (!rule.startsWith('!site/')) continue;
     const name = rule.slice(1);
@@ -405,22 +425,25 @@ function projectLayer(bytes, expected, arch) {
 
 // Seuls les tests unitaires fournissent une base synthétique. La commande utilise
 // toujours les deux empreintes Caddy indépendantes des métadonnées de l’archive.
-export function scanImage(bytes, trusted=caddy) {
+export function scanImage(bytes, trusted, probe=false) {
   let layerNumber;
   try {
     check(bytes.length <= limit, 'archive trop grande');
-    const {arch,ids,digest,saved,ref,legacyExport,labels} = inventory(tar(bytes));
-    check(hash(JSON.stringify(ids.slice(0,5))) === trusted[arch], 'base Caddy différente');
-    const expected = project();
+    const {arch,ids,digest,saved,ref,legacyExport,labels} = inventory(tar(bytes),probe);
+    const fixed = probe ? 2 : 5;
+    const roots = trusted ?? (probe ? smart : caddy);
+    check(hash(JSON.stringify(ids.slice(0,fixed))) === roots[arch],
+      probe ? 'base de la sonde différente' : 'base Caddy différente');
+    const expected = project(probe);
     let budget = limit;
     for (const [i,{data,compressed}] of saved.entries()) {
       layerNumber = i+1;
       const layer = unpack(data,compressed,budget);
       budget -= layer.length;
       check(hash(layer) === ids[i], 'empreinte de couche décompressée incorrecte');
-      // Les cinq premières couches sont intégralement épinglées, liens et attributs
+      // Les premières couches sont intégralement épinglées, liens et attributs
       // compris. Vérifier chaque ajout séparément, sans appliquer les suppressions.
-      if (i >= 5) projectLayer(layer,expected[i-5],arch);
+      if (i >= fixed) projectLayer(layer,expected[i-fixed],arch);
     }
     return {arch,layers:saved.length,ids,config:digest,manifest:ref,legacyExport,labels};
   } catch (error) {

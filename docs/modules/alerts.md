@@ -12,6 +12,10 @@ La bordure jaune identifie une tuile native. La couleur de la cloche indique l�
 
 Le bilan présente les incidents en cours. Selon les données disponibles, choisissez **Points à vérifier**, **Rétablissements**, **Services vérifiés** ou **Ressources du serveur**. Les flèches permettent de parcourir les éléments d’une rubrique. **Retour** ramène au bilan. **Voir la fiche** ouvre le détail du module concerné quand celui-ci est disponible.
 
+En HTTPS, ouvrez **Gérer** après vous être connecté dans **Réglages**. **Masquer** retire une alerte confirmée du bilan et de son indicateur pour tous les visiteurs à la prochaine actualisation. **Réafficher** la remet dans le bilan. Seul le propriétaire voit cette liste. La surveillance, l’historique et les canaux d’envoi restent actifs. Un changement de gravité, de règle ou d’incident annule le masquage. Un manque de données reste visible. Une alerte qui revient après rétablissement est un nouvel incident.
+
+Le Portail conserve uniquement les empreintes des acquittements en cours dans le fichier privé `.alertes-masquees.json` d’AppData. En cas de fichier invalide, les alertes restent visibles. Ne le publiez pas.
+
 La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
 
 ## Accès et données

@@ -1,3 +1,4 @@
+mod sonde;
 use crate::{Result, cache::Cache};
 use serde_json::Value;
 use std::{
@@ -83,6 +84,7 @@ pub struct Context {
     fixture_books: Option<crate::settings::BookOrbit>,
     pub(crate) blocks: Option<PathBuf>,
     pub(crate) cache: Arc<Cache>,
+    pub(crate) alert_display: crate::appdata::alertes::Shared,
     pub(crate) samples: Arc<Mutex<()>>,
     pub(crate) thermal: Arc<Mutex<()>>,
     pub(crate) agent: ureq::Agent,
@@ -122,6 +124,7 @@ impl Context {
             fixture_books: None,
             blocks: None,
             cache: Arc::default(),
+            alert_display: Arc::default(),
             samples: Arc::default(),
             thermal: Arc::default(),
             agent: Self::builder().build(),
@@ -143,6 +146,9 @@ impl Context {
             ctx.blocks = Some("/sys/block".into());
         }
         ctx
+    }
+    pub(crate) fn monitoring(&self) -> bool {
+        self.appdata.is_some() && !self.simulated()
     }
     pub fn simulated(&self) -> bool {
         self.mock.is_some()

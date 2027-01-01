@@ -330,6 +330,10 @@ async function reportPages(browser,name) {
     assert((await item.innerText()).includes(report.resources[1].text));
     await fixed();
     await capture(page,name+'-'+viewport+'-ressources');
+    const dates=await item.locator('time').elementHandles();
+    assert(dates.length);
+    await refresh(page);
+    for(const date of dates) assert(await date.evaluate(n=>n.isConnected),'Date intacte sur un relevé identique');
     const [held]=report.resources.splice(1,1);
     report.resources.unshift(held);
     held.text='La mesure mémoire a été renouvelée.';
@@ -918,6 +922,9 @@ async function observations(browser) {
     report.incidents[1].at=start-86400;
     report.incidents[1].since=start-3600;
     report.recoveries[0].at=start-7200;
+    // L’heure du disque est indépendante de l’heure de collecte.
+    report.verified[0].title='Santé des disques';
+    report.verified[0].at=report.validUntil-2100;
     await refresh(page);
     await level(page,'critical');
     assert.equal(await links.count(),1);

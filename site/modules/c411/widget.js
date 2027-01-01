@@ -1,4 +1,4 @@
-import {fact,indicators,title} from '../../portal/components.js';
+import {fact,facts,hourMinute,indicators,title} from '../../portal/components.js';
 
 export const openLabel='Ouvrir Seedbox';
 export const readingSource='downloads';
@@ -57,17 +57,16 @@ export function detailView({list,x,data,format,rate}) {
     {label:plural(down,'Téléchargement'),value:down},
     {label:plural(up,'Envoi'),value:up}
   ],{stale});
-  const show=(label,value,tone)=>fact(list,{label:stale?label+' au dernier relevé':label,value,tone:stale?'unknown':tone});
+  const status=(label,value,tone)=>({label:stale?label+' au dernier relevé':label,value,tone:stale?'unknown':tone});
   const speed=n=>measured(n)?rate(n):'—';
-  show('Débits','↓ '+speed(x.speed)+' · ↑ '+speed(uploads?.speed),'neutral');
+  fact(list,status('Débits','↓ '+speed(x.speed)+' · ↑ '+speed(uploads?.speed),'neutral'));
   if(down===0 && up!=null) title(list,stale?'État actuel indisponible':up?'Partage en cours':'Aucun transfert actif');
-  if(measured(data.waiting)) show('En attente',format(data.waiting)+' '+plural(data.waiting,'transfert'));
+  const rows=[];
+  if(measured(data.waiting)) rows.push(status('En attente',format(data.waiting)+' '+plural(data.waiting,'transfert')));
   const at=data.observed?.downloads ?? data.timestamp;
-  if(!stale && down>0 && x.stalled===false && measured(x.eta) && measured(at) && at+x.eta<=8640000000000) {
-    show('Fin estimée des transferts actifs',new Date((at+x.eta)*1000).toLocaleTimeString('fr-FR',{
-      hour:'2-digit',minute:'2-digit',timeZone:document.documentElement.dataset.zone||'Europe/Paris'
-    }));
-  }
-  show('Torrents en partage',measured(x.sharing)?format(x.sharing):null);
-  show('Espace libre du volume de téléchargement',freeSpace(x.freeBytes,format));
+  if(!stale && down>0 && x.stalled===false && measured(x.eta) && measured(at) && at+x.eta<=8640000000000)
+    rows.push(status('Fin estimée des transferts actifs',hourMinute(at+x.eta)));
+  rows.push(status('Torrents en partage',measured(x.sharing)?format(x.sharing):null),
+    status('Espace libre du volume de téléchargement',freeSpace(x.freeBytes,format)));
+  facts(list,rows);
 }

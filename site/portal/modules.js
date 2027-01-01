@@ -43,7 +43,7 @@ async function readCatalog() {
   return 'catalog-v1\n' + text.trim().split('\n').slice(1).sort().join('\n');
 }
 
-const [initial] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
+const [initial,decor] = await Promise.all([readCatalog().catch(() => ''),initialise()]);
 const catalog = initial.trim().split('\n').slice(1).flatMap(line => {
   try { const spec=decode(line); return spec && spec.id!=='settings' ? spec : []; } catch { return []; }
 });
@@ -52,7 +52,7 @@ const visibles=catalog.slice();
 const locaux=new Map();
 completer(visibles,locaux);
 locaux.set('settings',{allowEmpty:true,refresh(){},detailView});
-configure(visibles);
+configure(visibles,decor);
 
 // Un composant défectueux ne doit pas masquer le lien de son application.
 export const modules=visibles;
@@ -109,7 +109,39 @@ let timer;
 await Promise.race([imports,new Promise(resolve=>{timer=setTimeout(resolve,1200)})]);
 clearTimeout(timer);
 
-let checking=false,changed=false;
+// Le catalogue peut rattraper un ou plusieurs PATCH déjà appliqués à chaud.
+// Accepter uniquement la même horloge, aux champs confirmés près. Toutes les
+// autres lignes, révisions, ressources et déclarations restent comparées.
+let baseline=initial,latest=initial;
+const confirmed=decor===undefined?[]:[{theme_decor:decor}];
+function appearanceOnly(next) {
+  if(baseline===next)return true;
+  if(!confirmed.length)return false;
+  const before=baseline.split('\n'),after=next.split('\n');
+  const i=before.findIndex(row=>row.startsWith('clock '));
+  if(i<0 || before.length!==after.length || !after[i].startsWith('clock ') ||
+    before.some((line,j)=>j!==i&&after[j]!==line))return false;
+  try {
+    const clock=decode(before[i]),candidate=decode(after[i]);
+    if(!clock?.interface?.apparence || !candidate?.interface?.apparence)return false;
+    const original=clock.interface.apparence;
+    for(let n=confirmed.length-1;n>=0;n--){
+      clock.interface.apparence={...original,...confirmed[n]};
+      if(JSON.stringify(clock)!==JSON.stringify(candidate))continue;
+      baseline=next;
+      confirmed.splice(0,n+1);
+      return true;
+    }
+  } catch { /* Une ligne invalide reste un changement de catalogue. */ }
+  return false;
+}
+let checking=false,changed=false,gridChanged=false;
+window.addEventListener('portal-appearance',({detail})=>{
+  if(!detail || typeof detail!=='object')return;
+  confirmed.push(detail);
+  if(confirmed.length>8)confirmed.shift();
+  if(changed && !gridChanged && !retired.size && appearanceOnly(latest))changed=false;
+});
 function applyCatalog() {
   if(changed && !document.hidden &&
       !document.querySelector('dialog[open],dialog[data-placement],body[data-placement]')) location.reload();
@@ -119,7 +151,10 @@ async function checkModules(scheduled=false) {
   checking=true;
   try {
     const next=await readCatalog();
-    changed=initial!==next || retired.size>0 || await grilleModifiee();
+    latest=next;
+    const different=retired.size>0 || !appearanceOnly(next);
+    gridChanged=!different && await grilleModifiee();
+    changed=different || gridChanged;
     const active=new Set(next.split('\n').slice(1).map(line=>line.split(' ')[0]));
     retryAssets(active,scheduled);
     if(changed) {

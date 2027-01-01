@@ -1,0 +1,240 @@
+//! Contrat interne unique. Aucun nom, chemin, numéro de série ou texte libre.
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use std::{io::Read, net::TcpStream, time::Instant};
+
+pub const PORT: u16 = 9625;
+pub const MAX_FRAME: usize = 8192;
+pub const HOST_PERIOD: i64 = 30;
+pub const HOST_AGE: i64 = HOST_PERIOD * 3;
+pub const CHANNEL_LIMIT: usize = 16;
+pub const MAX_DISKS: usize = 16;
+pub const PERIOD: i64 = 1800;
+pub const MAX_AGE: i64 = PERIOD + 300;
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Health {
+    Passed,
+    Failed,
+    Standby,
+    Missing,
+    Unavailable,
+    Timeout,
+    Denied,
+    Unsupported,
+    Stale,
+    Unknown,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disk {
+    pub slot: u8,
+    pub block: Option<[u32; 2]>,
+    pub state: Health,
+    pub celsius: Option<i16>,
+    pub bytes: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub version: u8,
+    pub checked: i64,
+    pub disks: Vec<Disk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Host>,
+}
+
+pub fn count(raw: &str) -> Option<usize> {
+    let n: usize = raw.parse().ok()?;
+    (n <= MAX_DISKS && n.to_string() == raw).then_some(n)
+}
+
+pub fn fresh(checked: i64, now: i64) -> bool {
+    checked > 0 && checked <= now && now - checked < MAX_AGE
+}
+
+impl Snapshot {
+    pub fn valid(&self, n: usize, now: i64) -> bool {
+        self.version == 1
+            && self.checked > 0
+            && self.checked <= now
+            && self.host.as_ref().is_none_or(|h| h.valid(now))
+            && n <= MAX_DISKS
+            && self.disks.len() == n
+            && self.disks.iter().enumerate().all(|(i, d)| {
+                let measured = matches!(d.state, Health::Passed | Health::Failed);
+                usize::from(d.slot) == i + 1
+                    && (!measured || d.block.is_some())
+                    && (measured || (d.celsius.is_none() && d.bytes.is_none()))
+                    && (d.state != Health::Missing || d.block.is_none())
+                    && d.celsius.is_none_or(|t| (-40..=125).contains(&t))
+                    && d.bytes.is_none_or(|b| (1..=i64::MAX as u64).contains(&b))
+                    && d.block.is_none_or(|[major, minor]| {
+                        (1..4096).contains(&major)
+                            && minor < (1 << 20)
+                            && !self.disks[..i].iter().any(|old| old.block == d.block)
+                    })
+            })
+    }
+}
+
+// Le client transmet un défi aléatoire et sa preuve. La réponse est liée
+// à ce défi dans un domaine différent. La clé reste dans les deux services.
+pub struct Key(Hmac<Sha256>);
+
+impl Key {
+    pub fn parse(token: &str) -> Option<Self> {
+        (token.len() == 64
+            && token.bytes().all(|c| c.is_ascii_hexdigit())
+            && token.bytes().any(|c| c != token.as_bytes()[0]))
+        .then(|| Self(Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("hmac")))
+    }
+
+    pub fn proof(&self, nonce: &[u8; 32], data: Option<&[u8]>) -> Hmac<Sha256> {
+        let mut mac = self.0.clone();
+        mac.update(if data.is_some() {
+            b"next-smart/v1/response"
+        } else {
+            b"next-smart/v1/request"
+        });
+        mac.update(nonce);
+        if let Some(data) = data {
+            mac.update(data);
+        }
+        mac
+    }
+}
+
+// Un délai global même lorsque le pair envoie les octets au compte-gouttes.
+pub fn receive(mut stream: &TcpStream, mut buf: &mut [u8], until: Instant) -> Option<()> {
+    while !buf.is_empty() {
+        stream
+            .set_read_timeout(Some(until.checked_duration_since(Instant::now())?))
+            .ok()?;
+        let n = stream.read(buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf = &mut buf[n..];
+    }
+    Some(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Issue {
+    Missing,
+    Denied,
+    Unsupported,
+    Unknown,
+    Stale,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Link {
+    Up,
+    Down,
+    Dormant,
+    LowerLayerDown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interface {
+    pub index: u32,
+    pub link: Result<Link, Issue>,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Package,
+    Temperature,
+    Fan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Channel {
+    pub chip: u8,
+    pub channel: u8,
+    pub kind: Kind,
+    pub value: Result<i32, Issue>,
+}
+
+/// Octets bruts d'un seul système de fichiers, jamais une somme de montages.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Space {
+    pub block: [u32; 2],
+    pub total: u64,
+    pub used: u64,
+    pub free: u64,
+}
+
+impl Space {
+    pub fn valid(&self) -> bool {
+        (1..4096).contains(&self.block[0])
+            && self.block[1] < (1 << 20)
+            && (1..=i64::MAX as u64).contains(&self.total)
+            && self
+                .used
+                .checked_add(self.free)
+                .is_some_and(|sum| sum <= self.total)
+    }
+}
+
+pub const VOLUMES: [&str; 3] = ["root", "home", "data"];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    pub at: i64,
+    pub uptime: Result<u64, Issue>,
+    pub network: Result<Interface, Issue>,
+    pub sensors: Result<Vec<Channel>, Issue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volumes: Option<[Result<Space, Issue>; VOLUMES.len()]>,
+}
+
+impl Host {
+    pub fn valid(&self, now: i64) -> bool {
+        self.at > 0
+            && self.at <= now
+            && self
+                .uptime
+                .map_or(true, |seconds| seconds <= self.at as u64)
+            && self.network.map_or(true, |nic| nic.index > 0)
+            && self.sensors.as_ref().map_or(true, |s| {
+                (1..=CHANNEL_LIMIT).contains(&s.len())
+                    && s.iter().enumerate().all(|(i, x)| {
+                        let fan = x.kind == Kind::Fan;
+                        (1..=64).contains(&x.channel)
+                            && x.value.map_or(true, |value| {
+                                if fan {
+                                    (0..=100_000).contains(&value)
+                                } else {
+                                    (-40_000..=150_000).contains(&value)
+                                }
+                            })
+                            && !s[..i].iter().any(|old| {
+                                old.chip == x.chip
+                                    && old.channel == x.channel
+                                    && (old.kind == Kind::Fan) == fan
+                            })
+                    })
+            })
+    }
+
+    pub fn current(&self, now: i64) -> bool {
+        self.valid(now) && now - self.at < HOST_AGE
+    }
+}
