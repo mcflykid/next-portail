@@ -24,7 +24,7 @@ RUN mkdir -p /suite/etc/apk /suite/lib/apk /suite/usr/lib /suite/usr/sbin /suite
 FROM base
 COPY --link --from=tools /suite/ /
 COPY --from=builder --chmod=0555 /build/sonde/target/release/next-portail-smart /usr/local/bin/next-sonde
-COPY --chmod=0444 LICENSE licenses/cargo.txt licenses/rust/rust-runtime.txt \
+COPY --chmod=u=rwX,go=rX LICENSE licenses/cargo.txt licenses/rust/rust-runtime.txt \
     licenses/alpine-3.24.4-NOTICE.txt licenses/alpine-3.24.4-sonde-NOTICE.txt /usr/share/licenses/next-sonde/
 LABEL org.opencontainers.image.title="Next Sonde" \
       org.opencontainers.image.source="https://github.com/mcflykid/next-portail" \

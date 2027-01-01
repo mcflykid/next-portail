@@ -81,6 +81,7 @@ test('construction de la sonde sans configuration, secret ni code du portail web
   assert.doesNotMatch(selected,/smartd|update-smart|\/usr\/sbin\/\*/);
   assert.match(build,/^FROM alpine:\d+\.\d+\.\d+@sha256:[0-9a-f]{64} AS base$/m);
   assert.match(build,/^RUN apk add --no-cache smartmontools=\d+\.\d+(?:\.\d+)?-r\d+ && test -x \/usr\/sbin\/smartctl$/m);
+  assert.match(build,/^COPY --chmod=u=rwX,go=rX LICENSE /m);
   assert.match(build,/licenses\/alpine-3\.24\.4-NOTICE\.txt licenses\/alpine-3\.24\.4-sonde-NOTICE\.txt/);
   assert.match(build,/USER 1000:1000\nENTRYPOINT \["\/usr\/local\/bin\/next-sonde"\]/);
   assert(!text('.dockerignore').includes('!sonde/'));
