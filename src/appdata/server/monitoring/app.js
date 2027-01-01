@@ -25,7 +25,7 @@ const origins={
   docker:'Inventaire du relais filtré. CPU, RAM et trafic par conteneur indisponibles avec cet accès.',
   network:'Interface physique unique visible. Les interfaces virtuelles et les ponts sont exclus.'
 };
-const colors={docker:['#9ccced','#3d6087'],cpu:['#99baff','#265aaa'],ram:['#76d4b8','#157454'],storage:['#f5b87d','#934700'],raid:['#ccacf4','#77419c'],network:['#74cbe8','#126480']};
+const colors={docker:'#9ccced',cpu:'#99baff',ram:'#76d4b8',storage:'#f5b87d',raid:'#ccacf4',network:'#74cbe8'};
 const byId=id=>document.getElementById(id);
 const date=new Intl.DateTimeFormat('fr-FR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
@@ -358,9 +358,7 @@ function install(){
         hide();
         status.textContent='Vue privée masquée. Actualisez pour vérifier votre session.';
       },left);
-      const light=data.theme==='clair'||(data.theme==='auto'&&matchMedia('(prefers-color-scheme: light)').matches);
-      document.documentElement.dataset.theme=light?'clair':'sombre';
-      monitor.style.setProperty('--series',colors[section][light?1:0]);
+      monitor.style.setProperty('--series',colors[section]);
       const nav=byId('sections');
       nav.replaceChildren();
       for(const [name,label] of Object.entries(sections)){

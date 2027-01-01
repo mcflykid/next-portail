@@ -276,7 +276,7 @@ async function exercise(browser,engine,viewport) {
     });
     await ready();
     assert.equal(await page.title(),'Maison des sciences');
-    assert.equal(await q('html').getAttribute('data-theme'),'clair');
+    assert.equal(await q('html').getAttribute('data-theme'),'sombre');
     const first = await geometry(page);
     assert(Math.abs(first.clock.y-baseline.clock.y)<12);
     assert.equal(Object.keys(first).indexOf('cpu'),0,'La grille enregistrée prime sur l’ancien ordre par format');
@@ -445,7 +445,7 @@ async function exercise(browser,engine,viewport) {
     catalog=configured('auto',false,'M',true);
     await page.emulateMedia({colorScheme:'light'});
     await ready();
-    assert.equal(await q('html').getAttribute('data-theme'),'clair');
+    assert.equal(await q('html').getAttribute('data-theme'),'sombre');
     await geometry(page);
     await page.keyboard.press('PageDown');
     await geometry(page);

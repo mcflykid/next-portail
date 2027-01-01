@@ -7,7 +7,6 @@ import {node,action} from './components.js';
 
 const materials = {plastique:'Plastique', metal_brosse:'Métal brossé', metal_texture:'Métal texturé', carbone:'Carbone'};
 const lights = {pulse:'Pulse', balayage:'Balayage', balayage_libre:'Balayage libre', circuit:'Circuit', interieur:'Lueur intérieure', fixe:'Fixe'};
-const portalThemes = {auto:'Système', clair:'Clair', sombre:'Sombre'};
 const validTitle = value => typeof value === 'string' && value.trim() &&
   [...value].length <= 120 && !/\p{Cc}/u.test(value);
 const glows = {jaune:'Jaune', bleu:'Bleu', rouge:'Rouge', vert:'Vert'};
@@ -71,13 +70,14 @@ function catalogue(themes,selection) {
 }
 export function forPatch(valeurs,choixExplicite) {
   const champs = {...valeurs};
+  delete champs.theme;
   if (!choixExplicite || champs.theme_decor===null) delete champs.theme_decor;
   return champs;
 }
 export function validate(data) {
   const values = data?.valeurs;
   if (!opaque(data?.revision) || !opaque(data.csrf) || !values || ![5,7].includes(Object.keys(values).length) ||
-      (Object.keys(values).length === 7 && (!validTitle(values.titre) || typeof values.theme !== 'string' || !Object.hasOwn(portalThemes, values.theme))) ||
+      (Object.keys(values).length === 7 && (!validTitle(values.titre) || !['auto','clair','sombre'].includes(values.theme))) ||
       (Object.hasOwn(data,'raid_declare') && typeof data.raid_declare !== 'boolean') ||
       !valide(data) || !Number.isInteger(data.reste_ms) || data.reste_ms<1 || data.reste_ms>300000 ||
       typeof values.couleur_lueur !== 'string' || !Object.hasOwn(glows, values.couleur_lueur) ||
@@ -92,13 +92,15 @@ export function validate(data) {
       !Array.isArray(modules) || !modules.every(row=>row && typeof row.afficher==='boolean' &&
         typeof row.id==='string' && data.positions.includes(row.id) && !fixed.has(row.id)) ||
       new Set(modules.map(row=>row.id)).size !== modules.length) throw new Error();
-  return {valeurs:{...values},themes,positions:data.positions.slice(),libres:data.libres.slice(),
+  const valeurs = {...values};
+  if (Object.hasOwn(valeurs,'theme')) valeurs.theme='sombre';
+  return {valeurs,themes,positions:data.positions.slice(),libres:data.libres.slice(),
     thresholds,modules,raidDeclare:data.raid_declare,csrf:data.csrf,revision:data.revision,reste_ms:data.reste_ms};
 }
 
-function apply({matiere_fond,animation_fond,couleur_lueur,theme_decor,animations,titre,theme}) {
+function apply({matiere_fond,animation_fond,couleur_lueur,theme_decor,animations,titre}) {
   const detail = {matiere_fond,animation_fond,couleur_lueur,theme_decor,animations};
-  if (titre !== undefined) Object.assign(detail,{titre,theme});
+  if (titre !== undefined) detail.titre = titre;
   window.dispatchEvent(new CustomEvent('portal-appearance',{detail}));
 }
 
@@ -207,7 +209,6 @@ export function detailView({list, signal, content}) {
         title.setCustomValidity(validTitle(title.value) ? '' : 'Saisissez un titre valide de 120 caractères maximum.');
         updateSave();
       };
-      choices('theme','Thème du portail',portalThemes);
     }
     logoPreview(appearanceSection);
     choices('matiere_fond','Matière du fond',materials);

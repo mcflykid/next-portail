@@ -134,7 +134,7 @@ Vérifier l’installation vierge sans tiers et la migration d’une copie exist
 
 ## T5 · Interactions
 
-Comparer les vues à T1, thème automatique, clair et sombre, S à XL, libellés longs, valeurs extrêmes et absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination dans les fenêtres et galeries, geste tactile, pavé tactile, zoom du navigateur, pincement natif, réduction des animations, visibilité, changement d’orientation et perte du réseau.
+Vérifier le rendu sombre sous les deux préférences système, y compris avec les anciennes valeurs de thème. Comparer les vues à T1, de S à XL, avec des libellés longs et des valeurs extrêmes ou absentes. Aucune dérive de mise en page, commande inaccessible ou action uniquement au survol. Tester menu contextuel au clavier, clic droit et appui long, clic normal ou modifié, pagination dans les fenêtres et galeries, geste tactile, pavé tactile, zoom du navigateur, pincement natif, réduction des animations, visibilité, changement d’orientation et perte du réseau.
 
 ## T6 · Galeries
 

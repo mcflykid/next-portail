@@ -10,10 +10,14 @@ const session={
   revision:'r'.repeat(43),csrf:'c'.repeat(43),reste_ms:300000
 };
 
-test('Apparence 0.5 valide le titre et le thème et conserve le contrat ancien', () => {
+test('Apparence conserve le titre et lit les anciens thèmes uniquement en sombre', () => {
   const values = {...session.valeurs,titre:'Mon portail',theme:'clair'};
   const data = {...session,valeurs:values};
-  assert.equal(validate(data).valeurs.theme,'clair');
+  for(const theme of ['auto','clair','sombre']){
+    const legacy=validate({...data,valeurs:{...values,theme}}).valeurs;
+    assert.equal(legacy.theme,'sombre');
+    assert(!Object.hasOwn(forPatch(legacy,true),'theme'));
+  }
   assert.equal(forPatch(validate(data).valeurs,false).titre,'Mon portail');
   assert.equal(validate(session).valeurs.titre,undefined);
   assert.equal(validate({...data,raid_declare:true}).raidDeclare,true);
@@ -198,6 +202,8 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   assert.equal(calls[2].headers['X-CSRF-Token'],data.csrf);
   assert.deepEqual(JSON.parse(calls[2].body),{revision:data.revision,valeurs:forPatch(next.valeurs,false)});
   assert.equal(displayed.titre,'Mon réseau');
+  assert(!Object.hasOwn(displayed,'theme'));
+  assert(!list.all().some(n=>n.name==='theme'||n.textContent==='Thème du portail'));
   assert.equal(list.all().find(n=>n.tag==='img')?.src,src);
   assert(!list.all().some(n=>n.type==='file'));
 });

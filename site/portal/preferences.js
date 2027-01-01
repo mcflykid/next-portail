@@ -2,7 +2,7 @@ import {appliquerDecor} from './grille.js';
 import {installBackdrop} from './backdrop.js';
 // Ce module ne lit que les champs publics du catalogue déjà chargé.
 const root=document.documentElement;
-const light=matchMedia('(prefers-color-scheme: light)');
+root.dataset.theme='sombre';
 const color=value=>/^#[0-9a-f]{6}$/i.test(value);
 const id=value=>typeof value==='string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value);
 export const categories=[];
@@ -59,15 +59,9 @@ export function configure(catalog,decor) {
     else if(detail.animations===true) delete root.dataset.motion;
     settings={...settings,...detail};
     if (typeof detail.titre === 'string' && detail.titre.trim()) document.title = detail.titre;
-    theme();
     appliquerDecor(settings.theme_decor);
     background();
   });
-  function theme() {
-    root.dataset.theme=settings?.theme==='clair' || (settings?.theme==='auto' && light.matches)?'clair':'sombre';
-  }
-  theme();
-  light.addEventListener('change',theme);
   if(!Array.isArray(view?.categories)) return;
   for(const entry of view.categories) {
     if(id(entry?.id) && typeof entry.nom==='string' && Number.isInteger(entry.ordre)) categories.push(entry);

@@ -21,13 +21,6 @@ body:has(nav.loading) #portal-backdrop, #portal-backdrop:not(:has(#plate-mesh > 
 #portal-backdrop img[hidden] {display:none}
 #portal-backdrop[data-mode=image]::before {content:none}
 
-html[data-theme=clair] #plate-face stop:nth-child(1) {stop-color:#e4e6ea}
-html[data-theme=clair] #plate-face stop:nth-child(2) {stop-color:#d3d7dd}
-html[data-theme=clair] #plate-face stop:nth-child(3) {stop-color:#c5cbd4}
-html[data-theme=clair] #plate-edge stop {stop-color:#afb7c2}
-html[data-theme=clair] #portal-backdrop[data-material=plastique] #plate-finish {opacity:.18}
-html[data-theme=clair] #portal-backdrop {background:#9da4ae}
-
 /* La plaque SVG reste immobile. Seule la lumière sous les rainures bouge. */
 #portal-backdrop::before {
   content:"";

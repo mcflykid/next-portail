@@ -1,6 +1,5 @@
 /* Même page, mêmes commandes au clavier, au toucher et à la souris. */
 :root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;--bg:#17191c;--card:#1f2226;--ink:#f4f4f5;--hint:#b9c1cb;--line:#393f45;--accent:#ffc064;--series:#91b8ff}
-:root[data-theme=clair]{color-scheme:light;--bg:#f4f5f7;--card:#fff;--ink:#182332;--hint:#526073;--line:#d5dbe2;--accent:#89500a;--series:#285bb4}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink)}

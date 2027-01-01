@@ -86,10 +86,10 @@ fn first_install_needs_no_api_or_channel() {
 }
 
 #[test]
-fn existing_automatic_theme_keeps_its_choice_without_new_background_fields() {
+fn existing_automatic_theme_becomes_dark_without_losing_background_fields() {
     let existing = VALID.replace("theme: clair", "theme: auto");
     let settings = parse(&existing).unwrap();
-    assert_eq!(settings.apparence.theme, Theme::Auto);
+    assert_eq!(settings.apparence.theme, Theme::Sombre);
     assert!(matches!(
         settings.apparence.animation_fond,
         Background::Pulse
@@ -106,7 +106,7 @@ fn existing_automatic_theme_keeps_its_choice_without_new_background_fields() {
 fn migration_preserves_customization_and_optional_fields() {
     let mut settings = parse(VALID).unwrap();
     assert_eq!(settings.modules[3].taille, Some(Size::XL));
-    assert_eq!(settings.apparence.theme, Theme::Clair);
+    assert_eq!(settings.apparence.theme, Theme::Sombre);
     assert!(!settings.apparence.animations);
     let mut plex = Module::new("plex");
     plex.lien = Some("https://example.invalid/plex".into());

@@ -141,7 +141,7 @@ La signature **NEXT PORTAIL** et son abeille apparaissent par défaut en haut à
 
 **Alertes** permet d’ajuster les seuils CPU, RAM et stockage déjà déclarés. Choisissez des pourcentages entiers de 0 à 100. Le seuil critique doit dépasser l’avertissement. Les canaux et identifiants restent hors de l’écran.
 
-1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, le thème, la matière, le décor, l’éclairage et la couleur. **Affichage** permet de choisir les modules facultatifs déjà configurés et de déverrouiller la grille. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
+1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, la matière, le décor, l’éclairage et la couleur. **Affichage** permet de choisir les modules facultatifs déjà configurés et de déverrouiller la grille. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
 2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cadrans du ciel et les décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
 3. Choisissez **Verrouiller et enregistrer** pour conserver la disposition commune, ou **Annuler** pour revenir au point de départ. Après un conflit, une expiration ou une réponse incertaine, relisez la grille avant toute autre édition.
 
@@ -155,7 +155,7 @@ Cet exemple complet ajoute le bilan local, la tuile GitHub et un raccourci d’a
 version: 1
 apparence:
   titre: "Chez nous"
-  theme: auto
+  theme: sombre
   fond: "#101522"
   accent: "#93dbff"
   flou_px: 12
@@ -186,7 +186,7 @@ alertes:
 ...
 ```
 
-- `theme` accepte `auto`, `clair` ou `sombre`. Écrivez les couleurs entre guillemets au format `"#RRGGBB"`. Le flou et l’espacement vont de 0 à 64 px. La réduction des animations de l’appareil garde la priorité.
+- Le Portail et la page Monitoring restent sombres. Les anciennes valeurs `auto` et `clair` du champ `theme` sont lues comme `sombre`. Un simple démarrage ne réécrit pas le fichier existant. Écrivez les couleurs entre guillemets au format `"#RRGGBB"`. Le flou et l’espacement vont de 0 à 64 px. La réduction des animations de l’appareil garde la priorité.
 - Les identifiants utilisent des minuscules non accentuées, des chiffres et des tirets, sans tiret initial. Gardez un identifiant unique par module ou raccourci. Les liens HTTP(S) sont publics, sans identifiant de connexion, jeton, requête ni fragment. Limitez chaque segment du chemin à 32 caractères simples.
 - Utilisez des ordres positifs distincts pour les catégories et, dans chaque catégorie, pour chaque format. `portrait` et `compact` reprennent `ordre` quand ils sont omis. Ces rangs trient les raccourcis dans le menu de **Réglages** sans déplacer les tuiles. Un ancien raccourci d’identifiant `settings` reçoit un identifiant disponible sans changer de nom affiché ni de destination.
 - Sans `positions` ni `libres`, le portail utilise la disposition initiale. À la racine du YAML, `positions` contient une fois chacun des 32 identifiants, même pour les modules absents, et cinq valeurs `null`. Gardez `clock` à l’indice 18 en comptant depuis zéro. Avec `positions`, la liste `libres` ordonne les cinq indices vides. Si elle manque, l’ordre croissant s’applique.
@@ -196,7 +196,7 @@ Le liseré apparaît au survol, à l’appui ou au focus clavier. Il est jaune p
 
 ## Fonds et icônes personnels
 
-Dans `apparence`, réglez séparément la matière, la lumière et le décor. Le champ `theme` conserve son rôle pour le mode clair ou sombre.
+Dans `apparence`, réglez séparément la matière, la lumière et le décor. Les collections Espace et Nature restent indépendantes du mode sombre.
 
 | Réglage | Valeur par défaut | Autres valeurs |
 |---|---|---|

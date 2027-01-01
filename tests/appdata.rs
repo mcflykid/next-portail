@@ -281,7 +281,7 @@ fn hot_reload_changes_one_generation_and_rejects_mixed_edits() {
     let ui = &items[0].1["interface"];
     let github = &items.iter().find(|(id, _)| id == "github").unwrap().1;
     assert_eq!(ui["apparence"]["titre"], "Clairière");
-    assert_eq!(ui["apparence"]["theme"], "clair");
+    assert_eq!(ui["apparence"]["theme"], "sombre");
     assert_eq!(ui["apparence"]["animations"], false);
     assert_eq!(ui["raccourcis"][0]["id"], "aide");
     assert!(ui.get("alertes").is_none());

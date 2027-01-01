@@ -16,8 +16,6 @@ dialog[open][data-size=S] {--panel-width:430px}
 dialog[open][data-size=M] {--panel-width:590px}
 dialog[open][data-size=L] {--panel-width:760px}
 dialog[open][data-size=XL] {--panel-width:960px}
-html[data-theme=clair] dialog::backdrop {background:#33425652}
-html[data-theme=clair] dialog[open] {box-shadow:0 24px 80px #17345147!important}
 dialog[open] > header {
   display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 10px;align-items:center;
   padding:16px var(--pad);flex:none

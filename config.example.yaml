@@ -5,7 +5,7 @@
 # Gardez les clés, adresses des API et destinataires privés dans .env.
 #
 # Apparence
-# Choisissez auto, clair ou sombre. Écrivez les couleurs entre guillemets
+# Le thème reste sombre. Écrivez les couleurs entre guillemets
 # au format "#RRGGBB". Le flou et l’espacement vont de 0 à 64 pixels.
 # Le réglage de réduction des animations de l’appareil garde la priorité.
 # matiere_fond accepte plastique (par défaut), metal_brosse, metal_texture ou carbone.
@@ -16,7 +16,7 @@
 # couleur_lueur accepte jaune (par défaut), bleu, rouge ou vert.
 # theme_decor choisit les illustrations des cases sans module actif.
 # Utilisez espace (par défaut), nature ou l’identifiant d’une collection
-# installée dans appdata/themes/. Le champ theme règle le mode clair ou sombre.
+# installée dans appdata/themes/. Ce choix ne change pas le mode sombre.
 # Pour une image fixe, ajoutez par exemple image_fond: graphite.jpg dans
 # apparence et déposez le fichier dans appdata/backgrounds/. Une image
 # valide remplace entièrement la matière et son éclairage.

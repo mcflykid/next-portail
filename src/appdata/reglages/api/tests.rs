@@ -383,7 +383,7 @@ fn settings_sections_share_session_revision_and_atomic_write() {
             .unwrap()
             .afficher
     );
-    assert_eq!(result.body["valeurs"]["theme"], "clair");
+    assert_eq!(result.body["valeurs"]["theme"], "sombre");
     assert_eq!(
         api.handle("PATCH", API, &headers, valid.as_bytes(), || Some(pair))
             .status,

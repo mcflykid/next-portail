@@ -124,8 +124,8 @@ fn background_material<'de, D: serde::Deserializer<'de>>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
-    Auto,
-    Clair,
+    // Conserver les anciens fichiers lisibles sans rétablir les variantes retirées.
+    #[serde(alias = "auto", alias = "clair")]
     Sombre,
 }
 
