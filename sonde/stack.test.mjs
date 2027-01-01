@@ -69,6 +69,8 @@ test('construction de la sonde sans configuration, secret ni code du portail web
     '!src/smart_wire.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt']);
   const build=text('sonde/Dockerfile');
   assert(!/curl|wget|socket|privileged|sys_admin|rawio|\/dev\/|EXPOSE|--mount|--network=host/i.test(build));
+  assert.match(build,/^FROM alpine:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/m);
+  assert.match(build,/^RUN apk add --no-cache smartmontools=\d+\.\d+(?:\.\d+)?-r\d+ && test -x \/usr\/sbin\/smartctl$/m);
   assert.match(build,/USER 1000:1000\nENTRYPOINT \["\/usr\/local\/bin\/next-sonde"\]/);
   assert(!text('.dockerignore').includes('!sonde/'));
   assert(!text('Dockerfile').includes('smartctl'));

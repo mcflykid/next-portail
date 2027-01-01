@@ -25,6 +25,10 @@ Charger un complément modifie aussi les variables du Portail. Pour renoncer au 
 
 Une mesure non attestée reste indisponible. Tout montage supplémentaire exige une décision préalable et une réduction démontrée de la surface d’accès.
 
+## Construction locale
+
+Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buildx build --pull --load --provenance=false -f sonde/Dockerfile -t next-sonde:local .`. L’image utilise l’index multiarchitecture épinglé d’Alpine 3.24.4 et le paquet smartmontools 7.5-r0. La construction vérifie la présence de `/usr/sbin/smartctl` sans exécuter de commande sur un disque. Garder les attributs de licence et les sources correspondantes de l’image de la sonde séparés de l’inventaire du Portail. Le nom local est réservé au banc. Utiliser uniquement une image vérifiée par empreinte pour une configuration réelle.
+
 ## Configuration privée du banc
 
 - Réserver `PORTAL_SONDE_IMAGE` à l’image acceptée par empreinte. Le modèle exige une valeur. Le contrôle de l’empreinte incombe à la qualification de l’image.
