@@ -998,6 +998,16 @@ test('la source et les preuves précèdent tout envoi et la promotion ne se rejo
     'docker image pull','node scripts/evidence.mjs id'
   ]);
   assert.match(publish,/INDEX_METADATA:/);
+  assert.match(publish,/SONDE_INDEX_METADATA:/);
+  for (const field of ['id','config','layers','sbom']) assert(native.includes('steps.build.outputs.sonde_'+field+' }}'));
+  for (const ref of ['next-sonde-$ARCH.spdx.json','sonde/native.proof','sonde-$STAGING','sonde-$CANDIDATE']) {
+    assert(workflow.includes(ref),ref);
+  }
+  assert.match(native,/--sonde/);
+  const local=fs.readFileSync('scripts/sonde.sh','utf8');
+  inOrder(local,['docker buildx build','-f sonde/Dockerfile','docker image save',
+    'sh scripts/attest.sh --sonde','test "$current" = "$probe"','python3 -B -I scripts/couple.py']);
+  assert.doesNotMatch(local,/docker (login|push)|imagetools create/);
   inOrder(publish,[
     'node scripts/release-source.mjs check','docker buildx imagetools create',
     '--metadata-file "$INDEX_METADATA"','"$IMAGE@$AMD64" "$IMAGE@$ARM64"','node scripts/promotion.mjs publish'

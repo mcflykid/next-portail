@@ -86,6 +86,8 @@ jobs:
     outputs:
       amd64: ${{ steps.push.outputs.amd64 }}
       arm64: ${{ steps.push.outputs.arm64 }}
+      sonde_amd64: ${{ steps.push.outputs.sonde_amd64 }}
+      sonde_arm64: ${{ steps.push.outputs.sonde_arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,19 +124,32 @@ jobs:
           sh scripts/rehearse.sh "$candidate" "$tested"
           sh scripts/sonde.sh "$IMAGE:sonde-$STAGING" "$tested" "$ARCH" "$GITHUB_SHA" "$VERSION" "$RUNNER_TEMP/sonde"
           cat "$proof" >> "$GITHUB_OUTPUT"
+          sed 's/^/sonde_/' "$RUNNER_TEMP/sonde/native.proof" >> "$GITHUB_OUTPUT"
       - name: Relire le rapport avant archivage
         env:
           SBOM: ${{ steps.build.outputs.sbom }}
+          SONDE_SBOM: ${{ steps.build.outputs.sonde_sbom }}
         run: |
-          report="$RUNNER_TEMP/next-portail-$ARCH.spdx.json"
-          test -f "$report" && test ! -L "$report" || exit 1
-          actual=$(sha256sum < "$report")
-          test "sha256:${actual%% *}" = "$SBOM"
+          check_report() {
+            local report="$1" actual
+            test -f "$report" && test ! -L "$report" || exit 1
+            actual=$(sha256sum < "$report")
+            test "sha256:${actual%% *}" = "$2"
+          }
+          check_report "$RUNNER_TEMP/next-portail-$ARCH.spdx.json" "$SBOM"
+          check_report "$RUNNER_TEMP/sonde/next-sonde-$ARCH.spdx.json" "$SONDE_SBOM"
       - name: Conserver uniquement le rapport SPDX contrôlé
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: next-portail-${{ matrix.arch }}.spdx.json
           path: ${{ runner.temp }}/next-portail-${{ matrix.arch }}.spdx.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Conserver le rapport SPDX contrôlé de la sonde
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: next-sonde-${{ matrix.arch }}.spdx.json
+          path: ${{ runner.temp }}/sonde/next-sonde-${{ matrix.arch }}.spdx.json
           retention-days: 1
           if-no-files-found: error
       - name: Vérifier de nouveau les sources, envoyer puis relire l’image par empreinte
@@ -145,20 +160,34 @@ jobs:
           TESTED_ID: ${{ steps.build.outputs.id }}
           CONFIG_DIGEST: ${{ steps.build.outputs.config }}
           LAYERS: ${{ steps.build.outputs.layers }}
+          SONDE_ID: ${{ steps.build.outputs.sonde_id }}
+          SONDE_CONFIG: ${{ steps.build.outputs.sonde_config }}
+          SONDE_LAYERS: ${{ steps.build.outputs.sonde_layers }}
         run: |
           node scripts/release-source.mjs check
           current_id=$(docker image inspect "$IMAGE:$STAGING" --format '{{.Id}}')
           test "$current_id" = "$TESTED_ID"
+          probe_id=$(docker image inspect "$IMAGE:sonde-$STAGING" --format '{{.Id}}')
+          test "$probe_id" = "$SONDE_ID"
           printf '%s\n' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$STAGING" > "$RUNNER_TEMP/push.log"
-          node scripts/promotion.mjs native < "$RUNNER_TEMP/push.log"
-          digest=$(sed -n "s/^$ARCH=//p" "$GITHUB_OUTPUT")
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker image pull --quiet --platform "$DOCKER_DEFAULT_PLATFORM" "$IMAGE@$digest"
-          docker image inspect "$IMAGE@$digest" > "$RUNNER_TEMP/registered.json"
-          remote_id=$(node scripts/evidence.mjs id "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/build.json" \
-            "$RUNNER_TEMP/registered.json" "$ARCH" "$GITHUB_SHA" "$VERSION")
-          test "$remote_id" = "$TESTED_ID"
+          send_native() {
+            local ref="$1" tested="$2" config="$3" layers="$4" out="$5" key="$6"
+            local digest remote_id
+            shift 6
+            test "$(docker image inspect "$IMAGE:$ref" --format '{{.Id}}')" = "$tested"
+            docker push "$IMAGE:$ref" > "$out/push.log"
+            STAGING="$ref" TESTED_ID="$tested" CONFIG_DIGEST="$config" LAYERS="$layers" \
+              node scripts/promotion.mjs native < "$out/push.log"
+            digest=$(sed -n "s/^$key=//p" "$GITHUB_OUTPUT")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker image pull --quiet --platform "$DOCKER_DEFAULT_PLATFORM" "$IMAGE@$digest"
+            docker image inspect "$IMAGE@$digest" > "$out/registered.json"
+            remote_id=$(node scripts/evidence.mjs id "$@" "$out/image.tar" "$out/build.json" \
+              "$out/registered.json" "$ARCH" "$GITHUB_SHA" "$VERSION")
+            test "$remote_id" = "$tested"
+          }
+          send_native "$STAGING" "$TESTED_ID" "$CONFIG_DIGEST" "$LAYERS" "$RUNNER_TEMP" "$ARCH"
+          send_native "sonde-$STAGING" "$SONDE_ID" "$SONDE_CONFIG" "$SONDE_LAYERS" "$RUNNER_TEMP/sonde" "sonde_$ARCH" --sonde
   publish:
     needs: [guard, native]
     runs-on: ubuntu-24.04
@@ -181,14 +210,21 @@ jobs:
           INDEX_METADATA: ${{ runner.temp }}/index.json
           AMD64: ${{ needs.native.outputs.amd64 }}
           ARM64: ${{ needs.native.outputs.arm64 }}
+          SONDE_AMD64: ${{ needs.native.outputs.sonde_amd64 }}
+          SONDE_ARM64: ${{ needs.native.outputs.sonde_arm64 }}
+          SONDE_INDEX_METADATA: ${{ runner.temp }}/sonde-index.json
           CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           [[ "$AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$AMD64" != "$ARM64" ]]
+          [[ "$SONDE_AMD64" =~ ^sha256:[0-9a-f]{64}$ && "$SONDE_ARM64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(printf '%s\n' "$AMD64" "$ARM64" "$SONDE_AMD64" "$SONDE_ARM64" | sort -u | wc -l)" -eq 4
           node scripts/release-source.mjs check
           printf '%s\n' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create --metadata-file "$INDEX_METADATA" \
             -t "$IMAGE:$CANDIDATE" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$IMAGE:$CANDIDATE"
           docker buildx imagetools inspect --raw "$IMAGE:$CANDIDATE" | jq -e '([.manifests[].platform.architecture] | sort) == ["amd64","arm64"]'
+          docker buildx imagetools create --metadata-file "$SONDE_INDEX_METADATA" \
+            -t "$IMAGE:sonde-$CANDIDATE" "$IMAGE@$SONDE_AMD64" "$IMAGE@$SONDE_ARM64"
+          docker buildx imagetools inspect --raw "$IMAGE:sonde-$CANDIDATE" | jq -e '([.manifests[].platform.architecture] | sort) == ["amd64","arm64"]'
           node scripts/promotion.mjs publish
