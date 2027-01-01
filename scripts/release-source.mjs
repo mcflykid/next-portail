@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {existsSync,realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {repository,releaseURL,source} from './distribution.mjs';
+import {repository,releaseURL,source,probeSource} from './distribution.mjs';
 
 const api = 'https://api.github.com/repos/' + repository;
 const web = 'https://github.com/' + repository;
@@ -46,11 +46,11 @@ async function verifyBytes(url,request,archive) {
 
 // L’injection explicite du transport et du petit jeu d’essai est réservée
 // aux tests en mémoire. La commande et la promotion utilisent le gel versionné.
-export function createVerifier(env,request=fetch,archive=source) {
+export function createVerifier(env,request=fetch,archives=[source,probeSource]) {
   const {GITHUB_REPOSITORY,GITHUB_SHA,GITHUB_REF,VERSION,SOURCE_PIN,TOKEN} = env;
   check(GITHUB_REPOSITORY === repository && GITHUB_REF === 'refs/heads/main' && revision(GITHUB_SHA));
   const tag = 'v'+VERSION;
-  const url = releaseURL(VERSION);
+  const targets=archives.map(archive=>({archive,url:releaseURL(VERSION,archive.name)}));
   const headers = {accept:'application/vnd.github+json','accept-encoding':'identity',
     'x-github-api-version':'2026-03-10','cache-control':'no-cache'};
   if (TOKEN) headers.authorization='Bearer '+TOKEN;
@@ -78,23 +78,28 @@ export function createVerifier(env,request=fetch,archive=source) {
       release.prerelease === true && release.html_url === web+'/releases/tag/'+tag &&
       typeof published === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(published) &&
       new Date(published).toISOString() === published.replace('Z','.000Z') && Array.isArray(release.assets));
-    const matches = release.assets.filter(a=>a.name===archive.name);
-    const [asset] = matches;
-    check(matches.length === 1 && positive(asset.id) && asset.state === 'uploaded' &&
-      asset.size === archive.bytes && asset.digest === 'sha256:'+archive.sha256 &&
-      asset.browser_download_url === url);
-    return release.id+':'+asset.id;
+    const ids=targets.map(({archive,url})=>{
+      const matches=release.assets.filter(a=>a.name===archive.name);
+      const [asset]=matches;
+      check(matches.length === 1 && positive(asset.id) && asset.state === 'uploaded' &&
+        asset.size === archive.bytes && asset.digest === 'sha256:'+archive.sha256 &&
+        asset.browser_download_url === url);
+      return asset.id;
+    });
+    check(new Set(ids).size===ids.length);
+    return [release.id,...ids].join(':');
   }
 
   let verified;
   async function verify(pin) {
     try {
-      if (!pin) check(typeof SOURCE_PIN === 'string' && /^[1-9]\d*:[1-9]\d*$/.test(SOURCE_PIN));
+      if (!pin) check(typeof SOURCE_PIN === 'string' && SOURCE_PIN.split(':').length===targets.length+1 &&
+        SOURCE_PIN.split(':').every(id=>/^[1-9]\d*$/.test(id)));
       const identity = await identify();
       if (!pin) check(identity === SOURCE_PIN);
       if (verified !== undefined) check(identity === verified);
       // La disponibilité anonyme peut changer sans modification du tag ni de l’API.
-      await verifyBytes(url,request,archive);
+      for(const {archive,url} of targets)await verifyBytes(url,request,archive);
       check(await identify() === identity);
       verified = identity;
       return pin ? identity : true;

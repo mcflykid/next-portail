@@ -31,6 +31,14 @@ La cible 0.5.0 est en préparation. Le lien ci-dessous est réservé à sa futur
 
 Le [kit de vérification](tools/sources/kit/USAGE.md) permet de contrôler l’archive et de reconstruire la notice sans réseau. Copier `tools/sources/kit`, `tools/sources/KIT-SHA256SUMS`, les deux notices Alpine et Caddy et l’archive dans un même répertoire privé avant de suivre les commandes du kit. Le fichier `kit/README.fr.md` est le modèle du guide placé dans l’archive. Ces outils sont réservés au contrôle de la distribution. Le portail ne les exécute jamais.
 
+## Next Sonde
+
+Les [19 paquets APK](tools/sources/sonde/packages.tsv) sont communs aux deux architectures de la sonde. Seize sont déjà couverts par l’archive Alpine du Portail. Le [complément de sources](https://github.com/mcflykid/next-portail/releases/download/v0.5.0/alpine-3.24.4-sonde-sources.tar) de 102 512 640 octets contient les archives de smartmontools 7.5 et GCC 15.2.0, les recettes Alpine, leurs correctifs et les mentions de licence. Son empreinte SHA-256 est `4028f50b2fdada184721afe4316948019029ff019f6f011b35bb92bdf725b470`. Distribuer les deux archives ensemble avant les images.
+
+La [notice de la sonde](licenses/alpine-3.24.4-sonde-NOTICE.txt) accompagne celle d’Alpine et les notices Rust sous `/usr/share/licenses/next-sonde/`. Elle précise notamment les licences de `smartmontools`, de `libgcc` et de `libstdc++`. Consulter les textes applicables, dont la [GPL, section 3](https://spdx.org/licenses/GPL-2.0-or-later.html) et l’[exception des bibliothèques d’exécution GCC](https://spdx.org/licenses/GCC-exception-3.1.html). Les versions et sommes des dépendances Rust de la sonde doivent se retrouver dans l’inventaire Cargo du Portail.
+
+Le [complément du kit](tools/sources/sonde/assemble.py) réutilise le lecteur de recettes Alpine et le format du kit commun. Il vérifie les empreintes des fichiers, le lien entre versions et recettes, les sommes SHA-512 des sources et les notices, sans exécuter les recettes. Depuis la racine du dépôt, après avoir réservé un dossier privé vide `$OUT`, utiliser `python3 -B -I tools/sources/sonde/assemble.py --cache "$OUT/cache" --network --build "$OUT/alpine-3.24.4-sonde-sources.tar" --notices "$OUT/NOTICE.txt"`. Retirer `--network` pour réutiliser un cache vérifié. Comparer les deux empreintes imprimées à celles de [distribution.mjs](scripts/distribution.mjs). Le script refuse de remplacer un fichier de sortie.
+
 ## Interface et démonstration
 
 [ICONS.md](ICONS.md) détaille les pictogrammes, les marques, la cloche Alertes et les 28 jaquettes synthétiques intégrées au binaire. Les contours de la carte VPN proviennent des données du domaine public de [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/). La carte ne charge aucune tuile distante. Les polices viennent du système du visiteur.
@@ -58,6 +66,6 @@ Après modification du verrou, ajouter `node scripts/licenses.mjs --write "$meta
 
 ## Avant chaque publication
 
-Recouper les composants des deux images avec les inventaires, vérifier les mentions, puis contrôler la disponibilité et l’empreinte de l’archive publique avant de diffuser l’image. Pour une nouvelle base, revoir chaque périmètre et fournir les sources correspondantes. Conserver les archives des versions déjà livrées.
+Recouper les composants du Portail et de la sonde avec leurs inventaires, vérifier les mentions, puis contrôler la disponibilité et l’empreinte des deux archives publiques avant de diffuser les images. Pour une nouvelle base, revoir chaque périmètre et fournir les sources correspondantes. Conserver les archives des versions déjà livrées.
 
 Ces contrôles documentaires ne constituent pas une garantie juridique.

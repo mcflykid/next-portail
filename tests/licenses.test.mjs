@@ -145,6 +145,11 @@ test('les notices et les sources sont figées pour les deux socles de cette vers
   checkDistribution();
   for (const [file,mutate] of [
     ...extra.map(path => [path,bytes => bytes.subarray(0,-1)]),
+    ...['tools/sources/sonde/sources.lock.json','tools/sources/sonde/assemble.py','tools/sources/sonde/packages.tsv',
+      'licenses/alpine-3.24.4-sonde-NOTICE.txt'].map(path=>[path,b=>b.subarray(0,-1)]),
+    ['sonde/Cargo.lock',b=>Buffer.from(b.toString().replace(/checksum = ".{64}"/,'checksum = "'+'a'.repeat(64)+'"'))],
+    ['sonde/Dockerfile',b=>Buffer.from(b.toString().replace('smartmontools=7.5-r0','smartmontools=7.4-r1'))],
+    ['THIRD_PARTY.md',b=>Buffer.from(b.toString().replace('alpine-3.24.4-sonde-sources.tar','inconnu.tar'))],
     ['tools/sources/kit/targets.json',bytes => Buffer.concat([bytes,Buffer.from('\n')])],
     ['licenses/rust/verify-runtime.py',bytes => bytes.subarray(1)],
     ['Dockerfile',b => Buffer.from(b.toString().replace('FROM caddy:', 'FROM caddy:9'))],

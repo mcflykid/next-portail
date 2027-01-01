@@ -53,8 +53,36 @@ function fixture() {
 
 async function make(f) {
   const {createVerifier}=await import('../scripts/release-source.mjs');
-  return createVerifier(f.env,f.request,bundle);
+  return createVerifier(f.env,f.request,[bundle]);
 }
+
+test('les deux archives de la même version sont indispensables et relues anonymement',async()=>{
+  const {createVerifier}=await import('../scripts/release-source.mjs');
+  const f=fixture(),body=Buffer.from('sources de la sonde');
+  const name='alpine-3.24.4-sonde-sources.tar',url=download.replace(bundle.name,name);
+  const probe={name,bytes:body.length,sha256:hash(body)};
+  const asset={id:303,name,digest:'sha256:'+probe.sha256,size:probe.bytes,state:'uploaded',browser_download_url:url};
+  f.release.assets.push(asset);
+  f.env.SOURCE_PIN='101:202:303';
+  let data=body,hits=0;
+  const verifier=createVerifier(f.env,async(target,options)=>{
+    if(target!==url)return f.request(target,options);
+    assert.equal(new Headers(options.headers).get('authorization'),null);
+    hits++;
+    return new Response(data);
+  },[bundle,probe]);
+  assert.equal(await verifier.pin(),f.env.SOURCE_PIN);
+  assert.equal(await verifier.check(),true);
+  assert.equal(hits,2);
+  data=Buffer.alloc(body.length);
+  await assert.rejects(verifier.check());
+  data=body;
+  for(const other of [null,{...asset,id:202},{...asset,id:304},{...asset,browser_download_url:download}]){
+    f.release.assets=other?[f.asset,other]:[f.asset];
+    await assert.rejects(verifier.check());
+  }
+  assert.equal(hits,3);
+});
 
 test('la garde lie le tag léger et la publication au téléchargement anonyme',async()=>{
   const f=fixture();

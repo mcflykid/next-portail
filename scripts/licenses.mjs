@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {noticeDigests, releaseURL, source as archive} from './distribution.mjs';
+import {noticeDigests, probeNotice, probePackages, probeSource, releaseURL, source as archive} from './distribution.mjs';
 import {gunzipSync} from 'node:zlib';
 
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -20,14 +20,14 @@ function requireThat(ok, message) {
 }
 
 // Sous-ensemble du TOML produit par Cargo pour ce projet, sans dépendance de lecture.
-function locked(lock) {
+function locked(lock,root='next-portal') {
   const [preamble, ...blocks] = lock.replaceAll('\r\n','\n').split(/^\[\[package\]\]\n/m);
   requireThat(/^version = 4$/m.test(preamble), 'Version de Cargo.lock inconnue');
   const crates = new Map();
   let roots = 0;
   for (const block of blocks) {
     const [, name, version] = block.match(/^name = "([-\w]+)"\nversion = "([-\w.+]+)"\n/) ?? [];
-    if (name === 'next-portal' && !/^(?:source|checksum) = /m.test(block)) {
+    if (name === root && !/^(?:source|checksum) = /m.test(block)) {
       roots++;
       continue;
     }
@@ -176,6 +176,7 @@ export function checkDistribution(bytes = readFileSync) {
       requireThat(sum && sha(bytes(folder + '/' + path)) === sum, 'Fichier de provenance altéré');
     }
   }
+  verifyList('tools/sources/sonde','SHA256SUMS','2fd471185357f7afad5b248e4f671355508449e5ff9cb9f1368cc162dbb411ee');
   verifyList('tools/sources','KIT-SHA256SUMS','4720bf180eb4285116b3d705b5c4355e5790b2de6eedcf574bfd1a5a8d84de25');
   verifyList('licenses/rust','SHA256SUMS','4e7e12f6c8ea1f11119065458af64f0e6e6ae9fe192764d526355a6f3a26f8ad');
   const runtime = JSON.parse(bytes('licenses/rust/runtime.lock.json'));
@@ -189,6 +190,21 @@ export function checkDistribution(bytes = readFileSync) {
   requireThat(version && bytes('Cargo.lock').toString().replaceAll('\r\n','\n')
     .includes('name = "next-portal"\nversion = "' + version + '"\n'), 'Version Rust incohérente');
   const doc = bytes('THIRD_PARTY.md').toString();
+  const portal = locked(bytes('Cargo.lock').toString());
+  const probe = bytes('sonde/Cargo.lock').toString().replaceAll('\r\n','\n');
+  requireThat(probe.includes('name = "next-portail-smart"\nversion = "' + version + '"\n') &&
+    [...locked(probe,'next-portail-smart')].every(([key,sum])=>portal.get(key)===sum),
+    'Version de Next Sonde ou dépendance non couverte par les notices Rust');
+  const build = bytes('sonde/Dockerfile').toString().replaceAll('\r\n','\n');
+  const probeBases = build.split('\n').filter(line => /^ *FROM\s/i.test(line));
+  requireThat(probeBases.length===2 && probeBases[0]===from[0] &&
+    probeBases[1]==='FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf' &&
+    /^RUN apk add --no-cache smartmontools=7\.5-r0 && test -x \/usr\/sbin\/smartctl$/m.test(build) &&
+    sha(bytes('tools/sources/sonde/packages.tsv'))===probePackages &&
+    sha(bytes(probeNotice.path))===probeNotice.sha256 && doc.includes(']('+probeNotice.path+')') &&
+    doc.includes(']('+releaseURL(version,probeSource.name)+')') && doc.includes(probeSource.sha256) &&
+    doc.includes(String(probeSource.bytes).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' octets'),
+    'Revoir la construction, les sources et les notices de Next Sonde');
   const size = String(archive.bytes).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
   const link = '[Sources Alpine ' + targets.alpine + ' pour Next Portail ' + version + '](' + releaseURL(version) + ')';
   requireThat(archive.name === 'alpine-' + targets.alpine + '-sources.tar' &&

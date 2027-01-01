@@ -69,11 +69,13 @@ test('construction de la sonde sans configuration, secret ni code du portail web
   const text=f=>readFileSync(new URL(f,root),'utf8');
   const files=text('sonde/Dockerfile.dockerignore').trim().split('\n');
   assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!src/monitoring/physical.rs',
-    '!src/smart_wire.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt']);
+    '!src/smart_wire.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt',
+    '!licenses/alpine-3.24.4-NOTICE.txt','!licenses/alpine-3.24.4-sonde-NOTICE.txt']);
   const build=text('sonde/Dockerfile');
   assert(!/curl|wget|socket|privileged|sys_admin|rawio|\/dev\/|EXPOSE|--mount|--network=host/i.test(build));
   assert.match(build,/^FROM alpine:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/m);
   assert.match(build,/^RUN apk add --no-cache smartmontools=\d+\.\d+(?:\.\d+)?-r\d+ && test -x \/usr\/sbin\/smartctl$/m);
+  assert.match(build,/licenses\/alpine-3\.24\.4-NOTICE\.txt licenses\/alpine-3\.24\.4-sonde-NOTICE\.txt/);
   assert.match(build,/USER 1000:1000\nENTRYPOINT \["\/usr\/local\/bin\/next-sonde"\]/);
   assert(!text('.dockerignore').includes('!sonde/'));
   assert(!text('Dockerfile').includes('smartctl'));
