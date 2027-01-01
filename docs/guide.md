@@ -107,7 +107,7 @@ Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes.
 
 ### Désactiver un module
 
-Dans **Réglages → Affichage**, désactivez un module facultatif déjà configuré ou ajoutez `afficher: false` à son entrée dans `modules`. Par exemple, `- {id: github, categorie: accueil, lien: "https://example.invalid/", afficher: false}` masque GitHub. Réactivez-le depuis Affichage ou retirez le champ. Ce choix ne s’applique ni aux tuiles permanentes ni au RAID déclaré. Une ancienne entrée Alertes masquée passe en mode `alertes.local_uniquement` et conserve ses options sans activer de canal externe.
+Pour masquer un module facultatif, ajoutez `afficher: false` à son entrée dans `modules`. Par exemple, `- {id: github, categorie: accueil, lien: "https://example.invalid/", afficher: false}` masque GitHub. Retirez le champ ou passez-le à `true` pour réafficher le module. Attendez la prochaine lecture du fichier et fermez les fenêtres ouvertes pour voir la nouvelle grille. Ce choix ne s’applique ni aux tuiles permanentes ni au RAID déclaré. Une ancienne entrée Alertes masquée passe en mode `alertes.local_uniquement` et conserve ses options sans activer de canal externe.
 
 Le module désactivé ne présente plus d’icône, ne publie plus de données et arrête ses collectes propres. Sa place reste réservée et un décor y apparaît jusqu’à sa réactivation. Les sources partagées restent actives si un autre module en a besoin. La désactivation conserve le dossier du module, ses réglages dans le YAML et ses clés dans `.env`. La validation porte toujours sur toute la configuration, y compris les réglages du module désactivé.
 
@@ -141,7 +141,7 @@ La signature **NEXT PORTAIL** et son abeille apparaissent par défaut en haut à
 
 **Alertes** permet d’ajuster les seuils CPU, RAM et stockage déjà déclarés. Choisissez des pourcentages entiers de 0 à 100. Le seuil critique doit dépasser l’avertissement. Les canaux et identifiants restent hors de l’écran.
 
-1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, la matière, le décor, l’éclairage et la couleur. **Affichage** permet de choisir les modules facultatifs déjà configurés et de déverrouiller la grille. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
+1. Après [connexion](#accès-privé-aux-réglages), choisissez dans **Apparence** le titre, la matière, le décor, l’éclairage et la couleur. Cliquez sur **Enregistrer** avant de déplacer les tuiles. L’apparence s’applique dans l’onglet ouvert. Attendez la prochaine lecture de la configuration avant de recharger la page.
 2. Choisissez **Déverrouiller la grille**. Faites glisser une tuile ou sélectionnez deux cases à échanger. Au clavier, utilisez les flèches puis Entrée ou Espace. Les cadrans du ciel et les décors libres sont déplaçables. L’horloge et les réservations des modules indisponibles restent fixes.
 3. Choisissez **Verrouiller et enregistrer** pour conserver la disposition commune, ou **Annuler** pour revenir au point de départ. Après un conflit, une expiration ou une réponse incertaine, relisez la grille avant toute autre édition.
 

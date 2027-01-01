@@ -154,13 +154,13 @@ test('La durée de sept jours ne part que sur choix explicite à la connexion HT
   assert.equal(fields[1].value,'');
 });
 
-test('un seul PATCH porte les seuils et les modules modifiés, sans les accès privés',async t=>{
+test('la grille reste accessible et les seuils ne modifient jamais la visibilité du fichier',async t=>{
   const data={...session,raid_declare:true,affichage:[{id:'plex',afficher:true}],
     seuils_alertes:[{mesure:'cpu',avertissement:80,critique:95}]};
   const {list,calls,find,submit}=await fixture(t,'https:',data,data);
-  assert.deepEqual(list.all().filter(n=>n.tag==='h3').map(n=>n.textContent),['Apparence','Affichage','Alertes']);
-  const check=list.all().find(n=>n.name==='module-plex');
-  check.checked=false;
+  assert.deepEqual(list.all().filter(n=>n.tag==='h3').map(n=>n.textContent),['Apparence','Alertes']);
+  assert(!list.all().some(n=>n.name==='module-plex'));
+  assert.equal(list.all().filter(n=>n.textContent==='Déverrouiller la grille').length,1);
   const critical=list.all().find(n=>n.name==='cpu-critique');
   critical.valueAsNumber=80;
   find('form').onchange();
@@ -173,7 +173,7 @@ test('un seul PATCH porte les seuils et les modules modifiés, sans les accès p
   assert.equal(calls.length,2);
   assert.equal(calls[1].headers['X-CSRF-Token'],data.csrf);
   assert.deepEqual(JSON.parse(calls[1].body),{revision:data.revision,
-    affichage:[{id:'plex',afficher:false}],seuils_alertes:[{mesure:'cpu',avertissement:80,critique:90}]});
+    seuils_alertes:[{mesure:'cpu',avertissement:80,critique:90}]});
 });
 
 test('Le titre validé passe à chaud, un logo extérieur et les champs secrets restent exclus',async t=>{
@@ -186,7 +186,7 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   window.addEventListener('portal-appearance',e=>displayed=e.detail);
   await submit();
   assert(!list.all().some(n=>n.tag==='img'));
-  assert(list.all().some(n=>n.textContent==='Votre logo ici'));
+  assert(!list.all().some(n=>/logo/i.test(n.textContent)));
   const save=list.all().find(n=>n.textContent==='Enregistrer');
   const title=list.all().find(n=>n.name==='titre');
   title.value='  ';
@@ -204,7 +204,7 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   assert.equal(displayed.titre,'Mon réseau');
   assert(!Object.hasOwn(displayed,'theme'));
   assert(!list.all().some(n=>n.name==='theme'||n.textContent==='Thème du portail'));
-  assert.equal(list.all().find(n=>n.tag==='img')?.src,src);
+  assert(!list.all().some(n=>n.tag==='img'||n.className==='reg-brand'));
   assert(!list.all().some(n=>n.type==='file'));
 });
 

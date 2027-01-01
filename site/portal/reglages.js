@@ -2,7 +2,6 @@
 import {appliquerPositions} from './grille.js';
 import {deverrouiller,valide} from './placement.js';
 import {circuit} from './circuit.js';
-import {sourceLogo} from './identite.js';
 import {node,action} from './components.js';
 
 const materials = {plastique:'Plastique', metal_brosse:'Métal brossé', metal_texture:'Métal texturé', carbone:'Carbone'};
@@ -20,25 +19,6 @@ function validThreshold(row) {
     row.avertissement >= 0 && row.avertissement < row.critique && row.critique <= 100;
 }
 
-function logoPreview(section) {
-  // La signature résout déjà le PNG public et son repli en cas d’erreur.
-  const logo = document.getElementById?.('signature');
-  if (!logo) return;
-  const row = node(section,'div','reg-brand');
-  node(section,'p','','Pour changer le logo public, placez logo.webp ou logo.png dans AppData. Utilisez une image fixe de 1 Mio maximum.');
-  node(row,'span','','Logo du portail');
-  if (logo.dataset.style === 'perso') {
-    const src = logo.querySelector('#image-locale')?.getAttribute('href');
-    if (src && src === sourceLogo(src.split('/').pop())) {
-      const preview = node(row,'img');
-      preview.alt = 'Logo personnel';
-      preview.onerror = () => row.replaceChild(document.createTextNode('Votre logo ici'),preview);
-      preview.src = src;
-      return;
-    }
-  }
-  node(row,'strong','',logo.dataset.style === 'maison' ? 'NEXT PORTAIL' : 'Votre logo ici');
-}
 const https = () => location.protocol === 'https:';
 const opaque = s => typeof s === 'string' && /^[A-Za-z0-9_-]{43}$/.test(s);
 // Sur les anciens WebKit, AbortSignal.timeout et AbortSignal.any manquent.
@@ -95,7 +75,7 @@ export function validate(data) {
   const valeurs = {...values};
   if (Object.hasOwn(valeurs,'theme')) valeurs.theme='sombre';
   return {valeurs,themes,positions:data.positions.slice(),libres:data.libres.slice(),
-    thresholds,modules,raidDeclare:data.raid_declare,csrf:data.csrf,revision:data.revision,reste_ms:data.reste_ms};
+    thresholds,raidDeclare:data.raid_declare,csrf:data.csrf,revision:data.revision,reste_ms:data.reste_ms};
 }
 
 function apply({matiere_fond,animation_fond,couleur_lueur,theme_decor,animations,titre}) {
@@ -174,7 +154,7 @@ export function detailView({list, signal, content}) {
     user.focus({preventScroll:true});
   }
 
-  function appearance({valeurs,themes,positions,libres,raidDeclare,thresholds,modules,csrf,revision,reste_ms}, message, debut) {
+  function appearance({valeurs,themes,positions,libres,thresholds,csrf,revision,reste_ms}, message, debut) {
     clear(message);
     const form = node(body,'form','reg-appearance');
     const appearanceSection = node(form,'section');
@@ -210,7 +190,6 @@ export function detailView({list, signal, content}) {
         updateSave();
       };
     }
-    logoPreview(appearanceSection);
     choices('matiere_fond','Matière du fond',materials);
     if (themes.length) {
       const field = node(appearanceSection,'label','reg-field','Décor des cases libres');
@@ -238,19 +217,7 @@ export function detailView({list, signal, content}) {
     enabled.setAttribute('role','switch');
     enabled.checked = next.animations;
     enabled.onchange = () => {next.animations = enabled.checked};
-    const displaySection = node(form,'section');
-    node(displaySection,'h3','','Affichage');
-    if (raidDeclare === true) node(displaySection,'p','','RAID déclaré dans la configuration.');
-    const visibility = modules.map(({id,afficher}) => {
-      const label = node(displaySection,'label','reg-motion');
-      node(label,'span','',id);
-      const input = node(label,'input');
-      input.type = 'checkbox';
-      input.name = 'module-'+id;
-      input.checked = afficher;
-      return {id,afficher,input};
-    });
-    const edit = action(displaySection,'Déverrouiller la grille',()=>{
+    const edit = action(appearanceSection,'Déverrouiller la grille',()=>{
       if(busy)return;
       if(!changes()) return updateSave();
       if(!save.disabled){
@@ -298,8 +265,6 @@ export function detailView({list, signal, content}) {
       if (Object.hasOwn(next,'titre') && !validTitle(next.titre)) return null;
       const patch = {revision};
       if (Object.keys(next).some(k => next[k] !== valeurs[k])) patch.valeurs = forPatch(next,choixExplicite);
-      const changed = visibility.filter(item=>item.input.checked !== item.afficher);
-      if (changed.length) patch.affichage = changed.map(({id,input})=>({id,afficher:input.checked}));
       const updates = [];
       for (const {row,warning,critical} of limits) {
         const entry = {mesure:row.mesure,avertissement:warning.valueAsNumber,critique:critical.valueAsNumber};
@@ -333,8 +298,7 @@ export function detailView({list, signal, content}) {
       const patch = changes();
       if (!patch) return updateSave();
       if (!busy && !save.disabled) request('PATCH','',JSON.stringify(patch),csrf,
-        patch.affichage ? 'Réglages enregistrés. Actualisez le portail après la mise à jour des modules.' : '',!!patch.valeurs,
-        patch.valeurs && !patch.affichage && !patch.seuils_alertes ? keepLight : null);
+        '',!!patch.valeurs,patch.valeurs && !patch.seuils_alertes ? keepLight : null);
     };
     form.querySelector('input:checked').focus({preventScroll:true});
   }

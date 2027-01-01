@@ -100,6 +100,28 @@ fn fresh_defaults_keep_native_monitoring_without_secrets_or_network() {
 }
 
 #[test]
+fn optional_visibility_follows_the_file_without_moving_native_tiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = root.join("appdata");
+    fs::create_dir(&data).unwrap();
+    let file = data.join("config.yaml");
+    for show in [true, false, true] {
+        let module = format!(
+            "  - {{id: github, categorie: accueil, lien: 'https://example.invalid/', afficher: {show}}}\n"
+        );
+        let config = config("Essai", &module);
+        fs::write(&file, &config).unwrap();
+        success(once(root));
+        assert_eq!(fs::read_to_string(&file).unwrap(), config);
+        let entries = catalog(root);
+        let visible = |id: &str| entries.iter().any(|(name, _)| name == id);
+        assert_eq!(visible("github"), show);
+        assert!(["cpu", "ram", "storage"].into_iter().all(visible));
+    }
+}
+
+#[test]
 fn monitoring_declared_raid_stays_unknown_without_access_then_disappears() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
