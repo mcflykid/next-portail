@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
-import {scanImage} from '../scripts/image-scan.mjs';
+import {imageReason,scanImage} from '../scripts/image-scan.mjs';
 
 const hash = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
 const json = data => Buffer.from(JSON.stringify(data));
@@ -153,6 +153,20 @@ function fixture(edit={}, format='containerd') {
   edit.outer?.(files);
   return tar(files);
 }
+
+test('Docker 28 · le site exige des répertoires traversables et signale la couche sans divulguer de chemin',()=>{
+  const sample = mode => fixture({files:p=>{
+    p[4].unshift(file('site/',Buffer.alloc(0),0o755,1000,'5'),
+      file('site/modules/',Buffer.alloc(0),mode,1000,'5'));
+  }},'docker28');
+  assert.equal(scanImage(sample(0o755),{amd64:trusted}).layers,11);
+  assert.throws(()=>scanImage(sample(0o644),{amd64:trusted}),error=>{
+    assert.equal(imageReason(error),'couche 10 · propriétaire ou droits de répertoire inattendus');
+    return true;
+  });
+  const fake = Object.assign(new Error(marker),{name:'ImageError',layer:10});
+  assert.equal(imageReason(fake),'archive illisible ou incompatible');
+});
 
 test('Docker 28 · les onze fiches v1 et les étiquettes recoupent les couches OCI',()=>{
   const scan = scanImage(fixture({},'docker28'),{amd64:trusted});

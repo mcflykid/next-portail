@@ -149,6 +149,10 @@ jobs:
           candidate="next-portail:verify-$GITHUB_SHA-$ARCH"
           umask 077
           sh scripts/security-tools.sh --syft-only
+          docker version --format 'Docker client={{.Client.Version}} serveur={{.Server.Version}} cible={{.Server.Os}}/{{.Server.Arch}}'
+          docker info --format 'Stockage={{.Driver}}'
+          docker buildx version
+          docker buildx inspect "$DOCKER_CONTEXT" | awk '/^Driver:|^BuildKit version:/ {print $1, $NF}'
           docker buildx build --builder "$DOCKER_CONTEXT" --platform "$DOCKER_DEFAULT_PLATFORM" \
             --pull --load --provenance=false --metadata-file "$RUNNER_TEMP/build.json" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \

@@ -20,6 +20,8 @@ Mesurer les performances dans un banc distinct et représentatif. Conserver les 
 
 Un échec intermittent reste visible et conserve son verdict dans le contrôle concerné. Tout échec d’un contrôle obligatoire bloque la suite. Conserver la première trace, isoler la charge du produit, du pilote et du banc, puis vérifier la correction par une contre-épreuve. Une relance réussie seule ne suffit pas. Ne pas assouplir les seuils, supprimer un scénario ou contourner une protection pour obtenir un succès.
 
+Pour un incident de distribution, appliquer le [protocole T7](../TESTS.md#t7--distribution-et-restauration). Documenter le SHA, la chaîne de construction et d’export réellement utilisée et les écarts avec le runner. Distinguer une preuve de lecture d’archive, une reproduction ciblée et la qualification de l’artefact exact. Conserver le motif expurgé du premier refus et sa contre-épreuve avant une relance complète.
+
 ## Décision de livraison
 
 Dès la 0.4.0, seuls les contrôles de compilation, sécurité, usage essentiel et compatibilité fonctionnelle, intégrité des données et persistance, installation et distribution Docker, migration, restauration et retour arrière, ainsi que les régressions graves sont bloquants. Vérifier les résultats GitHub obligatoires sur le SHA final exact. Ne pas livrer si une preuve obligatoire manque.

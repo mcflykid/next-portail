@@ -899,7 +899,11 @@ for (const [file,task] of [['check','distribution'],['release','native']]) {
     assert.match(native,/org\.opencontainers\.image\.revision=\$GITHUB_SHA/);
     assert.match(native,/org\.opencontainers\.image\.version=\$VERSION/);
     inOrder(native,[
-      'sh scripts/security-tools.sh --syft-only','docker buildx build','docker image inspect "$candidate"',
+      'sh scripts/security-tools.sh --syft-only',
+      "docker version --format 'Docker client={{.Client.Version}} serveur={{.Server.Version}} cible={{.Server.Os}}/{{.Server.Arch}}'",
+      "docker info --format 'Stockage={{.Driver}}'",'docker buildx version',
+      'docker buildx inspect "$DOCKER_CONTEXT" | awk \'/^Driver:|^BuildKit version:/ {print $1, $NF}\'',
+      'docker buildx build','docker image inspect "$candidate"',
       'docker image save','sh scripts/attest.sh','tested=$(sed','sh scripts/reference.sh',
       'sh scripts/smoke.sh "$candidate" "$tested"','sh scripts/rotation.sh "$candidate" "$tested"',
       'sh scripts/rehearse.sh "$candidate" "$tested"'

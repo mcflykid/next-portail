@@ -2,6 +2,14 @@
 
 Les exigences fonctionnelles restent dans [SPEC](SPEC.md). Ce journal explique les choix d’implémentation, leurs coûts et leurs limites.
 
+## 2027-01-01 · Vérifier les droits du site dès la construction
+
+Après le [premier refus d’inventaire](https://github.com/mcflykid/next-portail/actions/runs/53081925432), recharger une image construite sous Docker 29 puis la réexporter sous Docker 28 a vérifié la lecture des fiches historiques. Les deux architectures ont ensuite [refusé l’archive de `801c62b`](https://github.com/mcflykid/next-portail/actions/runs/53131412852) avant Syft. Les journaux du runner identifient cette étape. La cause a été reproduite sur banc.
+
+Sous Ubuntu 24.04, Docker 28.0.4, Buildx 0.39.1, BuildKit 0.20.2, pilote `docker` et stockage `overlay2`, reconstruire l’étage final avec le binaire vérifié a révélé le défaut sur AMD64 et ARM64. Dans la couche 10, `COPY --chmod=u=rwX,go=rX` laissait les 38 sous-répertoires du site en `0644`. Le compte applicatif ne pouvait pas les traverser. Le constructeur fixe désormais les modes par type avant la copie finale. Les deux exports corrigés passent le même inventaire avec 39 répertoires en `0755` et 204 fichiers en `0644`. La lecture sous `1000:1000` réussit.
+
+Pour les versions suivantes, appliquer [T7](TESTS.md#t7--distribution-et-restauration). Les anciennes décisions sur le job macOS sont historiques. Les contrôles fonctionnels obligatoires `source` et `animations` tournent sur Ubuntu, avec un diagnostic de trajectoire séparé.
+
 ## 2027-01-01 · Synchroniser les données et séparer les mesures du reflet
 
 L’exécution [53074272510](https://github.com/mcflykid/next-portail/actions/runs/53074272510) n’identifiait pas la ressource annulée. Sur les deux moteurs, le retour d’onglet synthétique pendant une lecture périodique interrompt `cadrans.json` et la nouvelle lecture prend le relais. Dans le test des fenêtres, déclencher ce retour après consommation du JSON. Conserver tout échec réseau, même si les données réapparaissent. Journaliser uniquement le moteur, le format et une route de test connue ou le type de ressource.

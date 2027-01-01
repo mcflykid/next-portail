@@ -117,7 +117,14 @@ test('la construction normalise les droits et n’embarque que les notices', () 
   for (const path of extra) assert.ok(rules.includes('!' + path),path);
   assert.ok(!rules.some(r => r.includes('tools/') || /\.(?:py|tar)$/.test(r)));
   const dockerfile = read('Dockerfile');
-  assert.match(dockerfile,/^COPY --chown=1000:1000 --chmod=u=rwX,go=rX site\/ \/site\/$/m);
+  const [builder,final] = dockerfile.split(/^FROM caddy:/m);
+  const steps = builder.replace(/[ \t]*\\\r?\n[ \t]*/g,' ').split('\n');
+  const copy = steps.indexOf('COPY site/ /public/');
+  assert.ok(copy >= 0);
+  assert.equal(steps[copy+1],
+    'RUN find /public -type d -exec chmod 0755 {} + && find /public -type f -exec chmod 0644 {} +');
+  assert.deepEqual(final.split('\n').filter(line => line.endsWith(' /site/')),
+    ['COPY --from=builder --chown=1000:1000 /public/ /site/']);
   const list = dockerfile.split('\n').filter(line => line.endsWith(' /usr/share/licenses/next-portail/'));
   // Un mode 0644 appliqué aux dossiers créés par BuildKit interdit leur traversée.
   assert.deepEqual(list,['COPY --chmod=u=rwX,go=rX LICENSE ICONS.md THIRD_PARTY.md licenses/cargo.txt ' +

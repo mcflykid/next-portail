@@ -7,7 +7,7 @@ import {join,resolve} from 'node:path';
 import test from 'node:test';
 
 const marker = 'private-sentinel-test';
-const refusal = /^Inventaire de l’image refusé · (?:arguments et destination|lecture de l’archive et des métadonnées|contrôle de l’archive Docker|concordance des preuves de construction|préparation de Syft|exécution de Syft|validation du rapport SPDX|écriture et contrôle du rapport)\.\n$/;
+const refusal = /^Inventaire de l’image refusé · (?:arguments et destination|lecture de l’archive et des métadonnées|contrôle de l’archive Docker · archive tronquée|concordance des preuves de construction|préparation de Syft|exécution de Syft|validation du rapport SPDX|écriture et contrôle du rapport)\.\n$/;
 const version = '0.2.0';
 const revision = 'a'.repeat(40);
 const config = 'sha256:'+'b'.repeat(64);
@@ -208,6 +208,7 @@ function fixture(t,arch='arm64',failure='') {
     import {readFileSync} from 'node:fs';
     export const readArchive = file=>readFileSync(file);
     export const scanImage = bytes=>JSON.parse(bytes);
+    export const imageReason = ()=>'archive illisible ou incompatible';
   `);
   fs.writeFileSync(join(scripts,'sbom.mjs'),`
     import assert from 'node:assert/strict';
@@ -381,7 +382,7 @@ for (const [label,change,phase] of [
   ['outil lié',f=>{fs.renameSync(f.tool,f.tool+'.real');fs.symlinkSync(f.tool+'.real',f.tool);}],
   ['répertoire d’outils lié',f=>{fs.renameSync(f.bin,f.bin+'.real');fs.symlinkSync(f.bin+'.real',f.bin);}],
   ['archive non Docker',f=>fs.copyFileSync('scripts/image-scan.mjs',join(f.scripts,'image-scan.mjs')),
-    'contrôle de l’archive Docker']
+    'contrôle de l’archive Docker · archive tronquée']
 ]) {
   test('refus avant Syft · '+label,t=>{
     const f = fixture(t);

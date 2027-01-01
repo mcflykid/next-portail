@@ -7,7 +7,7 @@ import {dirname,join,resolve} from 'node:path';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {imageProof} from './evidence.mjs';
-import {readArchive,scanImage} from './image-scan.mjs';
+import {imageReason,readArchive,scanImage} from './image-scan.mjs';
 import {checkSBOM} from './sbom.mjs';
 
 const syft = fileURLToPath(new URL('../target/verify-bin/syft',import.meta.url));
@@ -116,6 +116,7 @@ function verifyReport(file,{own,bytes},links) {
   return unchanged;
 }
 
+const archiveCheck = 'contrôle de l’archive Docker';
 let phase = 'arguments et destination';
 
 async function inventory(args) {
@@ -127,7 +128,7 @@ async function inventory(args) {
   const archive = snapshot(tar,readArchive);
   const build = snapshot(meta);
   const inspection = snapshot(inspect);
-  phase = 'contrôle de l’archive Docker';
+  phase = archiveCheck;
   const scan = scanImage(archive.bytes);
   phase = 'concordance des preuves de construction';
   const proof = imageProof({scan,build:metadata(build.bytes),
@@ -206,8 +207,9 @@ process.umask(0o077);
 for (const [name,code] of Object.entries({SIGHUP:129,SIGINT:130,SIGTERM:143})) {
   process.on(name,()=>interrupted.abort(code));
 }
-inventory(process.argv.slice(2)).then(lines=>console.log(lines)).catch(async()=>{
+inventory(process.argv.slice(2)).then(lines=>console.log(lines)).catch(async error=>{
   await receiveSignals();
-  console.error('Inventaire de l’image refusé · '+phase+'.');
+  const reason = phase === archiveCheck ? ' · '+imageReason(error) : '';
+  console.error('Inventaire de l’image refusé · '+phase+reason+'.');
   process.exitCode = interrupted.signal.reason ?? 1;
 });

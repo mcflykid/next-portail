@@ -27,6 +27,12 @@ function check(ok, reason='structure inattendue') {
   if (!ok) throw new ImageError(reason);
 }
 
+// Seuls les motifs constants du scanner peuvent sortir dans le journal de CI.
+export function imageReason(error) {
+  if (!(error instanceof ImageError)) return 'archive illisible ou incompatible';
+  return (error.layer ? 'couche '+error.layer+' · ' : '') + error.message;
+}
+
 function only(object,keys) {
   return object && typeof object === 'object' && !Array.isArray(object) &&
     Object.keys(object).every(key => keys.includes(key));
@@ -400,6 +406,7 @@ function projectLayer(bytes, expected, arch) {
 // Seuls les tests unitaires fournissent une base synthétique. La commande utilise
 // toujours les deux empreintes Caddy indépendantes des métadonnées de l’archive.
 export function scanImage(bytes, trusted=caddy) {
+  let layerNumber;
   try {
     check(bytes.length <= limit, 'archive trop grande');
     const {arch,ids,digest,saved,ref,legacyExport,labels} = inventory(tar(bytes));
@@ -407,6 +414,7 @@ export function scanImage(bytes, trusted=caddy) {
     const expected = project();
     let budget = limit;
     for (const [i,{data,compressed}] of saved.entries()) {
+      layerNumber = i+1;
       const layer = unpack(data,compressed,budget);
       budget -= layer.length;
       check(hash(layer) === ids[i], 'empreinte de couche décompressée incorrecte');
@@ -416,8 +424,9 @@ export function scanImage(bytes, trusted=caddy) {
     }
     return {arch,layers:saved.length,ids,config:digest,manifest:ref,legacyExport,labels};
   } catch (error) {
-    if (error instanceof ImageError) throw error;
-    throw new ImageError('archive illisible ou incompatible');
+    const failure = error instanceof ImageError ? error : new ImageError('archive illisible ou incompatible');
+    failure.layer = layerNumber;
+    throw failure;
   }
 }
 
@@ -446,7 +455,7 @@ if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(re
     const image = scanImage(readArchive(process.argv[2]));
     console.log('Image linux/'+image.arch+' vérifiée,',image.layers,'couches, configuration',image.config);
   } catch (error) {
-    console.error('Image refusée,',error instanceof ImageError ? error.message : 'lecture impossible');
+    console.error('Image refusée,',imageReason(error));
     process.exitCode = 1;
   }
 }
