@@ -121,6 +121,7 @@ jobs:
     if: ${{ !inputs.release }}
     needs: [source, animations]
     strategy:
+      fail-fast: false
       max-parallel: 1
       matrix:
         include:

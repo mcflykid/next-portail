@@ -878,6 +878,7 @@ test('la distribution et la publication exigent les deux contrôles navigateur',
   assert.match(compatibility,/^      GALLIVM_PERF: nopt$/m);
   assert.match(compatibility,/^        run: sh scripts\/browser\.sh compatibility$/m);
   assert.match(job(workflow,'distribution'),/^    needs: \[source, animations\]$/m);
+  assert.match(job(workflow,'distribution'),/^      fail-fast: false$/m);
   const release=fs.readFileSync('.github/workflows/release.yml','utf8');
   inOrder(job(release,'checks'),['uses: ./.github/workflows/check.yml','release: true']);
   assert.match(job(release,'native'),/^    needs: \[guard, checks\]$/m);

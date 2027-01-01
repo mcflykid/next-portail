@@ -460,6 +460,7 @@ function fakeRehearsal(candidate) {
   }
   function docker(a,input) {
     const last = a.at(-1);
+    if (a.join(' ') === 'image inspect --help') return classic ? 'Options' : '--platform string';
     if (a[0] === 'image' && a[1] === 'inspect') return image(last);
     if (a[0] === 'volume') {
       if (a[1] === 'create') {
@@ -487,6 +488,12 @@ function fakeRehearsal(candidate) {
       if (a.includes('config')) {
         const dir = a[a.indexOf('--project-directory')+1];
         const legacy = fs.readFileSync(dir+'/compose.yaml','utf8').includes(old);
+        if (a.includes('--images')) {
+          if (legacy || a.slice(-5).join(' ') !== '-f - config --images next-portail' ||
+            JSON.parse(input).services['next-portail'].image !== candidate) throw Error();
+          trace('pinned');
+          return change('mutable-ref') ? prior.image+':latest' : candidate;
+        }
         const source = require('node:path').resolve(dir,'../appdata/next-portail');
         return {services:{'next-portail':{
           image:legacy ? old : prior.image+':latest',user:'1000:1000',read_only:true,cap_drop:['ALL'],
@@ -620,6 +627,7 @@ for (const mode of ['classic','containerd']) {
   test('répétition complète simulée avec '+mode, t => {
     const result = run(t,'rehearse',mode);
     assert.equal(result.status,0,result.stderr+result.trace.slice(-5));
+    assert.equal(result.trace.filter(k => k === 'pinned').length,4);
     assert.deepEqual(result.trace.filter(k => k.startsWith('boot-')),
       ['boot-prototype','boot-migration','boot-without-caddy','boot-with-caddy']);
     assert.equal(result.trace.filter(k => k === 'prototype-copy').length,1);
@@ -634,7 +642,7 @@ for (const mode of ['classic','containerd']) {
   });
 }
 
-for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifest-service-1',
+for (const failure of ['mutable-ref','tag-0','inspect','descriptor','image-service-1','manifest-service-1',
   'image-service-2','manifest-service-2','tag-2','image-helper','manifest-helper','image-finished',
   'image-service-3','manifest-service-3','image-service-4','manifest-service-4',
   'manifest-finished','exit','start','create','tag-4','labels','candidate-labels','after','writable',
@@ -650,6 +658,7 @@ for (const failure of ['tag-0','inspect','descriptor','image-service-1','manifes
     assert(result.trace.includes('fault'),result.trace.slice(-5).join());
     assert(!result.trace.includes('unexpected'));
     assert.equal(result.stdout,'');
+    if (failure === 'mutable-ref') assert(!result.trace.some(k=>k.startsWith('boot-')));
     assert.equal(result.trace.filter(k => k === 'volume').length,result.trace.filter(k => k === 'removed').length);
     const launched = result.trace.filter(k => k === 'helper' || k.startsWith('service-')).length;
     assert.equal(result.trace.filter(k => k === 'clean').length,launched);

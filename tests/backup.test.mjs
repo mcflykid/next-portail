@@ -8,7 +8,7 @@ import test from 'node:test';
 
 const guide = fs.readFileSync(new URL('../docs/restauration.md', import.meta.url), 'utf8');
 const parts = [...guide.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map(m=>m[1]);
-const [stop, modern, old, scan, manifest, check] = parts;
+const [stop, modern, old, scan, manifest, check, restore, validate] = parts;
 const docker = `#!/bin/sh
 set -eu
 echo "$*" >> "$ROOT/trace"
@@ -89,5 +89,55 @@ for (const scenario of ['none','several','changed','error','running','inspect',
     if(['none','several','error'].includes(scenario)) assert(!trace.includes('compose stop'));
     if(scenario==='error') assert.equal(trial.status,26);
     if(scenario==='inspect') assert.equal(trial.status,28);
+  });
+}
+
+// Le Compose sauvegardé pointe sur un latest local différent de l’original.
+for (const scenario of ['ok','latest','missing','wrongId','platform','occupied','otherContainer','several']) {
+  test('reprise par identifiant · '+scenario,t=>{
+    const root=fs.mkdtempSync(join(tmpdir(),'reprise image '));
+    t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+    const saved='sha256:'+'1'.repeat(64);
+    fs.writeFileSync(join(root,'version.txt'),'date\n'+saved+' linux/amd64 []\n');
+    fs.writeFileSync(join(root,'compose.yaml'),'services:\n  next-portail:\n    image: next-portail:latest\n');
+    fs.writeFileSync(join(root,'.env'),'');
+    fs.writeFileSync(join(root,'docker'),`#!/bin/sh
+set -eu
+test "$DOCKER_CONTEXT" = banc && test -z "\${DOCKER_HOST+x}" || exit 97
+echo "$*" >> trace
+if test "$1" = compose; then
+  test "$2 $3 $4 $5 $6" = "-p reprise -f compose.yaml -f"
+  grep -Fq "image: \\"$SAVED\\"" "$7"
+  shift 7
+  case "$*" in
+    'config --images next-portail')
+      if test "$CASE" = latest; then echo next-portail:latest; else echo "$SAVED"; fi ;;
+    'ps --all -q next-portail') if test "$CASE" = occupied; then echo "$CID"; fi ;;
+    'up -d --no-deps --no-build --pull never --wait --wait-timeout 120 next-portail') touch started ;;
+    'ps -q next-portail') echo "$CID"; if test "$CASE" = several; then echo "$CID"; fi ;;
+    'exec -T next-portail portal-start --health') touch healthy ;;
+    'exec -T next-portail next-portal --check-config /appdata/config.yaml') touch valid ;;
+    *) exit 98 ;;
+  esac
+elif test "$*" = "image inspect --format {{.Id}} {{.Os}}/{{.Architecture}} $SAVED"; then
+  case "$CASE" in
+    missing) exit 11 ;;
+    wrongId) echo "sha256:$CID linux/amd64" ;;
+    platform) echo "$SAVED linux/arm64" ;;
+    *) echo "$SAVED linux/amd64" ;;
+  esac
+elif test "$*" = "inspect --type container --format {{.Image}} $CID"; then
+  if test "$CASE" = otherContainer; then echo "sha256:$CID"; else echo "$SAVED"; fi
+else exit 99; fi
+`,{mode:0o700});
+    const result=spawnSync('/bin/sh',['-c','DOCKER_CONTEXT=banc\n'+restore+'\n'+validate],{cwd:root,encoding:'utf8',timeout:5000,
+      env:{PATH:root+':/usr/bin:/bin',travail:root,projet:'reprise',DOCKER_HOST:'interdit',
+        SAVED:saved,CID:'2'.repeat(64),CASE:scenario}});
+    assert.ifError(result.error);
+    assert.equal(result.status===0,scenario==='ok',result.stderr);
+    assert.equal(fs.existsSync(join(root,'started')),['ok','otherContainer','several'].includes(scenario));
+    assert.equal(fs.existsSync(join(root,'healthy')),scenario==='ok');
+    assert.equal(fs.existsSync(join(root,'valid')),scenario==='ok');
+    assert.match(fs.readFileSync(join(root,'compose.yaml'),'utf8'),/next-portail:latest/);
   });
 }

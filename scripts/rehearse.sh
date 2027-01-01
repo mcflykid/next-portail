@@ -264,8 +264,9 @@ async function requireRejection(action) {
   throw Error();
 }
 async function render(dir) {
-  const cfg = JSON.parse(await docker(['compose','--project-directory',dir,'--env-file',join(dir,'.env'),
-    '-p',project,'-f',join(dir,'compose.yaml'),'config','--format','json']));
+  const args = ['compose','--project-directory',dir,'--env-file',join(dir,'.env'),
+    '-p',project,'-f',join(dir,'compose.yaml')];
+  const cfg = JSON.parse(await docker([...args,'config','--format','json']));
   check(Object.keys(cfg.services).join() === 'next-portail');
   const service = cfg.services['next-portail'];
   check(service.user === '1000:1000' && service.read_only && !service.privileged &&
@@ -281,6 +282,11 @@ async function render(dir) {
       service.logging.driver === 'local' && service.logging.options['max-size'] === '5m' &&
       service.logging.options['max-file'] === '3' && service.ports.length === 1 &&
       service.ports[0].host_ip === '127.0.0.1' && service.ports[0].target === 8080);
+    // Résoudre la même surcharge que dans le guide, avant toute création.
+    const override = JSON.stringify({services:{'next-portail':{image:candidate.id}}});
+    const resolved = await docker([...args,'-f','-','config','--images','next-portail'],override);
+    check(resolved === candidate.id);
+    service.image = resolved;
   } else {
     check(service.volumes[0].target === '/out' && service.image === previous.ref);
   }
@@ -343,7 +349,7 @@ async function start(source,data,dir,reference) {
   delete service.networks;
   delete service.ports;
   const {name} = reserve('app');
-  Object.assign(service,{container_name:name,image:modern ? candidate.id : previous.ref,pull_policy:'never',network_mode:'none',
+  Object.assign(service,{container_name:name,pull_policy:'never',network_mode:'none',
     restart:'no',volumes:['copy:'+target],labels:{'next-portail.test':id}});
   service.environment.PLEX_API = secret;
   if (modern && reference) service.environment.PORTAL_MODULES = 'clock';

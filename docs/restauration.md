@@ -143,19 +143,48 @@ Sur le banc, utilisez uniquement une sauvegarde de démonstration ou des donnée
 
 - Restaurez le couple `compose.yaml` et `.env` dans un dossier de pile neuf et les données vérifiées vers un stockage distinct. Réglez `PORTAL_APPDATA_DIR` sur cette copie et vérifiez `1000:1000`, `0700` et les fichiers privés en `0600`.
 - Utilisez un nom de projet de test distinct et l’image locale du manifeste vérifié, sans compilation ni nouveau téléchargement. Dans la copie Compose du banc uniquement, retirez les ports publiés et les réseaux attachés, puis imposez `network_mode: none`. Gardez l’utilisateur, les montages privés, la racine en lecture seule, toutes les capacités retirées et `no-new-privileges`. Désactivez les notifications et les fournisseurs facultatifs.
-- Depuis le dossier de pile restauré, avec le contexte du banc explicitement sélectionné, lancez les vérifications suivantes. Attendez l’état sain avant la sonde.
+- Depuis le dossier de pile restauré, définissez `DOCKER_CONTEXT` pour le banc, `projet` pour le projet de test et `travail` pour le dossier de reprise vérifié. Contrôlez séparément la version et les empreintes de la publication. La deuxième ligne de `version.txt` identifie l’image locale et sa plateforme.
+
+### Démarrer avec l’image sauvegardée
+
+Utilisez cette procédure sur une copie de la 0.4.0 ou d’une version ultérieure. Le fichier supplémentaire fixe l’image après résolution de la pile, même si `latest` a changé. Gardez-le avec la pile restaurée et réutilisez la même commande `compose_reprise` pour la suite. Si la pile requiert d’autres fichiers Compose, ajoutez leurs options `-f` avant la surcharge d’image et vérifiez les montages et les protections du service avant le démarrage.
 
 ```sh
-docker compose config --quiet
-docker compose up -d --no-build --pull never
-docker compose ps
-docker compose exec -T next-portail portal-start --health
+set -eu
+umask 077
+: "${DOCKER_CONTEXT:?Sélectionnez le contexte vérifié}"
+: "${projet:?Indiquez un nouveau projet de reprise}"
+: "${travail:?Indiquez la copie vérifiée}"
+unset DOCKER_HOST
+export DOCKER_CONTEXT
+image=$(awk 'NR==2 {print $1}' "$travail/version.txt")
+plateforme=$(awk 'NR==2 {print $2}' "$travail/version.txt")
+printf '%s\n' "$image" | grep -Eq '^sha256:[0-9a-f]{64}$'
+case "$plateforme" in linux/amd64|linux/arm64) ;; *) exit 1 ;; esac
+surcharge=$(mktemp "$PWD/image-reprise.XXXXXXXX")
+printf 'services:\n  next-portail:\n    image: "%s"\n' "$image" > "$surcharge"
+compose_reprise() {
+  docker compose -p "$projet" -f compose.yaml -f "$surcharge" "$@"
+}
+resolue=$(compose_reprise config --images next-portail)
+test "$resolue" = "$image"
+locale=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image")
+test "$locale" = "$image $plateforme"
+existant=$(compose_reprise ps --all -q next-portail)
+test -z "$existant"
+compose_reprise up -d --no-deps --no-build --pull never --wait --wait-timeout 120 next-portail
+conteneur=$(compose_reprise ps -q next-portail)
+case "$conteneur" in ''|*[!0-9a-f]*) exit 1 ;; esac
+test "${#conteneur}" -eq 64
+active=$(docker inspect --type container --format '{{.Image}}' "$conteneur")
+test "$active" = "$image"
+compose_reprise exec -T next-portail portal-start --health
 ```
 
 Pour une pile moderne, vérifiez également le document restauré.
 
 ```sh
-docker compose exec -T next-portail next-portal --check-config /appdata/config.yaml
+compose_reprise exec -T next-portail next-portal --check-config /appdata/config.yaml
 ```
 
 Confirmez l’image réellement utilisée, le mode et les montages. Contrôlez les liens et les périodes attendus sur les données fictives. Vérifiez le refus des routes privées et des méthodes d’écriture comme dans la [recette HTTP](../scripts/smoke.sh). Une sonde saine ne suffit pas à valider les sources. Contrôlez aussi le comportement sans API et après redémarrage. Vérifiez de nouveau le YAML et la pile à l’arrêt. La base peut évoluer après démarrage.
@@ -167,5 +196,5 @@ La [répétition de migration](../scripts/rehearse.sh) génère les données de 
 1. En cas de doute, identifiez le conteneur, l’image réellement active et le stockage monté. Vérifiez quel service reçoit les visites avant de rejouer une commande. Consignez l’heure et le dernier résultat connu.
 2. Arrêtez la pile à remplacer avec `docker compose stop next-portail`. Protégez ses données les plus récentes avec une **nouvelle sauvegarde** et un manifeste distinct, même si vous comptez revenir à l’ancienne version.
 3. Dans des emplacements libres, restaurez une **copie vérifiée** de la pile, des paramètres privés et du stockage associés à la même image immuable. Pour la première mise en service, utilisez la référence 0.4.0 vérifiée. Si la préparation de cette référence échoue, interrompez la bascule et préservez l’installation active. Ne présentez jamais une base plus récente à une ancienne image.
-4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Avant le démarrage, rétablissez les montages externes et vérifiez les adresses, les clés encore autorisées et leurs droits de lecture. Depuis la pile restaurée, démarrez avec `docker compose config --quiet && docker compose up -d --pull never --no-build`. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
-5. Contrôlez la version, `docker compose ps`, `portal-start --health`, l’accès prévu, les liens et les dates de mesure. Après remise en service, limitez les vérifications à des lectures légères. Recontrôlez les empreintes des sauvegardes préservées et gardez les deux générations jusqu’à validation de la reprise.
+4. Vérifiez l’identité de l’image, les paramètres privés, le port et les protections du proxy. Avant le démarrage, rétablissez les montages externes et vérifiez les adresses, les clés encore autorisées et leurs droits de lecture. Depuis la pile restaurée, [démarrez avec l’image sauvegardée](#démarrer-avec-limage-sauvegardée) en utilisant le contexte et le projet de destination vérifiés. En cas d’image absente ou d’empreinte incohérente, arrêtez la procédure.
+5. Contrôlez la version, `compose_reprise ps`, `portal-start --health`, l’accès prévu, les liens et les dates de mesure. Après remise en service, limitez les vérifications à des lectures légères. Recontrôlez les empreintes des sauvegardes préservées et gardez les deux générations jusqu’à validation de la reprise.
