@@ -10,6 +10,20 @@ import {registry, localImage, pushDigest, verifyNative, promote} from '../script
 
 const image = 'ghcr.io/mcflykid/next-portail';
 const hash = text => 'sha256:' + createHash('sha256').update(text).digest('hex');
+test('La reprise par empreinte reste indépendante de la migration du prototype',()=>{
+  const read=name=>JSON.parse(readFileSync(new URL('../scripts/'+name+'-release.json',import.meta.url)));
+  const rollback=read('rollback'),legacy=read('previous');
+  assert.equal(legacy.version,'0.1.0');
+  assert.equal(rollback.version,'0.4.0');
+  assert.equal(rollback.image,image);
+  assert.equal(rollback.revision,'eb01ccaf12a3c95e8620e0ef518012fa40f1046c');
+  assert.equal(rollback.digest,'sha256:baabd100d0a3e461fdbf79eca0531a66ad36008ef0993439ecc8fabf438aacf4');
+  assert.deepEqual(Object.keys(rollback.platforms).sort(),['amd64','arm64']);
+  for(const [arch,digest] of Object.entries(rollback.platforms)){
+    assert.match(digest,/^sha256:[0-9a-f]{64}$/);
+    assert.notEqual(digest,legacy.platforms[arch]);
+  }
+});
 const mediaType = 'application/vnd.oci.image.manifest.v1+json';
 const count = 11;
 const nativeManifest = label => ({
@@ -681,7 +695,7 @@ for (const [failure,diagnostic] of [
     t.after(()=>rmSync(dir,{recursive:true,force:true}));
     const script = join(dir,'promotion.mjs');
     copyFileSync(cli,script);
-    writeFileSync(join(dir,'previous-release.json'),JSON.stringify(previous));
+    writeFileSync(join(dir,'rollback-release.json'),JSON.stringify(previous));
     writeFileSync(join(dir,'release-source.mjs'),'export async function verifyRelease() { return true; }');
     const result = runCli('publish',{
       INDEX_METADATA:'synthetic.index', INDEX:JSON.stringify(proof()), CANDIDATE:candidate,

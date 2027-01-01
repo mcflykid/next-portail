@@ -272,7 +272,7 @@ async function main(mode, env, args) {
   }
   requireValid(['guard', 'native', 'publish'].includes(mode), 'Mode inconnu');
   requireValid(env.IMAGE === image && env.GITHUB_ACTOR && env.TOKEN, 'Contexte de publication absent');
-  const previous = JSON.parse(readFileSync(new URL('./previous-release.json', import.meta.url)));
+  const previous = JSON.parse(readFileSync(new URL('./rollback-release.json', import.meta.url)));
   const credentials = Buffer.from(env.GITHUB_ACTOR + ':' + env.TOKEN).toString('base64');
   const access = mode === 'publish' ? 'pull,push' : 'pull';
   const auth = await fetch('https://ghcr.io/token?service=ghcr.io&scope=repository:' + repository + ':' + access,
