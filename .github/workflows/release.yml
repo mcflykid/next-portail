@@ -120,6 +120,7 @@ jobs:
           sh scripts/smoke.sh "$candidate" "$tested"
           sh scripts/rotation.sh "$candidate" "$tested"
           sh scripts/rehearse.sh "$candidate" "$tested"
+          sh scripts/sonde.sh "$IMAGE:sonde-$STAGING" "$tested" "$ARCH" "$GITHUB_SHA" "$VERSION" "$RUNNER_TEMP/sonde"
           cat "$proof" >> "$GITHUB_OUTPUT"
       - name: Relire le rapport avant archivage
         env:

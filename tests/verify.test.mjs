@@ -184,6 +184,16 @@ case "$name $1" in
     test "$2" = --push
     release_step crochet 61 ;;
   'sh scripts/security.sh') release_step security 62 ;;
+  'sh scripts/sonde.sh')
+    arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
+    test "$#" = 7
+    test "$2" = "next-sonde:verify-$revision-$arch"
+    test "$3" = "$(proof_id)"
+    test "$4" = "$arch"
+    test "$5" = "$revision"
+    test "$6" = 0.2.0
+    test "$7" = "$(dirname "$7")/sonde-$arch"
+    release_step "sonde-$DOCKER_CONTEXT-$arch" 82 ;;
   'sh scripts/reference.sh')
     arch=$(basename "$DOCKER_DEFAULT_PLATFORM")
     release_step "référence-$DOCKER_CONTEXT-$arch" 63 ;;
@@ -678,10 +688,12 @@ const checks = [
   ['construction-amd64',68],['inspect-invité-amd64',70],['plateforme-amd64',69],
   ['save-amd64',71],['inventaire-invité-amd64',81],['id-invité-amd64',56],['identité-amd64',72],
   ['référence-invité-amd64',63],['smoke-invité-amd64',64],
-  ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['construction-arm64',68],['inspect-banc-fictif-arm64',70],
+  ['rotation-invité-amd64',64],['rehearse-invité-amd64',64],['sonde-invité-amd64',82],
+  ['construction-arm64',68],['inspect-banc-fictif-arm64',70],
   ['plateforme-arm64',69],['save-arm64',71],['inventaire-banc-fictif-arm64',81],['id-banc-fictif-arm64',56],['identité-arm64',72],
   ['référence-banc-fictif-arm64',63],['smoke-banc-fictif-arm64',64],
-  ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['head-final',67]
+  ['rotation-banc-fictif-arm64',64],['rehearse-banc-fictif-arm64',64],['sonde-banc-fictif-arm64',82],
+  ['head-final',67]
 ];
 const controls = result => [...result.trace.matchAll(/^contrôle (\S+)$/gm)].map(match=>match[1]);
 
@@ -957,7 +969,8 @@ for (const [file,task] of [['check','distribution'],['release','native']]) {
       'docker buildx build','docker image inspect "$candidate"',
       'docker image save','sh scripts/attest.sh','tested=$(sed','sh scripts/reference.sh',
       'sh scripts/smoke.sh "$candidate" "$tested"','sh scripts/rotation.sh "$candidate" "$tested"',
-      'sh scripts/rehearse.sh "$candidate" "$tested"'
+      'sh scripts/rehearse.sh "$candidate" "$tested"',
+      'sh scripts/sonde.sh', '"$tested" "$ARCH" "$GITHUB_SHA" "$VERSION"'
     ]);
     if(file==='check') assert.doesNotMatch(workflow,/packages: write|docker (login|push)|upload-artifact/);
     for(const action of workflow.matchAll(/uses: (?!\.\/)(\S+)/g)) assert.match(action[1],/@[a-f0-9]{40}$/);

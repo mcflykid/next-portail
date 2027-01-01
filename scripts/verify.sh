@@ -220,6 +220,8 @@ if [ "$release" = 1 ]; then
       sh scripts/smoke.sh "$image" "$tested"
       sh scripts/rotation.sh "$image" "$tested"
       sh scripts/rehearse.sh "$image" "$tested"
+      sh scripts/sonde.sh "next-sonde:verify-$revision-$arch" "$tested" "$arch" "$revision" "$version" \
+        "$evidence/sonde-$arch"
     )
   done
 fi
