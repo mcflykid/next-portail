@@ -184,3 +184,25 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   assert.equal(list.all().find(n=>n.tag==='img')?.src,src);
   assert(!list.all().some(n=>n.type==='file'));
 });
+
+test('Deux éclairages successifs gardent le formulaire et les nouvelles preuves de session',async t=>{
+  const first={...session,valeurs:{...session.valeurs,animation_fond:'balayage'},
+    revision:'z'.repeat(43),csrf:'e'.repeat(43)};
+  const second={...first,valeurs:{...first.valeurs,animation_fond:'circuit'}};
+  const {list,calls,find,submit}=await fixture(t,'https:',session,first,second);
+  const form=find('form');
+  for(const next of [first,second]){
+    const mode=next.valeurs.animation_fond;
+    const radio=list.all().find(n=>n.name==='animation_fond' && n.value===mode);
+    radio.checked=true;
+    radio.onchange();
+    form.onchange();
+    await submit();
+    assert.equal(JSON.parse(calls.at(-1).body).valeurs.animation_fond,mode);
+    assert(find('form')===form);
+    assert(list.all().find(n=>n.textContent==='Enregistrer').disabled);
+  }
+  assert.equal(calls.length,3);
+  assert.equal(JSON.parse(calls[2].body).revision,first.revision);
+  assert.equal(calls[2].headers['X-CSRF-Token'],first.csrf);
+});

@@ -456,19 +456,18 @@ async function proximity(page,settled) {
     for(const id of expected) assert.deepEqual(state[id].frame,rest[id].frame,id+' · cadre déplacé');
   };
   fixed(center);
-  const ratio=center.bookorbit.size/book.size;
-  assert(ratio>1.05 && ratio<1.17,'Le logo survolé doit se détacher sans sortir de sa zone');
+  assert.equal(center.bookorbit.size,book.size,'Le logo survolé reste à sa taille de repos');
   assert.equal(center.bookorbit.fill,book.fill);
   // BookOrbit termine le rayon de trois cases. Son voisin est sur le second anneau.
   const adjacent=book.step*(3*.989501-2*.993349);
   const side=Object.keys(rest).find(id=>rest[id].size>0 && Math.abs(rest[id].y-book.y)<1 &&
     Math.abs(Math.abs(rest[id].x-book.x)-adjacent)<1);
-  assert(side && center[side].size>rest[side].size && center[side].size<rest[side].size*1.04,
-    'Le voisin doit réagir beaucoup moins que la cible');
+  assert(side && center[side].size===rest[side].size,'Le voisin garde sa taille de repos');
   await page.mouse.move(book.x+.38*(rest[side].x-book.x),book.y);
   const edge=await snapshot();
   fixed(edge);
-  assert(edge[side].size>center[side].size && edge.bookorbit.size<center.bookorbit.size);
+  assert.equal(edge[side].size,rest[side].size);
+  assert.equal(edge.bookorbit.size,book.size);
   for(const [id,p] of Object.entries(rest)) {
     if(Math.hypot(p.x-book.x,p.y-book.y)<=2.1*book.step) continue;
     assert.equal(edge[id].size,p.size);

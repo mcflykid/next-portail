@@ -53,7 +53,7 @@ async function fixture(status=200,open=true,decor=null) {
   function readPortal(){
     const lines=state.ids.map(id=>{
       const spec={name:id,url:'https://example.invalid/',access:'web',icon:'test.svg'};
-      if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune'}};
+      if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune',animation_fond:state.mode||'pulse'}};
       return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
     });
     return {value:'catalog-v1\n'+lines.join('\n')};
@@ -83,7 +83,7 @@ async function fixture(status=200,open=true,decor=null) {
     }
     assert.equal(tiles[0].dataset.key,'ram');
   }
-  return {state,body,dialog,session,unlock,close,swap,tiles,check:api.checkModules,
+  return {state,body,dialog,apply:mode=>window.dispatchEvent(new CustomEvent('portal-appearance',{detail:{animation_fond:mode}})),session,unlock,close,swap,tiles,check:api.checkModules,
     confirm:()=>api.enregistrer(plan,plan),
     leave:()=>window.dispatchEvent(new Event('pagehide')),
     cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
@@ -283,4 +283,34 @@ test('Seedbox utilise le logo personnel de C411 affiché sans changer de destina
     '/modules/c411/custom-fedcba9876543210.png');
   assert.equal(service.url,'https://seedbox.example.invalid/');
   assert.equal(service.customIcon,undefined);
+});
+
+test('Le catalogue confirme le seul éclairage enregistré sans recharger au retour',async()=>{
+  for(const early of [false,true]){
+    const f=await fixture();
+    f.state.mode='circuit';
+    if(early)await f.check();
+    f.apply('circuit');
+    if(!early)await f.check();
+    f.dialog.open=false;
+    f.close();
+    assert.equal(f.state.reloads,0);
+    f.state.version++;
+    await f.check();
+    assert.equal(f.state.reloads,1);
+  }
+});
+test('Une publication tardive ne remplace pas le dernier éclairage confirmé',async()=>{
+  const f=await fixture(200,false);
+  f.apply('balayage');
+  await f.check();
+  f.state.mode='balayage';
+  f.apply('circuit');
+  await f.check();
+  f.state.mode='circuit';
+  await f.check();
+  assert.equal(f.state.reloads,0);
+  f.state.mode='pulse';
+  await f.check();
+  assert.equal(f.state.reloads,1);
 });

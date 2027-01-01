@@ -308,6 +308,16 @@ export function detailView({list, signal, content}) {
         ? 'Saisissez un titre valide de 120 caractères maximum.'
         : 'Saisissez des pourcentages entiers de 0 à 100, avec un seuil critique supérieur à l’avertissement.';
     }
+    // Un changement de lumière seul garde le formulaire et le défilement.
+    // Employer la nouvelle révision et le nouveau délai pour la suite.
+    function keepLight(data,start) {
+      if (next.animation_fond === valeurs.animation_fond ||
+          Object.keys(next).some(k=>next[k]!==data.valeurs[k] || (k!=='animation_fond' && next[k]!==valeurs[k]))) return false;
+      ({valeurs,revision,csrf,reste_ms}=data);
+      debut=start;
+      updateSave();
+      return true;
+    }
     form.oninput = updateSave;
     form.onchange = updateSave;
     form.onsubmit = event => {
@@ -315,12 +325,13 @@ export function detailView({list, signal, content}) {
       const patch = changes();
       if (!patch) return updateSave();
       if (!busy && !save.disabled) request('PATCH','',JSON.stringify(patch),csrf,
-        patch.affichage ? 'Réglages enregistrés. Actualisez le portail après la mise à jour des modules.' : '',!!patch.valeurs);
+        patch.affichage ? 'Réglages enregistrés. Actualisez le portail après la mise à jour des modules.' : '',!!patch.valeurs,
+        patch.valeurs && !patch.affichage && !patch.seuils_alertes ? keepLight : null);
     };
     form.querySelector('input:checked').focus({preventScroll:true});
   }
 
-  async function request(method, route = '', payload, csrf, notice = '', appearanceChanged = false) {
+  async function request(method, route = '', payload, csrf, notice = '', appearanceChanged = false, keep) {
     if (busy || signal.aborted) return;
     // En HTTP, seul le GET anonyme du diagnostic « accès non configuré » est utile.
     const secure = https();
@@ -363,7 +374,15 @@ export function detailView({list, signal, content}) {
       return request('GET','',undefined,undefined,'Les réglages ont changé. Vérifiez les valeurs actualisées.');
     }
     if (!data || !delai(data.reste_ms,debut)) return help(false);
-    if (method === 'PATCH' && appearanceChanged) apply(data.valeurs);
+    if (method === 'PATCH' && appearanceChanged) {
+      const stamp=reperePublic(result);
+      if(stamp)repere=stamp;
+      apply(data.valeurs);
+      if (keep?.(data,debut)) {
+        status.textContent='Réglages enregistrés.';
+        return;
+      }
+    }
     appearance(data,notice || (method === 'PATCH' ? 'Réglages enregistrés.' : ''),debut);
   }
   signal.addEventListener('abort',() => {
