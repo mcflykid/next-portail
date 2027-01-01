@@ -11,6 +11,7 @@ test -x "$bin/cargo-audit" && test -x "$bin/gitleaks" || {
   exit 1
 }
 "$bin/cargo-audit" audit --deny warnings --file Cargo.lock
+"$bin/cargo-audit" audit --deny warnings --no-fetch --file sonde/Cargo.lock
 npm audit --audit-level=low --include=dev
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/next-scan.XXXXXXXX")

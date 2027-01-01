@@ -929,6 +929,12 @@ test('aucune exception sur un parcours obligatoire ou sur la fabrication des ima
   ]) assert.throws(()=>diagnosticBlock(mutated));
 });
 
+test('sécurité · les deux inventaires Rust sont audités sur la même base',()=>{
+  const script=fs.readFileSync('scripts/security.sh','utf8');
+  inOrder(script,['cargo-audit" audit --deny warnings --file Cargo.lock',
+    'cargo-audit" audit --deny warnings --no-fetch --file sonde/Cargo.lock','npm audit']);
+});
+
 test('la distribution et la publication exigent les deux contrôles navigateur',()=>{
   const workflow=fs.readFileSync('.github/workflows/check.yml','utf8');
   const linux=job(workflow,'source'),compatibility=diagnosticBlock(workflow);
