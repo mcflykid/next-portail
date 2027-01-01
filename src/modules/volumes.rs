@@ -325,7 +325,13 @@ pub fn read(ctx: &Context) -> Result<Value> {
     let raid = [md.state, raid]
         .into_iter()
         .max_by_key(|s| severity(*s))
-        .flatten();
+        .flatten()
+        .or_else(|| {
+            disks
+                .iter()
+                .any(|disk| disk["ok"].is_boolean())
+                .then_some("unknown")
+        });
     let mut fields = json!({"raid":raid,"disks":disks,"operation":md.operation});
     if ctx.owns("volumes", "storage") {
         fields["storage"] = storage(ctx, &snapshot);

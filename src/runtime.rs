@@ -1127,6 +1127,73 @@ mod tests {
     }
 
     #[test]
+    fn smart_without_array_keeps_disk_health_independent() {
+        for (smart, array, expected_array, expected_ok) in [
+            ("FAILED", false, Some("unknown"), Some(false)),
+            ("PASSED", false, Some("unknown"), Some(true)),
+            ("UNKNOWN", false, None, None),
+            ("", false, None, None),
+            ("PASSED", true, Some("healthy"), Some(true)),
+        ] {
+            let at = 1200;
+            let mut ctx = Context::mock(at, move |service, path| {
+                assert_eq!(service, "beszel");
+                assert!(path.contains("/smart_devices/"));
+                let mut items = Vec::new();
+                if !smart.is_empty() {
+                    items.push(json!({"id":"disk","name":"sda","type":"sat","state":smart}));
+                }
+                if array {
+                    items.push(json!({"id":"array","type":"mdraid","state":"PASSED",
+                        "attributes":[{"n":"ArrayState","rs":"clean"}]}));
+                }
+                let total = items.len();
+                Ok(
+                    json!({"page":1,"perPage":100,"totalPages":usize::from(total > 0),
+                    "totalItems":total,"items":items})
+                    .to_string()
+                    .into_bytes(),
+                )
+            });
+            let mut settings =
+                crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+            settings.modules = ["raid", "alerts"]
+                .into_iter()
+                .map(crate::settings::Module::new)
+                .collect();
+            settings.alertes.confirmation_s = 60;
+            ctx.settings = Some(Arc::new(settings));
+            ctx.active = Some(Arc::new(["raid".to_owned(), "alerts".to_owned()].into()));
+            ctx.cache_put("system_sample", json!({"query":"test","stats":{}}), 20);
+            ctx.cache_put("beszel_token", json!("test"), 20);
+
+            let reading = crate::modules::raid::read(&ctx, "volumes").unwrap();
+            let report = |stamp, previous: &Value| {
+                let mut frame = reading.clone();
+                frame["timestamp"] = json!(stamp);
+                frame["observed"] = json!({"volumes":stamp,"raid":stamp});
+                let mut public = crate::public::project(&ctx, &frame);
+                public["status"] = statuses(&ctx, &frame, &Dates::new(), stamp);
+                assert_eq!(public["raid"].as_str(), expected_array);
+                assert_eq!(public["disks"][0]["ok"].as_bool(), expected_ok);
+                assert!(public["disks"][0]["device"].is_null());
+                if !array && expected_ok.is_some() {
+                    assert_eq!(public["status"]["raid"]["state"], "partial");
+                }
+                crate::report::build(&public, ctx.settings.as_ref().unwrap(), previous)
+            };
+            let first = report(at, &Value::Null);
+            let second = report(at + 60, &first);
+            if expected_ok == Some(false) {
+                assert_eq!(second["report"]["level"], "critical");
+                assert_eq!(second["events"][0]["code"], "smart");
+            } else {
+                assert_eq!(second["events"], json!([]));
+            }
+        }
+    }
+
+    #[test]
     fn a_valid_storage_report_is_not_proof_of_a_raid_reading() {
         let mut ctx = active();
         let settings = Arc::make_mut(ctx.settings.as_mut().unwrap());
