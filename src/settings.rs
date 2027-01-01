@@ -589,8 +589,12 @@ impl Settings {
             "image_fond",
         )?;
         check(color(&a.accent), &appearance, "accent")?;
-        check(a.flou_px <= 64, &appearance, "flou_px")?;
-        check(a.espacement_px <= 64, &appearance, "espacement_px")?;
+        check(a.flou_px <= MAX_STYLE_PX, &appearance, "flou_px")?;
+        check(
+            a.espacement_px <= MAX_STYLE_PX,
+            &appearance,
+            "espacement_px",
+        )?;
 
         let mut categories = BTreeSet::new();
         let mut ranks = BTreeSet::new();
@@ -737,7 +741,9 @@ pub(crate) fn label(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 120 && !value.chars().any(char::is_control)
 }
 
-fn color(value: &str) -> bool {
+pub(crate) const MAX_STYLE_PX: u8 = 64;
+
+pub(crate) fn color(value: &str) -> bool {
     value.len() == 7
         && value.starts_with('#')
         && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)

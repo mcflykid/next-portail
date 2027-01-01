@@ -58,6 +58,14 @@ struct Appearance {
     titre: Option<String>,
     #[serde(default, deserialize_with = "present")]
     theme: Option<Theme>,
+    #[serde(default, deserialize_with = "present")]
+    fond: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    accent: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    flou_px: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
+    espacement_px: Option<u8>,
     #[serde(deserialize_with = "choice")]
     matiere_fond: BackgroundMaterial,
     #[serde(deserialize_with = "choice")]
@@ -171,6 +179,7 @@ impl View {
     pub fn appearance(&self) -> Value {
         let a = &self.settings.apparence;
         json!({"titre":a.titre,"theme":a.theme,"matiere_fond":a.matiere_fond,"animation_fond":a.animation_fond,
+            "fond":a.fond,"accent":a.accent,"flou_px":a.flou_px,"espacement_px":a.espacement_px,
             "animations":a.animations,"couleur_lueur":a.couleur_lueur,"theme_decor":self.selected()})
     }
 
@@ -278,6 +287,28 @@ impl View {
             }
             if let Some(theme) = changes.theme {
                 appearance.theme = theme;
+            }
+            for (field, change) in [
+                (&mut appearance.fond, changes.fond),
+                (&mut appearance.accent, changes.accent),
+            ] {
+                if let Some(color) = change {
+                    if !crate::settings::color(&color) {
+                        return Err(Refusal::Invalid);
+                    }
+                    *field = color;
+                }
+            }
+            for (field, change) in [
+                (&mut appearance.flou_px, changes.flou_px),
+                (&mut appearance.espacement_px, changes.espacement_px),
+            ] {
+                if let Some(px) = change {
+                    if px > crate::settings::MAX_STYLE_PX {
+                        return Err(Refusal::Invalid);
+                    }
+                    *field = px;
+                }
             }
             appearance.matiere_fond = changes.matiere_fond;
             appearance.animation_fond = changes.animation_fond;

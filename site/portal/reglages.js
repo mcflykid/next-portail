@@ -12,6 +12,10 @@ const glows = {jaune:'Jaune', bleu:'Bleu', rouge:'Rouge', vert:'Vert'};
 const measures = {cpu:'CPU',ram:'RAM',stockage:'Stockage'};
 const fixed = new Set(['clock','settings','alerts','weather','cpu','ram','storage','raid','additions']);
 const base = '/api/reglages';
+const validColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+const validPixels = value => Number.isInteger(value) && value>=0 && value<=64;
+const validStyle = ({fond,accent,flou_px,espacement_px}) =>
+  validColor(fond) && validColor(accent) && validPixels(flou_px) && validPixels(espacement_px);
 
 function validThreshold(row) {
   return row && Object.hasOwn(measures,row.mesure) &&
@@ -56,8 +60,10 @@ export function forPatch(valeurs,choixExplicite) {
 }
 export function validate(data) {
   const values = data?.valeurs;
-  if (!opaque(data?.revision) || !opaque(data.csrf) || !values || ![5,7].includes(Object.keys(values).length) ||
-      (Object.keys(values).length === 7 && (!validTitle(values.titre) || !['auto','clair','sombre'].includes(values.theme))) ||
+  const count = values && Object.keys(values).length;
+  if (!opaque(data?.revision) || !opaque(data.csrf) || ![5,7,11].includes(count) ||
+      (count === 11 && !validStyle(values)) ||
+      (count >= 7 && (!validTitle(values.titre) || !['auto','clair','sombre'].includes(values.theme))) ||
       (Object.hasOwn(data,'raid_declare') && typeof data.raid_declare !== 'boolean') ||
       !valide(data) || !Number.isInteger(data.reste_ms) || data.reste_ms<1 || data.reste_ms>300000 ||
       typeof values.couleur_lueur !== 'string' || !Object.hasOwn(glows, values.couleur_lueur) ||
@@ -78,9 +84,9 @@ export function validate(data) {
     thresholds,raidDeclare:data.raid_declare,csrf:data.csrf,revision:data.revision,reste_ms:data.reste_ms};
 }
 
-function apply({matiere_fond,animation_fond,couleur_lueur,theme_decor,animations,titre}) {
-  const detail = {matiere_fond,animation_fond,couleur_lueur,theme_decor,animations};
-  if (titre !== undefined) detail.titre = titre;
+function apply(valeurs) {
+  const detail = {...valeurs};
+  delete detail.theme;
   window.dispatchEvent(new CustomEvent('portal-appearance',{detail}));
 }
 
@@ -217,6 +223,27 @@ export function detailView({list, signal, content}) {
     enabled.setAttribute('role','switch');
     enabled.checked = next.animations;
     enabled.onchange = () => {next.animations = enabled.checked};
+    const styles = Object.hasOwn(next,'fond');
+    if (styles) {
+      function pair(type,labels) {
+        const row = node(appearanceSection,'div','reg-pair');
+        for (const [key,label] of Object.entries(labels)) {
+          const field = node(row,'label','reg-field',label);
+          const input = node(field,'input');
+          input.type = type;
+          input.name = key;
+          input.required = true;
+          if (type === 'number') Object.assign(input,{min:'0',max:'64',step:'1'});
+          input.value = String(next[key]);
+          input.oninput = () => {
+            next[key] = type === 'number' ? input.valueAsNumber : input.value;
+            updateSave();
+          };
+        }
+      }
+      pair('color',{fond:'Fond',accent:'Accent des commandes'});
+      pair('number',{flou_px:'Flou (px)',espacement_px:'Espacement (px)'});
+    }
     const edit = action(appearanceSection,'Déverrouiller la grille',()=>{
       if(busy)return;
       if(!changes()) return updateSave();
@@ -262,7 +289,7 @@ export function detailView({list, signal, content}) {
     save.type = 'submit';
     save.disabled = true;
     function changes() {
-      if (Object.hasOwn(next,'titre') && !validTitle(next.titre)) return null;
+      if ((styles && !validStyle(next)) || (Object.hasOwn(next,'titre') && !validTitle(next.titre))) return null;
       const patch = {revision};
       if (Object.keys(next).some(k => next[k] !== valeurs[k])) patch.valeurs = forPatch(next,choixExplicite);
       const updates = [];
@@ -279,6 +306,7 @@ export function detailView({list, signal, content}) {
       save.disabled = !patch || Object.keys(patch).length === 1;
       status.textContent = patch ? '' : Object.hasOwn(next,'titre') && !validTitle(next.titre)
         ? 'Saisissez un titre valide de 120 caractères maximum.'
+        : styles && !validStyle(next) ? 'Choisissez deux couleurs et des valeurs entières de 0 à 64 px.'
         : 'Saisissez des pourcentages entiers de 0 à 100, avec un seuil critique supérieur à l’avertissement.';
     }
     // Un changement de lumière seul garde le formulaire et le défilement.

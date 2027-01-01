@@ -323,6 +323,10 @@ fn settings_sections_share_session_revision_and_atomic_write() {
     let mut appearance = values();
     appearance["titre"] = json!("Portail test");
     appearance["theme"] = json!("clair");
+    appearance["fond"] = json!("#001A29");
+    appearance["accent"] = json!("#ccc099");
+    appearance["flou_px"] = json!(0);
+    appearance["espacement_px"] = json!(64);
     let mut body = json!({"revision":view["revision"],"valeurs":appearance,
         "affichage":[{"id":"plex","afficher":false}],
         "seuils_alertes":[{"mesure":"cpu","avertissement":75,"critique":90}]});
@@ -373,6 +377,13 @@ fn settings_sections_share_session_revision_and_atomic_write() {
     assert_eq!(result.status, 200);
     let saved = crate::appdata::validate(&fs::read(path).unwrap()).unwrap();
     assert_eq!(saved.apparence.titre, "Portail test");
+    assert_eq!(saved.apparence.fond, "#001A29");
+    assert_eq!(saved.apparence.accent, "#ccc099");
+    assert_eq!(saved.apparence.flou_px, 0);
+    assert_eq!(saved.apparence.espacement_px, 64);
+    for field in ["fond", "accent", "flou_px", "espacement_px"] {
+        assert_eq!(result.body["valeurs"][field], appearance[field]);
+    }
     assert_eq!(saved.alertes.seuils[0].critique, 90);
     assert!(saved.alertes.canaux.is_empty());
     assert!(

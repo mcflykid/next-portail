@@ -171,6 +171,7 @@ dialog[open][data-module=settings]:has(.reg-appearance) {height:min(746px,92svh)
 .reg-appearance section {display:grid;gap:14px;min-width:0}
 .reg-appearance h3 {margin:0;color:var(--gold);font-size:17px}
 .reg-appearance p {margin:0;color:#c1cada}
-.reg-thresholds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.reg-thresholds .reg-field {min-width:0;font-size:13px}
+.reg-pair,.reg-thresholds {display:grid;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.reg-pair .reg-field,.reg-thresholds .reg-field {min-width:0;font-size:13px}
+.reg-pair input[type=color] {padding:5px;cursor:pointer}
 .reg-field input {box-sizing:border-box;min-width:0}

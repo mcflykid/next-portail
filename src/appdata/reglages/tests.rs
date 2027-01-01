@@ -151,8 +151,16 @@ fn a_move_persists_both_arrays_and_never_touches_clock_or_a_reserved_slot() {
         json!({"positions":positions,"libres":[1,9,14,28,32],"revision":rev,"valeurs":input});
     let next = current.change(&request(both), &cat).unwrap();
     let stored = read(&next, &cat).private();
-    input["titre"] = old["valeurs"]["titre"].clone();
-    input["theme"] = old["valeurs"]["theme"].clone();
+    for key in [
+        "titre",
+        "theme",
+        "fond",
+        "accent",
+        "flou_px",
+        "espacement_px",
+    ] {
+        input[key] = old["valeurs"][key].clone();
+    }
     assert_eq!(stored["valeurs"], input);
     assert_eq!(stored["libres"], json!([1, 9, 14, 28, 32]));
     assert_eq!(stored["positions"][6], "ram");
@@ -195,6 +203,16 @@ fn patch_rejects_partial_ambiguous_or_unrelated_changes() {
         ("theme_decor", json!("inconnu")),
         ("theme_decor", Value::Null),
         ("canaux", json!([])),
+        ("fond", json!("url(https://example.invalid/)")),
+        ("accent", json!("#FAZB12")),
+        ("accent", json!("#ffffff00")),
+        ("accent", Value::Null),
+        ("flou_px", json!(65)),
+        ("flou_px", json!("0")),
+        ("espacement_px", json!(-1)),
+        ("espacement_px", json!(2.5)),
+        ("espacement_px", json!(65)),
+        ("image_fond", json!("essai.png")),
     ] {
         let mut bad = values();
         bad[name] = value;

@@ -9,6 +9,20 @@ export const categories=[];
 export const shortcuts=[];
 export let samplePlayers=false;
 
+function applyStyle(settings) {
+  if(typeof settings.titre==='string' && settings.titre.trim()) {
+    document.title=settings.titre;
+  }
+  if(color(settings.fond)) root.style.setProperty('--bg',settings.fond);
+  if(color(settings.accent)) root.style.setProperty('--accent',settings.accent);
+  for(const [field,variable] of [['flou_px','--blur'],['espacement_px','--spacing']]) {
+    const px=settings[field];
+    if(Number.isInteger(px) && px>=0 && px<=64) root.style.setProperty(variable,px+'px');
+  }
+  if(settings.animations===true) delete root.dataset.motion;
+  if(settings.animations===false) root.dataset.motion='off';
+}
+
 export function configure(catalog,decor) {
   const clock=catalog.find(m=>m.id==='clock');
   const view=clock?.interface;
@@ -18,18 +32,7 @@ export function configure(catalog,decor) {
   // La grille autorise déjà le nouveau thème pendant la publication du catalogue.
   if(decor!==undefined)settings={...settings,theme_decor:decor};
   appliquerDecor(settings?.theme_decor===undefined?'espace':settings.theme_decor);
-  if(settings) {
-    if(typeof settings.titre==='string' && settings.titre.trim()) {
-      document.title=settings.titre;
-    }
-    if(color(settings.fond)) root.style.setProperty('--bg',settings.fond);
-    if(color(settings.accent)) root.style.setProperty('--accent',settings.accent);
-    for(const [field,variable] of [['flou_px','--blur'],['espacement_px','--spacing']]) {
-      const px=settings[field];
-      if(Number.isInteger(px) && px>=0 && px<=64) root.style.setProperty(variable,px+'px');
-    }
-    if(settings.animations===false) root.dataset.motion='off';
-  }
+  if(settings) applyStyle(settings);
   const photo=clock?.background && '/modules/clock/'+clock.background;
   const preview=view?.apercu_matieres===true && !photo;
   // En démo uniquement, comparer les fonds sans toucher au YAML ni aux cartes.
@@ -55,10 +58,8 @@ export function configure(catalog,decor) {
   if(preview) window.addEventListener('hashchange',background);
   window.addEventListener('portal-appearance',({detail})=>{
     if(!detail || typeof detail!=='object') return;
-    if(detail.animations===false) root.dataset.motion='off';
-    else if(detail.animations===true) delete root.dataset.motion;
+    applyStyle(detail);
     settings={...settings,...detail};
-    if (typeof detail.titre === 'string' && detail.titre.trim()) document.title = detail.titre;
     appliquerDecor(settings.theme_decor);
     background();
   });

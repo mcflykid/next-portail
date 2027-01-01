@@ -208,6 +208,39 @@ test('Le titre validé passe à chaud, un logo extérieur et les champs secrets 
   assert(!list.all().some(n=>n.type==='file'));
 });
 
+test('les couleurs et les dimensions du YAML sont bornées et appliquées en une seule fois',async t=>{
+  const valeurs={...session.valeurs,titre:'Portail',theme:'sombre',
+    fond:'#abcdef',accent:'#123ABC',flou_px:10,espacement_px:8};
+  const data={...session,valeurs};
+  for(const bad of [{accent:'#fff'},{fond:'transparent'},{flou_px:65},{flou_px:null},
+      {espacement_px:-1},{espacement_px:1.2},{espacement_px:'20'},{image_fond:'image.png'}]){
+    assert.throws(()=>validate({...data,valeurs:{...valeurs,...bad}}));
+  }
+  const styles={fond:'#102938',accent:'#bcdeac',flou_px:0,espacement_px:64};
+  const after={...data,valeurs:{...valeurs,...styles}};
+  const {list,calls,submit}=await fixture(t,'https:',data,after);
+  const fields=key=>list.all().find(n=>n.name===key);
+  let emitted;
+  window.addEventListener('portal-appearance',e=>emitted=e.detail);
+  assert.equal(fields('fond')?.type,'color');
+  for(const value of ['','1.25','-1','65']){
+    const field=fields('espacement_px');
+    field.value=value;
+    field.oninput();
+    await submit();
+    assert.equal(calls.length,1);
+  }
+  for(const [key,value] of Object.entries(styles)){
+    const input=fields(key);
+    input.value=String(value);
+    input.oninput();
+  }
+  await submit();
+  assert.equal(calls.length,2);
+  assert.deepEqual(JSON.parse(calls[1].body),{revision:data.revision,valeurs:forPatch(after.valeurs,false)});
+  for(const [key,value] of Object.entries(styles))assert.equal(emitted[key],value);
+});
+
 test('Deux éclairages successifs gardent le formulaire et les nouvelles preuves de session',async t=>{
   const first={...session,valeurs:{...session.valeurs,animation_fond:'balayage'},
     revision:'z'.repeat(43),csrf:'e'.repeat(43)};
