@@ -64,17 +64,19 @@ pub(crate) enum Brand {
     Next,
 }
 
-// Les images personnelles priment sur la variante animée. Une image présente
-// mais inutilisable ne vaut jamais consentement à l'animation.
+// Seule l'absence de personnalisation active la marque par défaut.
+// Un fichier illisible ou rejeté conserve le repli neutre.
 pub(crate) fn brand(appdata: &Path) -> Option<Brand> {
+    let absent = |name: &str| {
+        appdata
+            .join(name)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
     let mut supplied = false;
     for ext in ["webp", "png"] {
         let name = format!("logo.{ext}");
-        if appdata
-            .join(&name)
-            .symlink_metadata()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
+        if absent(&name) {
             continue;
         }
         supplied = true;
@@ -86,6 +88,9 @@ pub(crate) fn brand(appdata: &Path) -> Option<Brand> {
     }
     if supplied {
         return None;
+    }
+    if absent("logo.next") {
+        return Some(Brand::Next);
     }
     verified(appdata, "", "logo.next", 13, |bytes| {
         (bytes == b"next-portail" || bytes == b"next-portail\n").then_some(Brand::Next)

@@ -137,7 +137,7 @@ Pour annuler les modifications, interrompez les éditions, sauvegardez le fichie
 
 La grille compte **37 positions** en sept rangées de 4, 5, 6, 7, 6, 5 et 4 cases. Sur téléphone en portrait, les mêmes positions suivent neuf rangées. L’horloge reste au centre. En mode géré, Soleil prend la place de l’ancien cadran RAM. Lune et Ce soir suivent les deux premières des cinq positions libres. Les trois autres et les réservations des modules absents gardent leur décor.
 
-**Apparence** affiche un aperçu de la signature publique située hors des 37 cases. Déposez dans AppData une image fixe `logo.webp` ou `logo.png`, limitée à 1 Mio et 1 024 pixels par côté. Seule la copie PNG réencodée est servie. Sans ces fichiers, le marqueur `logo.next` contenant `next-portail` active la variante à l’abeille. Retirez les trois fichiers pour retrouver « Votre logo ici ».
+La signature **NEXT PORTAIL** et son abeille apparaissent par défaut en haut à gauche, hors des 37 cases. Pour la remplacer, déposez dans AppData un `logo.webp` ou `logo.png` fixe de 1 Mio au maximum et de 1 024 pixels par côté au plus. Le Portail essaie le WebP en premier et ne publie que les pixels réencodés en PNG. Si toutes les images fournies sont invalides, une signature neutre les remplace. Retirez les fichiers pour revenir à l’abeille. Le marqueur `logo.next` contenant `next-portail` utilisé en 0.5.0 reste accepté.
 
 **Alertes** permet d’ajuster les seuils CPU, RAM et stockage déjà déclarés. Choisissez des pourcentages entiers de 0 à 100. Le seuil critique doit dépasser l’avertissement. Les canaux et identifiants restent hors de l’écran.
 

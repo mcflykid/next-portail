@@ -214,7 +214,7 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
 }
 
 #[test]
-fn portal_logo_is_opt_in_static_for_personal_files_and_revocable() {
+fn portal_logo_defaults_to_next_and_personal_files_remain_revocable() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
@@ -227,7 +227,8 @@ fn portal_logo_is_opt_in_static_for_personal_files_and_revocable() {
     engine.install(Path::new("site")).unwrap();
     engine.once(Path::new("site/modules")).unwrap();
     let initial = read(&live, "clock");
-    assert!(initial.get("brand").is_none());
+    assert_eq!(initial["brand"], "next");
+    assert!(!app.join("logo.next").exists());
     let marker = app.join("logo.next");
     fs::write(&marker, "next-portail\n").unwrap();
     scan(&mut engine);
@@ -240,7 +241,7 @@ fn portal_logo_is_opt_in_static_for_personal_files_and_revocable() {
         .unwrap();
     let projected: Value = serde_json::from_slice(&STANDARD.decode(encoded).unwrap()).unwrap();
     assert_eq!(projected, animated);
-    assert_ne!(animated["revision"], initial["revision"]);
+    assert_eq!(animated, initial);
     let png = app.join("logo.png");
     let webp = app.join("logo.webp");
     image::RgbImage::new(8, 8).save(&png).unwrap();
@@ -271,20 +272,22 @@ fn portal_logo_is_opt_in_static_for_personal_files_and_revocable() {
     fs::write(&png, b"false-png").unwrap();
     scan(&mut engine);
     assert!(!path.exists());
-    assert_eq!(read(&live, "clock"), initial);
+    let neutral = read(&live, "clock");
+    assert!(neutral.get("brand").is_none());
+    assert_ne!(neutral["revision"], initial["revision"]);
     fs::remove_file(&png).unwrap();
     fs::write(&marker, b"unrecognized").unwrap();
     scan(&mut engine);
-    assert_eq!(read(&live, "clock"), initial);
+    assert_eq!(read(&live, "clock"), neutral);
     let private = app.join("private.png");
     image::RgbImage::new(8, 8).save(&private).unwrap();
     symlink(&private, &png).unwrap();
     scan(&mut engine);
-    assert_eq!(read(&live, "clock"), initial);
+    assert_eq!(read(&live, "clock"), neutral);
     fs::remove_file(&png).unwrap();
     fs::hard_link(&private, &png).unwrap();
     scan(&mut engine);
-    assert_eq!(read(&live, "clock"), initial);
+    assert_eq!(read(&live, "clock"), neutral);
     fs::remove_file(&png).unwrap();
     fs::remove_file(&marker).unwrap();
     scan(&mut engine);

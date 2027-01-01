@@ -258,7 +258,7 @@ fn project(
             return Err("read");
         }
     }
-    if !personal.is_empty()
+    if (id == "clock" || !personal.is_empty())
         && let (Some(root), Some(settings)) = (&ctx.appdata, &ctx.settings)
     {
         let artwork = if id == "clock" {

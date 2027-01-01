@@ -22,7 +22,7 @@
 # valide remplace entièrement la matière et son éclairage.
 # La signature publique utilise appdata/logo.webp ou appdata/logo.png.
 # Choisissez une image fixe de 1 Mio et 1 024 pixels par côté au maximum.
-# Sans image, appdata/logo.next contenant next-portail active la variante animée.
+# Sans fichier personnel, la signature Next et son abeille sont intégrées.
 # Une icône personnelle dans appdata/icons/ porte l’id du module,
 # par exemple plex.svg, plex.png ou plex.webp, dans cet ordre de priorité.
 # Les images acceptées sont visibles par tous les visiteurs du portail.
