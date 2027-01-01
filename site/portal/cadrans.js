@@ -132,11 +132,17 @@ export function energyWeek(data,now,zone){
   const sum=days.reduce((a,b)=>a+b,0);
   if(!Number.isSafeInteger(sum))return missing;
   const value=sum>0 && sum<100?'< 0,1':(sum/1000).toFixed(1).replace('.',',');
-  return {value,days,date:range.formatRange(last-6*86400000,last).replaceAll(/\s+/gu,' ')};
+  const first=last-6*86400000;
+  const date=range.formatRange(first,last).replaceAll(/\s+/gu,' ');
+  // Entre deux mois, garder la période complète pour le lecteur d’écran.
+  const start=new Date(first).toISOString().slice(0,10);
+  const short=iso=>iso.slice(8)+'/'+iso.slice(5,7);
+  const period=start.slice(0,7)===end.slice(0,7)?date:short(start)+'–'+short(end);
+  return {value,days,date,period};
 }
 
 export function energy(button,data,now,zone){
-  const {value,date,days}=energyWeek(data,now,zone);
+  const {value,date,period=date,days}=energyWeek(data,now,zone);
   const max=Math.max(1,...days);
   let chart='',points=[];
   function flush(){
@@ -157,7 +163,7 @@ export function energy(button,data,now,zone){
 <text x="34" y="66" font-size="${Math.min(21,87/value.length)}" letter-spacing="-1">${escapeText(value)}</text>
 <text x="34" y="77" font-size="9">kWh</text>${chart}
 <text x="55" y="91" font-size="10.5">7 jours</text>
-<text x="55" y="102" font-size="8.6">${escapeText(date)}</text>
+<text x="55" y="102" font-size="8.6">${escapeText(period)}</text>
 </g></svg>`);
 }
 

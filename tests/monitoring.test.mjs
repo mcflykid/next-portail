@@ -514,6 +514,24 @@ test('Électricité • minuit conserve les six jours communs sans publier un to
   }
 });
 
+test('Électricité • la période tient dans le bas du cadran en gardant la date accessible',()=>{
+  const read=end=>{
+    const now=Date.parse(end+'T23:40:00Z'),at=now/1000;
+    return energyWeek({timestamp:at,observed:{myelectricaldata:at},
+      myelectricaldata:{end,days:[100,100,100,100,100,100,400]}},now,'Europe/Paris');
+  };
+  const winter=read('2027-01-01');
+  assert.equal(winter.value,'1,0');
+  assert.equal(winter.period,'26/12–01/01');
+  assert.match(winter.date,/26 déc.*2026.*1 janv.*2027/);
+  const fall=read('2026-10-04');
+  assert.equal(fall.period,'28/09–04/10');
+  assert.match(fall.date,/28 sept.*4 oct/);
+  const week=read('2026-09-29');
+  assert.match(week.date,/23.*29 sept/);
+  assert.match(week.period,/^23–29 sept\.?$/);
+});
+
 import {forecastView,paintForecast} from '../site/portal/cadrans.js';
 
 test('Ciel • les créneaux viennent de la même fiche et respectent le fuseau de la grille',()=>{
