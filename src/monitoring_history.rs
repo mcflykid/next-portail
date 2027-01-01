@@ -188,35 +188,35 @@ impl History {
         tx.execute("DELETE FROM points WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM hours WHERE ts < ?1", [cutoff])?;
         tx.execute("DELETE FROM series WHERE last < ?1", [first_full_hour])?;
-        let mut count: i64 = tx.query_row("SELECT count(*) FROM series", [], |row| row.get(0))?;
         let mut accepted = 0;
-        for sample in batch.iter().filter(|s| s.at >= closed) {
-            let last: Option<i64> = tx
-                .query_row(
-                    "SELECT last FROM series WHERE id = ?1",
-                    [sample.series],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(last) = last {
-                if sample.at - last < MIN_INTERVAL {
-                    continue;
-                }
-            } else {
-                if count >= MAX_SERIES as i64 {
-                    return Err(Error::Capacity);
-                }
-                count += 1;
-            }
-            tx.execute(
-                "INSERT INTO points VALUES (?1, ?2, ?3)",
-                params![sample.series, sample.at, sample.value],
-            )?;
-            tx.execute(
+        if !batch.is_empty() {
+            // Les préparations ne dépendent pas de la série. Garder la lecture
+            // du dernier instant dans la transaction, y compris entre doublons.
+            let mut last = tx.prepare("SELECT last FROM series WHERE id = ?1")?;
+            let mut point = tx.prepare("INSERT INTO points VALUES (?1, ?2, ?3)")?;
+            let mut update = tx.prepare(
                 "INSERT INTO series VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET last = excluded.last",
-                params![sample.series, sample.at],
             )?;
-            accepted += 1;
+            let mut count: i64 =
+                tx.query_row("SELECT count(*) FROM series", [], |row| row.get(0))?;
+            for sample in batch.iter().filter(|s| s.at >= closed) {
+                let prior: Option<i64> = last
+                    .query_row([sample.series], |row| row.get(0))
+                    .optional()?;
+                if let Some(at) = prior {
+                    if sample.at - at < MIN_INTERVAL {
+                        continue;
+                    }
+                } else {
+                    if count >= MAX_SERIES as i64 {
+                        return Err(Error::Capacity);
+                    }
+                    count += 1;
+                }
+                point.execute(params![sample.series, sample.at, sample.value])?;
+                update.execute(params![sample.series, sample.at])?;
+                accepted += 1;
+            }
         }
         tx.execute(
             "INSERT INTO hours
@@ -422,6 +422,32 @@ mod tests {
             0
         );
         assert!(matches!(history.record(next, &[]), Err(Error::Invalid)));
+    }
+
+    #[test]
+    fn one_batch_preserves_order_zero_and_unique_timestamps() {
+        let mut history = History::open(Path::new(":memory:")).unwrap();
+        let batch = [
+            point("ram.free", BASE, 0.),
+            point("ram.free", BASE, 2.),
+            point("cpu.busy", BASE, 100.),
+            point("ram.free", BASE + 59, 3.),
+            point("ram.free", BASE + 60, 1.),
+            point("cpu.busy", BASE - 1, 4.),
+        ];
+        let now = BASE + 60;
+        assert_eq!(history.record(now, &batch).unwrap(), 3);
+        assert_eq!(history.record(now, &batch).unwrap(), 0);
+        let values = |id| {
+            history
+                .read(id, now, BASE - 1, now + 1)
+                .unwrap()
+                .iter()
+                .map(Point::mean)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values("ram.free"), [0., 1.]);
+        assert_eq!(values("cpu.busy"), [100.]);
     }
 
     #[test]
