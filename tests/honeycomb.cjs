@@ -943,6 +943,24 @@ async function appearance(browser) {
     await fragment('inconnu');
     await native('pulse','plastique');
     await fragment('');
+    // Circuit ajoute son propre SVG devant la plaque. Après enregistrement,
+    // l’échantillon doit appartenir à la plaque et survivre au retrait des pistes.
+    await visit('circuit','plastique');
+    await layer.locator('#pistes').waitFor({state:'attached'});
+    for(const animation_fond of ['circuit','pulse']) {
+      const current=await page.evaluate(async animation_fond=>{
+        const backdrop=await import('/portal/backdrop.js');
+        dispatchEvent(new CustomEvent('portal-appearance',{
+          detail:{animation_fond,matiere_fond:'metal_texture'}
+        }));
+        const sample=document.querySelector('#plate-sample');
+        if(!sample || sample.ownerSVGElement!==document.querySelector('#plate-cell').ownerSVGElement)
+          throw Error('La matière ne suit pas la plaque');
+        await backdrop.backdropReady;
+        return document.querySelector('#portal-backdrop').dataset.material;
+      },animation_fond);
+      assert.equal(current,'metal_texture');
+    }
     await visit('pulse','metal_brosse',icon,background,true);
     await fragment('metal_texture/balayage');
     await picture(photo,photoURL);

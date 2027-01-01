@@ -124,11 +124,13 @@ function nativePlate(layer,mode,material) {
   const file=textures.get(material);
   // Un changement de lumière ou de mouvement conserve la matière déjà chargée.
   if(file && layer.dataset.material===material) return;
-  layer.querySelector('#plate-cell').setAttribute('fill','url(#plate-face)');
+  const cell=layer.querySelector('#plate-cell');
+  cell.setAttribute('fill','url(#plate-face)');
   layer.querySelector('#plate-material')?.remove();
   layer.dataset.material='plastique';
   if(!file) return;
-  const defs=layer.querySelector('defs');
+  // Circuit peut insérer un autre SVG avant la plaque.
+  const defs=cell.closest('defs');
   const tiles=[0,1,2,3].map(i=>`<pattern id="plate-tile-${i}" patternUnits="userSpaceOnUse"
     x="-60" y="-60" width="120" height="120" viewBox="${i%2*176} ${i>1?176:0} 176 176">
     <use href="#plate-sample"/>
@@ -141,7 +143,7 @@ function nativePlate(layer,mode,material) {
     sample.onload=()=>{
       if(sample.isConnected) {
         // Le tracé hérite de sa case uniquement lorsque l’image est lisible.
-        defs.querySelector('#plate-cell').removeAttribute('fill');
+        cell.removeAttribute('fill');
         layer.dataset.material=material;
       }
       resolve();
