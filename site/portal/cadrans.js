@@ -196,6 +196,10 @@ const label=(y,t,size=10,color='#fff')=>`<text x="55" y="${y}" text-anchor="midd
 const stars=Array.from({length:44},(_,k)=>dot(13+(k*43%84),36+(k*k*17%37),.35+(k%4)*.16,'#fff',.25+k%6*.1)).join('');
 const craters=Array.from({length:64},(_,k)=>dot(55+Math.sin(k*17)*Math.sqrt(k)*2.65,56+Math.cos(k*17)*Math.sqrt(k)*2.65,k%7===0?4.1:1+k%3*.55,k%3?'#54576b':'#fff',.19)).join('');
 
+const constellation='<path d="M18 54L32 44 45 49 57 42 79 48 73 62 54 57 57 42" stroke="#aabafa" stroke-width=".9" fill="none"/>'+
+  [[18,54],[32,44],[45,49],[57,42],[79,48],[73,62],[54,57]].map(([x,y])=>dot(x,y,3,'#8fbdff',.26)+dot(x,y,1.4,'white')).join('')+
+  dot(89,58,2,'#ffd7a3');
+
 function solarArc(f){
   if(f===null)return '';
   const x=16+78*f,y=74-140*f*(1-f);
@@ -218,24 +222,24 @@ export function paintForecast({temp,kind,description,preview,tonight,fraction,pr
   const cloud=kind!=='sun' && kind!=='moon' && kind!=='unknown';
   const rows=[
     [[temp,description,preview],
-      '<g transform="translate(-11 0)">'+(light?dot(40,47,10,sun)+dot(40,47,14,sun,.19):'')+
+      '<g transform="translate(-11 -9)">'+(light?dot(40,47,10,sun)+dot(40,47,14,sun,.19):'')+
       (cloud?'<path d="M37 62a7 7 0 1 1 2-14 11 11 0 0 1 21 3 6 6 0 1 1 1 11Z" fill="#effaff"/>':'')+
-      '</g>'+`<text x="80" text-anchor="middle" y="61" fill="white" font-size="${temp.length>3?16:21}" font-weight="650">${escapeText(temp)}</text>`+
-      label(78,description,12)+label(92,preview,preview.length>19?7:8.4,'#c9e8ff')],
+      '</g>'+`<text x="80" text-anchor="middle" y="52" fill="white" font-size="${temp.length>3?16:21}" font-weight="650">${escapeText(temp)}</text>`+
+      label(74,description,12)+label(92,preview,preview.length>19?7:8.4,'#c9e8ff')],
     [[progress,schedule],
       '<path d="M16 74 Q55 4 94 74" fill="none" stroke="#fff5df88" stroke-dasharray="2 2"/><path d="M12 74H98" stroke="#ffcc8f88"/>'+
       solarArc(fraction)+label(67,progress,14)+label(88,schedule,9.2,'#fff3d8')],
-    [[lunar,percent],stars+lunarDisc(f,illumination)+label(90,lunar,10.5)+label(102,percent,9.5,'#dedbff')],
+    [[lunar,percent],stars+'<g transform="translate(0 -5)">'+lunarDisc(f,illumination)+'</g>'+
+      label(87,lunar,10.5)+label(100,percent,9.5,'#dedbff')],
     [tonight.length?tonight:['Indisponible'],
-      stars+'<path d="M18 54L32 44 45 49 57 42 79 48 73 62 54 57 57 42" stroke="#aabafa" stroke-width=".9" fill="none"/>'+
-      [[18,54],[32,44],[45,49],[57,42],[79,48],[73,62],[54,57]].map(([x,y])=>dot(x,y,3,'#8fbdff',.26)+dot(x,y,1.4,'white')).join('')+
-      dot(89,58,2,'#ffd7a3')+label(79,tonight[0]??'Indisponible',Math.min(10.4,158/(tonight[0]?.length||1)))+
-      label(92,tonight[1]??'',Math.min(10.4,138/(tonight[1]?.length||1)),'#c4d5ff')]
+      stars+(tonight.length>1?constellation:'<g transform="translate(0 5)">'+constellation+'</g>')+
+      label(tonight.length>1?79:89,tonight[0]??'Indisponible',Math.min(10.4,158/(tonight[0]?.length||1)))+
+      (tonight[1]?label(92,tonight[1],Math.min(10.4,138/tonight[1].length),'#c4d5ff'):'')]
   ];
   skyStyles.forEach(([id,title,top,bottom],j)=>{
     const button=document.querySelector('[data-key="'+id+'"]');
     const [values,art]=rows[j];
     paint(button,title,values.filter(Boolean).join(' · '),outline=>
-      `<svg viewBox="0 0 110 127" aria-hidden="true"><defs><linearGradient id="sky${j}" x2=".24" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><path transform="translate(55 63.5) scale(1.025)" d="${outline}" fill="url(#sky${j})" stroke="#ffffff59"/>${j<2?'':label(30,title,11)}${art}</svg>`);
+      `<svg viewBox="0 0 110 127" aria-hidden="true"><defs><linearGradient id="sky${j}" x2=".24" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><path transform="translate(55 63.5) scale(1.025)" d="${outline}" fill="url(#sky${j})" stroke="#ffffff59"/>${id==='tonight'?label(30,title,11):''}${art}</svg>`);
   });
 }

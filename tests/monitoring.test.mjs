@@ -434,7 +434,7 @@ test('Électricité • la veille locale fixe les sept jours, même au changemen
   assert.equal(read().date,'Indisponible');
 });
 
-import {forecastView} from '../site/portal/cadrans.js';
+import {forecastView,paintForecast} from '../site/portal/cadrans.js';
 
 test('Ciel • les créneaux viennent de la même fiche et respectent le fuseau de la grille',()=>{
   const now=Date.parse('2026-06-11T12:00Z'),at=now/1000;
@@ -470,4 +470,32 @@ test('Ciel • les créneaux viennent de la même fiche et respectent le fuseau 
   assert.equal(invalid.schedule,'Indisponible');
   assert.equal(invalid.lunar,'Indisponible');
   assert.ok(!JSON.stringify(invalid).includes('privé'));
+});
+
+test('Ciel • composition du cadran, prévision unique et Lune nommée sans double titre',t=>{
+  const nodes=Object.fromEntries(['weather','sun','moon','tonight'].map(id=>[id,{
+    dataset:{},getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v},
+    firstElementChild:{querySelector(){return {getAttribute:()=> 'M0 0'}},prepend(n){this.art=n}}
+  }]));
+  t.after(()=>delete globalThis.document);
+  globalThis.document={body:{hasAttribute:()=>false},createElement:()=>({setAttribute(){}}),
+    querySelector:sel=>nodes[sel.split('"')[1]]};
+  const text=id=>[...nodes[id].firstElementChild.art.innerHTML.matchAll(/<text [^>]* y="(\d+)"[^>]*>([^<]+)<\/text>/g)]
+    .map(([,y,line])=>[Number(y),line]);
+  const view={temp:'14°',kind:'rain',description:'Bruine',preview:'23 h 14° · 02 h 15°',
+    tonight:['23:00  Bruine'],fraction:null,progress:'Nuit',schedule:'Indisponible',
+    lunar:'Dernier quart',percent:'50 %',illumination:.5,f:.75};
+  paintForecast(view,false);
+  assert.deepEqual(text('weather').map(([,s])=>s),[view.temp,view.description,view.preview]);
+  assert.ok(text('weather')[0][0]<55 && text('weather')[2][0]>=91);
+  assert.equal(nodes.moon['aria-label'],'Lune · Dernier quart · 50 %');
+  assert.deepEqual(text('moon').map(([,s])=>s),[view.lunar,view.percent]);
+  const single=text('tonight');
+  assert.deepEqual(single.map(([,s])=>s),['Ce soir',...view.tonight]);
+  paintForecast({...view,tonight:['20:00  Pluie',...view.tonight]},false);
+  const two=text('tonight');
+  assert.ok(two[1][0]<single[1][0] && single[1][0]<two[2][0]);
+  paintForecast({...view,tonight:[]},false);
+  assert.deepEqual(text('tonight').map(([,s])=>s),['Ce soir','Indisponible']);
+  assert.deepEqual(text('sun').map(([,s])=>s),[view.progress,view.schedule]);
 });
