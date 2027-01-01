@@ -14,7 +14,7 @@ const root=fs.realpathSync(process.argv[2]);
 const read=name=>fs.readFileSync(path.join(root,name),'utf8');
 assert.equal(read('.next-portal-rust'),'isolated');
 assert.equal(createHash('sha256').update(read('icons/next.svg')).digest('hex'),
-  'fa512d7bf693cd2cef86edaa48f5bccdbd6f02f5bbb889dca8526986687a4197','Favicon validé');
+  '2f1b338725ca220e5cf0d2cefdf51119f10800836d9dc518724c16fa0de00383','Favicon validé');
 const files=new Map();
 for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
   if(!entry.isFile() || entry.name.startsWith('.')) continue;
@@ -328,7 +328,8 @@ function signature() {
   if(getComputedStyle(logo).pointerEvents!=='none' || logo.tabIndex>=0 ||
      logo.closest('nav') || logo.querySelector('a,button,[tabindex]')) return 'Logo interactif';
   if(logo.querySelector('#np-vol,#np-perle,#np-miel-bord') ||
-     !logo.querySelector('#decoupe-logo #forme-logo') || !logo.querySelector('#cire use[href="#np-cavite"]'))
+     !logo.querySelector('#decoupe-logo #forme-logo') || !logo.querySelector('#or-grain path') ||
+     !logo.querySelector('#proprietaire use[href="#forme-logo"][stroke="url(#or-metal)"]'))
     return 'Ancienne signature ou découpe absente';
   const slots=[...document.querySelectorAll('nav [data-position]')];
   if(slots.length!==37)return 'Nombre de positions';
@@ -361,9 +362,21 @@ function signatureMotion() {
   if(animations.length!==4 || timing.iterations!==Infinity || timing.duration!==90000 ||
      flight.effect.getKeyframes().length<500)throw Error('Trajectoire non conforme');
   const start=flight.currentTime,box=logo.getBoundingClientRect();
+  // Les six normales délimitent le bord intérieur du filet doré. L’enveloppe
+  // du vol comprend les ailes déployées, indépendamment de leur angle.
+  const inset=(x,y)=>96.2-Math.max(Math.abs(x),Math.abs(x)/2+Math.sqrt(3)*Math.abs(y)/2);
+  const local=(x,y)=>inset((x-box.left)*220/box.width-110,(y-box.top)*246/box.height-123);
+  for(const item of [emblem,...emblem.nextElementSibling.children]){
+    const r=item.getBoundingClientRect();
+    for(const x of [r.left,r.right])for(const y of [r.top,r.bottom]){
+      if(local(x,y)<5)throw Error('Marge du logo insuffisante');
+    }
+  }
   for(let i=0;i<=200;i++){
     flight.currentTime=i*timing.duration/200;
     const b=visitor.getBoundingClientRect();
+    const m=visitor.getScreenCTM();
+    if(local(m.e,m.f)-.9*22<5)throw Error('Vol trop proche du filet doré');
     if(b.left<box.left-1 || b.right>box.right+1 || b.top<box.top-1 || b.bottom>box.bottom+1)
       throw Error('Trajectoire hors alvéole');
   }
@@ -887,7 +900,7 @@ async function appearance(browser) {
       return values;
     });
     // Quel que soit le thème, la signature dispose de son propre support sombre.
-    assert.deepEqual(inks,Array(2).fill(['rgb(255, 253, 243)',true,'rgb(0, 0, 0)']));
+    assert.deepEqual(inks,Array(2).fill(['rgb(255, 248, 219)',true,'rgb(0, 0, 0)']));
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
     await fragment('carbone/balayage_libre');

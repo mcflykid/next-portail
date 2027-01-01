@@ -82,6 +82,26 @@ test('aucune source arbitraire et aucune animation implicite pour une image pers
   assert.match(html,/id="butineuse"[\s\S]+id="pattes"[\s\S]+href="#abeille-source"[\s\S]+paint-order="stroke fill"/);
 });
 
+test('la signature noire et or et le favicon statique partagent le même emblème',()=>{
+  const html=readFileSync('site/index.html','utf8');
+  const icon=readFileSync('site/icons/next.svg','utf8');
+  const logo=html.match(/<svg id="signature"[\s\S]*?<\/svg>/)[0];
+  const emblem=svg=>svg.match(/<g id="abeille-source">[\s\S]*?<\/defs>/)?.[0].replace(/\s+/g,' ');
+  for(const image of [logo,icon]){
+    assert.ok(image.includes('id="or-metal"'),'Dégradé or');
+    assert.match(image,/#080a0f[\s\S]*stroke="url\(#or-metal\)"[\s\S]*href="#abeille-source"/);
+    assert.ok(emblem(image));
+    const ids=[...image.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+    assert.equal(new Set(ids).size,ids.length);
+    for(const [,key] of image.matchAll(/(?:href="#|url\(#)([\w-]+)/g))assert(ids.includes(key),key);
+  }
+  assert.equal(emblem(icon),emblem(logo));
+  assert.doesNotMatch(icon,/butineuse|<script|<image|<animate|<text/);
+  assert.match(logo,/id="or-grain"/);
+  assert(logo.includes('id="marque" transform="translate(110 123) scale(.9) translate(-110 -123)"'));
+  assert.doesNotMatch(logo,/id="(?:np-cavite|fond-cire|cire)"/);
+});
+
 test('la trajectoire irrégulière reste dans la découpe et se referme à 90 secondes',async()=>{
   const {flight}=await import('../site/portal/identite.js');
   const points=[...flight().matchAll(/([\d.]+)%\{transform:translate\(([\d.]+)px,([\d.]+)px\) rotate\(([-\d.]+)deg/g)]
