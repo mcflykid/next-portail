@@ -1,6 +1,6 @@
 # Homebridge
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md)
 
 Accédez à votre interface Homebridge depuis un appareil du réseau local.
 

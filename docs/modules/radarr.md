@@ -1,6 +1,6 @@
 # Radarr
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Parcourez les six derniers films distincts ajoutés aux bibliothèques Plex, puis ouvrez Radarr si nécessaire.
 

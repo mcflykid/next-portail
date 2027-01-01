@@ -1,6 +1,6 @@
 # Plex
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Consultez le nombre de lectures actives et l’état de chaque session anonyme. Les commandes de lecture restent dans Plex.
 

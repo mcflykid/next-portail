@@ -42,11 +42,12 @@ before(() => {
     copy('docs/modules/' + id + '.md');
     index += '[' + id + '](docs/modules/' + id + '.md)\n';
   }
-  for (const file of ['README.md', 'README.fr.md']) write(file, signature + '\n\n' + index);
+  for (const file of ['README.md', 'README.en.md']) write(file, signature + '\n\n' + index);
+  write('README.fr.md', '[Accueil](README.md)\n');
   // Autre rédaction du raccourci pour éprouver les rubriques indépendamment de la prose publiée.
   write('docs/modules/github.md', [
     '# GitHub',
-    '[Liste](../../README.fr.md#modules) · [Guide](../guide.md)',
+    '[Liste](../../README.md#modules) · [Guide](../guide.md)',
     'Retrouvez un dépôt depuis la grille.',
     '![Aperçu](../previews/github.png)',
     '## Raccourci',
@@ -69,6 +70,15 @@ before(() => {
   write('docs/restauration.md', '~~~sh\n![Exemple](absent.png)\n~~~\n');
 });
 after(() => fs.rmSync(root, {recursive: true, force: true}));
+
+test('le français ouvre le dépôt et les deux langues restent accessibles', () => {
+  const page = name => fs.readFileSync(path.join(repo, name), 'utf8');
+  assert.match(page('README.md'), /^\*\*Français\*\* · \[English\]\(README\.en\.md\)$/m);
+  assert.match(page('README.en.md'), /^\[Français\]\(README\.md\) · \*\*English\*\*$/m);
+  for (const section of ['installation', 'modules', 'mise-à-jour']) {
+    assert.ok(page('README.fr.md').includes('(README.md#' + section + ')'));
+  }
+});
 
 test('le témoin accepte 33 aperçus et distingue le code des liens et titres', () => {
   const {count, examples, errors} = audit(root);
@@ -121,15 +131,15 @@ reject('signature claire remplacée par la sombre', {[light]: () => read(dark)},
 reject('ajout dans le SVG sombre', {[dark]: data => data + '<script/>'}, /signature non approuvée/);
 reject('autre fichier dans le dossier des signatures', {'docs/identite/tiers.svg': () => read(light)}, /fichier inattendu/);
 reject('signature absente de la version anglaise', {
-  'README.md': data => data.toString().replace(signature, '# Next Portail')
+  'README.en.md': data => data.toString().replace(signature, '# Next Portail')
 }, /signature attendue/);
 reject('texte alternatif absent de la version française', {
-  'README.fr.md': data => data.toString().replace('alt="Next Portail"', 'alt=""')
+  'README.md': data => data.toString().replace('alt="Next Portail"', 'alt=""')
 }, /signature attendue/);
 reject('variante sombre distante', {
   'README.md': data => data.toString().replace('./' + dark, 'https://example.invalid/logo.svg')
 }, /signature attendue/);
-reject('signature dupliquée', {'README.fr.md': data => data + '\n' + signature}, /syntaxe Markdown/);
+reject('signature dupliquée', {'README.md': data => data + '\n' + signature}, /syntaxe Markdown/);
 reject('signature hors des index', {'docs/guide.md': data => signature + '\n\n' + data}, /syntaxe Markdown/);
 
 reject('PNG de 45 octets', {[cpu]: png => png.subarray(0, 45)}, /tronqué/, /SHA-256/);
@@ -144,7 +154,7 @@ reject('autre PNG à l’écart du répertoire des fiches', {'docs/ajout.PNG': (
 reject('fichier supplémentaire dans les aperçus', {'docs/previews/ajout.txt': () => ''}, /fichier inattendu/);
 reject('météo absente même sans lien depuis les index', {
   'docs/weather.png': null,
-  ...Object.fromEntries(['README.md', 'README.fr.md'].map(name =>
+  ...Object.fromEntries(['README.md', 'README.en.md'].map(name =>
     [name, data => data.toString().replace(/^!\[Météo\].+\n/m, '')]))
 }, /docs\/weather\.png — aperçu absent/, /aperçu mobile/);
 reject('ligne de manifeste dupliquée', {[manifest]: data => data + data.toString().split('\n')[0] + '\n'}, /manifeste non approuvé/);
@@ -226,7 +236,7 @@ for (const [title, id, from, to, reason] of [
   ['incident absent', 'github', /^.*échec.*$/m, '', /incident/],
   ['guide absent', 'github', '[Guide](../guide.md)', '', /lien attendu/],
   ['champ de lien absent', 'github', '`lien`', '`adresse`', /champ lien/],
-  ['perte du retour vers les modules', 'github', '../../README.fr.md#modules', '../../README.fr.md', /lien attendu/],
+  ['perte du retour vers les modules', 'github', '../../README.md#modules', '../../README.md', /lien attendu/],
   ['variable d’accès', 'cpu', 'BESZEL_USERNAME', 'BESZEL_PASSWORD', /BESZEL_USERNAME/],
   ['période du cadran', 'cpu', 'NEXT_REFRESH_CPU', 'NEXT_REFRESH_RAM', /NEXT_REFRESH_CPU/],
   ['période partagée', 'deemix', 'NEXT_REFRESH_ADDITIONS', 'NEXT_REFRESH_PLEX', /NEXT_REFRESH_ADDITIONS/],

@@ -1,6 +1,6 @@
 # CPU
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Repérez une hausse de charge et voyez si elle coïncide avec une montée de température.
 

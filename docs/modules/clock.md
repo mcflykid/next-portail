@@ -1,6 +1,6 @@
 # Horloge
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md)
 
 Gardez l’heure du portail sous les yeux, même si votre appareil est réglé sur un autre fuseau.
 

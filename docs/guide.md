@@ -1,6 +1,6 @@
 # Exploiter Next Portail
 
-[Accueil](../README.fr.md) · [Modules](../README.fr.md#modules) · [Compose](../compose.yaml) · [Variables](../.env.example) · [Sauvegarde et restauration](restauration.md)
+[Accueil](../README.md) · [Modules](../README.md#modules) · [Compose](../compose.yaml) · [Variables](../.env.example) · [Sauvegarde et restauration](restauration.md)
 
 Ce guide décrit la cible **0.5.0** en préparation. Vérifiez la version de votre image avant d’appliquer ces réglages. La 0.3.0 reste une étape de développement.
 
@@ -9,7 +9,7 @@ Ce guide décrit la cible **0.5.0** en préparation. Vérifiez la version de vot
 Prévoyez Docker Engine sous Linux, Compose v2 et un navigateur récent. Utilisez les fichiers et l’image d’une [même publication](https://github.com/mcflykid/next-portail/releases) compatible avec votre architecture et `PORTAL_APPDATA_DIR`. Si vous avez déjà la version 0.1.0, commencez par la [migration](restauration.md#migrer-depuis-010).
 
 1. Dans un dossier de pile dédié, conservez uniquement `compose.yaml` et le [modèle de variables](../.env.example) enregistré sous `.env`.
-2. Choisissez `PORTAL_MODE=--network` et `PORTAL_APPDATA_DIR=../appdata/next-portail`. Pour [essayer la démo](../README.fr.md#installation), réservez un autre dossier à `--demo`. Les deux modes refusent les données de l’autre. Avant de changer de mode, arrêtez la pile avec `docker compose stop`.
+2. Choisissez `PORTAL_MODE=--network` et `PORTAL_APPDATA_DIR=../appdata/next-portail`. Pour [essayer la démo](../README.md#installation), réservez un autre dossier à `--demo`. Les deux modes refusent les données de l’autre. Avant de changer de mode, arrêtez la pile avec `docker compose stop`.
 3. Depuis le dossier de pile, créez un répertoire de données neuf et privé. Utilisez les droits nécessaires pour attribuer l’UID et le GID 1000. Si vous changez le chemin, adaptez les commandes.
 
 ```sh
@@ -103,7 +103,7 @@ NEXT_LINK_GITHUB='https://code.example.invalid/'
 TZ=Europe/Paris
 ```
 
-Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les accès de collecte restent gérés [séparément](#secrets). Chaque [fiche](../README.fr.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
+Ensuite, éditez **`config.yaml`** pour changer les modules, liens et périodes. Les accès de collecte restent gérés [séparément](#secrets). Chaque [fiche](../README.md#modules) précise les droits et les champs. Pour les premières prévisions, suivez la fiche [Météo](modules/weather.md). Pour les canaux privés et les budgets facultatifs, consultez [Alertes](alertes.md). Aucun envoi ni appel payant par défaut.
 
 ### Désactiver un module
 

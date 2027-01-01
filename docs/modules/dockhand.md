@@ -1,6 +1,6 @@
 # Dockhand
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Voyez combien de conteneurs fonctionnent et combien de mises à jour Dockhand signale dans ses environnements.
 

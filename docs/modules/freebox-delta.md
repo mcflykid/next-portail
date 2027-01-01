@@ -1,6 +1,6 @@
 # Freebox
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Comparez les débits actuels aux capacités maximales de la Freebox et consultez le nombre d’appels manqués non consultés.
 

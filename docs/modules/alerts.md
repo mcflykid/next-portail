@@ -1,6 +1,6 @@
 # Alertes
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Sachez ce qui a changé, ce qui fonctionne encore et ce qui reste à vérifier. Le bilan français est identique pour tous les visiteurs.
 

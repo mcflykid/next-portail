@@ -5,35 +5,35 @@
   </picture>
 </h1>
 
-**English** · [Français](README.fr.md)
+**Français** · [English](README.en.md)
 
-Check the free space on your NAS, browse this morning’s new films, or see when the rain will start. Next Portail arranges your services in a honeycomb around a clock. Tap a tile for the latest readings or follow a shortcut to the service.
+L’espace libre du NAS, les films arrivés ce matin, la pluie dans l’heure. Next Portail rassemble vos services en alvéoles autour d’une horloge. Touchez une tuile pour consulter le détail et gardez vos raccourcis à portée de main.
 
-[Try it locally](#installation) · [31 modules](#modules) · [Guide in French](docs/guide.md) · [Releases](https://github.com/mcflykid/next-portail/releases) · [Docker image](https://github.com/mcflykid/next-portail/pkgs/container/next-portail)
+[Essayer en local](#installation) · [31 modules](#modules) · [Guide](docs/guide.md) · [Versions](https://github.com/mcflykid/next-portail/releases) · [Image Docker](https://github.com/mcflykid/next-portail/pkgs/container/next-portail)
 
-![Next Portail dashboard with simulated services and readings](docs/dashboard.png)
+![Grille de Next Portail en mode démonstration, avec des relevés et des services fictifs](docs/dashboard.png)
 
-| Today’s forecast | Recent books | Service health |
+| Prévisions de la journée | Derniers ouvrages | État des services |
 | --- | --- | --- |
-| ![Weather on a phone](docs/weather.png) | ![Four sample libraries](docs/previews/bookorbit.png) | ![Sample public report](docs/previews/alerts.png) |
+| ![Météo sur téléphone](docs/weather.png) | ![Quatre bibliothèques de démonstration](docs/previews/bookorbit.png) | ![Bilan public de démonstration](docs/previews/alerts.png) |
 
-**One container by default.** The optional [Next Sonde](docs/sonde.md) profile isolates hardware access. Rust filters readings and Caddy serves the French interface. Visitors share the same anonymous view. The optional **Réglages** panel requires a separate sign-in. Access is limited to the host by default. Review the public data before enabling an HTTPS reverse proxy.
+**Un conteneur par défaut.** Le profil facultatif [Next Sonde](docs/sonde.md) isole la lecture du matériel. Rust collecte et filtre les données. Caddy sert le portail en français. La consultation est anonyme et chaque visiteur voit les mêmes informations. Par défaut, seul l’hôte y accède. Pour un portail public, choisissez les informations à partager avant de configurer le proxy HTTPS. L’accès aux [Réglages privés](docs/guide.md#accès-privé-aux-réglages) demande une connexion distincte.
 
-In **0.5.0**, [detailed monitoring](docs/guide.md#monitoring-du-serveur) shares the settings session. The screenshots above show the earlier demo. Use the instructions that match your installed release.
+En **0.5.0**, le [Monitoring détaillé](docs/guide.md#monitoring-du-serveur) partage la session des Réglages. Les captures ci-dessus illustrent la démo précédente. Suivez les instructions de la version installée.
 
 ## Installation
 
-Use Docker Engine on Linux and Compose v2. Pick a [release](https://github.com/mcflykid/next-portail/releases) that supports your platform and `PORTAL_APPDATA_DIR`. Version 0.1.0 uses a different storage layout. Get the image and both files from the same release.
+Avec Docker Engine sous Linux et Compose v2, choisissez une [version publiée](https://github.com/mcflykid/next-portail/releases) compatible avec votre architecture et `PORTAL_APPDATA_DIR`. L’image 0.1.0 utilise un autre stockage. Prenez l’image et les deux fichiers de la même version.
 
-1. Save [compose.yaml](compose.yaml) and the [environment template](.env.example) in a new directory as `compose.yaml` and `.env`.
-2. To try the demo without credentials or calls to your services, replace these two lines in `.env`.
+1. Dans un dossier neuf, enregistrez [compose.yaml](compose.yaml) et le [modèle de variables](.env.example) sous les noms `compose.yaml` et `.env`.
+2. Pour une démonstration sans clés ni appels aux services, remplacez ces deux lignes dans `.env`.
 
 ```dotenv
 PORTAL_MODE=--demo
 PORTAL_APPDATA_DIR=../appdata/next-portail-demo
 ```
 
-3. Create a **new** data directory owned by `1000:1000` with mode `0700`. Run `install` with the permissions needed to set ownership, then start the portal.
+3. Créez un dossier de données **neuf** appartenant à `1000:1000` en mode `0700`. Exécutez `install` avec les droits nécessaires, puis démarrez le portail.
 
 ```sh
 chmod 600 .env
@@ -44,33 +44,33 @@ docker compose up -d
 docker compose ps
 ```
 
-Open [the local dashboard](http://127.0.0.1:8080). The demo uses synthetic readings and fictional links. The demo grid has 37 positions. Clock stays in the center. Clock, Weather, Alerts and Settings keep their yellow borders. Empty positions show artwork. The demo leaves private editing disabled.
+Ouvrez [le portail local](http://127.0.0.1:8080). Les relevés et les destinations sont fictifs. La grille de démonstration compte 37 positions, dont l’horloge centrale. Horloge, Météo, Alertes et Réglages ont un liseré jaune permanent. La démo garde les modifications privées désactivées. Ajoutez [Alertes](docs/modules/alerts.md) à la liste `modules` du fichier `config.yaml` généré pour produire le bilan.
 
-To [connect your services](docs/guide.md#première-installation), switch to `--network` with a **separate data directory**. Add public shortcuts or modules in `config.yaml`. Include [Alerts](docs/modules/alerts.md) in `modules` to generate the report. Keep credentials and collection URLs in `.env`.
+Pour [utiliser vos services](docs/guide.md#première-installation), passez à `--network` avec un **autre dossier de données**. Sans API, Horloge et Météo sont déjà présentes. Ajoutez des liens publics ou les modules de votre choix dans `config.yaml`. Les clés et les adresses de collecte restent dans `.env`.
 
-Add `afficher: false` to an optional module’s entry in `config.yaml` to [disable it without losing its settings](docs/guide.md#désactiver-un-module).
+Ajoutez `afficher: false` à l’entrée d’un module facultatif dans `config.yaml` pour [le désactiver sans perdre ses réglages](docs/guide.md#désactiver-un-module).
 
-To [enable editing](docs/guide.md#accès-privé-aux-réglages) in the managed network service, set `PORTAL_SETTINGS_ORIGIN` to the exact HTTPS origin without a trailing slash. Supply `PORTAL_SETTINGS_USER` and `PORTAL_SETTINGS_PASSWORD` in the private `.env`, then recreate the container. Leave all three blank to keep editing off. Once signed in, choose [artwork and lighting](docs/guide.md#fonds-et-icônes-personnels) or unlock the grid to move tiles. Saved changes apply to all visitors.
+Choisissez [l’animation du fond et vos icônes](docs/guide.md#fonds-et-icônes-personnels). Les images placées dans le dossier de données survivent aux mises à jour.
 
 ## Modules
 
-Each guide is in French and includes a preview, access requirements and a complete configuration example.
+Chaque fiche propose un aperçu, les droits à prévoir et un exemple de configuration complet.
 
-| Purpose | Guides |
+| Usage | Fiches |
 | --- | --- |
-| Daily essentials | [Clock](docs/modules/clock.md) · [Weather](docs/modules/weather.md) · [Alerts](docs/modules/alerts.md) |
-| Server | [CPU](docs/modules/cpu.md) · [RAM](docs/modules/ram.md) · [Storage](docs/modules/storage.md) · [RAID](docs/modules/raid.md) · [DSM](docs/modules/dsm.md) · [Beszel](docs/modules/beszel.md) · [Dockhand](docs/modules/dockhand.md) |
-| Network and home | [Freebox](docs/modules/freebox-delta.md) · [AirVPN](docs/modules/airvpn.md) · [Cloudflare](docs/modules/cloudflare.md) · [Homebridge](docs/modules/homebridge.md) · [MyElectricalData](docs/modules/myelectricaldata.md) |
-| Libraries | [Plex](docs/modules/plex.md) · [Tautulli](docs/modules/tautulli.md) · [Seerr](docs/modules/seerr.md) · [Releases](docs/modules/releases.md) · [Radarr](docs/modules/radarr.md) · [Sonarr](docs/modules/sonarr.md) · [Deemix](docs/modules/deemix.md) · [BookOrbit](docs/modules/bookorbit.md) |
-| Transfers and tools | [Seedbox](docs/modules/c411.md) · [C411](docs/modules/c411-site.md) · [Agregarr](docs/modules/agregarr.md) · [Prowlarr](docs/modules/prowlarr.md) · [Posterizarr](docs/modules/posterizarr.md) |
-| Web services | [Free TV](docs/modules/freetv.md) · [FreshRSS](docs/modules/freshrss.md) · [GitHub](docs/modules/github.md) |
+| Au quotidien | [Horloge](docs/modules/clock.md) · [Météo](docs/modules/weather.md) · [Alertes](docs/modules/alerts.md) |
+| Serveur | [CPU](docs/modules/cpu.md) · [RAM](docs/modules/ram.md) · [Stockage](docs/modules/storage.md) · [RAID](docs/modules/raid.md) · [DSM](docs/modules/dsm.md) · [Beszel](docs/modules/beszel.md) · [Dockhand](docs/modules/dockhand.md) |
+| Réseau et maison | [Freebox](docs/modules/freebox-delta.md) · [AirVPN](docs/modules/airvpn.md) · [Cloudflare](docs/modules/cloudflare.md) · [Homebridge](docs/modules/homebridge.md) · [MyElectricalData](docs/modules/myelectricaldata.md) |
+| Bibliothèques | [Plex](docs/modules/plex.md) · [Tautulli](docs/modules/tautulli.md) · [Seerr](docs/modules/seerr.md) · [Sorties](docs/modules/releases.md) · [Radarr](docs/modules/radarr.md) · [Sonarr](docs/modules/sonarr.md) · [Deemix](docs/modules/deemix.md) · [BookOrbit](docs/modules/bookorbit.md) |
+| Transferts et outils | [Seedbox](docs/modules/c411.md) · [C411](docs/modules/c411-site.md) · [Agregarr](docs/modules/agregarr.md) · [Prowlarr](docs/modules/prowlarr.md) · [Posterizarr](docs/modules/posterizarr.md) |
+| Services web | [Free TV](docs/modules/freetv.md) · [FreshRSS](docs/modules/freshrss.md) · [GitHub](docs/modules/github.md) |
 
-Right-click or long-press **Réglages**, or focus it and press Shift+F10, to open existing public shortcuts without signing in. Each destination keeps its own access rules. In an application panel, **Ouvrir** opens the service. Films, series and albums come from Plex libraries. BookOrbit only reads books from explicitly authorized libraries.
+Ouvrez le menu de **Réglages** par clic droit, appui long ou Maj + F10 pour retrouver les raccourcis publics sans connexion supplémentaire. Chaque destination conserve ses protections. Depuis la fenêtre d’une application, **Ouvrir** rejoint son interface. Les galeries de films, séries et albums utilisent les bibliothèques Plex. BookOrbit limite les lectures aux rubriques autorisées.
 
-[Customize the grid](docs/guide.md#personnaliser-la-grille) · [Sample YAML](config.example.yaml) · [Environment variables](.env.example) · [Alerts and budgets](docs/alertes.md)
+[Personnaliser la grille](docs/guide.md#personnaliser-la-grille) · [Exemple YAML](config.example.yaml) · [Variables](.env.example) · [Alertes et budgets](docs/alertes.md)
 
-## Updates
+## Mise à jour
 
-Stop the service and back up the stack, image and data. Follow the [update or migration guide](docs/guide.md#mise-à-jour) before switching versions. Keep a [verified backup](docs/restauration.md), particularly for upgrades from 0.1.0.
+Sauvegardez la pile, l’image et les données à l’arrêt. Suivez la [procédure de mise à jour ou de migration](docs/guide.md#mise-à-jour) avant tout changement de version. Gardez une [copie restaurable](docs/restauration.md), particulièrement pour le passage depuis 0.1.0.
 
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Checks](https://github.com/mcflykid/next-portail/actions/workflows/check.yml) · [Security](SECURITY.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY.md) · [Icons](ICONS.md)
+[Historique](CHANGELOG.md) · [Contribuer](CONTRIBUTING.md) · [Vérifications](https://github.com/mcflykid/next-portail/actions/workflows/check.yml) · [Sécurité](SECURITY.md) · [Apache 2.0](LICENSE) · [Crédits](THIRD_PARTY.md) · [Icônes](ICONS.md)

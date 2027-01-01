@@ -1,6 +1,6 @@
 # Tautulli
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Visualisez les jours de forte activité sur les douze mois calendaires qui se terminent au mois du dernier relevé.
 

@@ -1,6 +1,6 @@
 # Seerr
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Consultez les demandes qui attendent encore une réponse ou la mise à disposition du média.
 

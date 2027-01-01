@@ -1,6 +1,6 @@
 # Prowlarr
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md)
 
 Ouvrez votre instance Prowlarr lorsque vous avez besoin de son interface.
 

@@ -1,6 +1,6 @@
 # Free TV
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md)
 
 Retrouvez Free TV à côté de vos services vidéo.
 

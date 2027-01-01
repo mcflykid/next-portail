@@ -1,6 +1,6 @@
 # C411
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md)
 
 Rejoignez le site C411 depuis le portail.
 

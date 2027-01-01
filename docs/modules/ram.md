@@ -1,6 +1,6 @@
 # RAM
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité encore disponible.
 

@@ -1,6 +1,6 @@
 # BookOrbit
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Réunissez BD, Comics, Livres et Manga dans une seule fenêtre. Chaque rubrique conserve sa sélection, sa pause et la couleur de sa couverture.
 

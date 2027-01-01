@@ -1,6 +1,6 @@
 # Sorties
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Consultez les sorties de films et d’épisodes pour aujourd’hui et les six jours suivants, dans le fuseau du portail.
 

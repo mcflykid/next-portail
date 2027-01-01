@@ -11,7 +11,7 @@ const {inflateSync} = require('node:zlib');
 
 // 33 captures relues sur la démo en alvéoles de 5ca0442. Une régénération du manifeste seule ne vaut pas revue.
 const approved = '4682159e38945f8a7566bb7372d678d6b13a4c3bafb0cd3b8397c8b0fa659d04';
-const readmes = ['README.md', 'README.fr.md'];
+const readmes = ['README.md', 'README.en.md'];
 const signatures = {
   'docs/identite/next-portail.svg': '7ece75da6df08081c3f329148fcd833136a23bf393ab709ab5f1eb5351c06f90',
   'docs/identite/next-portail-sur-sombre.svg': '8f785edef7a37b72ff010c0455663a44e0cce8d3995dd60476eeb533ebfff736'
@@ -252,7 +252,7 @@ function checkCard(file, id, text, destinations, registry, model, errors) {
   if (!/échec|erreur|refus|manqu|expir|ancien|retard|inconnu|indisponible|incomplet|absen|vérifi|partiel/i.test(access))
     report('incident ou indisponibilité non précisé');
   if (!access.includes('`lien`')) report('champ lien non documenté');
-  const targets = ['README.fr.md#modules', 'docs/guide.md', 'docs/guide.md#modifier-la-configuration'];
+  const targets = ['README.md#modules', 'docs/guide.md', 'docs/guide.md#modifier-la-configuration'];
   if (!shortcut && id !== 'clock') targets.push('docs/guide.md#fenêtres-et-gestes', 'docs/guide.md#fraîcheur-des-relevés');
   if (id === 'alerts') targets.push('docs/alertes.md');
   for (const target of targets) if (!destinations.has(target)) report('lien attendu vers ' + target);
@@ -303,7 +303,7 @@ function audit(directory) {
   const actual = fs.existsSync(modules) ? fs.readdirSync(modules)
     .filter(name => name.endsWith('.md')).map(name => 'docs/modules/' + name) : [];
   if (actual.some(file => !expected.includes(file))) errors.push('docs/modules — fiche sans cadran');
-  for (const file of [...readmes, 'docs/guide.md', 'docs/alertes.md', 'docs/restauration.md',
+  for (const file of [...readmes, 'README.fr.md', 'docs/guide.md', 'docs/alertes.md', 'docs/restauration.md',
     'docs/benchmark.md', 'docs/composants.md', ...expected]) {
     if (!isFile(file)) {
       errors.push(file + ' — document absent');

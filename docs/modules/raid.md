@@ -1,6 +1,6 @@
 # RAID
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Vérifiez la synchronisation d’une grappe et, séparément, les indications SMART de ses disques.
 

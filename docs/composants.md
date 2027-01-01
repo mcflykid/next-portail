@@ -1,6 +1,6 @@
 # Construire une fenêtre du portail
 
-[Guide du portail](guide.md#fenêtres-et-gestes) · [Modules](../README.fr.md#modules) · [Contrôles](../TESTS.md)
+[Guide du portail](guide.md#fenêtres-et-gestes) · [Modules](../README.md#modules) · [Contrôles](../TESTS.md)
 
 Le module choisit les informations à présenter. Le cœur ouvre et ferme la fenêtre, place son titre, son éventuel lien **Ouvrir**, ses commandes et son heure de relevé. Tous les composants ci-dessous s’exécutent dans le navigateur à partir des données publiques déjà filtrées.
 

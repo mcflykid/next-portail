@@ -1,6 +1,6 @@
 # MyElectricalData
 
-[Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
+[Tous les modules](../../README.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
 Consultez la consommation des sept journées qui précèdent aujourd’hui et repérez les relevés manquants.
 
