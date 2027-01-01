@@ -1,0 +1,11 @@
+**
+!sonde/Cargo.toml
+!sonde/Cargo.lock
+!sonde/main.rs
+!sonde/disks.rs
+!sonde/host.rs
+!src/monitoring/physical.rs
+!src/smart_wire.rs
+!LICENSE
+!licenses/cargo.txt
+!licenses/rust/rust-runtime.txt

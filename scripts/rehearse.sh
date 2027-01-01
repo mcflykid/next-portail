@@ -209,21 +209,23 @@ async function snapshot(source,data,dir) {
   const listing = await inventory(data);
   const modern = source === candidate;
   if (modern) {
-    const expected = ['./.portal.lock','./config.yaml','./portail.sqlite3',
+    const expected = ['./.portal.lock','./config.yaml','./monitoring.sqlite3','./portail.sqlite3',
       ...Array.from({length:36},(_,i)=>'./themes/jardin/'+String(i+1).padStart(2,'0')+'.webp'),
       './themes/jardin/theme.yaml'];
     check(listing.split('\n').map(line=>line.slice(66)).join('\n') === expected.join('\n'));
     // En-tête SQLite, user_version (60) et application_id (68), en ordre réseau.
     const header = Buffer.from(await files(data,null,[
       'for dir in themes themes/jardin; do test "$(stat -c %u:%g:%a "$dir")" = 1000:1000:700; done',
-      'for file in .portal.lock config.yaml portail.sqlite3 themes/jardin/*; do',
+      'for file in .portal.lock config.yaml portail.sqlite3 monitoring.sqlite3 themes/jardin/*; do',
       '  test "$(stat -c %u:%g:%a "$file")" = 1000:1000:600',
       'done',
       'head -c 100 portail.sqlite3 > /tmp/header',
+      'head -c 100 monitoring.sqlite3 >> /tmp/header',
       'base64 /tmp/header'
     ].join('\n')),'base64');
-    check(header.length === 100 && header.subarray(0,16).toString() === 'SQLite format 3\0' &&
-      header.readUInt32BE(60) === 4 && header.readUInt32BE(68) === 0x4e50544c);
+    check(header.length === 200 && header.subarray(0,16).toString() === 'SQLite format 3\0' &&
+      header.readUInt32BE(60) === 4 && header.readUInt32BE(68) === 0x4e50544c &&
+      header.subarray(100,116).equals(header.subarray(0,16)) && header.readUInt32BE(168) === 0x4e504d31);
   } else {
     check(listing.includes('  ./.next-portal-rust\n') && listing.includes('  ./cadrans.json\n'));
   }
@@ -314,6 +316,9 @@ mv /out/config.next /out/config.yaml`);
 }
 async function grid(running,get,reference) {
   const positions = Array(37).fill(null);
+  positions[0] = 'cpu';
+  positions[1] = 'ram';
+  positions[4] = 'storage';
   positions[3] = reference ? 'plex' : 'settings';
   positions[12] = 'weather';
   positions[18] = 'clock';
@@ -326,7 +331,7 @@ async function grid(running,get,reference) {
   // aux trois premiers emplacements libres, après les réservations des absents.
   const output = await docker(['exec',running,'sh','-eu','-c',`umask 077
 test -S /tmp/next-portail.sock
-for rank in 06 09 13; do
+for rank in 03 06 10; do
   wget -q -T 2 -O /tmp/decor "http://127.0.0.1:8080/decors/${theme}/$rank.webp"
   test -s /tmp/decor
   sha256sum /tmp/decor
@@ -427,8 +432,8 @@ async function rehearse() {
   const reference = await start(candidate,legacy,dir);
   const latest = (await inventory(legacy)).split('\n');
   check(originals.every(line=>latest.includes(line)) &&
-    latest.length === originals.length+3);
-  const modernData = await copy(legacy,'config.yaml portail.sqlite3 .portal.lock');
+    latest.length === originals.length+4);
+  const modernData = await copy(legacy,'config.yaml portail.sqlite3 monitoring.sqlite3 .portal.lock');
   phase = 'personnalisation sur la copie moderne';
   await personalize(legacy,modernData);
   const current = await backup('backup-modern',candidate,modernData,dir);
@@ -448,8 +453,8 @@ async function rehearse() {
     const restored = await restore(current,'restored-'+Number(caddy),caddy);
     await start(candidate,restored.data,restored.dir,reference);
     const after = await snapshot(candidate,restored.data,restored.dir);
-    // Seule la base SQLite peut évoluer à la collecte suivante.
-    const stable = raw=>JSON.parse(raw).files.split('\n').filter(line=>!line.endsWith('  ./portail.sqlite3')).join('\n');
+    // Les deux bases vérifiées peuvent évoluer à la collecte suivante.
+    const stable = raw=>JSON.parse(raw).files.split('\n').filter(line=>!line.endsWith('  ./portail.sqlite3') && !line.endsWith('  ./monitoring.sqlite3')).join('\n');
     check(stable(after) === stable(original) && JSON.stringify(JSON.parse(after).stack) === JSON.stringify(JSON.parse(original).stack));
   }
   phase = 'intégrité des originaux et des sauvegardes';

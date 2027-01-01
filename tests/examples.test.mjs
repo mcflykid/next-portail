@@ -28,7 +28,7 @@ function write(file, value) {
 // permettent d’isoler chaque écart sans Rust ni navigateur.
 before(() => {
   const copy = file => write(file, fs.readFileSync(path.join(repo, file)));
-  for (const file of [manifest, 'docs/dashboard.png', 'docs/weather.png', '.env.example']) copy(file);
+  for (const file of [manifest, 'docs/dashboard.png', 'docs/weather.png', 'docs/sonde.md', '.env.example']) copy(file);
   for (const file of [light, dark]) copy(file);
   for (const entry of fs.readdirSync(path.join(repo, 'site/modules'), {withFileTypes: true})) {
     if (entry.isDirectory()) copy('site/modules/' + entry.name + '/module.json');
@@ -177,6 +177,8 @@ reject('deux fois la même illustration sur la fiche', {
 reject('illustration uniquement dans du code indenté', {
   'docs/modules/cpu.md': data => data.toString().replace(/^!\[/m, '    ![')
 }, /syntaxe Markdown/);
+reject('guide de sonde manquant dans la fiche de stockage', {'docs/sonde.md': null},
+  /docs\/modules\/storage\.md — lien local absent/);
 reject('comparatif absent', {'docs/benchmark.md': null}, /benchmark\.md — document absent/);
 reject('guide des composants absent', {'docs/composants.md': null}, /composants\.md — document absent/);
 reject('lien cassé dans le guide des composants', {

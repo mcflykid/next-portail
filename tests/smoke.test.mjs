@@ -52,12 +52,13 @@ const visible = 'additions airvpn docker_updates downloads dsm freebox location 
 const hidden = 'bookorbit disks operation services volumes waiting';
 const sample = keys => JSON.stringify({
   failures:{}, observed:Object.fromEntries(keys ? keys.split(' ').map(k => [k,true]) : []),
-  status:{weather:{state:'unconfigured'},cpu:{state:'unconfigured'}}, weatherRevision:1,
+  status:{weather:{state:'unconfigured'},cpu:{state:'unavailable'},ram:{state:'fresh'},storage:{state:'unavailable'}},
+  system:{ram:42},storage:{shared:false},weatherRevision:1,
   versions:{additions:1,plex:1,releases:1,requests:1}
 });
 const dials = 'cpu ram raid settings storage dockhand - beszel freebox-delta - homebridge myelectricaldata weather freetv - dsm tautulli releases clock plex seerr bookorbit agregarr freshrss posterizarr radarr sonarr c411 - prowlarr deemix github - cloudflare airvpn c411-site alerts'.split(' ');
 const grid = (...extra) => JSON.stringify({positions:dials.map(id =>
-  ['clock','weather','alerts','settings',...extra].includes(id) && id!=='-' ? id : null)});
+  ['clock','weather','alerts','settings','cpu','ram','storage',...extra].includes(id) && id!=='-' ? id : null)});
 const failure502 = {level:'error',logger:'http.log.error',status:502,
   msg:'dial unix /tmp/absente-smoke.sock: connect: no such file or directory'};
 const smoke = `#!/bin/sh
@@ -154,7 +155,7 @@ case "$1" in
   stop) echo stop >> "$LOG"; echo stopped > "$LOG.stage"; echo > "$LOG.owner" ;;
   exec)
     if test "$2" = -i; then
-      case "$8-$9" in 2-minimal|4-partial|31-demo) ;; *) exit 89 ;; esac
+      case "$8-$9" in 5-minimal|6-partial|31-demo) ;; *) exit 89 ;; esac
       echo "$9" > "$LOG.mode"
       exit 0
     fi
@@ -175,7 +176,7 @@ case "$1" in
         case "$mode-$FAILURE" in
           minimal-private-slots) echo fault >> "$LOG"; echo '${grid().slice(0,-1)},"libres":[6,9,14,28,32]}' ;;
           minimal-hidden-plex) echo fault >> "$LOG"; echo '${grid('plex')}' ;;
-          partial-missing-cpu) echo fault >> "$LOG"; echo '${grid('github')}' ;;
+          partial-missing-cpu) echo fault >> "$LOG"; echo '${grid('github').replace('"cpu"','null')}' ;;
           demo-missing-alerts) echo fault >> "$LOG"; echo '${grid(...dials).replace('"alerts"','null')}' ;;
           minimal-*) echo '${grid()}' ;;
           partial-*) echo '${grid('cpu','github')}' ;;
@@ -191,7 +192,8 @@ case "$1" in
     case "$mode-$3" in
       demo-cat) echo '${sample(visible+' '+hidden)}' ;;
       demo-wget) echo '${sample(visible)}' ;;
-      *) echo '${sample('')}' ;;
+      *-cat) echo '${sample('storage system volumes')}' ;;
+      *-wget) echo '${sample('storage system')}' ;;
     esac ;;
   *) exit 88 ;;
 esac
@@ -271,6 +273,10 @@ test('smoke exige la réponse de la socket Caddy même pour les refus de Réglag
     assert(probes.includes('probe '+method+' api/reglages'+path+' 404'));
   }
   assert(probes.includes('probe GET api/positions 200'));
+  for(const path of ['monitoring','monitoring/app.js','monitoring/app.css','api/monitoring/cpu','api/monitoring/raid/synced/60d']){
+    assert(probes.includes('probe GET '+path+' 404'));
+  }
+  assert(probes.includes('/appdata/monitoring.sqlite3'));
   assert(probes.includes('probe HEAD decors/espace/01.webp 200'));
   assert(probes.includes('probe GET decors/nature/01.webp 404'));
   assert.match(script,/demo\).*PORTAL_SETTINGS_ORIGIN=https:\/\/essai\.invalid.*--demo/);
@@ -450,7 +456,9 @@ function fakeRehearsal(candidate) {
         return (mutated ? 'b' : 'a').repeat(64)+'  ./'+key;
       }).join('\n');
     } else if (cmd.includes('base64')) {
-      const header = Buffer.alloc(100);
+      const header = Buffer.alloc(200);
+      header.write('SQLite format 3\0',100);
+      header.writeUInt32BE(change('wrong-monitoring') ? 0x4e50544c : 0x4e504d31,168);
       header.write('SQLite format 3\0');
       header.writeUInt32BE(change('pre-origin-schema') ? 3 : 4,60);
       header.writeUInt32BE(0x4e50544c,68);
@@ -522,7 +530,7 @@ function fakeRehearsal(candidate) {
         trace(fs.existsSync(dir+'/../previous/Caddyfile') ? 'boot-with-caddy' : 'boot-without-caddy');
       } else trace('boot-migration');
       const names = legacy ? ['.next-portal-rust','cadrans.json','versions.json'] :
-        ['.portal.lock','config.yaml','portail.sqlite3'];
+        ['.portal.lock','config.yaml','monitoring.sqlite3','portail.sqlite3'];
       for (const name of names) data.add(name);
       step++;
       launch(legacy,false,svc.labels,[{Name,Type:'volume',Destination:legacy ? '/out' : '/appdata',RW:true}],svc.container_name);
@@ -568,6 +576,9 @@ function fakeRehearsal(candidate) {
         const moved = step>2 && !change('unrestored-order');
         positions[moved?19:3]='settings';
         positions[moved?3:19]='plex';
+        positions[0]='cpu';
+        positions[1]='ram';
+        positions[4]='storage';
         positions[12]='weather';
         positions[18]='clock';
         positions[36]='alerts';
@@ -577,6 +588,7 @@ function fakeRehearsal(candidate) {
         return {interface:{apparence:{theme_decor:step===2 || change('unrestored-theme') ? 'espace' : 'jardin'}}};
       }
       if (last.includes('decors/') && last.includes('sha256sum')) {
+        if (!last.includes('for rank in 03 06 10;')) throw Error();
         const order = step===2 || change('unrestored-art') ? 'abc' : 'cab';
         return [...order].map(ch=>ch.repeat(64)+'  /tmp/decor').join('\n');
       }
@@ -650,7 +662,7 @@ for (const failure of ['mutable-ref','tag-0','inspect','descriptor','image-servi
   'cap-helper','cap-service','host-helper','wrong-helper-platform','write-after','extra-service','type-service','wrong-platform',
   'missing-descriptor','name-service','unsafe-tmpfs','mount-after','volume-status','helper-rm',
   'signal','signal-helper','logs-truncated','timeout','health-error','compose-error','create-error','logs-signal',
-  'bad-create-id','pre-origin-schema','wrong-version','enabled-settings','missing-decor',
+  'bad-create-id','wrong-monitoring','pre-origin-schema','wrong-version','enabled-settings','missing-decor',
   'changed-prototype','changed-modern','changed-theme','unrestored-order','unrestored-theme','unrestored-art']) {
   test('la répétition bloque et nettoie les ressources du banc · '+failure, t => {
     const result = run(t,'rehearse',failure);

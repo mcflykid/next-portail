@@ -1,0 +1,362 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {reference,appliquerPositions,numeroDecor} from '../site/portal/grille.js';
+import {edition} from '../site/portal/placement.js';
+import {completer} from '../site/portal/natifs.js';
+
+test('La projection gérée réserve trois cadrans sans perdre la RAM, le décor ni les 37 places',()=>{
+  const plan={positions:reference.slice(),libres:[6,9,14,28,32]};
+  const visible=plan.positions.slice();
+  visible[2]=null;
+  Object.assign(visible,{1:'sun',6:'moon',9:'tonight'});
+  assert.equal(appliquerPositions(visible),true);
+  assert.equal(numeroDecor(14,visible),'04');
+  const model=edition(plan,visible);
+  assert.equal(model.movable(2),false);
+  assert.equal(model.movable(18),false);
+  for(const [a,b] of [[6,1],[9,14],[0,6]]) assert.ok(model.accept(model.swap(a,b)));
+  const {positions,ordre}=model.project();
+  assert.equal(positions[1],'moon');
+  assert.equal(positions[0],'sun');
+  assert.equal(positions[14],'tonight');
+  assert.ok(appliquerPositions(positions,ordre));
+  assert.equal(positions[18],'clock');
+  const saved=model.current();
+  assert.equal(saved.positions[0],'ram');
+  assert.deepEqual(saved.libres,[1,14,9,28,32]);
+  assert.deepEqual(edition(saved,positions).project().positions,positions);
+  assert.equal(appliquerPositions(positions.with(1,null)),false);
+  assert.equal(appliquerPositions(positions.with(9,'ram')),false);
+  assert.equal(appliquerPositions(positions.with(9,'moon')),false);
+  assert.ok(appliquerPositions(reference));
+});
+
+test('Les cadrans du ciel sont passifs et réservés au mode natif',()=>{
+  for(const monitoring of [true,false]){
+    const catalog=['cpu','ram','storage','weather','myelectricaldata'].map(id=>({id,monitoring}));
+    const widgets=new Map();
+    completer(catalog,widgets);
+    for(const id of ['sun','moon','tonight']){
+      assert.equal(catalog.some(m=>m.id===id),monitoring);
+      if(monitoring) assert.equal(widgets.get(id)?.passive,true);
+    }
+    assert.equal(!!catalog.find(m=>m.id==='weather').informative,monitoring);
+    assert.equal(!!catalog.find(m=>m.id==='myelectricaldata').direct,monitoring);
+    assert.equal(catalog.filter(m=>m.id==='ram').length,1);
+  }
+});
+
+test('Voir le détail ouvre la seule page Monitoring gérée dans un nouvel onglet',async t=>{
+  globalThis.document={createElement(tag){return {tag,dataset:{},setAttribute(name,value){this[name]=value}}}};
+  t.after(()=>delete globalThis.document);
+  const cpu=await import('../site/modules/cpu/widget.js');
+  const heading={append(link){this.link=link}};
+  cpu.headerView({heading,source:{}});
+  assert.equal(heading.link,undefined);
+  cpu.headerView({heading,source:{monitoring:true}});
+  assert.equal(heading.textContent,'Monitoring');
+  assert.equal(heading.link.tag,'a');
+  assert.equal(heading.link.href,'/monitoring');
+  assert.equal(heading.link.target,'_blank');
+  assert.equal(heading.link.rel,'noopener noreferrer');
+  assert.match(heading.link['aria-label'],/nouvel onglet/);
+  for(const id of ['ram','raid','storage']){
+    const widget=await import('../site/modules/'+id+'/widget.js');
+    assert.equal(widget.headerView,undefined);
+  }
+});
+
+import {format,seriesData,segments} from '../src/appdata/server/monitoring/app.js';
+const raw=(t,n=0)=>[t,0,n,n,n,1];
+
+test('Les interruptions brutes et les agrégats incomplets ne sont jamais interpolés',()=>{
+  const points=[[0,3600,22,10,30,60],[3600,3600,26,10,30,60],
+    [7200,3600,27,10,30,55],[10800,3600,28,10,30,60],
+    raw(14400),raw(14460),raw(14580),raw(14643)];
+  const query={from:0,to:14645,points};
+  assert.deepEqual(seriesData(query),query);
+  assert.deepEqual(segments(points).map(group=>group.length),[2,1,1,2,2]);
+  assert.deepEqual(segments([raw(1,100),raw(61,160),raw(121,1)],true).map(g=>g.length),[2,1]);
+  assert.equal(format(0,'%'),'0 %');
+  assert.equal(format(undefined,'o'),'Indisponible');
+  assert.equal(format(null,'o'),'Indisponible');
+  assert.equal(format(1048576,'o/s'),'1 Mio/s');
+  assert.match(format(1048576,'o/s',true),/576 o\/s$/);
+});
+test('Une réponse hors période, trop volumineuse ou incohérente ne devient pas un graphe',()=>{
+  const query={from:120,to:420,points:[]};
+  for(const points of [[raw(119)],[raw(420)],[raw(180),raw(170)],[[120,3600,1,0,2,1]],
+    [raw(120,NaN)],[raw(121,null)],[[130,0,0,0,0,2]]]){
+    assert.throws(()=>seriesData({...query,points}));
+  }
+  assert.throws(()=>seriesData({...query,to:120+60*86400+1}));
+  assert.throws(()=>seriesData({...query,to:120+60*86400,points:Array.from({length:4097},(_,i)=>raw(120+i*60))}));
+  assert.deepEqual(seriesData(query).points,[]);
+});
+
+import {readFileSync} from 'node:fs';
+import {setImmediate as tick} from 'node:timers/promises';
+
+test('La page privée suit la section, filtre en mémoire et efface les données à la révocation',async t=>{
+  // Contrat DOM réduit, sans prétendre tester le rendu d’un navigateur.
+  function element(tag){
+    return {tag,children:[],dataset:{},style:{setProperty(){}},
+      append(child){this.children.push(child);},
+      replaceChildren(){this.children=[];this.textContent='';this.value='';},
+      setAttribute(k,v){this[k]=String(v);},removeAttribute(k){delete this[k];},
+      querySelectorAll(tag){return this.children.filter(n=>n.tag===tag);},
+      get value(){return this.choice||this.children[0]?.value||'';},set value(v){this.choice=v;},
+      get selectedOptions(){return [this.children.find(n=>n.value===this.value)||this.children[0]];},
+      getBoundingClientRect(){return {width:320,left:0};}};
+  }
+  const html=readFileSync(new URL('../src/appdata/server/monitoring/index.html',import.meta.url),'utf8');
+  const dom=Object.fromEntries([...html.matchAll(/<(\w+)\b[^>]*\bid="([\w-]+)"/g)].map(([,tag,id])=>[id,element(tag)]));
+  dom.period.value='1h';
+  const original=globalThis.fetch;
+  globalThis.document=Object.assign(new EventTarget(),{documentElement:element('html'),getElementById:id=>dom[id],
+    createElement:element,createElementNS:(_,tag)=>element(tag)});
+  globalThis.window=new EventTarget();
+  globalThis.location={hash:'#cpu'};
+  t.after(()=>{
+    window.dispatchEvent(new Event('pagehide'));
+    for(const key of ['window','location','document'])delete globalThis[key];
+    globalThis.fetch=original;
+  });
+  const calls=[];
+  let locked=false,enabled=false;
+  const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},docker:{running:1,total:3}};
+  globalThis.fetch=async (url,options)=>{
+    calls.push([url,options.credentials,options.cache]);
+    const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
+    return {status:locked?401:200,json:async()=>metric?{from:0,to:300,points:[raw(0),raw(60),raw(240,15)]}:
+      {values:live[section],at:200,now:200,expires:300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
+       ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
+       host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
+         {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
+       raid:'unknown',disks:[{slot:1,ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',health:null},{name:'autre',health:false}]}};
+  };
+  await import('../src/appdata/server/monitoring/app.js?parcours');
+  await tick();
+  assert.deepEqual(dom.sections.children.map(a=>a.href),['#cpu','#ram','#storage','#network']);
+  assert.deepEqual(calls.at(-1),['/api/monitoring/cpu/busy/1h','same-origin','no-store']);
+  assert.equal(dom.graph.hidden,false);
+  assert.equal(dom.channels.children[0].children[1].textContent,'0 tr/min');
+  assert.equal(dom.channels.children[1].children[1].textContent,'Accès refusé');
+  assert.match(dom.boot.textContent,/démarrage/);
+  assert.equal(dom.chart.children.find(n=>n.class==='line').d.split('M').length,3);
+  assert.match(dom.cursor['aria-valuetext'],/15 %/);
+  dom.period.value='60d';
+  await dom.period.onchange();
+  assert.equal(calls.at(-1)[0],'/api/monitoring/cpu/busy/60d');
+  location.hash='#storage';
+  window.dispatchEvent(new Event('hashchange'));
+  await tick();
+  assert.equal(dom.inventory.hidden,false);
+  assert.equal(dom['md-column'].hidden,true);
+  assert.equal(dom.drives.children[0].children[1].textContent,'Échec');
+  assert.match(dom['smart-date'].textContent,/SMART/);
+  enabled=true;
+  for(const name of ['ram','storage','raid','docker']){
+    location.hash='#'+name;
+    window.dispatchEvent(new Event('hashchange'));
+    await tick();
+    assert.equal(dom.sections.children.find(a=>a['aria-current']==='page')?.href,location.hash);
+    assert.equal(calls.at(-1)[0],'/api/monitoring/'+name+'/'+Object.keys(live[name])[0]+'/60d');
+    if(name==='storage'){
+      assert(dom.inventory.hidden);
+      assert.deepEqual(dom.overview.children.map(n=>n.dataset.key),['home','data']);
+      assert.equal(dom.overview.children.at(-1).children[0].textContent,'Accès refusé');
+      assert(!dom.series.children.some(n=>n.value.startsWith('root')));
+      assert.equal(dom.series.children.find(n=>n.value==='data_free').textContent,'Images · libre');
+    }
+    if(name==='raid'){
+      assert.equal(dom['md-column'].hidden,false);
+      assert.equal(dom.overview.children[0].children[0].textContent,'Inconnu');
+      assert.deepEqual(dom.drives.children.map(row=>row.children[2].textContent),
+        ['Échec','En veille','Absent','Inaccessible','Délai dépassé','Accès refusé','Non pris en charge','Périmé','Inconnu']);
+    }
+  }
+  const rows=dom['inventory-rows'];
+  assert.equal(rows.children.length,2);
+  dom.filter.value='  UNITÉ-';
+  dom.filter.oninput();
+  assert.equal(rows.children.length,1);
+  assert.match(dom.coverage.textContent,/1 sur 3 · Inventaire partiel/);
+  assert.equal(rows.children[0].children[2].textContent,'Inconnue');
+  locked=true;
+  await dom.refresh.onclick();
+  assert.equal(dom.monitor.hidden,true);
+  assert.match(dom.status.textContent,/Session terminée/);
+  assert.equal(dom.filter.value,'');
+  assert.equal(dom.filter.oninput,null);
+  for(const n of [rows,dom.drives,dom.values,dom.chart,dom.overview,dom.channels,dom.boot,dom['smart-date']])assert.equal(n.children.length,0);
+});
+
+import {arrayStatus,gauges,privateSnapshot,rotation,trend,volumes} from '../site/portal/synthese.js';
+
+test('La synthèse joint CPU et RAM et préserve le zéro et les mesures indépendantes',()=>{
+  const data={timestamp:100,observed:{system:98,raid:98},status:{raid:{state:'partial'}},
+    system:{cpu:0,ram:76,temp:48,temperatures:[[90,48]],tones:{cpu:'good',ram:'warning',temp:'good'}},
+    raid:'unknown',raidSmart:false,raidCount:{synced:0,total:2}};
+  const actual=gauges(data,100000);
+  assert.equal(actual.cpu.text,'0 %');
+  assert.equal(actual.ram.tone,'warning');
+  assert.equal(actual.temp.text,'48 °C');
+  assert.deepEqual(arrayStatus(data,100000),{text:'SMART !',bad:true,count:'Indisponible'});
+  data.raid='degraded';
+  assert.equal(arrayStatus(data,100000).count,'0 / 2 disques');
+  data.system.temp=44;
+  data.status.cpu={state:'unavailable'};
+  assert.deepEqual(Object.values(gauges(data,100000)).map(v=>v.text),['—','76 %','—']);
+  assert(Object.values(gauges(data,190000)).every(v=>v.text==='—'));
+  data.stale={raid:80};
+  assert.equal(arrayStatus(data,101000).text,'Inconnu');
+});
+
+test('Les trois capacités suivent leur rôle, le volume en défaut et le délai indépendant',()=>{
+  const volume=(used=0,tone='good')=>({percent:used,total:100,used,free:100-used,tone});
+  const data={timestamp:108,observed:{storage:100},storage:{names:{data:'Films',home:'Dossiers',root:'OS'},
+    root:volume(),data:volume(30),home:volume(20)}};
+  const rows=()=>volumes(data,110000);
+  const names=()=>rotation(rows()).map(r=>r.name);
+  assert.deepEqual(rows().map(r=>r.name),['OS','Dossiers','Films']);
+  assert.deepEqual(names(),['OS','Films','Dossiers']);
+  data.storage.data=volume(81,'critical');
+  assert.deepEqual(names(),['Films']);
+  data.status={storage:{state:'partial'}};
+  data.storage.home=null;
+  assert.deepEqual(names(),['Films']);
+  assert.equal(rows()[1].free,'Indisponible');
+  data.storage.data=volume(30);
+  assert.deepEqual(names(),['Dossiers']);
+  delete data.storage.names.home;
+  assert.deepEqual(names(),['OS','Films']);
+  data.timestamp=190;
+  assert(volumes(data,190000).every(r=>!r.value));
+});
+
+test('Une lacune sépare les courbes et un relevé isolé reste un point',()=>{
+  const rows=[[120,0],[150,1],[180,null],[210,14],[360,20]];
+  assert.deepEqual(trend(rows,1,365,30,100),[[[120,0],[150,1]],[[210,14]],[[360,20]]]);
+  assert.deepEqual(trend([[90,1],[150,2],[280,3]],1,300,60,100),[[[90,1],[150,2]],[[280,3]]]);
+  for(const s of [[[110,4],[100,2]],[[0,5]],[[310,2]],Array(481).fill([0,5])])
+    assert.deepEqual(trend(s,1,300,60,100),[]);
+});
+
+test('Le dialogue révoque les détails privés en cas de refus, masquage et fermeture',async t=>{
+  const original=globalThis.fetch;
+  globalThis.window=new EventTarget();
+  globalThis.document=Object.assign(new EventTarget(),{hidden:false});
+  const controller=new AbortController();
+  t.after(()=>{controller.abort();delete globalThis.window;delete globalThis.document;globalThis.fetch=original});
+  const calls=[];
+  let deferred,closed=false;
+  const opts={id:'cpu',signal:controller.signal,data:{observed:{system:100}},detail(){privateSnapshot(opts)}};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  globalThis.fetch=async (url,options)=>{
+    calls.push([url,options.cache,options.credentials,options.redirect]);
+    if(deferred)return deferred;
+    return {status:closed?401:200,json:async()=>({rx:0,uptime:800,now:900,expires:960,reste_ms:30000})};
+  };
+  assert.equal(privateSnapshot(opts),null);
+  await tick();
+  assert.equal(privateSnapshot(opts).rx,0);
+  assert.deepEqual(calls,[['/api/monitoring/summary','no-store','same-origin','error']]);
+  assert(!('rx' in opts.data));
+  document.hidden=true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(privateSnapshot(opts),null);
+  document.hidden=false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await tick();
+  assert.equal(privateSnapshot(opts).uptime,800);
+  closed=true;
+  opts.data.observed.system++;
+  privateSnapshot(opts);
+  await tick();
+  assert.equal(privateSnapshot(opts),null);
+  opts.data.observed.system++;
+  assert.equal(privateSnapshot(opts),null);
+  assert.equal(calls.length,3);
+  controller.abort();
+  let resolve;
+  deferred=new Promise(r=>resolve=r);
+  const next=new AbortController();
+  const raid={...opts,id:'raid',signal:next.signal,detail(){assert.fail('mise à jour après fermeture')}};
+  assert.equal(privateSnapshot(raid),null);
+  next.abort();
+  resolve({status:200,json:async()=>({disks:[{slot:1}],now:900,expires:960,reste_ms:30000})});
+  await tick();
+  assert.equal(privateSnapshot(raid),null);
+  assert.equal(calls.at(-1)[0],'/api/monitoring/raid');
+  assert.equal(privateSnapshot({...opts,id:'dockhand'}),null);
+});
+
+import {energyWeek} from '../site/portal/cadrans.js';
+
+test('Électricité • la veille locale fixe les sept jours, même au changement d’heure',()=>{
+  const now=Date.parse('2026-03-29T22:04:00Z'),at=now/1000;
+  const sample={end:'2026-03-29',days:[1000,0,500,0,1500,1000,3000]};
+  const data={timestamp:at,observed:{myelectricaldata:at},myelectricaldata:sample};
+  const read=()=>energyWeek(data,now,'Europe/Paris');
+  assert.equal(read().value,'7,0');
+  assert.match(read().date,/23.*29 mars/);
+  sample.days[1]=null;
+  assert.equal(read().date,'Incomplet');
+  assert.equal(read().value,'—');
+  assert.equal(read().days[1],null);
+  sample.days.fill(0);
+  assert.equal(read().value,'0,0');
+  sample.end='2026-03-28';
+  assert.equal(read().date,'Ancien');
+  assert.equal(read().value,'—');
+  sample.end='2026-03-29';
+  data.stale={myelectricaldata:at};
+  assert.equal(read().date,'Indisponible');
+  delete data.stale;
+  for(const bad of [false,-1,Number.MAX_SAFE_INTEGER+1,'<script>',NaN,Infinity]){
+    sample.days[0]=bad;
+    assert.equal(read().date,'Indisponible');
+  }
+  sample.days=Array(7).fill(null);
+  assert.equal(read().date,'Indisponible');
+});
+
+import {forecastView} from '../site/portal/cadrans.js';
+
+test('Ciel • les créneaux viennent de la même fiche et respectent le fuseau de la grille',()=>{
+  const now=Date.parse('2026-06-11T12:00Z'),at=now/1000;
+  const zone='Europe/Paris';
+  const w={code:2,temp:22,day:true,hours:Array.from({length:24},(_,i)=>({
+    code:i+1,temp:i,time:at+(i+1)*3600,day:i<6
+  }))};
+  const solar={rise:now-7*3600000,set:now+7*3600000};
+  const sky=h=>['partial','Prévision '+h.code];
+  const view=forecastView(w,now,zone,sky,solar,.25);
+  assert.equal(view.temp,'22°');
+  assert.equal(view.preview,'15 h 0° · 18 h 3°');
+  assert.equal(view.progress,'50 %');
+  assert.equal(view.schedule,'↑ 07:00   ↓ 21:00');
+  assert.deepEqual(view.tonight,['20:00  Prévision 6','22:00  Prévision 8']);
+  assert.equal(view.lunar,'1er quartier');
+  assert.equal(view.percent,'50 %');
+  const night=forecastView(w,solar.set,zone,sky,solar,.5);
+  assert.equal(night.progress,'Nuit');
+  assert.equal(night.fraction,null);
+  assert.equal(night.percent,'100 %');
+  assert.deepEqual(night.tonight,['22:00  Prévision 8']);
+  const missing=forecastView(null,now,zone,sky,solar,0);
+  assert.equal(missing.schedule,'Indisponible');
+  assert.equal(missing.percent,'0 %');
+  assert.equal(missing.description,'Indisponible');
+  assert.deepEqual(missing.tonight,[]);
+  w.hours[0].temp=null;
+  w.hours[3].time=at-1;
+  w.code='privé';
+  const invalid=forecastView(w,now,zone,sky,{rise:solar.rise-86400000,set:solar.set});
+  assert.equal(invalid.preview,'');
+  assert.equal(invalid.schedule,'Indisponible');
+  assert.equal(invalid.lunar,'Indisponible');
+  assert.ok(!JSON.stringify(invalid).includes('privé'));
+});

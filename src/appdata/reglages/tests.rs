@@ -19,6 +19,7 @@ pub(super) fn catalog() -> Catalog {
             .map(String::from)
             .collect(),
         generation: 1,
+        monitoring: false,
         themes: [("espace", "Espace"), ("nuit", "Nuit")]
             .into_iter()
             .map(|(id, name)| {
@@ -150,6 +151,8 @@ fn a_move_persists_both_arrays_and_never_touches_clock_or_a_reserved_slot() {
         json!({"positions":positions,"libres":[1,9,14,28,32],"revision":rev,"valeurs":input});
     let next = current.change(&request(both), &cat).unwrap();
     let stored = read(&next, &cat).private();
+    input["titre"] = old["valeurs"]["titre"].clone();
+    input["theme"] = old["valeurs"]["theme"].clone();
     assert_eq!(stored["valeurs"], input);
     assert_eq!(stored["libres"], json!([1, 9, 14, 28, 32]));
     assert_eq!(stored["positions"][6], "ram");
@@ -215,4 +218,33 @@ fn patch_rejects_partial_ambiguous_or_unrelated_changes() {
         ));
     }
     assert_eq!(view.private(), before);
+}
+
+#[test]
+fn monitoring_sky_preserves_private_owners_and_locked_positions() {
+    let mut catalog = catalog();
+    catalog
+        .active
+        .extend(["cpu".to_owned(), "storage".to_owned()]);
+    catalog.monitoring = true;
+    let view = read(EXAMPLE.as_bytes(), &catalog);
+    let public = view.public_positions();
+    let slots = public["positions"].as_array().unwrap();
+    assert_eq!(slots.len(), 37);
+    assert_eq!(slots[18], "clock");
+    assert_eq!(slots[0], "cpu");
+    assert_eq!(slots[1], "sun");
+    assert_eq!(slots[2], Value::Null);
+    assert_eq!(slots[6], "moon");
+    assert_eq!(slots[9], "tonight");
+    assert!(public.get("libres").is_none());
+    let mut old = view.settings.clone();
+    assert_eq!(old.grid().unwrap().positions()[1], Some("ram"));
+    old.positions.as_mut().unwrap().swap(1, 6);
+    old.libres.as_mut().unwrap()[0] = 1;
+    let updated = read(&normalized(&old).unwrap(), &catalog);
+    let changed = updated.public_positions();
+    assert_eq!(changed["positions"][6], "sun");
+    assert_eq!(changed["positions"][1], "moon");
+    assert_eq!(updated.settings.grid().unwrap().positions()[6], Some("ram"));
 }

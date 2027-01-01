@@ -55,7 +55,9 @@ test -f "$copie/donnees/.portal.lock"
 
 Vérifiez que le dossier appartient à `1000:1000` en mode `0700` et que les trois fichiers sont des fichiers ordinaires sans lien, en mode `0600`, appartenant au même utilisateur. Le verrou peut être vide. Si un journal SQLite subsiste, préservez-le avec la base et examinez cet arrêt sur copie. Ne réparez jamais les fichiers d’origine en place.
 
-La base SQLite utilise le **schéma 4** du portail et `config.yaml` reste en **version 1**. La base conserve la dernière configuration valide, des relevés, les fiches associées, les dates de tentative et de réussite et un historique limité. Elle contient aussi les repères privés propres à cette installation qui permettent de vérifier l’origine des données. Gardez la base entière avec son dossier. Ne publiez ni ces fichiers ni leur sauvegarde.
+À partir de la 0.5.0, gardez également la base privée `monitoring.sqlite3` et son éventuel journal avec la copie à l’arrêt. Appliquez-lui le même contrôle de fichier ordinaire privé en mode `0600`. Vérifiez séparément sa présence et sa lisibilité lors de la restauration. Une sauvegarde antérieure à la 0.5.0 peut ne pas contenir cette base. Le monitoring commence alors un historique vide.
+
+La base SQLite du portail utilise le **schéma 4** et `config.yaml` reste en **version 1**. La base conserve la dernière configuration valide, des relevés, les fiches associées, les dates de tentative et de réussite et un historique limité. Elle contient aussi les repères privés propres à cette installation qui permettent de vérifier l’origine des données. Gardez la base entière avec son dossier. Ne publiez ni ces fichiers ni leur sauvegarde.
 
 À la reprise, seules les données vérifiables pour les accès actifs peuvent être réutilisées. Le passage du schéma 3 au schéma 4 conserve les anciennes mesures en privé sans les attribuer aux accès actuels. Ces mesures peuvent ensuite expirer ou être remplacées. Une fiche, une date ou une comparaison peut donc manquer malgré un manifeste correct.
 

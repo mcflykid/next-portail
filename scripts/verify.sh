@@ -59,7 +59,7 @@ for suite in tests/grid_contract.rs tests/grid_migration.rs tests/ressources-gri
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
   tests/measure-interactions.cjs tests/personalization.cjs tests/galleries.cjs tests/managed.cjs tests/managed-mutations.cjs \
   tests/activate-alerts.cjs tests/alerts.cjs tests/smoke.test.mjs tests/comparisons.cjs tests/options.test.mjs \
-  tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
+  tests/identite-lumiere.test.mjs tests/monitoring.test.mjs tests/backup.test.mjs tests/examples.cjs tests/examples.test.mjs tests/image-scan.test.mjs tests/release-source.test.mjs \
   tests/evidence.test.mjs tests/licenses.test.mjs tests/measure.cjs tests/input-timing.cjs tests/moving-close.cjs tests/journal.rs \
   tests/media.test.mjs tests/sbom.test.mjs tests/inventory.test.mjs tests/ownership.rs tests/provenance.rs \
   tests/autonomy.rs tests/transport.rs tests/distribution.rs tests/recovery.rs tests/visibility.rs \

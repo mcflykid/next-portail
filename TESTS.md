@@ -18,6 +18,14 @@ sh scripts/verify.sh --browser
 
 Pour une vérification complète, ajouter les contrôles de sécurité et les étapes Docker décrits ci-dessous. Le statut de disponibilité des nouvelles commandes figure dans ETAT. Reproduire sur la révision examinée, conserver les codes de sortie, les versions et les comptes, ne jamais recopier un secret dans le rapport.
 
+## Qualification isolée 0.5.0
+
+1. Repartir du SHA publié de 0.4.0 sur une copie neuve. Conserver la liste complète des tests obligatoires, y compris les suites identité et Monitoring. Reprendre les procédures existantes sur la révision exacte.
+2. Vérifier la première installation gérée puis le retrait de la déclaration RAID avec `cargo test --locked --offline --test appdata monitoring_`. Vérifier séparément les collectes, l’expiration, les plafonds et la session avec `cargo test --locked --offline --lib monitoring`. Compléter par les cas Réglages et Alertes sur fixtures, sans émetteur. Confirmer l’indépendance d’une panne SMART, les retours confirmés et la déduplication.
+3. Vérifier la tuile CPU et RAM et les fenêtres distinctes Monitoring, RAID et Stockage avec `node --test tests/monitoring.test.mjs tests/complications.test.mjs tests/reglages-https.test.mjs`. Depuis la grille gérée, vérifier Entrée, Espace, toucher, fermeture et restitution du focus. Contrôler la position centrale, la rotation des seuls volumes configurés, les priorités, les quatre cadrans sans fenêtre et un jour manquant. **Voir le détail** ouvre `/monitoring` dans un nouvel onglet. Contrôler refus anonyme, rupture de session au cours d’une lecture et effacement des détails sur Chromium et WebKit, puis sur téléphone et Safari réels derrière le proxy autorisé. Vérifier la republication des choix de Réglages avant la relecture. Garder les détails privés hors des journaux, de la configuration et des exports publics.
+4. Rejouer les [contrôles de Next Sonde](docs/sonde.md) sans matériel. Vérifier le bit 3, la veille, le délai dépassé, la rotation de clé et le cas sans grappe. Sur le banc hôte autorisé, vérifier les points de montage exacts, la portée du noyau et de l’interface, le disque et sa génération, les compteurs remis à zéro, les absences et la rétention. Comparer à Beszel à instants et périmètre identiques. Mesurer la mémoire, le coût CPU et le rattrapage SQLite sur N150.
+5. Conserver le SHA, l’OS et l’architecture, les versions des moteurs et navigateurs, les pilotes de construction et stockage, les commandes, formats et empreintes d’export. Une image construite avec Docker 29 et rechargée sous Docker 28 ne valide pas la construction native du runner. Reproduire sa chaîne avant CI complète. À la première erreur, archiver le diagnostic expurgé et arrêter les essais identiques après deux échecs. Les doubles de rotation, de démarrage et de restauration ne certifient aucune image.
+
 ## Recette intégrée 0.4.0
 
 E16a désigne la base de développement `e1910e5aa7a90d61e99bc6b46346c251cd951d82`. Ses résultats servent de comparaison. Refaire les contrôles concernés sur le candidat exact et après intégration. Les points ci-dessous complètent T0 à T11.
@@ -321,15 +329,19 @@ Le contrôle D5 vérifie les quatre grains, douze reflets et au moins 24 paires 
 
 ### Gestes de navigation
 
-Sur les huit combinaisons de `tests/personalization.cjs`, la molette, Ctrl ou Commande avec la molette, les événements de geste Safari et le pincement à deux doigts restent à la disposition du navigateur. Vérifier la stabilité des cartes, du cartouche et de la page après ces événements et les touches `+`, `-`, `0` et Échap. Sur Chromium mobile, vérifier le changement effectif de `visualViewport.scale` par pincement et le retour à l’échelle initiale. Vérifier à part le balayage horizontal, le changement de page au clavier et le défilement dans une fenêtre.
+Sur les huit combinaisons de `tests/personalization.cjs`, la molette, Ctrl ou Commande avec la molette, les événements de geste Safari et le pincement à deux doigts restent à la disposition du navigateur. Vérifier la stabilité des cartes, de la signature et de la page après ces événements et les touches `+`, `-`, `0` et Échap. Sur Chromium mobile, vérifier le changement effectif de `visualViewport.scale` par pincement et le retour à l’échelle initiale. Vérifier à part le balayage horizontal, le changement de page au clavier et le défilement dans une fenêtre.
 
 Après un pincement sur mobile, parcourir la vue agrandie d’un doigt et vérifier le déplacement horizontal natif sans changement de page. Retrouver la pagination à l’échelle initiale. Vérifier également l’absence d’interception sur WebKit en lui présentant une échelle agrandie.
 
-### Heure et cartouche
+### Heure et signature
 
 Dans `tests/honeycomb.cjs`, comparer sur la capture de la cellule les milieux des pixels du contour extérieur et des chiffres visibles à 15 h 47, 11 h 11, 0 h et 23 h 59. Tolérance d’un pixel physique. Vérifier l’absence de déplacement ou de contact de la date. La boîte CSS du texte ne constitue pas une preuve de centrage.
 
-Échantillonner le mouvement de la goutte, son retour, le passage bref de la petite abeille et son absence au repos. Vérifier la zone occupée sur les grands et petits écrans, la pause pendant une fenêtre et en arrière-plan, le mode de mouvement réduit, le réglage sans animation, l’image personnelle et le retour du focus.
+Pour la 0.5.0, lancer `node --test tests/identite-lumiere.test.mjs tests/ressources-grille.test.mjs` et `cargo test --locked --offline --jobs 1 --test personal_assets -- --test-threads=1`. Comparer la fiche de l’horloge et le catalogue transmis. Vérifier la priorité WebP, le retrait du PNG public, l’absence de métadonnées, les refus de liens et du marqueur invalide. Conserver les contrôles de distribution des thèmes.
+
+Sur Chromium et WebKit, vérifier depuis l’accueil les 37 positions et les cinq décors, l’absence de collision sur téléphone, la lisibilité et l’alignement sur le motif, y compris derrière une photo. Couvrir les variantes neutre, personnalisée, PNG introuvable et signature activée. Échantillonner les 90 secondes de vol dans la découpe. Vérifier que la petite abeille passe derrière l’emblème et les lettres. Contrôler les pauses, le retour du focus, le mouvement réduit et le réglage sans animation.
+
+Comparer à réglages constants avant et après sauvegarde. Contrôler les appels de dessin WebGL au repos en mode Fixe, au survol puis en mode animé. Vérifier le repli Canvas si le contexte est absent ou perdu, la navigation et la signature en l’absence du module lumineux. Distinguer les avertissements de capture du coût graphique. La cadence réelle et le matériel mobile relèvent du diagnostic sur banc.
 
 ## Survol, prévisions et historique
 

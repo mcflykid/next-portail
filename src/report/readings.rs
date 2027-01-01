@@ -338,5 +338,17 @@ fn raid(rows: &mut Vec<Reading>, p: &Value, at: i64) {
             "Les tests SMART disponibles ne signalent aucune erreur.",
         )
     };
-    rows.push(Reading::new("raid", "Santé des disques", Some(at), level, text).code("smart"));
+    let mut reading =
+        Reading::new("raid", "Santé des disques", Some(at), level, text).code("smart");
+    if let Some(checked) = p["_smartAt"].as_i64() {
+        reading.probe = true;
+        reading.at = Some(checked);
+        if checked > at || !crate::smart_wire::fresh(checked, p["timestamp"].as_i64().unwrap_or(at))
+        {
+            reading.level = Unknown;
+            reading.fact = "La mesure SMART n’est plus disponible.".to_owned();
+            reading.at = None;
+        }
+    }
+    rows.push(reading);
 }

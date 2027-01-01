@@ -29,6 +29,18 @@ pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Set
                 if key == "home" && shared {
                     continue;
                 }
+                let title = if s.volumes.is_empty() {
+                    title
+                } else {
+                    if !s.volumes.contains_key(key) {
+                        continue;
+                    }
+                    match key {
+                        "root" => "Volume système de l’hôte",
+                        "home" => "Volume Home de l’hôte",
+                        _ => "Volume Data de l’hôte",
+                    }
+                };
                 let v = &p["storage"][key];
                 if let (Some(pct), Some(free), Some(total), Some(used)) = (
                     number(&v["percent"], 100.),
@@ -53,7 +65,7 @@ pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Set
                             unit: 1.,
                         },
                     ));
-                } else if v.is_object() {
+                } else if v.is_object() || s.volumes.contains_key(key) {
                     rows.push(
                         Reading::new(
                             id,
@@ -157,6 +169,25 @@ pub(super) fn limits(s: &Settings, m: Metric) -> (f64, f64) {
             Metric::Stockage => (85., 95.),
         })
 }
+const THERMAL: (f64, f64) = (75., 85.);
+
+/// La tuile reçoit uniquement le niveau courant, pas la politique privée.
+pub(crate) fn tone(s: &Settings, key: &str, v: &Value) -> &'static str {
+    let (max, thresholds) = match key {
+        "cpu" => (100., limits(s, Metric::Cpu)),
+        "ram" => (100., limits(s, Metric::Ram)),
+        "storage" => (100., limits(s, Metric::Stockage)),
+        "temp" => (130., THERMAL),
+        _ => return "unknown",
+    };
+    match number(v, max).map(|n| level(n, thresholds)) {
+        Some(Critical) => "critical",
+        Some(Warning) => "warning",
+        Some(Level::Ok) => "good",
+        _ => "unknown",
+    }
+}
+
 fn level(v: f64, (warn, critical): (f64, f64)) -> Level {
     if v >= critical {
         Critical
@@ -361,7 +392,7 @@ fn system(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Settings, at
             );
             return;
         }
-        let level = level(temp, (75., 85.));
+        let level = level(temp, THERMAL);
         let fact = if level >= Warning {
             "Le processeur signale une température élevée."
         } else {

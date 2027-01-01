@@ -1,0 +1,805 @@
+//! Canal privé du monitoring. Aucun chemin d’asset ou de base ne vient du client.
+use super::{
+    Answer, Arc, Credentials, Handler, Message, Mutex, PathBuf, UnixStream, thread, transport,
+};
+use crate::{
+    appdata::{reglages::api::Reply, session::Request},
+    cache::Cache,
+    monitoring::allowed,
+    monitoring_history::History,
+};
+use serde_json::{Value, json};
+use std::sync::mpsc::{self, SyncSender};
+
+pub(super) type Queue = SyncSender<(UnixStream, Message)>;
+
+pub(super) fn matches(path: &str) -> bool {
+    path == "/monitoring"
+        || path.starts_with("/monitoring/")
+        || path.starts_with("/api/monitoring/")
+}
+
+// Une seule lecture en cours, hors du verrou de session et du fil de connexion.
+// La déconnexion et les changements de configuration restent possibles.
+pub(super) fn queue(state: Arc<Mutex<Handler>>, cache: Arc<Cache>) -> std::io::Result<Queue> {
+    let (sender, receiver) = mpsc::sync_channel::<(UnixStream, Message)>(6);
+    thread::Builder::new()
+        .name("monitoring-http".into())
+        .spawn(move || {
+            for (stream, request) in receiver {
+                let reply = serve(&state, &cache, &request, || {});
+                let _ = transport::send(stream, &reply, false);
+            }
+        })?;
+    Ok(sender)
+}
+
+#[derive(PartialEq)]
+struct Scope {
+    root: PathBuf,
+    generation: u64,
+    document: [u8; 32],
+    raid: bool,
+    docker: bool,
+    theme: Value,
+    volumes: std::collections::BTreeMap<String, String>,
+}
+
+fn access(state: &Mutex<Handler>, message: &Message) -> Result<(Scope, u32), u16> {
+    let mut handler = state.lock().map_err(|_| 503u16)?;
+    let access = handler.access.as_mut().ok_or(404u16)?;
+    let denied = |e| Reply::from(e).status;
+    access
+        .store
+        .sync(Some(Credentials {
+            user: &access.user,
+            password: &access.password,
+        }))
+        .map_err(denied)?;
+    let req = Request::from_headers(
+        message
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    )
+    .map_err(denied)?;
+    let remaining = access.store.remaining_ms(req).map_err(denied)?;
+    let published = handler.published.as_ref().ok_or(503u16)?;
+    let catalog = &published.catalog;
+    if !["cpu", "ram", "storage"]
+        .iter()
+        .all(|id| catalog.active.contains(*id))
+    {
+        return Err(503);
+    }
+    Ok((
+        Scope {
+            root: handler.root.clone(),
+            generation: catalog.generation,
+            document: catalog.source.ok_or(503u16)?,
+            raid: catalog.active.contains("raid"),
+            docker: catalog.active.contains("dockhand"),
+            theme: published.view.appearance()["theme"].clone(),
+            volumes: published.view.volumes().clone(),
+        },
+        remaining,
+    ))
+}
+
+fn asset(mime: &'static str, content: &[u8]) -> Answer {
+    Answer {
+        mime,
+        body: content.to_owned(),
+        ..Answer::empty(200)
+    }
+}
+
+fn live(cache: &Cache, name: &str, now: i64) -> Option<Value> {
+    cache.get(&format!("monitoring.live.{name}")).filter(|v| {
+        v["at"].as_i64().is_some_and(|t| t > 0 && t <= now)
+            && v["expires"].as_i64().is_some_and(|t| now < t)
+    })
+}
+
+// Seules deux tendances manquent à l’index public. Une fenêtre ouverte,
+// un emprunt du cache et un lecteur borné à l’heure écoulée.
+fn summary(scope: &Scope, cache: &Cache, now: i64, remaining: u32) -> Value {
+    let mut result = json!({"now":now,"reste_ms":remaining,"expires":now+60});
+    if let Some(frame) = live(cache, "system", now) {
+        let host = &frame["host"];
+        let mut expires = frame["expires"].as_i64().unwrap_or(now);
+        if host.is_object() {
+            let at = host["at"]
+                .as_i64()
+                .filter(|at| *at > 0 && *at <= now)
+                .unwrap_or_default();
+            expires = expires.min(at.saturating_add(crate::smart_wire::HOST_AGE));
+        }
+        if expires > now {
+            result["expires"] = json!(expires);
+            result["rx"] = json!(frame["values"]["network.rx"].as_f64().filter(|n| *n >= 0.));
+            result["uptime"] = json!(
+                frame["values"]["cpu.uptime"]
+                    .as_u64()
+                    .filter(|n| *n <= now as u64)
+            );
+        }
+    }
+    if let Ok(history) = History::reader(&scope.root) {
+        for (field, key) in [("network", "network.rx"), ("thermal", "cpu.temperature")] {
+            if let Ok(points) = history.read(key, now, (now - 3599).max(0), now + 1) {
+                result[field] = Value::Array(
+                    points
+                        .into_iter()
+                        .filter(|v| v.width == 0 && v.samples == 1)
+                        .take(60)
+                        .map(|v| json!([v.at, v.mean()]))
+                        .collect(),
+                );
+            }
+        }
+    }
+    result
+}
+
+fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> Result<Value, u16> {
+    if path == "/api/monitoring/summary" {
+        return Ok(summary(scope, cache, now, remaining));
+    }
+    let q = path
+        .strip_prefix("/api/monitoring/")
+        .ok_or(404u16)?
+        .split('/')
+        .collect::<Vec<_>>();
+    let source = match q.first().copied() {
+        Some("cpu" | "ram" | "network") => "system",
+        Some("storage") => "volumes",
+        Some("raid") if scope.raid => "volumes",
+        Some("docker") if scope.docker => "services",
+        _ => return Err(404),
+    };
+    let from_host = source == "volumes" && q[0] == "storage" && !scope.volumes.is_empty();
+    let permitted = |key: &str| {
+        if q[0] != "storage" {
+            return true;
+        }
+        let role = key.split('_').next().unwrap_or_default();
+        if from_host {
+            scope.volumes.contains_key(role)
+        } else {
+            role != "data"
+        }
+    };
+    match q.as_slice() {
+        [section] => {
+            let mut view = json!({"at":null,"values":{},"now":now,"reste_ms":remaining,
+                "theme":scope.theme,"raid_declare":scope.raid,"docker":scope.docker});
+            if from_host {
+                view["volumes"] = json!(scope.volumes);
+            }
+            let primary = live(cache, source, now);
+            let standalone = if *section == "storage" && !scope.raid {
+                live(cache, "system", now).filter(|v| v["standalone"].is_array())
+            } else {
+                None
+            };
+            let Some(frame) = primary.as_ref().or(standalone.as_ref()) else {
+                return Ok(view);
+            };
+            for (id, v) in frame["values"].as_object().into_iter().flatten() {
+                if let Some((group, key)) = id.split_once('.')
+                    && group == *section
+                    && allowed(group, key)
+                    && permitted(key)
+                    && v.is_number()
+                {
+                    view["values"][key] = v.clone();
+                }
+            }
+            let mut expires = frame["expires"].as_i64().unwrap_or(now);
+            let mut volume_at = None;
+            if *section == "storage" {
+                if from_host {
+                    use crate::smart_wire::HOST_AGE;
+                    volume_at = frame["volume_at"]
+                        .as_i64()
+                        .filter(|t| *t > 0 && *t <= now && now - *t < HOST_AGE);
+                    for key in scope.volumes.keys() {
+                        if let Some(
+                            s @ ("missing" | "denied" | "unsupported" | "unknown" | "stale"
+                            | "unavailable"),
+                        ) = frame["volume_status"][key].as_str()
+                        {
+                            view["issues"][key] = json!(s);
+                        }
+                    }
+                    if let Some(at) = volume_at {
+                        expires = expires.min(at.saturating_add(HOST_AGE));
+                    } else {
+                        view["values"] = json!({});
+                    }
+                } else if frame.get("volume_at").is_some() {
+                    view["values"] = json!({});
+                }
+            }
+            if matches!(*section, "cpu" | "network") && frame["host"].is_object() {
+                use crate::smart_wire::HOST_AGE;
+                let host = &frame["host"];
+                if let Some(at) = host["at"]
+                    .as_i64()
+                    .filter(|t| *t > 0 && *t <= now && now - *t < HOST_AGE)
+                {
+                    expires = expires.min(at.saturating_add(HOST_AGE));
+                    view["host"] = if *section == "cpu" {
+                        json!({"state":"current","at":at,"uptime":host["uptime"],"sensors":host["sensors"]})
+                    } else {
+                        json!({"state":"current","at":at,"link":host["link"]})
+                    };
+                } else {
+                    view["host"] = json!({"state":if host["state"]=="unavailable" {"unavailable"} else {"stale"}});
+                    if *section == "network" {
+                        view["values"] = json!({});
+                    } else if let Some(fields) = view["values"].as_object_mut() {
+                        fields.remove("temperature");
+                        fields.remove("uptime");
+                    }
+                }
+            }
+            if *section == "docker" {
+                view["containers"] = frame["containers"].clone();
+            }
+            if *section == "raid" {
+                view["raid"] = frame["raid"].clone();
+                view["disks"] = frame["disks"].clone();
+            } else if let Some(s) = &standalone {
+                view["disks"] = s["standalone"].clone();
+                expires = expires.min(s["expires"].as_i64().unwrap_or(now));
+            }
+            let mut last_smart = None;
+            if view["disks"].is_array() {
+                for disk in view["disks"].as_array_mut().into_iter().flatten() {
+                    if disk["smartAt"]
+                        .as_i64()
+                        .is_some_and(|t| !crate::smart_wire::fresh(t, now))
+                    {
+                        disk["smart"] = json!("stale");
+                        disk["temp"] = Value::Null;
+                        disk["size"] = Value::Null;
+                        disk["ok"] = Value::Null;
+                        disk["smartAt"] = Value::Null;
+                    } else if let Some(at) = disk["smartAt"].as_i64() {
+                        last_smart = last_smart.max(Some(at));
+                        expires = expires.min(at.saturating_add(crate::smart_wire::MAX_AGE));
+                    }
+                }
+            }
+            // L’horodatage de la RAM ne prouve aucune observation CPU ou réseau.
+            if view["values"].as_object().is_some_and(|v| !v.is_empty())
+                || view["containers"].is_array()
+                || view["raid"].as_str().is_some_and(|v| v != "unknown")
+            {
+                view["at"] = if let Some(stamp) = volume_at {
+                    json!(stamp)
+                } else if *section == "network" && view["host"]["at"].is_i64() {
+                    view["host"]["at"].clone()
+                } else {
+                    frame["at"].clone()
+                };
+                view["expires"] = json!(expires);
+            } else if view["host"]["at"].is_i64() {
+                view["at"] = view["host"]["at"].clone();
+                view["expires"] = json!(expires);
+            } else if view["disks"].is_array() {
+                // Une tentative ou une mise en veille ne date pas une mesure.
+                view["at"] = json!(last_smart);
+                view["expires"] = json!(expires);
+            }
+            Ok(view)
+        }
+        [section, metric, period] if allowed(section, metric) && permitted(metric) => {
+            if *section == "docker"
+                && !cache.get("monitoring.live.services").is_some_and(|v| {
+                    v["expires"].as_i64().is_some_and(|t| t > now) && v["containers"].is_array()
+                })
+            {
+                return Err(503);
+            }
+            let hours = match *period {
+                "1h" => 1,
+                "24h" => 24,
+                "7d" => 168,
+                "30d" => 720,
+                "60d" => 1440,
+                _ => return Err(400),
+            };
+            let end = now + 1;
+            let start = (end - hours * 3600).max(0);
+            let prefix = if from_host { "host." } else { "" };
+            let name = format!("{prefix}{section}.{metric}");
+            let history = History::reader(&scope.root).map_err(|_| 503u16)?;
+            let points = history.read(&name, now, start, end).map_err(|_| 503u16)?;
+            let points = points
+                .iter()
+                .map(|p| json!([p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples]))
+                .collect::<Vec<_>>();
+            Ok(json!({"from":start,"to":end,"points":points}))
+        }
+        _ => Err(404),
+    }
+}
+
+fn serve(state: &Mutex<Handler>, cache: &Cache, message: &Message, after: impl FnOnce()) -> Answer {
+    const HTML: &str = "text/html; charset=utf-8";
+    let run = || -> Result<Answer, u16> {
+        if message.method != "GET" {
+            return Err(405);
+        }
+        if !message.body.is_empty() {
+            return Err(400);
+        }
+        let (scope, remaining) = access(state, message)?;
+        let answer = match message.path.as_str() {
+            "/monitoring" => asset(HTML, include_bytes!("monitoring/index.html")),
+            "/monitoring/app.js" => asset(
+                "text/javascript; charset=utf-8",
+                include_bytes!("monitoring/app.js"),
+            ),
+            "/monitoring/app.css" => asset(
+                "text/css; charset=utf-8",
+                include_bytes!("monitoring/app.css"),
+            ),
+            path => {
+                let now = jiff::Timestamp::now().as_second();
+                let view = data(&scope, cache, path, now, remaining)?;
+                Answer {
+                    body: serde_json::to_vec(&view).map_err(|_| 503u16)?,
+                    ..Answer::empty(200)
+                }
+            }
+        };
+        after();
+        if access(state, message)?.0 != scope {
+            return Err(409);
+        }
+        Ok(answer)
+    };
+    match run(){
+        Ok(reply)=>reply,
+        Err(status @ (401|404)) if message.path=="/monitoring"=>Answer{
+            status,mime:HTML,
+            body:"<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Accès privé</title><p>Connectez-vous dans Réglages, puis rouvrez le monitoring.</p><a href=\"/\">Retour au portail</a></html>".as_bytes().to_vec(),
+            ..Answer::empty(status)
+        },
+        Err(status)=>Answer::empty(status),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Access, Catalog, Collections, Published, SessionStore, View, exchange};
+    use super::*;
+    use crate::{
+        monitoring_history::{FILE, Sample},
+        settings::EXAMPLE,
+    };
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::{Read, Write},
+        time::Duration,
+    };
+
+    const ORIGIN: &str = "https://portail.invalid";
+    fn request(method: &str, path: &str) -> Message {
+        Message {
+            method: method.into(),
+            path: path.into(),
+            headers: vec![
+                ("Host".into(), "portail.invalid".into()),
+                ("Sec-Fetch-Site".into(), "same-origin".into()),
+            ],
+            body: Vec::new(),
+        }
+    }
+    fn fixture() -> (tempfile::TempDir, Arc<Mutex<Handler>>, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = Collections::default();
+        std::fs::write(dir.path().join("config.yaml"), EXAMPLE).unwrap();
+        let mut catalog = Catalog::capture(
+            ["cpu", "ram", "storage"].map(str::to_owned).into(),
+            1,
+            &packs,
+        );
+        catalog.source = Some(Sha256::digest(EXAMPLE.as_bytes()).into());
+        let view = View::read(EXAMPLE.as_bytes(), &catalog, &[1; 32]).unwrap();
+        let (user, password) = crate::appdata::session::tests::generate();
+        let mut login = request("POST", "/api/reglages/login");
+        login.headers.extend([
+            ("Origin".into(), ORIGIN.into()),
+            ("Content-Type".into(), "application/json".into()),
+        ]);
+        login.body = json!({"utilisateur":user,"mot_de_passe":password})
+            .to_string()
+            .into_bytes();
+        let mut handler = Handler {
+            root: dir.path().to_owned(),
+            key: [1; 32],
+            published: Some(Published::new(catalog, view, packs)),
+            access: Some(Access {
+                user,
+                password,
+                store: SessionStore::new(ORIGIN).unwrap(),
+            }),
+            edits: 0,
+        };
+        let answer = handler.route(&login);
+        assert_eq!(answer.status, 200);
+        let cookie = answer.cookie.unwrap().split(';').next().unwrap().to_owned();
+        let json: Value = serde_json::from_slice(&answer.body).unwrap();
+        (
+            dir,
+            Arc::new(Mutex::new(handler)),
+            cookie,
+            json["csrf"].as_str().unwrap().to_owned(),
+        )
+    }
+    #[test]
+    fn private_monitoring_only_authorizes_the_declared_volumes() {
+        let scope = Scope {
+            root: PathBuf::new(),
+            generation: 1,
+            document: [0; 32],
+            raid: false,
+            docker: false,
+            theme: Value::Null,
+            volumes: [
+                ("data".into(), "Images".into()),
+                ("home".into(), "Home".into()),
+            ]
+            .into(),
+        };
+        let cache = Cache::default();
+        cache.put(
+            "monitoring.live.volumes",
+            json!({"at":150,"expires":400,"volume_at":120,
+            "volume_status":{"data":"denied","root":"missing","home":"/private/path"},
+            "values":{"storage.root":70,"storage.home":0,"storage.secret":4,"raid.synced":3}}),
+            120,
+            None,
+        );
+        let get = |q, now| data(&scope, &cache, q, now, 120);
+        let view = get("/api/monitoring/storage", 160).unwrap();
+        assert_eq!(view["values"], json!({"home":0}));
+        assert_eq!(view["volumes"]["data"], "Images");
+        assert_eq!(view["issues"], json!({"data":"denied"}));
+        assert_eq!(view["at"], 120);
+        assert_eq!(view["expires"], 210);
+        assert_eq!(
+            get("/api/monitoring/storage", 210).unwrap()["values"],
+            json!({})
+        );
+        assert_eq!(get("/api/monitoring/storage/root/1h", 160), Err(404));
+    }
+
+    #[test]
+    fn private_monitoring_socket_routes_and_no_store() {
+        let (root, state, cookie, _) = fixture();
+        let cache = Arc::new(Cache::default());
+        let now = jiff::Timestamp::now().as_second();
+        cache.put(
+            "monitoring.live.system",
+            json!({"at":now-5,"expires":now+60,
+            "values":{"cpu.busy":0,"ram.percent":88,"cpu.secret":19},"secret":true}),
+            60,
+            None,
+        );
+        let worker = queue(state.clone(), cache.clone()).unwrap();
+        let get = |path: &str, headers: &str| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(
+                client,
+                "GET {path} HTTP/1.1\r\nHost: portail.invalid\r\n{headers}\r\n"
+            )
+            .unwrap();
+            exchange(server, &state, &worker).unwrap();
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(answer.contains("Cache-Control: no-store\r\n"));
+            assert!(answer.contains("X-Content-Type-Options: nosniff\r\n"));
+            assert!(!answer.contains(&cookie));
+            let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+            (head.to_owned(), body.to_owned())
+        };
+        let auth = format!("Cookie: {cookie}\r\nSec-Fetch-Site: same-origin\r\n");
+        for (path, mime) in [
+            ("/monitoring", "text/html"),
+            ("/monitoring/app.js", "text/javascript"),
+            ("/monitoring/app.css", "text/css"),
+            ("/api/monitoring/cpu", "application/json"),
+        ] {
+            let (head, body) = get(path, "");
+            assert!(head.starts_with("HTTP/1.1 401"));
+            assert!(!body.contains("cpu.busy"));
+            let (head, body) = get(path, &auth);
+            assert!(head.starts_with("HTTP/1.1 200"));
+            assert!(head.contains(&format!("Content-Type: {mime}")));
+            if path == "/api/monitoring/cpu" {
+                let result: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(result["values"], json!({"busy":0}));
+                assert_eq!(result["raid_declare"], false);
+                assert!(result["reste_ms"].as_u64().unwrap() <= 300000);
+            }
+        }
+        assert!(!root.path().join(FILE).exists());
+        let (_, body) = get("/api/monitoring/network", &auth);
+        let empty: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(empty["values"], json!({}));
+        assert!(empty["at"].is_null());
+        // Les emplacements explicitement suivis restent privés et ne déclarent pas de grappe.
+        cache.put("monitoring.live.system",json!({"at":now-3,"expires":now+60,
+            "standalone":[{"slot":1,"smart":"failed","ok":false,"smartAt":now-30,"temp":44,"size":128},
+                {"slot":2,"smart":"passed","ok":true,"smartAt":now-4000,"temp":39,"size":64}]}),60,None);
+        let (_, body) = get("/api/monitoring/storage", &auth);
+        let storage: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(storage["disks"][0]["ok"], false);
+        assert_eq!(storage["at"], now - 30, "pas la date du cycle CPU");
+        assert_eq!(storage["disks"][1]["smart"], "stale");
+        for key in ["size", "ok", "temp", "smartAt"] {
+            assert!(storage["disks"][1][key].is_null());
+        }
+        assert_eq!(storage["raid_declare"], false);
+        assert!(storage.get("raid").is_none());
+        cache.put(
+            "monitoring.live.system",
+            json!({"at":now-3,"expires":now+60,
+            "standalone":[{"slot":1,"smart":"standby","ok":null}]}),
+            60,
+            None,
+        );
+        let (_, body) = get("/api/monitoring/storage", &auth);
+        let skipped: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(skipped["disks"][0]["smart"], "standby");
+        assert!(skipped["at"].is_null() && skipped["disks"][0]["smartAt"].is_null());
+        assert!(
+            get("/api/monitoring/raid", &auth)
+                .0
+                .starts_with("HTTP/1.1 404")
+        );
+        for other in ["cpu", "ram", "network"] {
+            let (_, body) = get(&format!("/api/monitoring/{other}"), &auth);
+            assert!(!body.contains("smart") && !body.contains("disks"));
+        }
+        cache.put("monitoring.live.system",json!({"at":now-5,"expires":now+60,
+            "values":{"cpu.uptime":120,"network.rx":0},"host":{"state":"current","at":now-20,
+            "uptime":{"Ok":120},"link":{"Ok":"down"},"sensors":{"Err":"denied"},"private":"forbidden"}}),60,None);
+        for section in ["cpu", "network", "ram"] {
+            let (_, body) = get(&format!("/api/monitoring/{section}"), &auth);
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert!(!body.contains("forbidden"));
+            assert_eq!(v["host"]["link"].is_object(), section == "network");
+            assert_eq!(v["host"]["uptime"].is_object(), section == "cpu");
+            if section == "ram" {
+                assert!(v["host"].is_null());
+            }
+        }
+        cache.put(
+            "monitoring.live.system",
+            json!({"at":now-5,"expires":now+60,
+            "values":{"cpu.uptime":1,"cpu.busy":0,"cpu.temperature":45,"network.tx":4},
+            "host":{"state":"current","at":now-100}}),
+            60,
+            None,
+        );
+        let (_, body) = get("/api/monitoring/cpu", &auth);
+        let snapshot: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(snapshot["values"], json!({"busy":0}));
+        assert_eq!(snapshot["host"]["state"], "stale");
+        for path in [
+            "/api/monitoring/raid",
+            "/api/monitoring/raid/progress/1h",
+            "/api/monitoring/cpu/percent/1h",
+            "/api/monitoring/cpu/core32/1h",
+            "/api/monitoring/network/token/60d",
+            "/api/monitoring/cpu/busy/61d",
+            "/api/monitoring/cpu?debug",
+            "/monitoring/../config.yaml",
+            "/api/monitoring/docker",
+        ] {
+            let (head, body) = get(path, &auth);
+            assert!(head.starts_with("HTTP/1.1 40"), "{path}");
+            assert!(body.is_empty());
+        }
+        let (denied, body) = get(
+            "/api/monitoring/cpu",
+            &format!("Cookie: {cookie}\r\nSec-Fetch-Site: cross-site\r\n"),
+        );
+        assert!(denied.starts_with("HTTP/1.1 403") && body.is_empty());
+        assert!(!root.path().join(FILE).exists());
+        cache.put(
+            "monitoring.live.system",
+            json!({"at":now-500,"expires":now-30,"values":{"cpu.busy":91}}),
+            60,
+            None,
+        );
+        let (_, body) = get("/api/monitoring/cpu", &auth);
+        let result: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(result["values"], json!({}));
+        assert!(result["at"].is_null());
+    }
+
+    #[test]
+    fn private_monitoring_inventory_is_ephemeral_and_scoped_to_dockhand() {
+        use crate::monitoring::Recorder;
+        let (root, state, cookie, _) = fixture();
+        let now = jiff::Timestamp::now().as_second();
+        let ctx = crate::Context::mock(now, |_, _| panic!("second appel"));
+        let mut frame = json!({"maintenance":{"running":1,"total":1},"_monitoring":{
+            "docker.running":1,"docker.total":1,"containers":[{"name":"only-private","state":"running"}]}});
+        let mut recorder = Recorder::start(root.path());
+        recorder.observe(&ctx, "services", &mut frame, now, 5);
+        drop(recorder);
+        assert!(frame.get("_monitoring").is_none());
+        assert!(
+            !crate::public::project(&ctx, &frame)
+                .to_string()
+                .contains("only-private")
+        );
+        let disk = std::fs::read(root.path().join(FILE)).unwrap();
+        assert!(
+            !disk
+                .windows(b"only-private".len())
+                .any(|w| w == b"only-private")
+        );
+        let mut get = request("GET", "/api/monitoring/docker");
+        get.headers.push(("Cookie".into(), cookie));
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 404);
+        state
+            .lock()
+            .unwrap()
+            .published
+            .as_mut()
+            .unwrap()
+            .catalog
+            .active
+            .insert("dockhand".into());
+        let reply = serve(&state, &ctx.cache, &get, || {});
+        assert_eq!(reply.status, 200);
+        let data: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(data["containers"][0]["name"], "only-private");
+        get.path = "/api/monitoring/docker/total/1h".into();
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 200);
+        ctx.cache.invalidate("monitoring.live.services");
+        let revoked = serve(&state, &ctx.cache, &get, || {});
+        assert_eq!(revoked.status, 503);
+        assert!(revoked.body.is_empty());
+    }
+    #[test]
+    fn private_monitoring_summary_filters_scope_deadlines_and_rechecks_access() {
+        let (root, state, cookie, _) = fixture();
+        let cache = Cache::default();
+        let now = jiff::Timestamp::now().as_second();
+        let mut get = request("GET", "/api/monitoring/summary");
+        assert_eq!(serve(&state, &cache, &get, || {}).status, 401);
+        get.headers.push(("Cookie".into(), cookie));
+        let mut history = History::open(&root.path().join(FILE)).unwrap();
+        history
+            .record(
+                now,
+                &[
+                    Sample {
+                        series: "network.rx",
+                        at: now - 4200,
+                        value: 1000.,
+                    },
+                    Sample {
+                        series: "network.rx",
+                        at: now - 61,
+                        value: 300.,
+                    },
+                    Sample {
+                        series: "cpu.temperature",
+                        at: now - 50,
+                        value: 0.,
+                    },
+                ],
+            )
+            .unwrap();
+        cache.put(
+            "monitoring.live.system",
+            json!({"at":now-2,"expires":now+60,
+            "values":{"network.rx":0,"cpu.uptime":440,"network.tx":999,"cpu.secret":19},
+            "host":{"at":now-60,"name":"private"}}),
+            60,
+            None,
+        );
+        let got = || {
+            let reply = serve(&state, &cache, &get, || {});
+            assert_eq!(reply.status, 200);
+            serde_json::from_slice::<Value>(&reply.body).unwrap()
+        };
+        let v = got();
+        assert_eq!(v["rx"], 0.);
+        assert_eq!(v["uptime"], 440);
+        assert_eq!(v["expires"], now + 30);
+        assert_eq!(v["network"], json!([[now - 61, 300.]]));
+        assert_eq!(v["thermal"], json!([[now - 50, 0.]]));
+        assert!(
+            v.get("host").is_none() && v.get("network.tx").is_none() && v.get("values").is_none()
+        );
+        cache.invalidate("monitoring.live.system");
+        assert!(got()["rx"].is_null());
+        let reply = serve(&state, &cache, &get, || {
+            state.lock().unwrap().published = None;
+        });
+        assert!(reply.status != 200 && reply.body.is_empty());
+    }
+
+    #[test]
+    fn private_monitoring_rechecks_session_after_history_read() {
+        let (root, state, cookie, csrf) = fixture();
+        let cache = Cache::default();
+        let now = jiff::Timestamp::now().as_second();
+        let mut writer = History::open(&root.path().join(FILE)).unwrap();
+        writer
+            .record(
+                now,
+                &[
+                    Sample {
+                        series: "cpu.busy",
+                        at: now - 120,
+                        value: 0.,
+                    },
+                    Sample {
+                        series: "ram.percent",
+                        at: now - 60,
+                        value: 72.,
+                    },
+                ],
+            )
+            .unwrap();
+        let mut get = request("GET", "/api/monitoring/cpu/busy/1h");
+        get.headers.push(("Cookie".into(), cookie.clone()));
+        for period in ["1h", "24h", "7d", "30d", "60d"] {
+            get.path = format!("/api/monitoring/cpu/busy/{period}");
+            let answer = serve(&state, &cache, &get, || {});
+            assert_eq!(answer.status, 200);
+            let result: Value = serde_json::from_slice(&answer.body).unwrap();
+            assert_eq!(result["points"], json!([[now - 120, 0, 0., 0., 0., 1]]));
+        }
+        get.method = "POST".into();
+        assert_eq!(serve(&state, &cache, &get, || {}).status, 405);
+        get.method = "GET".into();
+        get.body = vec![0];
+        assert_eq!(serve(&state, &cache, &get, || {}).status, 400);
+        get.body.clear();
+        let changed = serve(&state, &cache, &get, || {
+            state
+                .lock()
+                .unwrap()
+                .published
+                .as_mut()
+                .unwrap()
+                .catalog
+                .generation += 1;
+        });
+        assert!(changed.status == 409 && changed.body.is_empty());
+        let revoked = serve(&state, &cache, &get, || {
+            let mut logout = request("POST", "/api/reglages/logout");
+            logout.headers.extend([
+                ("Cookie".into(), cookie),
+                ("Content-Type".into(), "application/json".into()),
+                ("Origin".into(), ORIGIN.into()),
+                ("X-CSRF-Token".into(), csrf),
+            ]);
+            logout.body = b"{}".to_vec();
+            assert_eq!(state.lock().unwrap().route(&logout).status, 204);
+        });
+        assert!(revoked.status == 401 && revoked.body.is_empty());
+        assert_eq!(
+            serve(&state, &cache, &get, || panic!("lecture après révocation")).status,
+            401
+        );
+    }
+}

@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod monitoring;
+
 struct Access {
     store: SessionStore,
     user: String,
@@ -141,11 +143,25 @@ impl Handler {
     }
 }
 
-fn exchange(stream: UnixStream, state: &Mutex<Handler>) -> std::io::Result<()> {
+fn exchange(
+    stream: UnixStream,
+    state: &Mutex<Handler>,
+    reads: &monitoring::Queue,
+) -> std::io::Result<()> {
     let timeout = Some(Duration::from_secs(2));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     let (answer, head) = match transport::receive(&stream) {
+        Ok(request) if monitoring::matches(&request.path) => {
+            if let Err(e) = reads.try_send((stream, request)) {
+                let (stream, _) = match e {
+                    std::sync::mpsc::TrySendError::Full(item)
+                    | std::sync::mpsc::TrySendError::Disconnected(item) => item,
+                };
+                return transport::send(stream, &Answer::empty(503), false);
+            }
+            return Ok(());
+        }
         Ok(request) => {
             let reply = state
                 .lock()
@@ -192,13 +208,14 @@ impl Service {
         // vierge avec umask 077. Ne pas suivre ni remplacer un nom préexistant.
         let listener = UnixListener::bind("/tmp/next-portail.sock").map_err(|_| "settings")?;
         let locked = state.clone();
+        let reads = monitoring::queue(state.clone(), ctx.cache.clone()).map_err(|_| "settings")?;
         let worker = thread::Builder::new()
             .name("portal-http".into())
             .spawn(move || {
                 for incoming in listener.incoming() {
                     match incoming {
                         Ok(stream) => {
-                            let _ = exchange(stream, &locked);
+                            let _ = exchange(stream, &locked, &reads);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
@@ -267,6 +284,7 @@ impl Service {
             self.generation = self.generation.wrapping_add(1);
         }
         let mut catalog = Catalog::capture(active.clone(), self.generation, &self.packs);
+        catalog.monitoring = ctx.monitoring();
         catalog.source = source;
         let view = View::read(document, &catalog, &state.key).map_err(|_| "configuration")?;
         // Un nouveau relevé ne change généralement ni la grille ni ses images.

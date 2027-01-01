@@ -11,6 +11,7 @@ impl Catalog {
     pub fn capture(active: BTreeSet<String>, generation: u64, packs: &Collections) -> Self {
         Self {
             active,
+            monitoring: false,
             generation,
             themes: packs.names().clone(),
             images: packs.revision(),

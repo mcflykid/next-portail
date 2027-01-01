@@ -2,27 +2,27 @@
 
 [Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
-Repérez une hausse de charge et voyez si elle coïncide avec une montée de température sur la machine suivie par Beszel.
+Repérez une hausse de charge et voyez si elle coïncide avec une montée de température.
 
 ![Fenêtre de démonstration de CPU](../previews/cpu.png)
 
 ## Sur la grille
 
-La tuile affiche la charge du processeur et, si la sonde répond, sa température. Cliquez sur le cadran ou touchez-le pour explorer jusqu’à quatre heures de mesures au pointeur ou au clavier. Chaque courbe indique la moyenne et le maximum. Si les derniers points ont des heures différentes, la fenêtre les précise séparément.
+La tuile violette réunit charge CPU, RAM utilisée et température du processeur. Un tiret indique une valeur indisponible.
 
-La charge passe à l’orange dès 75 % et au rouge dès 95 %. Pour la température, ces seuils visuels sont de 75 °C et 85 °C.
+En mode géré, cliquez sur cette tuile ou utilisez Entrée ou Espace pour ouvrir [Monitoring](../guide.md#monitoring-du-serveur). La fenêtre montre les tendances du CPU, de la RAM, du débit reçu et de la température CPU, puis les volumes configurés. **Voir le détail** ouvre la page privée dans un nouvel onglet. Choisissez la période et la série pour explorer la charge globale, les états du processeur ou les cœurs.
 
-La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `L`.
+L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 
 ## Accès et données
 
-Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD`. Le compte doit pouvoir lire `systems` et `system_stats`. Sélectionnez une seule machine active avec `BESZEL_SYSTEM_ID` si plusieurs sont visibles.
+La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, la mesure native reste disponible sans compte Beszel si les compteurs sont accessibles. Le calcul utilise les variations des compteurs Linux. Il exclut le repos et l’attente des E/S. Après un redémarrage ou une remise à zéro, il faut deux relevés compatibles.
 
-La collecte commune [CPU](cpu.md) et [RAM](ram.md) suit la période la plus courte, 5 s par défaut et au minimum. Un échantillon Beszel d’une minute en retard de plus de 180 s ou en avance de plus de 30 s est écarté. La variable initiale est `NEXT_REFRESH_CPU`.
+CPU et RAM utilisent un même relevé du noyau Linux visible. La cadence est la plus courte des deux, avec 5 s par défaut et au minimum. La portée hôte doit être confirmée sur l’installation.
 
-Sans la sonde `coretemp_package_id_0`, la charge reste consultable. Une interruption laisse un trou dans la courbe.
+La température dépend du capteur Linux `coretemp`, paquet 0. Sans ce capteur, la charge reste consultable. La page privée présente aussi la charge moyenne, les états CPU et jusqu’à 32 cœurs logiques. Avec Next Sonde, elle indique le dernier démarrage estimé, les températures et les vitesses de ventilateurs lorsque ces données sont accessibles. Une lecture refusée est signalée à part.
 
-Lorsque des [écarts datés](../guide.md#historique) sont disponibles, ouvrez **Écarts** et choisissez une période proposée parmi 7, 30 et 365 jours. La charge se compare en points de pourcentage et la température en °C. **Retour** ramène aux courbes.
+Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. La collecte native de ce cadran ne requiert aucune de ces variables. `NEXT_REFRESH_CPU` initialise sa cadence. Une mesure absente reste indisponible.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

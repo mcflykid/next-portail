@@ -212,3 +212,81 @@ fn only_valid_active_art_reaches_the_generation_and_removal_restores_builtin() {
     );
     assert!(!fallback.to_string().contains("confidentiel"));
 }
+
+#[test]
+fn portal_logo_is_opt_in_static_for_personal_files_and_revocable() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("appdata");
+    let out = dir.path().join("out");
+    let live = out.join("current");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("config.yaml"), settings("")).unwrap();
+    let mut engine = Engine::managed(Context::offline(), &out, &app).unwrap();
+    engine.install(Path::new("site")).unwrap();
+    engine.once(Path::new("site/modules")).unwrap();
+    let initial = read(&live, "clock");
+    assert!(initial.get("brand").is_none());
+    let marker = app.join("logo.next");
+    fs::write(&marker, "next-portail\n").unwrap();
+    scan(&mut engine);
+    let animated = read(&live, "clock");
+    assert_eq!(animated["brand"], "next");
+    let catalog = fs::read_to_string(live.join("portal/modules.txt")).unwrap();
+    let encoded = catalog
+        .lines()
+        .find_map(|line| line.strip_prefix("clock "))
+        .unwrap();
+    let projected: Value = serde_json::from_slice(&STANDARD.decode(encoded).unwrap()).unwrap();
+    assert_eq!(projected, animated);
+    assert_ne!(animated["revision"], initial["revision"]);
+    let png = app.join("logo.png");
+    let webp = app.join("logo.webp");
+    image::RgbImage::new(8, 8).save(&png).unwrap();
+    let mut bytes = fs::read(&png).unwrap();
+    bytes.extend_from_slice(b"metadata-private");
+    fs::write(&png, bytes).unwrap();
+    scan(&mut engine);
+    let custom = read(&live, "clock");
+    let brand = custom["brand"].as_str().unwrap();
+    assert!(brand.starts_with("logo-") && brand.ends_with(".png") && brand.len() == 25);
+    let public = live.join("modules/clock").join(brand);
+    assert!(
+        !fs::read(&public)
+            .unwrap()
+            .windows(16)
+            .any(|s| s == b"metadata-private")
+    );
+    assert_eq!(initial["interface"], custom["interface"]);
+    image::RgbImage::new(7, 7).save(&webp).unwrap();
+    scan(&mut engine);
+    let second = read(&live, "clock");
+    let path = live
+        .join("modules/clock")
+        .join(second["brand"].as_str().unwrap());
+    assert_eq!(image::image_dimensions(&path).unwrap(), (7, 7));
+    assert!(!public.exists());
+    fs::remove_file(&webp).unwrap();
+    fs::write(&png, b"false-png").unwrap();
+    scan(&mut engine);
+    assert!(!path.exists());
+    assert_eq!(read(&live, "clock"), initial);
+    fs::remove_file(&png).unwrap();
+    fs::write(&marker, b"unrecognized").unwrap();
+    scan(&mut engine);
+    assert_eq!(read(&live, "clock"), initial);
+    let private = app.join("private.png");
+    image::RgbImage::new(8, 8).save(&private).unwrap();
+    symlink(&private, &png).unwrap();
+    scan(&mut engine);
+    assert_eq!(read(&live, "clock"), initial);
+    fs::remove_file(&png).unwrap();
+    fs::hard_link(&private, &png).unwrap();
+    scan(&mut engine);
+    assert_eq!(read(&live, "clock"), initial);
+    fs::remove_file(&png).unwrap();
+    fs::remove_file(&marker).unwrap();
+    scan(&mut engine);
+    assert_eq!(read(&live, "clock"), initial);
+}

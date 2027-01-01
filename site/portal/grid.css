@@ -12,41 +12,30 @@ body {
   margin:0;color:var(--ink);background:var(--bg);height:100svh;height:100dvh;
   display:flex;flex-direction:column;font-variant-numeric:tabular-nums
 }
-/* Le rayon est solidaire de la signature, indépendant du fond choisi. */
-#signature {
-  position:fixed;z-index:1;pointer-events:none;user-select:none;overflow:hidden;
-  left:max(env(safe-area-inset-left),clamp(2px,1.3vw - 5px,16px));
-  top:max(env(safe-area-inset-top),clamp(1px,1vw - 4px,12px));
-  height:clamp(46.64px,5.83vw,85.51px);width:auto;
-  filter:drop-shadow(0 2px 3px #0009)
+/* Une cellule du fond, indépendante des 37 positions de navigation. */
+#signature{position:fixed;display:block;z-index:1;pointer-events:none;user-select:none;-webkit-user-select:none;overflow:hidden;visibility:hidden;left:0;top:0}
+#signature *{pointer-events:none}
+body:has(nav.ready):not([data-placement]):not(:has(dialog[open])) #signature[data-placed]{visibility:visible}
+#signature:not([data-style="maison"]) #proprietaire,#signature:not([data-style="neutre"]) #installation,#signature:not([data-style="perso"]) #perso{display:none}
+#butineuse{transform:translate(34px,92px) rotate(24deg)}
+/* Les animations sont des transformations vectorielles internes à la découpe. */
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+  html:not([data-motion=off]) #signature[data-style=maison] #butineuse{animation:vol-libre 90s linear infinite var(--etat-logo,running)}
+  html:not([data-motion=off]) #signature[data-style=maison] #bourdonnement{animation:petit-vol .5s ease-in-out infinite alternate var(--etat-logo,running)}
 }
-body:not(:has(nav.ready)) #signature, body:has(dialog[open]) #signature,
-#signature[data-covered] {visibility:hidden}
-#signature[data-symbol] #np-entier {display:none}
-#np-abeille {filter:drop-shadow(0 2px 3px #4f1b0099)}
-#np-nom {filter:drop-shadow(0 1px 2px #351200)}
-@media (prefers-reduced-motion:no-preference) {
-  body:has(nav.ready) #np-perle {animation:np-etirement 7.8s ease-in-out infinite}
-  /* La visite dure 1,6 s. Le bord droit reste le repère du format compact. */
-  body:has(nav.ready) #np-vol {animation:np-envol 64s linear 8s infinite}
-  #portal-backdrop[data-paused] ~ #signature :is(#np-perle,#np-vol),
-  body:has(dialog[open]) #signature :is(#np-perle,#np-vol),
-  #signature[data-covered] :is(#np-perle,#np-vol) {animation-play-state:paused}
+#portal-backdrop[data-paused] ~ #signature, body:has(dialog[open]) #signature,
+body[data-placement] #signature, #signature:not([data-placed]) {--etat-logo:paused}
+@keyframes petit-vol{from{transform:translateY(-1.5px) scale(.93,1)}to{transform:translateY(1.5px) scale(1.03,.96)}}
+
+
+@keyframes ailes-en-vol {
+  0%,100% {transform:rotate(-9deg) scaleX(.91)}
+  50% {transform:rotate(15deg) scaleX(.68)}
 }
-@keyframes np-etirement {
-  0%,100% {transform:translateY(-11px)}
-  56% {transform:translateY(4px)}
-}
-@keyframes np-envol {
-  0% {opacity:0;transform:translate(calc(100% - 88px),148px) rotate(63deg) scale(.07)}
-  .28% {opacity:1;transform:translate(calc(100% - 67px),137px) rotate(53deg) scale(.18)}
-  .63% {transform:translate(calc(100% - 46px),123px) rotate(42deg) scale(.26)}
-  .93% {transform:translate(calc(100% - 33px),106px) rotate(21deg) scale(.29)}
-  1.22% {transform:translate(calc(100% - 29px),88px) rotate(2deg) scale(.28)}
-  1.54% {transform:translate(calc(100% - 31px),72px) rotate(-8deg) scale(.26)}
-  1.8% {transform:translate(calc(100% - 32px),55px) rotate(4deg) scale(.25)}
-  2.1% {opacity:1;transform:translate(calc(100% - 27px),35px) rotate(21deg) scale(.22)}
-  2.5%,100% {opacity:0;transform:translate(calc(100% - 13px),10px) rotate(33deg) scale(.07)}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  html:not([data-motion=off]) #signature[data-style=maison] .battement {
+    animation:ailes-en-vol .125s ease-in-out infinite var(--etat-logo,running)
+  }
 }
 button {font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;appearance:none}
 :focus-visible {outline:3px solid currentColor;outline-offset:4px}
@@ -384,7 +373,6 @@ body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness
 }
 @media (max-width:620px){
   body[data-placement] {--edit-margin:86px}
-  body[data-placement] #signature {visibility:hidden}
   .order-tools header {width:calc(100vw - 24px);max-width:365px}
   .order-tools footer {bottom:max(10px,env(safe-area-inset-bottom))}
   .order-tools button {padding:0 10px;font-size:13px}
@@ -393,9 +381,17 @@ body[data-placement] nav [data-modifiable][data-drop] .bubble {filter:brightness
 }
 @media (max-height:435px) and (min-width:545px){
   body[data-placement] {--edit-margin:0px}
-  body[data-placement] #signature {visibility:hidden}
   .order-tools header,.order-tools footer {width:min(170px,calc((100vw - 7 * 44px)/2 - 15px));flex-direction:column}
   .order-tools header {left:6px;top:50%;transform:translateY(-50%)}
   .order-tools footer {left:auto;right:6px;bottom:50%;transform:translateY(50%)}
   .order-tools button {width:100%;padding:5px;font-size:13px}
+}
+
+/* Cadrans illustrés. Garder la cible, le liseré et la légende de placement. */
+nav [data-illustrated] .bubble > :is(.dial,.face,.caption){display:none}
+nav .dial-art,nav .dial-art>svg{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+nav .dial-art{letter-spacing:normal;color:#fff}
+body:not(.pointer-open) nav [data-illustrated]:focus-visible .dial-art{filter:brightness(1.3)}
+@media (forced-colors:active){
+  nav .dial-art text{fill:CanvasText;stroke:Canvas;stroke-width:1.6;paint-order:stroke}
 }

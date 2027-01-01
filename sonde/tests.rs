@@ -1,0 +1,285 @@
+use super::disks::{decode, devices, status};
+use super::*;
+use serde_json::json;
+use wire::Health;
+
+#[test]
+fn sleep_is_not_a_fault_and_open_errors_are_not_sleep() {
+    assert_eq!(
+        status(
+            3,
+            &json!({"smartctl":{"exit_status":3},"power_mode":"STANDBY"})
+        ),
+        Health::Standby
+    );
+    assert_eq!(
+        status(3, &json!({"smartctl":{"exit_status":3}})),
+        Health::Unknown
+    );
+    assert_eq!(
+        status(
+            2,
+            &json!({"smartctl":{"exit_status":2,"messages":[{"string":"open failed: Permission denied"}]}})
+        ),
+        Health::Denied
+    );
+    assert_eq!(
+        status(5, &json!({"smartctl":{"exit_status":5}})),
+        Health::Unsupported
+    );
+    assert_eq!(
+        status(2, &json!({"smartctl":{"exit_status":2}})),
+        Health::Unavailable
+    );
+    assert_eq!(
+        disks::reason(&std::io::ErrorKind::TimedOut.into()),
+        Health::Timeout
+    );
+    for code in [1, 4, 16, 32, 64, 128] {
+        assert_eq!(
+            status(
+                code,
+                &json!({"smartctl":{"exit_status":code},"smart_status":{"passed":true}})
+            ),
+            Health::Unknown
+        );
+    }
+    assert_eq!(status(3, &json!({})), Health::Unknown);
+}
+
+#[test]
+fn status_needs_a_verdict_and_consistent_process_exit() {
+    for (exit, passed, expected) in [
+        (0, true, Health::Passed),
+        (0, false, Health::Failed),
+        (8, false, Health::Failed),
+        (8, true, Health::Failed),
+        (12, false, Health::Failed),
+        (4, true, Health::Unknown),
+    ] {
+        let body = json!({"smartctl":{"exit_status":exit},"smart_status":{"passed":passed}});
+        assert_eq!(status(exit, &body), expected);
+        assert_eq!(status(exit + 1, &body), Health::Unknown);
+    }
+    assert_eq!(
+        status(0, &json!({"smartctl":{"exit_status":0}})),
+        Health::Unknown
+    );
+}
+
+fn demo() -> serde_json::Value {
+    json!({"device":{"name":"/dev/private","protocol":"ATA"},
+        "serial_number":"never-publish","model_name":"never-publish",
+        "wwn":{"naa":5,"oui":1,"id":2},"smartctl":{"exit_status":0},
+        "smart_status":{"passed":true},"temperature":{"current":0},
+        "user_capacity":{"bytes":8000000000u64}})
+}
+
+#[test]
+fn explicit_devices_fixed_arguments_and_transport() {
+    let name = "sat:wwn-5000001000000002";
+    for invalid in [
+        "",
+        "sat:wwn-0000000000000000",
+        "/dev/sda",
+        "sat:wwn-123",
+        "auto:wwn-5000001000000002",
+        "nvme:wwn-5000001000000002",
+        "sat --test=long:wwn-5000001000000002",
+    ] {
+        assert!(devices(invalid, 1).is_none());
+    }
+    assert!(devices(name, 2).is_none());
+    assert!(devices(&format!("{name},{name}"), 2).is_none());
+    assert!(devices(name, 0).is_none());
+    assert!(devices(name, 17).is_none());
+    let d = &devices(name, 1).unwrap()[0];
+    assert_eq!(
+        d.args(),
+        [
+            "--json",
+            "--info",
+            "--health",
+            "--attributes",
+            "--device",
+            "sat",
+            "--nocheck=standby,3,5",
+            "/dev/npdisk1"
+        ]
+    );
+    assert_eq!(
+        disks::reason(&std::io::ErrorKind::NotFound.into()),
+        Health::Missing
+    );
+    assert_eq!(
+        disks::reason(&std::io::ErrorKind::PermissionDenied.into()),
+        Health::Denied
+    );
+}
+
+#[test]
+fn identity_range_and_minimisation() {
+    let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
+    let read = |v: &serde_json::Value| decode(d, [8, 0], 0, &serde_json::to_vec(v).unwrap());
+    let mut v = demo();
+    let result = read(&v);
+    assert_eq!(result.state, Health::Passed);
+    assert_eq!(result.celsius, Some(0));
+    let payload = serde_json::to_string(&result).unwrap();
+    for field in [
+        "/dev",
+        "wwn",
+        "serial",
+        "model",
+        "never-publish",
+        "protocol",
+    ] {
+        assert!(!payload.contains(field));
+    }
+    v["temperature"]["current"] = json!(999);
+    v["user_capacity"]["bytes"] = json!(0);
+    assert!(read(&v).celsius.is_none() && read(&v).bytes.is_none());
+    v["wwn"]["id"] = json!(3);
+    v["smart_status"]["passed"] = json!(false);
+    assert_eq!(read(&v).state, Health::Unknown);
+    assert!(read(&v).bytes.is_none());
+    assert_eq!(decode(d, [8, 1], 0, b"{").state, Health::Unknown);
+    assert_eq!(decode(d, [8, 1], 0, &vec![0; 65537]).state, Health::Unknown);
+}
+
+#[test]
+fn nvme_matches_a_private_serial_digest_and_cannot_be_in_ata_standby() {
+    use sha2::{Digest, Sha256};
+    let id = format!("nvme:serial-{:x}", Sha256::digest(b"never-publish"));
+    let d = &devices(&id, 1).unwrap()[0];
+    assert!(!d.args().iter().any(|arg| arg.contains("standby")));
+    let mut v = demo();
+    let read = |v: &serde_json::Value| decode(d, [259, 0], 0, &serde_json::to_vec(v).unwrap());
+    assert_eq!(read(&v).state, Health::Unknown);
+    v["device"]["protocol"] = json!("NVMe");
+    assert_eq!(read(&v).state, Health::Passed);
+    v["serial_number"] = json!("replacement");
+    assert_eq!(read(&v).state, Health::Unknown);
+}
+
+#[test]
+fn bounded_authenticated_snapshot_is_bound_to_one_challenge() {
+    let key = Key::parse(&"01a9".repeat(16)).unwrap();
+    assert!(Key::parse(&"a".repeat(64)).is_none());
+    let mut req = [0; 64];
+    let nonce = [2; 32];
+    req[..32].copy_from_slice(&nonce);
+    req[32..].copy_from_slice(&key.proof(&nonce, None).finalize().into_bytes());
+    let bytes = answer(&key, &req, b"{}").unwrap();
+    assert_eq!(u16::from_be_bytes(bytes[..2].try_into().unwrap()), 2);
+    assert!(
+        key.proof(&nonce, Some(b"{}"))
+            .verify_slice(&bytes[2..34])
+            .is_ok()
+    );
+    assert!(
+        key.proof(&[1; 32], Some(b"{}"))
+            .verify_slice(&bytes[2..34])
+            .is_err()
+    );
+    assert!(
+        key.proof(&nonce, Some(b"[]"))
+            .verify_slice(&bytes[2..34])
+            .is_err()
+    );
+    assert!(answer(&key, &req, &[]).is_none());
+    assert!(answer(&key, &req, &vec![1; MAX_FRAME + 1]).is_none());
+    req[63] ^= 1;
+    assert!(answer(&key, &req, b"{}").is_none());
+}
+
+#[test]
+fn raid_01_exit_bit_three_preserves_the_failure_without_identifiers() {
+    let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
+    let expected: serde_json::Value =
+        serde_json::from_slice(include_bytes!("raid-01.json")).unwrap();
+    for code in [8, 12] {
+        let mut v = demo();
+        v["temperature"]["current"] = json!(40);
+        v["user_capacity"]["bytes"] = json!(1073741824);
+        v["smartctl"]["exit_status"] = json!(code);
+        v["smart_status"] = serde_json::Value::Null;
+        let disk = decode(d, [8, 0], code, &serde_json::to_vec(&v).unwrap());
+        assert_eq!(
+            json!(Snapshot {
+                version: 1,
+                checked: 100,
+                disks: vec![disk],
+                host: None
+            }),
+            expected
+        );
+    }
+}
+
+#[test]
+fn host_only_profile_does_not_require_a_disk() {
+    assert_eq!(wire::count("0"), Some(0));
+    assert!(devices("", 0).is_some());
+    assert!(devices("sat:wwn-5000001000000002", 0).is_none());
+}
+
+#[test]
+fn sensors_boot_link_and_failures_on_an_isolated_tree() {
+    use std::fs;
+    use wire::{Issue, Kind, Link};
+    let root = env::temp_dir().join(format!("next-sonde-test-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root).unwrap();
+    let seed = |name: &str, text: &str| {
+        let p = root.join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    let absent = host::collect(&root, 1800);
+    assert_eq!(absent.sensors, Err(Issue::Missing));
+    assert_eq!(absent.uptime, Err(Issue::Unsupported));
+    assert_eq!(
+        physical::issue(std::io::ErrorKind::PermissionDenied.into()),
+        Issue::Denied
+    );
+    seed(
+        "proc/self/mountinfo",
+        "17 2 0:18 / /proc rw - proc proc rw\n",
+    );
+    seed("proc/uptime", "900.64 35.10\n");
+    seed("sys/class/hwmon/hwmon1/name", "coretemp");
+    seed("sys/class/hwmon/hwmon1/temp1_label", "Package id 0");
+    seed("sys/class/hwmon/hwmon1/temp1_input", "42000");
+    seed("sys/class/hwmon/hwmon1/fan1_input", "0");
+    seed("sys/class/hwmon/hwmon1/fan2_input", "oops");
+    seed("sys/class/hwmon/hwmon2/temp1_input", "-1000");
+    seed(
+        "proc/net/dev",
+        "h\nh\neth0: 140 0 0 0 0 0 0 0 230 0 0 0 0 0 0 0\nveth1: 20 0 0 0 0 0 0 0 30 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(host::collect(&root, 1800).network, Err(Issue::Unsupported));
+    seed("sys/class/net/eth0/device/marker", "private");
+    seed("sys/class/net/eth0/ifindex", "2");
+    seed("sys/class/net/eth0/operstate", "down");
+    let h = host::collect(&root, 1800);
+    assert!(h.current(1800) && !h.current(1800 + wire::HOST_AGE));
+    assert_eq!(h.uptime, Ok(900));
+    let nic = h.network.unwrap();
+    assert_eq!((nic.link, nic.rx, nic.tx), (Ok(Link::Down), 140, 230));
+    let s = h.sensors.as_ref().unwrap();
+    assert_eq!(s[0].kind, Kind::Package);
+    assert_eq!(s[1].value, Ok(0));
+    assert_eq!(s[2].value, Err(Issue::Unknown));
+    assert_eq!(s[3].value, Ok(-1000));
+    for field in ["eth0", "veth1", "private", "coretemp", "hwmon"] {
+        assert!(!json!(h).to_string().contains(field));
+    }
+    seed("sys/class/net/veth1/device/marker", "private");
+    assert_eq!(host::collect(&root, 1810).network, Err(Issue::Unknown));
+    seed(
+        "proc/self/mountinfo",
+        "17 2 0:18 / /proc rw - proc proc rw\n18 2 0:17 / /proc/uptime rw - tmpfs tmpfs rw\n",
+    );
+    assert_eq!(host::collect(&root, 1840).uptime, Err(Issue::Unsupported));
+    fs::remove_dir_all(root).unwrap();
+}

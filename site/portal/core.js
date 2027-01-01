@@ -37,7 +37,7 @@ function updateFooter(id) {
   if(data[key]==null) return;
   try {
     if(widget?.showReading) readingTime(readings,stamp);
-    widget?.footerView?.({footer:readings, data, stamp, stale, freshness, readingTime});
+    widget?.footerView?.({footer:readings, data, stamp, stale, freshness, readingTime,source:modules.find(m=>m.id===id)});
   } catch {
     readings.replaceChildren();
     console.warn('Pied de fenêtre indisponible',id);
@@ -46,7 +46,7 @@ function updateFooter(id) {
 function detail(id) {
   const key=widgets.get(id)?.readingSource ?? widgets.get(id)?.detailKey ?? id;
   const observed=(data.observed?.[key] ?? data.timestamp)*1000;
-  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail,session);
+  renderDetail(id,data,currentSheet,performance.now()-Math.max(0,serverNow()-observed),detail,session,serverNow());
 }
 async function display(moduleId) {
   const widget=widgets.get(moduleId);
@@ -269,9 +269,9 @@ panel.oncancel = event => {event.preventDefault(); dismiss()};
 panel.onclick = event => {if(event.target === panel) dismiss()};
 
 function makeDial([id,name,color,shape]) {
-  const passive=widgets.get(id)?.passive;
-  const button = document.createElement(passive?'span':'button');
   const source=modules.find(m=>m.id===id);
+  const passive=source.informative || widgets.get(id)?.passive;
+  const button = document.createElement(passive?'span':'button');
   personalize(button,source);
   button.style.setProperty('--hi',color);
   if(source.access) button.dataset.access=source.access;
@@ -298,6 +298,7 @@ function viewSession() {
   // La première vue est construite juste avant showModal(). Ne proposer
   // qu’une fiche disponible et contrôler de nouveau la cible à l’action.
   function detailTarget(id) {
+    if(id==='ram' && modules.some(m=>m.id==='ram' && m.monitoring===true)) id='cpu';
     if(signal.aborted || closing || selected?.dataset.key===id) return;
     const widget=widgets.get(id);
     if(!widget || (widget.useDial && !widget.useDial(data))) return;
@@ -310,7 +311,7 @@ function viewSession() {
     detachView();
     content.replaceChildren();
     reveal(target);
-    present(target,id);
+    present(target,target.dataset.key);
     return true;
   }
   return {signal,openDetail,canOpenDetail:id=>!!detailTarget(id),abort:()=>controller.abort()};
@@ -354,7 +355,7 @@ function present(button,id,name) {
       open.setAttribute('aria-label',widget.openLabel+' dans un nouvel onglet');
       heading.append(open);
     }
-    widget?.headerView?.({heading,link});
+    widget?.headerView?.({heading,link,source:spec});
   } catch {
     heading.textContent=name;
   }
@@ -381,7 +382,7 @@ function present(button,id,name) {
   }
 }
 services.forEach(({id,name,dial},i)=>{
-  if(!dial && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
+  if(!dial && !services[i].direct && widgets.get(id)?.detailView) bindPanel(links[i],id,name);
 });
 const { syncCenter, replaceDial, reveal, settle } = initGrid(dials);
 installMenu(refresh,()=>data);
@@ -477,7 +478,7 @@ watchWidgets(id=>{
     const service=services.findIndex(m=>m.id===id);
     const widget=widgets.get(id);
     if(index>=0) replaceDial(index,makeDial(definitions[index]));
-    else if(service>=0 && widget.detailView) bindPanel(links[service],id,services[service].name);
+    else if(service>=0 && !services[service].direct && widget.detailView) bindPanel(links[service],id,services[service].name);
     widget.initialize?.({isActive});
     if(!document.hidden) {
       if(data.timestamp) data=validSamples(data,serverNow(),offline);

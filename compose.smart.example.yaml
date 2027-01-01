@@ -1,0 +1,16 @@
+# Exemple de complément local pour deux emplacements. Aucun nœud réel par défaut.
+# Associer les liens stables aux emplacements md (numérotation à partir de 1).
+# Le même compte est vérifié lors de l’émission et de la réception.
+x-smart-count: &smart-count "2"
+# À ajouter après compose.sonde.yaml dans la même stack.
+services:
+  next-portail:
+    environment:
+      PORTAL_SMART_COUNT: *smart-count
+  next-sonde:
+    devices:
+      - "/dev/disk/by-id/EXEMPLE-A:/dev/npdisk1:r"
+      - "/dev/disk/by-id/EXEMPLE-B:/dev/npdisk2:r"
+    environment:
+      PORTAL_SMART_COUNT: *smart-count
+      PORTAL_SMART_DEVICES: "${PORTAL_SMART_DEVICES:?Identités et transports requis}"

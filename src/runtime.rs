@@ -447,7 +447,7 @@ pub(crate) fn measures(index: &Value) -> Vec<Measure> {
         && crate::date(at).is_ok_and(|today| day < today)
         && let Some(days) = index["myelectricaldata"]["days"].as_array()
         && days.len() == 7
-        && days.iter().all(Value::is_u64)
+        && days.iter().all(|v| v.is_u64() || v.is_null())
     {
         use jiff::ToSpan;
         for (n, item) in days.iter().rev().take(7).enumerate() {
@@ -487,15 +487,38 @@ enum Coverage {
 fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
     use Coverage::*;
     let present = match (source, id) {
+        ("myelectricaldata", "myelectricaldata") => {
+            let Some(days) = frame[id]["days"].as_array().filter(|v| v.len() == 7) else {
+                return Missing;
+            };
+            match days.iter().filter(|v| v.is_u64()).count() {
+                0 => false,
+                7 => true,
+                _ => return Partial,
+            }
+        }
         ("system", "cpu" | "ram") => frame["system"][id].is_number(),
         ("volumes", "raid") => match frame["raid"].as_str() {
             Some("unknown") => return Partial,
             Some("healthy" | "busy" | "warning" | "offline" | "degraded") => true,
             _ => false,
         },
-        ("volumes", "storage") => ["root", "home", "data"]
-            .iter()
-            .any(|key| frame["storage"][key]["free"].is_number()),
+        ("volumes", "storage") => {
+            let storage = &frame["storage"];
+            let count = crate::smart_wire::VOLUMES
+                .iter()
+                .filter(|key| storage[**key]["free"].is_number())
+                .count();
+            if let Some(expected) = storage["_count"].as_u64() {
+                if frame["timestamp"].is_i64() && crate::public::host_volume_time(frame).is_none() {
+                    return Missing;
+                }
+                if count > 0 && count < expected as usize {
+                    return Partial;
+                }
+            }
+            count > 0
+        }
         ("services", "airvpn") => match frame["vpn"].as_str() {
             Some("unknown") => return Partial,
             Some("absent" | "healthy" | "starting" | "stopped" | "unhealthy") => true,
@@ -532,6 +555,13 @@ fn scoped_attempts(ctx: &Context, frame: &Value, attempts: &[Attempt]) -> Vec<At
                     success: a
                         .success
                         .or_else(|| frame["stale"][source].as_i64())
+                        .and_then(|at| {
+                            if id == "storage" && frame["storage"]["_count"].is_u64() {
+                                crate::public::host_volume_time(frame)
+                            } else {
+                                Some(at)
+                            }
+                        })
                         .filter(|stamp| {
                             *stamp > 0
                                 && *stamp <= a.at
@@ -563,6 +593,23 @@ fn report_input<'a>(
     let mut input = std::borrow::Cow::Borrowed(public);
     if prior_points.as_object().is_some_and(|v| !v.is_empty()) {
         input.to_mut()["history"] = prior_points;
+    }
+    if ctx.monitoring()
+        && ctx.owns("volumes", "raid")
+        && public["observed"]["raid"].is_i64()
+        && public["stale"]["raid"].is_null()
+        && let Some(disks) = frame["disks"].as_array()
+    {
+        if let Some(t) = disks.iter().find_map(|d| d["smartAt"].as_i64()) {
+            input.to_mut()["_smartAt"] = json!(t);
+        }
+        input.to_mut()["disks"] = Value::Array(
+            disks
+                .iter()
+                .filter(|d| d["state"] != "other")
+                .map(|d| json!({"state":d["state"],"ok":d["ok"],"slot":d["slot"]}))
+                .collect(),
+        );
     }
     // L'état Internet sert au bilan privé. Le compteur d'appels ne lui
     // apporte aucune preuve et ne doit influencer ni le bilan ni ses envois.
@@ -747,9 +794,13 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
                 .find(|&&(key, owner, _)| key == source && owner == id)
                 .map_or(source, |v| v.2);
             let coverage = coverage(frame, source, id);
-            let stamp = frame["observed"][source]
-                .as_i64()
-                .or_else(|| frame["stale"][source].as_i64());
+            let stamp = if id == "storage" && frame["storage"]["_count"].is_u64() {
+                crate::public::host_volume_time(frame)
+            } else {
+                frame["observed"][source]
+                    .as_i64()
+                    .or_else(|| frame["stale"][source].as_i64())
+            };
             let (at, ok) = dates.get(label).copied().unwrap_or_default();
             let at = at.filter(|t| *t <= now);
             attempted = attempted.max(at);
@@ -765,7 +816,11 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
                     success = success.max(stamp.filter(|t| *t <= now));
                 }
             }
-            if stamp.is_some() && coverage == Coverage::Missing {
+            // finish_system retire le relevé vide. Une tentative native achevée
+            // sans mesure laisse le cadran indisponible, jamais en attente perpétuelle.
+            let native_attempt =
+                ctx.monitoring() && matches!(source, "system" | "volumes") && at.is_some();
+            if (stamp.is_some() || native_attempt) && coverage == Coverage::Missing {
                 failed += 1
             } else if frame["observed"][source].is_number() {
                 fresh += 1;
@@ -1194,6 +1249,44 @@ mod tests {
     }
 
     #[test]
+    fn host_storage_does_not_inherit_the_timestamp_of_raid() {
+        let ctx = Context::mock(176, |_, _| panic!("accès interdit"));
+        let mut frame = json!({"timestamp":176,"observed":{"volumes":174},"raid":"healthy",
+            "storage":{"_count":2,"_at":100,"data":{"free":0},"home":{"free":1}}});
+        let sample = |f: &Value| {
+            scoped_attempts(
+                &ctx,
+                f,
+                &[Attempt {
+                    source: "volumes",
+                    at: 176,
+                    success: Some(174),
+                }],
+            )
+            .into_iter()
+            .find(|a| a.source == "volumes.storage")
+            .unwrap()
+            .success
+        };
+        assert_eq!(sample(&frame), Some(100));
+        frame["storage"]["home"] = Value::Null;
+        assert!(matches!(
+            coverage(&frame, "volumes", "storage"),
+            Coverage::Partial
+        ));
+        assert_eq!(sample(&frame), None);
+        frame["timestamp"] = json!(190);
+        assert!(matches!(
+            coverage(&frame, "volumes", "storage"),
+            Coverage::Missing
+        ));
+        assert!(matches!(
+            coverage(&frame, "volumes", "raid"),
+            Coverage::Complete
+        ));
+    }
+
+    #[test]
     fn a_valid_storage_report_is_not_proof_of_a_raid_reading() {
         let mut ctx = active();
         let settings = Arc::make_mut(ctx.settings.as_mut().unwrap());
@@ -1400,6 +1493,50 @@ mod tests {
             "unavailable"
         );
     }
+}
+
+#[test]
+fn monitoring_fresh_smart_facts_remain_private_and_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = Context::network();
+    ctx.appdata = Some(dir.path().into());
+    ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+    let mut frame = json!({"timestamp":100,"observed":{"raid":100},
+        "raid":"unknown","disks":[{"slot":1,"state":"sync","ok":false,"device":"private","label":"private","temp":45}]});
+    let public = crate::public::project(&ctx, &frame);
+    assert!(public.get("disks").is_none());
+    assert_eq!(public["raidSmart"], false);
+    assert!(!public.to_string().contains("private"));
+    let mut next = frame.clone();
+    next["raid"] = json!("healthy");
+    next["disks"][0]["ok"] = json!(true);
+    assert_eq!(crate::public::project(&ctx, &next)["raidSmart"], true);
+    next["disks"][0]["ok"] = Value::Null;
+    assert!(crate::public::project(&ctx, &next)["raidSmart"].is_null());
+    let facts = report_input(&ctx, &frame, &public, Value::Null);
+    assert_eq!(
+        facts["disks"][0],
+        json!({"state":"sync","slot":1,"ok":false})
+    );
+    frame["stale"] = json!({"raid":100});
+    let stale = crate::public::project(&ctx, &frame);
+    assert!(stale["raidSmart"].is_null());
+    assert!(
+        report_input(&ctx, &frame, &stale, Value::Null)
+            .get("disks")
+            .is_none()
+    );
+    ctx.active = Some(std::sync::Arc::default());
+    assert!(
+        crate::public::project(&ctx, &frame)
+            .get("raidSmart")
+            .is_none()
+    );
+    assert!(
+        report_input(&ctx, &frame, &public, Value::Null)
+            .get("disks")
+            .is_none()
+    );
 }
 
 #[test]

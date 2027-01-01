@@ -1,0 +1,618 @@
+//! Mesures locales à partir du montage exact et de la seule grappe identifiable.
+use super::*;
+use crate::monitoring::linux::{self, Mounts};
+
+fn single(root: &Path) -> Option<Array> {
+    let mut found = None;
+    for entry in fs::read_dir(root).ok()? {
+        let path = entry.ok()?.path();
+        let name = path.file_name()?.to_str()?;
+        if !name
+            .strip_prefix("md")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        // Un id « raid » ne départage pas plusieurs grappes. Ne pas élire la pire.
+        if found.is_some() {
+            return None;
+        }
+        let md = path.join("md");
+        let mut selected = scan_array(&md)?;
+        if let Some(state) = linux::text(&md.join("array_state"), 64) {
+            match state.trim() {
+                "inactive" | "clear" => selected.state = Some("offline"),
+                "clean" | "active" | "active-idle" | "write-pending" => (),
+                _ if selected.state == Some("healthy") => selected.state = Some("warning"),
+                _ => (),
+            }
+        } else if selected.state == Some("healthy") {
+            selected.state = None;
+        }
+        if selected.members.values().any(|d| d["state"] == "fault") {
+            selected.state = Some("degraded");
+        }
+        if selected.state == Some("healthy")
+            && selected.members.values().any(|d| d["state"] == "pending")
+        {
+            selected.state = Some("warning");
+        }
+        selected.name = Some(name.to_owned());
+        found = Some(selected);
+    }
+    found
+}
+
+// Source de transition en l’absence du profil de sonde. Aucun repli implicite.
+// Corréler au système explicite et à une observation datée. Aucune reprise d'historique.
+fn smart(ctx: &Context, now: i64) -> Result<Vec<Value>> {
+    let id = ctx.env("BESZEL_SYSTEM_ID")?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        || !["NEXT_BESZEL_URL", "BESZEL_USERNAME", "BESZEL_PASSWORD"]
+            .iter()
+            .all(|name| crate::config::ready(ctx, name))
+    {
+        return Err("unavailable");
+    }
+    let rows = inventory(
+        ctx,
+        "smart_devices",
+        &format!("&filter=system%3D%22{id}%22"),
+    )?;
+    let mut disks = BTreeMap::<String, Value>::new();
+    for row in rows {
+        if row["system"] != id || row["type"] == "mdraid" {
+            continue;
+        }
+        let Some(name) = row["name"]
+            .as_str()
+            .and_then(|v| v.rsplit('/').next())
+            .filter(|v| {
+                !v.is_empty()
+                    && v.len() <= 96
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let current = row["updated"]
+            .as_str()
+            .and_then(|v| v.parse::<jiff::Timestamp>().ok())
+            .is_some_and(|ts| (0..=3600).contains(&(now - ts.as_second())));
+        // Garder le manque dans la couverture, sans emprunter une température
+        // ou un état ancien. Deux alias ne valent pas deux disques. En cas de
+        // contradiction seul un échec récent est concluant.
+        let mut disk = if current { row } else { json!({"name":name}) };
+        if let Some(other) = disks.get(&name) {
+            disk = if other["state"] == "FAILED" || disk["state"] == "FAILED" {
+                json!({"name":name,"state":"FAILED"})
+            } else {
+                json!({"name":name})
+            };
+        }
+        disks.insert(name, disk);
+    }
+    Ok(disks.into_values().collect())
+}
+
+// Raccorder le seul emplacement déclaré. Une panne reste un fait SMART
+// lorsque md est illisible. Si md est lisible, vérifier aussi le parent bloc.
+fn probe(ctx: &Context, array: &mut Array, now: i64) {
+    let Some(snapshot) = ctx.sonde(now) else {
+        return;
+    };
+    let known = array.name.is_some();
+    for disk in snapshot.disks {
+        let mut members = array.members.iter().filter(|(_, v)| v["slot"] == disk.slot);
+        let member = members.next().map(|(name, _)| name.clone());
+        if members.next().is_some() {
+            continue;
+        }
+        let entry = array
+            .members
+            .entry(member.unwrap_or_else(|| format!("probe:{}", disk.slot)))
+            .or_insert_with(|| json!({"state":"unknown","slot":disk.slot,"ok":null}));
+        let expected = || {
+            let name = entry["smart_parent"]
+                .as_str()
+                .or_else(|| entry["device"].as_str())?;
+            if !device(name) {
+                return None;
+            }
+            let dev = linux::text(&ctx.blocks.as_deref()?.join(name).join("dev"), 64)?;
+            let (major, minor) = dev.trim().split_once(':')?;
+            Some([major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?])
+        };
+        let matched = !known || disk.block.is_none() || disk.block == expected();
+        crate::monitoring::smart_observation(entry, &disk, snapshot.checked, now, matched);
+    }
+}
+
+fn mount<'a>(table: &'a Mounts, path: &Path) -> Option<&'a str> {
+    table.block(path.to_str()?, false)
+}
+
+fn stats(raw: &str) -> Option<[u64; 8]> {
+    let mut counters = [0; 8];
+    let fields = raw.split_ascii_whitespace().take(11).collect::<Vec<_>>();
+    for (out, key) in counters.iter_mut().zip([0, 2, 3, 4, 6, 7, 9, 10]) {
+        *out = fields.get(key)?.parse().ok()?;
+    }
+    Some(counters)
+}
+
+fn io_delta(a: [u64; 8], b: [u64; 8], seconds: f64, section: &str, data: &mut Value) -> Option<()> {
+    if !seconds.is_finite() || seconds <= 0. {
+        return None;
+    }
+    let mut d = [0.; 8];
+    for i in 0..8 {
+        d[i] = b[i].checked_sub(a[i])? as f64;
+    }
+    let ms = seconds * 1000.;
+    let mut set = |name: &str, n: f64| data[format!("{section}.{name}")] = json!(n);
+    set("read", 512. * d[1] / seconds);
+    set("write", 512. * d[4] / seconds);
+    set("iops", (d[0] + d[3]) / seconds);
+    set("queue", d[7] / ms);
+    set("io_ms", d[6]);
+    if d[6] <= ms {
+        set("busy", 100. * d[6] / ms);
+    }
+    if d[0] + d[3] > 0. {
+        set("latency", (d[2] + d[5]) / (d[0] + d[3]));
+    }
+    Some(())
+}
+
+fn io(
+    ctx: &Context,
+    path: &Path,
+    now: i64,
+    boot: &str,
+    section: &str,
+    data: &mut Value,
+) -> Option<()> {
+    let dev = linux::text(&path.join("dev"), 64)?;
+    let seq = linux::text(&path.join("diskseq"), 64)
+        .or_else(|| linux::text(&path.join("../diskseq"), 64))?;
+    let identity = format!("{boot}:{}:{}", dev.trim(), seq.trim().parse::<u64>().ok()?);
+    let sample = stats(&linux::text(&path.join("stat"), 1024)?)?;
+    for (key, n) in [("read_bytes", sample[1]), ("write_bytes", sample[4])] {
+        data[format!("{section}.{key}")] = json!(n.checked_mul(512)?);
+    }
+    let key = format!("monitoring.io.{section}");
+    let old = ctx.cache_get(&key).unwrap_or_default();
+    ctx.cache_put(
+        &key,
+        json!({"at":now,"identity":identity,"stats":sample}),
+        3601,
+    );
+    if old["identity"] == identity
+        && linux::recent(&old, now, linux::interval(ctx, "storage", "raid", 30))
+    {
+        // Un reset invalide le débit mais laisse lisibles les compteurs courants.
+        let _ = io_delta(
+            serde_json::from_value(old["stats"].clone()).ok()?,
+            sample,
+            (now - old["at"].as_i64()?) as f64,
+            section,
+            data,
+        );
+    }
+    Some(())
+}
+
+fn host_storage(ctx: &Context, now: i64, data: &mut Value) -> Option<Value> {
+    use crate::smart_wire::{Issue, VOLUMES};
+    let names = &ctx.settings.as_ref()?.volumes;
+    if names.is_empty() {
+        return None;
+    }
+    let mut storage = json!({"shared":false,"_count":names.len()});
+    let source = ctx.sonde(now).and_then(|s| s.host);
+    let mut status = json!({});
+    for (i, key) in VOLUMES.iter().enumerate() {
+        if !names.contains_key(*key) {
+            continue;
+        }
+        let space = (|| {
+            let host = source.as_ref().ok_or(Issue::Unavailable)?;
+            if !host.current(now) {
+                return Err(Issue::Stale);
+            }
+            let slots = host.volumes.as_ref().ok_or(Issue::Unsupported)?;
+            let s = slots[i]?;
+            if !s.valid()
+                || slots.iter().enumerate().any(|(j, other)| {
+                    i != j
+                        && names.contains_key(VOLUMES[j])
+                        && other.is_ok_and(|v| v.block == s.block)
+                })
+            {
+                return Err(Issue::Unknown);
+            }
+            Ok((s, host.at))
+        })();
+        match space {
+            Ok((v, at)) => {
+                storage[*key] = space_values([v.total, v.used, v.free]);
+                storage["_at"] = json!(at);
+                data["volume_at"] = json!(at);
+            }
+            Err(issue) => status[*key] = json!(issue),
+        }
+    }
+    data["volume_status"] = status;
+    Some(storage)
+}
+
+pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
+    let mut data = json!({});
+    let mounts = Mounts::read(root);
+    let boot = linux::boot(root);
+    let mut values = json!({});
+    if ctx.owns("volumes", "storage") {
+        let sample = |p: &Path| {
+            let device = mount(mounts.as_ref()?, p)?;
+            let stats = usage(p)?;
+            #[cfg(target_os = "linux")]
+            if format!("{}:{}", libc::major(stats.0), libc::minor(stats.0)) != device {
+                return None;
+            }
+            Some((device, stats))
+        };
+        let storage = host_storage(ctx, now, &mut data).unwrap_or_else(|| {
+            let local = sample(Path::new("/"));
+            let home = ctx.appdata.as_deref().and_then(sample);
+            if let (Some((dev, _)), Some(boot)) = (&home, &boot) {
+                let path = root.join("sys/dev/block").join(dev);
+                if linux::text(&path.join("dev"), 64).as_deref().map(str::trim) == Some(dev) {
+                    io(ctx, &path, now, boot, "storage", &mut data);
+                }
+            }
+            storage_projection(local.map(|(_, v)| v), home.map(|(_, v)| v), Value::Null)
+        });
+        for id in crate::smart_wire::VOLUMES {
+            if let Some(pct) = storage[id]["percent"].as_f64() {
+                data[format!("storage.{id}")] = json!(pct);
+                for name in ["free", "used", "total"] {
+                    if let Some(n) = storage[id][name].as_f64() {
+                        data[format!("storage.{id}_{name}")] = json!(n);
+                    }
+                }
+            }
+        }
+        values["storage"] = storage;
+    }
+    if ctx.owns("volumes", "raid") {
+        let mut array = ctx.blocks.as_deref().and_then(single).unwrap_or_default();
+        if let (Some(dir), Some(name), Some(boot)) = (&ctx.blocks, &array.name, &boot) {
+            io(ctx, &dir.join(name), now, boot, "raid", &mut data);
+        }
+        let state = array.state.unwrap_or("unknown");
+        if let Some(p) = array.operation["percent"].as_f64() {
+            data["raid.progress"] = json!(p);
+        }
+        if !array.members.is_empty() {
+            data["raid.synced"] = json!(
+                array
+                    .members
+                    .values()
+                    .filter(|d| d["state"] == "sync")
+                    .count()
+            );
+        }
+        let mut combined = if ctx.sonde_smart() {
+            probe(ctx, &mut array, now);
+            combine(array, Vec::new())
+        } else {
+            combine(array, smart(ctx, now).unwrap_or_default())
+        };
+        // L’état SMART ne permet jamais de conclure à l’état de la grappe.
+        combined["raid"] = json!(state);
+        values
+            .as_object_mut()
+            .unwrap()
+            .append(combined.as_object_mut().unwrap());
+    }
+    values["_monitoring"] = data;
+    values["_observed_at"] = json!(now);
+    Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn host_storage_requires_a_declared_distinct_and_fresh_marker() {
+        use crate::settings::EXAMPLE;
+        use std::sync::Arc;
+        let settings = |map: &str| {
+            crate::appdata::validate(
+                EXAMPLE
+                    .replace("collectes: {}", &format!("volumes: {map}\ncollectes: {{}}"))
+                    .as_bytes(),
+            )
+        };
+        for v in [
+            "{x: Nom}",
+            "{data: /dev/md0}",
+            "{root: A, home: a}",
+            "{home: 1234567890123z}",
+            "{home: ' '}",
+        ] {
+            assert!(settings(v).is_err(), "{v}");
+        }
+        let mut ctx = Context::mock(120, |_, _| Err("unavailable"));
+        ctx.settings = Some(Arc::new(settings("{root: Système, data: Images}").unwrap()));
+        ctx.inputs = Some(Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("0".to_owned())),
+            ]
+            .into(),
+        ));
+        ctx.active = Some(Arc::new(["storage".to_owned()].into()));
+        let tmp = tempfile::tempdir().unwrap();
+        let read = |now| collect(&ctx, tmp.path(), now).unwrap();
+        let bad = read(120);
+        assert!(bad["storage"]["root"].is_null());
+        assert_eq!(bad["_monitoring"]["volume_status"]["data"], "unavailable");
+        let inject = |block, used: u64| {
+            let volume =
+                |n, u| json!({"Ok":{"block":[8,n],"total":10737418240_u64,"free":0,"used":u}});
+            ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
+            "host":{"at":110,"uptime":{"Ok":90},"network":{"Err":"missing"},"sensors":{"Err":"missing"},
+            "volumes":[volume(1,1073741824_u64),volume(4,0),volume(block,used)]}}),60);
+        };
+        inject(2, 10737418240);
+        let fresh = read(120);
+        assert_eq!(fresh["storage"]["root"]["percent"], 10.);
+        assert_eq!(fresh["storage"]["data"]["percent"], 100.);
+        assert!(fresh["storage"].get("home").is_none());
+        assert_eq!(fresh["_monitoring"]["storage.data_free"], 0.);
+        assert_eq!(fresh["_monitoring"]["volume_at"], 110);
+        assert!(!fresh.to_string().contains("block"));
+        assert_eq!(read(200)["_monitoring"]["volume_status"]["data"], "stale");
+        inject(1, 0);
+        let duplicate = read(120);
+        assert!(duplicate["storage"]["root"].is_null() && duplicate["storage"]["data"].is_null());
+        inject(7, u64::MAX);
+        let bad = read(120);
+        assert!(bad["storage"]["data"].is_null());
+        assert_eq!(bad["storage"]["root"]["total"], 10.);
+    }
+
+    fn seed(root: &Path, name: &str) {
+        let md = root.join(name).join("md");
+        fs::create_dir_all(md.join("dev-sda")).unwrap();
+        for (file, value) in [
+            ("array_state", "clean"),
+            ("raid_disks", "1"),
+            ("degraded", "0"),
+            ("sync_action", "idle"),
+            ("dev-sda/state", "in_sync"),
+            ("dev-sda/slot", "0"),
+        ] {
+            fs::write(md.join(file), value).unwrap();
+        }
+    }
+
+    #[test]
+    fn sonde_scope_single_probe_md_independent_freshness_and_block_binding() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut ctx = Context::mock(100, move |service, path| {
+            assert_eq!((service, path), ("sonde", "/snapshot"));
+            observed.fetch_add(1, Ordering::Relaxed);
+            Ok(include_bytes!("../../../sonde/raid-01.json").to_vec())
+        });
+        ctx.inputs = Some(Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("1".to_owned())),
+                ("BESZEL_SYSTEM_ID", Ok("forbidden".to_owned())),
+            ]
+            .into(),
+        ));
+        ctx.blocks = Some(root.to_owned());
+        ctx.active = Some(Arc::new(["storage".to_owned()].into()));
+        assert!(collect(&ctx, root, 100).unwrap().get("disks").is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        ctx.active = Some(Arc::new(["raid".to_owned()].into()));
+        let read = |now| collect(&ctx, root, now).unwrap();
+        let failed = read(100);
+        assert_eq!(failed["raid"], "unknown");
+        assert_eq!(failed["disks"][0]["ok"], false);
+        seed(root, "md0");
+        fs::create_dir(root.join("sda")).unwrap();
+        fs::write(root.join("sda/dev"), "8:16").unwrap();
+        assert_eq!(read(101)["disks"][0]["smart"], "unknown");
+        assert!(read(102)["disks"][0]["ok"].is_null());
+        fs::write(root.join("sda/dev"), "8:0").unwrap();
+        let result = read(103);
+        assert_eq!(result["disks"][0]["ok"], false);
+        assert_eq!(result["disks"][0]["smartAt"], 100);
+        assert_eq!(result["disks"][0]["size"], 1.0);
+        assert_eq!(result["raid"], "healthy");
+        let expired = read(100 + crate::smart_wire::MAX_AGE);
+        assert_eq!(expired["disks"][0]["smart"], "stale");
+        assert!(expired["disks"][0]["smartAt"].is_null());
+        assert!(expired["disks"][0]["temp"].is_null() && expired["disks"][0]["ok"].is_null());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn sonde_no_new_smart_observation_for_standby_failure_to_read_or_skip() {
+        let tmp = tempfile::tempdir().unwrap();
+        for reason in [
+            "standby",
+            "missing",
+            "timeout",
+            "unavailable",
+            "denied",
+            "unknown",
+            "unsupported",
+        ] {
+            let mut ctx = Context::mock(120, move |_, _| {
+                Ok(json!({"version":1,"checked":120,
+                "disks":[{"slot":1,"state":reason}]})
+                .to_string()
+                .into_bytes())
+            });
+            ctx.inputs = Some(std::sync::Arc::new(
+                [
+                    ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                    ("PORTAL_SMART_COUNT", Ok("1".to_owned())),
+                ]
+                .into(),
+            ));
+            ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+            let v = collect(&ctx, tmp.path(), 120).unwrap();
+            let d = &v["disks"][0];
+            assert_eq!(d["smart"], reason);
+            assert!(d["ok"].is_null() && d["smartAt"].is_null() && d["temp"].is_null());
+        }
+    }
+
+    #[test]
+    fn sonde_failure_does_not_fall_back_to_beszel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        seed(root, "md0");
+        let mut ctx = Context::mock(100, |service, _| {
+            assert_eq!(service, "sonde");
+            Err("unavailable")
+        });
+        ctx.blocks = Some(root.to_owned());
+        ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+        for value in ["1", "17", "?"] {
+            ctx.inputs = Some(std::sync::Arc::new(
+                [
+                    ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                    ("PORTAL_SMART_COUNT", Ok(value.to_owned())),
+                    ("BESZEL_SYSTEM_ID", Ok("forbidden".to_owned())),
+                ]
+                .into(),
+            ));
+            let v = collect(&ctx, root, 100).unwrap();
+            assert_eq!(v["raid"], "healthy");
+            assert!(v["disks"][0]["ok"].is_null());
+        }
+    }
+
+    #[test]
+    fn monitoring_declared_array_ambiguous_missing_or_unreadable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut ctx = Context::mock(100, |_, _| panic!("accès externe"));
+        ctx.inputs = Some(std::sync::Arc::default());
+        ctx.blocks = Some(root.to_owned());
+        ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+        let read = || collect(&ctx, root, 100).unwrap();
+        assert_eq!(read()["raid"], "unknown");
+        seed(root, "md0");
+        assert_eq!(read()["raid"], "healthy");
+        fs::remove_file(root.join("md0/md/array_state")).unwrap();
+        assert_eq!(read()["raid"], "unknown");
+        fs::write(root.join("md0/md/degraded"), "1").unwrap();
+        assert_eq!(read()["raid"], "degraded");
+        seed(root, "md1");
+        assert_eq!(read()["raid"], "unknown");
+        ctx.active = Some(std::sync::Arc::new(["storage".to_owned()].into()));
+        let result = collect(&ctx, root, 100).unwrap();
+        assert!(result.get("raid").is_none());
+        assert!(result["storage"]["root"].is_null() && result["storage"]["home"].is_null());
+    }
+
+    #[test]
+    fn monitoring_smart_only_accepts_current_disks_from_the_selected_system() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = Context::mock(7200, |service, path| {
+            assert_eq!(service, "beszel");
+            assert!(path.contains("smart_devices") && path.contains("chosen"));
+            let items = json!([
+              {"id":"1","system":"chosen","name":"sda","type":"sat","state":"FAILED","updated":"1970-01-01T01:58:00Z"},
+              {"id":"2","system":"other","name":"sdb","type":"sat","state":"PASSED","updated":"1970-01-01T01:59:00Z"},
+              {"id":"3","system":"chosen","name":"md1","type":"mdraid","state":"PASSED","updated":"1970-01-01T01:59:00Z"},
+              {"id":"4","system":"chosen","name":"sdc","type":"sat","state":"PASSED","temp":42,"updated":"1970-01-01T00:00:00Z"},
+              {"id":"5","system":"chosen","name":"/dev/sda","type":"sat","state":"PASSED","updated":"1970-01-01T01:58:00Z"},
+              {"id":"6","system":"chosen","name":"sdd","type":"sat","state":"PASSED","updated":"1970-01-01T02:05:00Z"}
+            ]);
+            Ok(
+                json!({"page":1,"perPage":100,"totalPages":1,"totalItems":6,"items":items})
+                    .to_string()
+                    .into_bytes(),
+            )
+        });
+        ctx.cache_put("beszel_token", json!("fixture"), 60);
+        ctx.inputs = Some(std::sync::Arc::new(
+            [("BESZEL_SYSTEM_ID", Ok("chosen".to_owned()))].into(),
+        ));
+        ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+        let frame = collect(&ctx, tmp.path(), 7200).unwrap();
+        assert_eq!(frame["raid"], "unknown");
+        let disks = frame["disks"].as_array().unwrap();
+        assert_eq!(disks.iter().filter(|d| d["device"] == "sda").count(), 1);
+        assert_eq!(disks.len(), 3);
+        assert!(
+            disks
+                .iter()
+                .any(|d| d["device"] == "sda" && d["ok"] == false)
+        );
+        for disk in disks.iter().filter(|d| d["device"] != "sda") {
+            assert!(disk["ok"].is_null() && disk["temp"].is_null());
+        }
+    }
+
+    #[test]
+    fn monitoring_mount_and_io_are_tied_to_one_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("proc/self")).unwrap();
+        fs::write(root.join("proc/self/mountinfo"),"1 0 0:27 / / rw - overlay overlay rw\n2 1 8:2 /portal /appdata rw - ext4 /dev/sda2 rw\n").unwrap();
+        let mounts = Mounts::read(root).unwrap();
+        assert_eq!(mount(&mounts, Path::new("/appdata")), Some("8:2"));
+        assert!(mount(&mounts, Path::new("/")).is_none());
+        assert!(mount(&mounts, Path::new("/appdata/subdirectory")).is_none());
+        for (name, value) in [
+            ("dev", "8:2"),
+            ("diskseq", "8"),
+            ("stat", "10 0 10 5 0 0 0 0 0 40 80"),
+        ] {
+            fs::write(root.join(name), value).unwrap();
+        }
+        let ctx = Context::offline();
+        let read = |now| {
+            let mut data = json!({});
+            io(&ctx, root, now, "boot", "storage", &mut data).unwrap();
+            data
+        };
+        assert!(read(100)["storage.read"].is_null());
+        fs::write(root.join("stat"), "20 0 30 55 0 0 0 0 0 3040 6080").unwrap();
+        let next = read(120);
+        assert_eq!(next["storage.read"], 512.);
+        assert_eq!(next["storage.busy"], 15.);
+        assert_eq!(next["storage.latency"], 5.);
+        assert_eq!(next["storage.queue"], 0.3);
+        assert!(read(140)["storage.latency"].is_null());
+        fs::write(root.join("diskseq"), "9").unwrap();
+        assert!(read(160)["storage.read"].is_null());
+        fs::write(root.join("stat"), "1 0 3 2 0 0 0 0 0 0 0").unwrap();
+        let reset = read(180);
+        assert!(reset["storage.read"].is_null());
+        assert_eq!(reset["storage.read_bytes"], 1536);
+    }
+}

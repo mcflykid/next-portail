@@ -15,6 +15,8 @@ export function valide(plan) {
 export function edition(plan,visible) {
   if(!valide(plan) || !Array.isArray(visible) || visible.length!==37)return;
   const active=new Set(visible.filter(Boolean));
+  const ciel=active.has('sun');
+  if(ciel) active.add('ram');
   if(!['clock','settings','alerts','weather'].every(k=>active.has(k)))return;
   const original=copy(plan);
   let draft=copy(plan),rank=0;
@@ -26,6 +28,11 @@ export function edition(plan,visible) {
       const libre=p.libres.indexOf(i);
       return ranks[libre<0?i:original.libres[libre]];
     });
+    if(ciel){
+      positions[positions.indexOf('ram')]='sun';
+      positions[p.libres[0]]='moon';
+      positions[p.libres[1]]='tonight';
+    }
     return {positions,ordre};
   }
   if(!same(project().positions,visible))return;
@@ -120,7 +127,7 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
       node.dataset.modifiable=draft[i]?'widget':'libre';
       node.removeAttribute('aria-hidden');
       node.setAttribute('role','button');
-      if(!draft[i]) node.setAttribute('aria-label','Case libre '+(i+1));
+      if(!draft[i] && !node.dataset.key) node.setAttribute('aria-label','Case libre '+(i+1));
       node.setAttribute('aria-pressed',String(i===chosen));
       node.setAttribute('aria-describedby','order-status');
     }

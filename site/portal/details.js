@@ -6,7 +6,7 @@ import {mountPages} from './navigation.js';
 
 let ticker;
 export function stopTicker() { clearInterval(ticker) }
-export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session) {
+export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session,now) {
   const widget=widgets.get(moduleId);
   const priorFocus=panel.contains(document.activeElement)?document.activeElement?.dataset.command:undefined;
   const id=widget?.detailKey ?? moduleId;
@@ -54,6 +54,7 @@ export function renderDetail(moduleId,data,currentSheet,sampleAt,detail,session)
     if (widget?.detailView) {
       try {
         const result = widget.detailView({ ...view, id, x, items, view, detail, highlight,
+          source:modules.find(m=>m.id===moduleId),now,
           signal:session?.signal,openDetail:session?.openDetail,canOpenDetail:session?.canOpenDetail,
           chart: makeChart(id, view, refreshSeconds),
           compare: (parent,options)=>comparisons(parent,data,source,options),

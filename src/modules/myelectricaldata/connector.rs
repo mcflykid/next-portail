@@ -46,19 +46,64 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
             return Err("invalid");
         }
     }
-    let end = *points.keys().next_back().ok_or("invalid")?;
-    let mut days = Vec::new();
+    week(&points, today, ctx.monitoring())
+}
+
+fn week(points: &BTreeMap<jiff::civil::Date,i64>, today:jiff::civil::Date, managed:bool) -> Result<Value> {
+    // Une absence hier ne doit pas décaler toute la semaine vers le passé.
+    let end = if managed {
+        today.checked_sub(1.days()).map_err(|_| "invalid")?
+    } else {
+        *points.keys().next_back().ok_or("invalid")?
+    };
+    let mut days = Vec::with_capacity(14);
     for i in (0..14).rev() {
         let day = end.checked_sub(i.days()).map_err(|_| "invalid")?;
-        days.push(*points.get(&day).filter(|n| **n >= 0).ok_or("invalid")?);
+        let value=points.get(&day).copied();
+        if value.is_some_and(|n| n<0) || (!managed && value.is_none()) {
+            return Err("invalid");
+        }
+        days.push(value);
     }
-    let previous = days[..7]
-        .iter()
-        .copied()
-        .try_fold(0i64, i64::checked_add)
-        .ok_or("invalid")?;
-    Ok(json!({"myelectricaldata":{"days":&days[7..],"previous":previous,"end":end.to_string()}}))
+    let sum=|week:&[Option<i64>]| -> Result<Option<i64>> {
+        let mut total=0_i64;
+        for value in week.iter().flatten() {
+            total=total.checked_add(*value).filter(|n| *n <= 9_007_199_254_740_991).ok_or("invalid")?;
+        }
+        Ok(week.iter().all(Option::is_some).then_some(total))
+    };
+    let current=&days[7..];
+    if current.iter().all(Option::is_none) {return Err("invalid");}
+    sum(current)?;
+    let previous=sum(&days[..7])?;
+    Ok(json!({"myelectricaldata":{"days":current,"previous":previous,"end":end.to_string()}}))
 }
+#[test]
+fn managed_calendar_week_never_shifts_or_fills_a_gap() {
+    let today = date(december_25()).unwrap();
+    let mut points=BTreeMap::new();
+    for i in 0..=14 {
+        points.insert(today.checked_sub(i.days()).unwrap(),i as i64);
+    }
+    let yesterday=today.checked_sub(1.days()).unwrap();
+    let fourth=today.checked_sub(4.days()).unwrap();
+    points.remove(&yesterday);
+    points.remove(&fourth);
+    let sample=week(&points,today,true).unwrap();
+    assert_eq!(sample["myelectricaldata"],json!({"days":[7,6,5,null,3,2,null],"end":"2026-12-24","previous":77}));
+    points.insert(yesterday,0);
+    points.insert(fourth,0);
+    points.remove(&today.checked_sub(8.days()).unwrap());
+    assert_eq!(week(&points,today,true).unwrap()["myelectricaldata"],
+        json!({"days":[7,6,5,0,3,2,0],"end":"2026-12-24","previous":null}));
+    for invalid in [-1,9_007_199_254_740_990,i64::MAX] {
+        points.insert(yesterday,invalid);
+        assert!(week(&points,today,true).is_err());
+    }
+    points.retain(|d,_|*d <= today.checked_sub(8.days()).unwrap());
+    assert!(week(&points,today,true).is_err());
+}
+
 #[cfg(test)]
 fn december_25() -> i64 {
     crate::config::timezone()

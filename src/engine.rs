@@ -69,6 +69,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/boitier-dvd.webp",
     "portal/boitier-livre.webp",
     "portal/cache.js",
+    "portal/cadrans.js",
     "portal/carbone.png",
     "portal/carousel.css",
     "portal/carousel.js",
@@ -82,8 +83,10 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/grid.css",
     "portal/grid.js",
     "portal/grille.js",
+    "portal/identite.js",
     "portal/indicators.js",
     "portal/layout.js",
+    "portal/lumiere.js",
     "portal/media.js",
     "portal/menu.js",
     "portal/metal-brosse.png",
@@ -100,6 +103,7 @@ pub(crate) const CORE_FILES: &[&str] = &[
     "portal/reglages.js",
     "portal/roue.svg",
     "portal/swipe.js",
+    "portal/synthese.js",
     "portal/ui.js",
     "portal/verticale.js",
 ];
@@ -115,6 +119,7 @@ pub struct Engine {
     previous: Value,
     assets: export::Assets,
     denied_posters: [bool; 2],
+    monitoring: Option<crate::monitoring::Recorder>,
     runtime: Option<Runtime>,
     portal: Option<crate::appdata::server::Service>,
     dirty: bool,
@@ -170,6 +175,7 @@ impl Engine {
             previous,
             assets: export::Assets::default(),
             denied_posters: [false; 2],
+            monitoring: None,
             runtime: None,
             portal: None,
             dirty: true,
@@ -179,6 +185,13 @@ impl Engine {
         crate::runtime::disjoint(dir, root)?;
         let mut engine = Self::open(ctx, dir)?;
         let (runtime, previous) = Runtime::open(&mut engine.ctx, &mut engine.out, root)?;
+        if engine.ctx.monitoring() {
+            engine.monitoring = engine
+                .ctx
+                .appdata
+                .as_deref()
+                .map(crate::monitoring::Recorder::start);
+        }
         engine.previous = previous;
         engine.runtime = Some(runtime);
         Ok(engine)
@@ -233,6 +246,16 @@ impl Engine {
         {
             revoked = rt.authorize(&self.ctx, &plan, &mut self.previous)?;
             if !revoked.is_empty() {
+                if revoked.contains("services") || revoked.contains("services.dockhand") {
+                    self.ctx.cache.invalidate("monitoring.live.services");
+                }
+                if revoked.iter().any(|key| key.starts_with("volumes")) {
+                    self.ctx.cache.invalidate("monitoring.live.volumes");
+                    self.ctx.cache.invalidate("monitoring.io.raid");
+                }
+                if revoked.iter().any(|key| key.starts_with("system")) {
+                    self.ctx.cache.invalidate("monitoring.live.system");
+                }
                 for &key in &revoked {
                     if let Some(job) = self.jobs.remove(key) {
                         job.generation.store(false, Ordering::Release);
@@ -438,6 +461,17 @@ impl Engine {
                         .and_then(|at| at.as_i64())
                         .filter(|at| (w.started_at..=stamp).contains(at))
                         .unwrap_or(stamp);
+                    if let Some(recorder) = &mut self.monitoring
+                        && matches!(key, "system" | "volumes" | "services")
+                    {
+                        recorder.observe(
+                            &self.ctx,
+                            key,
+                            &mut value,
+                            observed_at,
+                            job.task.interval,
+                        );
+                    }
                     let gap = job.restored
                         || job.error.is_some()
                         || job
@@ -453,6 +487,10 @@ impl Engine {
                     job.good = Some((observed_at, value));
                 }
                 failure => {
+                    if self.monitoring.is_some() && matches!(key, "system" | "volumes" | "services")
+                    {
+                        self.ctx.cache.invalidate(&format!("monitoring.live.{key}"));
+                    }
                     if matches!(failure, Err("auth"))
                         || (key == "bookorbit"
                             && matches!(
@@ -535,6 +573,9 @@ impl Engine {
                 }
             }
             self.dirty = true;
+        }
+        if let Some(recorder) = &mut self.monitoring {
+            recorder.maintain(self.ctx.now());
         }
         let mut due: Vec<_> = self
             .jobs
@@ -784,6 +825,55 @@ impl Engine {
                 last = Some(now)
             }
             completed = self.finished.recv_timeout(Duration::from_millis(200)).ok();
+        }
+    }
+}
+
+#[test]
+fn monitoring_native_owners_follow_declarations_without_network_or_yaml_rewrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("appdata");
+    std::fs::create_dir(&data).unwrap();
+    let path = data.join("config.yaml");
+    let empty = crate::settings::EXAMPLE;
+    let declared = empty.replace(
+        "raccourcis: []",
+        concat!(
+            "  - {id: cpu, categorie: accueil, afficher: false}\n",
+            "  - {id: raid, categorie: accueil, afficher: false}\n",
+            "raccourcis: []"
+        ),
+    );
+    std::fs::write(&path, empty).unwrap();
+    let mut ctx = Context::network();
+    ctx.blocks = None;
+    let mut engine = Engine::managed(ctx, &dir.path().join("out"), &data).unwrap();
+    for (yaml, raid) in [(empty, false), (declared.as_str(), true), (empty, false)] {
+        std::fs::write(&path, yaml).unwrap();
+        engine
+            .scan_with(Path::new("site/modules"), |_| BTreeMap::new())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), yaml);
+        for (src, id) in [
+            ("system", "cpu"),
+            ("system", "ram"),
+            ("volumes", "storage"),
+            ("volumes", "raid"),
+        ] {
+            let expected = id != "raid" || raid;
+            assert_eq!(engine.ctx.enabled(id), expected, "tuile {id}");
+            assert_eq!(engine.ctx.owns(src, id), expected, "collecte {id}");
+            assert_eq!(
+                engine
+                    .ctx
+                    .settings
+                    .as_ref()
+                    .unwrap()
+                    .modules
+                    .iter()
+                    .any(|m| m.id == id && m.afficher),
+                expected
+            );
         }
     }
 }

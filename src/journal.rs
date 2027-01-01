@@ -243,6 +243,7 @@ impl Collection {
             .iter()
             .flat_map(|p| p.sources)
             .map(|p| p.0)
+            .chain(["monitoring"])
             .find(|s| *s == source)?;
         let prior = self.incident.filter(|i| i.source == source);
         let (level, result, reason, correlation) = if let Some(error) = error {

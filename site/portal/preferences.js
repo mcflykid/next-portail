@@ -43,12 +43,21 @@ export function configure(catalog) {
     });
   }
   background();
+  // La grille fonctionne aussi en cas d'échec de cette couche facultative.
+  window.addEventListener('portal-grid-ready',()=>{
+    import('./identite.js').then(({identite})=>identite(clock?.brand))
+      .catch(()=>console.warn('Signature indisponible'));
+    import('./lumiere.js').then(({installer})=>installer(()=>settings?.theme_decor))
+      .catch(()=>console.warn('Couche graphique indisponible'));
+  },{once:true});
   if(preview) window.addEventListener('hashchange',background);
   window.addEventListener('portal-appearance',({detail})=>{
     if(!detail || typeof detail!=='object') return;
     if(detail.animations===false) root.dataset.motion='off';
     else if(detail.animations===true) delete root.dataset.motion;
     settings={...settings,...detail};
+    if (typeof detail.titre === 'string' && detail.titre.trim()) document.title = detail.titre;
+    theme();
     appliquerDecor(settings.theme_decor);
     background();
   });

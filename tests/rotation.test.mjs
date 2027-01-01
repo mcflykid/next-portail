@@ -67,7 +67,10 @@ function evidence(phase, mutate) {
     const attempt = state==='unconfigured' ? null : timestamp;
     const lastSuccess = !count ? null : state==='stale' ? timestamp-10 : timestamp;
     const data = {timestamp,versions:{},observed:{},stale:{},failures:{},
-      status:{plex:{state,attempt,lastSuccess}}};
+      status:{plex:{state,attempt,lastSuccess},cpu:{state:'fresh',attempt:timestamp,lastSuccess:timestamp},
+        ram:{state:'fresh',attempt:timestamp,lastSuccess:timestamp},storage:{state:'unavailable',attempt:timestamp,lastSuccess:null}},
+      system:{cpu:0,ram:50,total:8,used:4,free:4,history:[[timestamp,0,50]]},storage:{shared:false}};
+    data.observed.system=data.observed.storage=timestamp;
     const rows = Array.from({length:count},()=>({title:'Session Plex'}));
     if (count) {
       data.plex = structuredClone(count===1 ? [playing] : [paused,loading]);
@@ -122,6 +125,13 @@ for (const [name,phase,mutate] of [
   ['date renouvelée pendant la panne',2,d=>{d.status.plex.lastSuccess=d.stale.plex=119;}],
   ['horodatage futur',1,d=>{d.status.plex.attempt=111;}],
   ['fuite de provenance',6,d=>{d._origins={};}],
+  ['nom privé de conteneur',6,d=>{d.system.containers=['privé'];}],
+  ['identifiant de disque',6,d=>{d.storage.home={device:'privé'};}],
+  ['volume sans champs autorisés',6,d=>{d.storage.home=42;}],
+  ['texte au lieu de température',6,d=>{d.system.temp='privé';}],
+  ['colonne privée de la série',6,d=>{d.system.history[0].push(1);}],
+  ['identifiant dans un statut natif',6,d=>{d.status.cpu.user='privé';}],
+  ['RAID sans déclaration',6,d=>{d.raid='healthy';}],
   ['donnée étrangère à la racine',6,d=>{d.unlisted='autre';}],
   ['révision étrangère',6,d=>{d.versions.other='1'.repeat(20);}],
   ['donnée privée dans le statut',6,d=>{d.status.plex.user='autre';}],

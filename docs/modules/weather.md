@@ -2,21 +2,21 @@
 
 [Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
-Voyez le temps actuel et le risque de pluie pour les prochaines heures. Ce cadran reste présent même sans service météo.
+Consultez le temps actuel et les prévisions. Le cadran reste présent même sans service météo.
 
 ![Fenêtre de démonstration de Météo](../previews/weather.png)
 
 ## Sur la grille
 
-Le cadran associe température, état du ciel, cycle solaire et phase lunaire. Une probabilité de pluie d’au moins 60 % dans l’heure déclenche un signal. La fenêtre indique aussi le ressenti, les extrêmes, le lever et le coucher, le décompte et jusqu’à huit prévisions horaires. Cliquez sur le cadran ou touchez-le pour consulter le détail.
+En mode géré, Météo, Soleil, Lune et Ce soir sont informatifs. Un clic ou un appui sur ces cadrans n’ouvre aucune fenêtre. Météo présente la température, l’état du ciel et les prévisions disponibles. Soleil utilise le lever et le coucher du jour pour situer sa progression. Lune donne une estimation de la phase et de la fraction éclairée. Ce soir présente jusqu’à deux prévisions de la soirée locale. Aucune position d’astre ni coordonnée géographique ne figure dans ces données publiques.
 
-La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
+Dans la démo, la [fenêtre](../guide.md#fenêtres-et-gestes) montre le ressenti, les extrêmes, le cycle solaire et jusqu’à huit prévisions horaires. Elle accepte `S`, `M`, `L` ou `XL`. Ces tailles ne changent pas les cadrans informatifs.
 
 ## Accès et données
 
 Dans `.env`, `METEO_URL` contient la requête complète vers une API compatible [Open-Meteo](https://open-meteo.com/en/docs). Autorisez uniquement la lecture des prévisions. Adaptez les coordonnées et le fuseau à `TZ`. Les heures sont des secondes Unix. `WEATHER_DAYS` peut associer à une date un libellé public de 64 caractères au plus.
 
-La collecte `weather` a lieu toutes les 900 s au minimum et par défaut. Sans URL, la météo reste non configurée. Le collecteur attend 24 prévisions futures ordonnées et les extrêmes du jour. La vue écarte une observation de plus d’une heure ou de plus de 15 minutes dans le futur. Elle affiche alors « Météo indisponible » et conserve la date. La variable initiale est `NEXT_REFRESH_WEATHER`.
+La collecte `weather` a lieu toutes les 900 s au minimum et par défaut. Sans URL, la météo reste non configurée. Le collecteur attend 24 prévisions futures ordonnées et les extrêmes du jour. Une observation de plus d’une heure ou de plus de 15 minutes dans le futur est indisponible. Le calcul de phase lunaire dépend seulement de l’heure. La variable initiale est `NEXT_REFRESH_WEATHER`.
 
 Exemple fictif, à adapter aux conditions de votre fournisseur.
 

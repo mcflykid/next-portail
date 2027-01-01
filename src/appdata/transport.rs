@@ -187,7 +187,12 @@ pub(super) fn send(output: impl Write, answer: &Answer, head: bool) -> io::Resul
     if !(200..=599).contains(&status)
         || !matches!(
             mime,
-            "application/json" | "application/json; charset=utf-8" | "image/webp"
+            "application/json"
+                | "application/json; charset=utf-8"
+                | "image/webp"
+                | "text/html; charset=utf-8"
+                | "text/css; charset=utf-8"
+                | "text/javascript; charset=utf-8"
         )
         || cookie
             .is_some_and(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))

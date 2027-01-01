@@ -38,8 +38,7 @@ fn art_signature(ctx: &Context, id: &str) -> Signature {
         let folder = root.join(dir);
         if folder.symlink_metadata().is_ok_and(|m| m.is_dir())
             && let Ok(m) = folder.join(name).symlink_metadata()
-            && m.is_file()
-            && m.nlink() == 1
+            && (dir.is_empty() || (m.is_file() && m.nlink() == 1))
         {
             result.push((
                 format!("{dir}/{name}"),
@@ -50,8 +49,11 @@ fn art_signature(ctx: &Context, id: &str) -> Signature {
             ));
         }
     };
-    // Le cadran de l’horloge est dessiné en direct, sans logo.
+    // L'horloge porte les choix publics de la page, jamais une icône de cadran.
     if id == "clock" {
+        for name in ["logo.webp", "logo.png", "logo.next"] {
+            watch("", name);
+        }
         if let Some(name) = &settings.apparence.image_fond {
             watch("backgrounds", name);
         }
@@ -158,9 +160,21 @@ fn project(
         return Err("invalid");
     }
     if ctx.appdata.is_some() {
-        // Les deux cadrans structurants sont livrés avec le binaire. Les seules
+        // Les cadrans structurants sont livrés avec le binaire. Les seules
         // personnalisations à chaud passent par le YAML, après cette vérification.
         let native = match id {
+            "cpu" if ctx.monitoring() => {
+                Some(include_bytes!("../site/modules/cpu/module.json").as_slice())
+            }
+            "ram" if ctx.monitoring() => {
+                Some(include_bytes!("../site/modules/ram/module.json").as_slice())
+            }
+            "storage" if ctx.monitoring() => {
+                Some(include_bytes!("../site/modules/storage/module.json").as_slice())
+            }
+            "raid" if ctx.monitoring() => {
+                Some(include_bytes!("../site/modules/raid/module.json").as_slice())
+            }
             "clock" => Some(include_bytes!("../site/modules/clock/module.json").as_slice()),
             "weather" => Some(include_bytes!("../site/modules/weather/module.json").as_slice()),
             _ => None,
@@ -178,6 +192,10 @@ fn project(
     }
     crate::config::configure(ctx, id, &mut spec)?;
     let mut public = json!({});
+    // Le manifeste ne choisit ni la route privée ni ses bénéficiaires.
+    if ctx.monitoring() && matches!(id, "cpu" | "ram" | "storage" | "raid") {
+        public["monitoring"] = json!(true);
+    }
     for key in [
         "name",
         "url",
@@ -249,6 +267,11 @@ fn project(
         } else {
             crate::personal_art::icon(root, id).map(|art| ("customIcon", "custom", art))
         };
+        let brand = if id == "clock" {
+            crate::personal_art::brand(root)
+        } else {
+            None
+        };
         let mut append = |key: &str, stem: &str, art: crate::personal_art::Art| -> Result<()> {
             let hash = format!("{:x}", Sha256::digest(&art.bytes));
             let name = format!("{stem}-{}.{}", &hash[..16], art.ext);
@@ -264,8 +287,18 @@ fn project(
         // écarter le module natif, même à la toute première génération.
         if personal != art_signature(ctx, id) {
             personal.clear();
-        } else if let Some((key, stem, art)) = artwork {
-            append(key, stem, art)?
+        } else {
+            if let Some((key, stem, art)) = artwork {
+                append(key, stem, art)?;
+            }
+            match brand {
+                Some(crate::personal_art::Brand::Custom(art)) => append("brand", "logo", art)?,
+                Some(crate::personal_art::Brand::Next) => {
+                    public["brand"] = json!("next");
+                    digest.update(b"portal-brand-next");
+                }
+                None => {}
+            }
         }
     }
     let mut owned: Vec<String> = staged.iter().map(|(name, _)| name.clone()).collect();
@@ -374,6 +407,27 @@ impl Catalog {
                             .iter()
                             .any(|(name, .., bytes)| name == required && *bytes > 0)
                     })
+                {
+                    return Err("native module");
+                }
+            }
+        }
+        if ctx.monitoring() {
+            for id in ["cpu", "ram", "storage", "raid"] {
+                if id == "raid"
+                    && !ctx
+                        .settings
+                        .as_ref()
+                        .is_some_and(|s| s.modules.iter().any(|m| m.id == id))
+                {
+                    continue;
+                }
+                let entry = next.get(id).ok_or("native module")?;
+                if entry.spec["dial"][0] != id
+                    || !entry
+                        .signature
+                        .iter()
+                        .any(|(name, .., size)| name == "widget.js" && *size > 0)
                 {
                     return Err("native module");
                 }

@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 pub(crate) mod collection;
 mod readings;
 mod resources;
+pub(crate) use resources::tone;
 #[cfg(test)]
 mod tests;
 
@@ -33,11 +34,14 @@ struct Reading {
     detail: String,
     advice: Option<&'static str>,
     resource: bool,
+    probe: bool,
 }
 impl Reading {
     fn lifetime(&self, settings: &Settings) -> i64 {
         // Beszel horodate la température indépendamment de la charge CPU.
-        if self.code == "temperature" {
+        if self.probe {
+            crate::smart_wire::MAX_AGE
+        } else if self.code == "temperature" {
             181
         } else {
             readings::lifetime(settings, self.module)
@@ -84,6 +88,7 @@ impl Reading {
             since: None,
             advice: None,
             resource: false,
+            probe: false,
         }
     }
     fn code(mut self, code: &'static str) -> Self {

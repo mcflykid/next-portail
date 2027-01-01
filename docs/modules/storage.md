@@ -2,27 +2,29 @@
 
 [Tous les modules](../../README.fr.md#modules) · [Guide](../guide.md) · [Lire les états](../guide.md#fraîcheur-des-relevés)
 
-Distinguez le disque suivi par Beszel de l’espace accessible au conteneur et aux données du portail.
+Identifiez le volume mesuré et l’espace disponible pour les données du portail.
 
 ![Fenêtre de démonstration de Stockage](../previews/storage.png)
 
 ## Sur la grille
 
-La grille indique le nom et le taux d’occupation du volume le plus rempli parmi ceux mesurés. Cliquez sur le cadran ou touchez-le pour voir, volume par volume, l’espace utilisé, la capacité totale et l’espace disponible en Gio. L’espace réservé est exclu du disponible local.
+La tuile bleue présente le nom, l’occupation et l’espace disponible. Elle alterne toutes les six secondes entre Système, Data et Home, selon les volumes configurés. Une alerte critique prend la priorité, puis une mesure indisponible. Le survol, le focus, une fenêtre ouverte et le mouvement réduit suspendent l’alternance.
 
-L’état de chaque volume figure sous sa barre d’occupation. La barre passe à l’orange dès 85 % (« Espace limité ») et au rouge dès 95 % (« Presque plein »).
+Cliquez ou appuyez sur la tuile pour ouvrir la fenêtre Stockage. Au clavier, utilisez Entrée ou Espace. Les autres volumes restent consultables pendant une alerte. Pour l’historique, ouvrez la tuile violette, choisissez [Voir le détail](../guide.md#monitoring-du-serveur), puis **Stockage**.
 
-La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
+L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 
 ## Accès et données
 
-Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD`. Le compte doit pouvoir lire `systems` et `system_stats`. Sélectionnez une seule machine active avec `BESZEL_SYSTEM_ID` si plusieurs sont visibles. `BESZEL_VOLUME` sélectionne un volume supplémentaire de l’hôte par son nom. Sans sélection, seul un volume supplémentaire unique est accepté. Stockage seul ne consulte pas SMART.
+La session de Réglages est nécessaire pour lire les mesures privées. Les montages locaux sont vérifiés individuellement. Une racine de type overlay ou un montage absent restent indisponibles. Pour les volumes de l’hôte, déclarez les rôles et les libellés de [Next Sonde](../sonde.md#volumes-hôte-optionnels). Par exemple, `volumes: {root: Système, data: Archives}` affiche ces deux volumes. Sans leurs témoins valides, le portail conserve les libellés et indique les mesures absentes.
+
+Sans grappe déclarée, la page privée **Stockage** présente aussi la santé des disques explicitement confiés à Next Sonde. Ces emplacements sont indépendants des points de montage. Cette lecture réutilise le relevé de la sonde, sans activer de tuile ni d’alerte RAID. Avec une grappe déclarée, consultez **RAID** pour ce tableau.
 
 La collecte commune au RAID et au stockage suit la période la plus courte, 30 s par défaut, 15 s au minimum. La variable initiale est `NEXT_REFRESH_STORAGE`.
 
-La racine du conteneur et `/appdata` sont regroupées quand elles partagent le même système de fichiers. Le volume de l’hôte reste distinct. « Mesure indisponible » signale notamment un choix ambigu. Avec [RAID](raid.md), une erreur de la source commune peut aussi retarder le relevé.
+La racine du conteneur et `/appdata` sont regroupées quand elles partagent le même système de fichiers. Les E/S se rapportent au périphérique identifié pour les données du portail. La ligne Hôte reste indisponible sans mesure dédiée.
 
-Lorsque des [écarts datés](../guide.md#historique) sont disponibles, ouvrez **Écarts** pour comparer l’espace libre de chaque volume en Gio. Choisissez parmi les périodes proposées de 7, 30 ou 365 jours. **Retour** ramène aux volumes.
+Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. `BESZEL_VOLUME` désignait le volume distant. La lecture native des montages locaux ne requiert aucune de ces variables.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

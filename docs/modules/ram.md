@@ -8,23 +8,21 @@ Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité enc
 
 ## Sur la grille
 
-La tuile RAM affiche la mémoire disponible et la capacité totale du même relevé, par exemple « 10 / 16 Go libres ». Si seul le taux d’utilisation est connu, elle indique le pourcentage libre.
+La tuile violette affiche le pourcentage de mémoire utilisée en même temps que la charge CPU et la température. Un tiret indique une valeur indisponible.
 
-Cliquez sur le cadran ou touchez-le pour lire la quantité de mémoire utilisée et la capacité totale en Go. La courbe **Mémoire utilisée** retrace jusqu’à quatre heures de mesures. Parcourez-la au pointeur ou au clavier.
+En mode géré, cliquez sur la tuile violette ou utilisez Entrée ou Espace. La fenêtre [Monitoring](../guide.md#monitoring-du-serveur) réunit les quatre tendances et les volumes. Choisissez **Voir le détail** puis **RAM** dans le nouvel onglet pour consulter la mémoire utilisée, disponible, le cache et le swap.
 
-Sous **Mémoire actuelle**, la barre indique le taux d’occupation au dernier relevé. Elle passe à l’orange dès 75 % et au rouge dès 90 %. Les quantités utilisées et disponibles figurent sous la barre, en Go.
-
-La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L’exemple choisit `M`.
+L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 
 ## Accès et données
 
-Dans `.env`, renseignez `NEXT_BESZEL_URL`, `BESZEL_USERNAME` et `BESZEL_PASSWORD`. Le compte doit pouvoir lire `systems` et `system_stats`. Sélectionnez une seule machine active avec `BESZEL_SYSTEM_ID` si plusieurs sont visibles.
+La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, la mesure native reste disponible sans compte Beszel si les compteurs sont accessibles. La mémoire utilisée correspond à la mémoire totale moins celle disponible dans `/proc/meminfo`. Les séries de cache et de swap dépendent des champs fournis par le noyau.
 
-La collecte commune [CPU](cpu.md) et [RAM](ram.md) suit la période la plus courte, 5 s par défaut et au minimum. Un échantillon Beszel d’une minute en retard de plus de 180 s ou en avance de plus de 30 s est écarté. La variable initiale est `NEXT_REFRESH_RAM`.
+CPU et RAM utilisent un même relevé du noyau Linux visible. La cadence est la plus courte des deux, avec 5 s par défaut et au minimum. La portée hôte doit être confirmée sur l’installation.
 
 Le pourcentage libre vaut 100 % moins la part utilisée. Si le relevé récent ne fournit aucune valeur fiable, la grille affiche « Inconnu ».
 
-Le bouton **Écarts** apparaît si le taux d’occupation peut être comparé à un relevé antérieur. Choisissez parmi les périodes disponibles de 7, 30 ou 365 jours. Les [écarts datés](../guide.md#historique) sont exprimés en points de pourcentage. **Retour** ramène à la courbe.
+Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. La collecte native de ce cadran ne requiert aucune de ces variables. `NEXT_REFRESH_RAM` initialise sa cadence. Une mesure absente reste indisponible.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

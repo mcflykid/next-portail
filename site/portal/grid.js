@@ -104,7 +104,6 @@ export function initGrid(dials) {
   const portrait = matchMedia('(max-width: 600px) and (orientation: portrait)');
   const short = matchMedia('(max-height: 530px) and (orientation: landscape)');
   const pager=document.querySelector('#pages');
-  const signature=document.querySelector('#signature');
   const nativePan=()=>window.visualViewport?.scale>1;
   const inactive=()=>panel.open || document.querySelector('#actions:not([hidden])');
   const clearLight=trackPointer(()=>nativePan() || inactive());
@@ -112,27 +111,6 @@ export function initGrid(dials) {
   const [back,next]=pager.querySelectorAll('button');
   const storageKey='portail.page';
   let pages=[],page=0,saved;
-  // La grille a priorité. Si la signature complète ne tient pas dans le
-  // coin libre, cadrer seulement l’abeille, sans redimensionner les cartes.
-  function fitSignature(rows) {
-    const logo=signature.getBoundingClientRect();
-    const scale=logo.height/206;
-    let right=pager.hidden?innerWidth:pager.getBoundingClientRect().left;
-    let covered=false;
-    for(const row of rows) {
-      const cell=row.firstElementChild.querySelector('.orbit').getBoundingClientRect();
-      if(cell.top>=logo.bottom+2) break;
-      if(cell.bottom<=logo.top) continue;
-      // La pointe sous l’abeille descend plus bas que la branche du nom.
-      if(cell.top<logo.top+158*scale+2) right=Math.min(right,cell.left);
-      else if(cell.left<logo.left+148*scale+2) covered=true;
-    }
-    const space=right-logo.left-2;
-    const width=space>=464*scale?464:216;
-    if(signature.viewBox.baseVal.width!==width) signature.viewBox.baseVal.width=width;
-    signature.toggleAttribute('data-symbol',width===216);
-    signature.toggleAttribute('data-covered',covered || space<216*scale);
-  }
   // Les six voisins sont à la même distance. Une seule échelle pour toutes
   // les rangées, y compris les pages qui comptent moins de 31 tuiles.
   let pending;
@@ -145,7 +123,6 @@ export function initGrid(dials) {
     const box=row.firstElementChild.getBoundingClientRect();
     const pitch=row.getBoundingClientRect().height;
     if(!box.width || !pitch) return;
-    fitSignature(pages[page].rows);
     window.dispatchEvent(new CustomEvent('portal-geometry',{detail:{
       x:box.left+box.width/2,y:box.top+box.height/2,step:box.width,pitch
     }}));

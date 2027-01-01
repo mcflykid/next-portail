@@ -113,9 +113,9 @@ echo 'Dossiers 0755 et 0777 refusés.'
 for mode in minimal partial demo; do
   set -- "$candidate" --network
   modules=clock
-  expected=2
+  expected=5
   case "$mode" in
-    partial) modules=clock,github,cpu; expected=4 ;;
+    partial) modules=clock,github,cpu; expected=6 ;;
     # Même une paire fictive complète ne doit pas ouvrir la gestion en démo.
     demo) set -- -e PORTAL_SETTINGS_ORIGIN=https://essai.invalid -e PORTAL_SETTINGS_USER=demonstration -e PORTAL_SETTINGS_PASSWORD=private-sentinel-test "$candidate" --demo; expected=31 ;;
   esac
@@ -151,7 +151,9 @@ test "$(stat -c '%u:%g:%a' /tmp/next-portail.sock)" = 1000:1000:700
 test -L /out/current
 permissions=$(stat -c '%a' /out)
 test "$permissions" = 700
-for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock; do
+history=
+if test "$2" != demo; then history=/appdata/monitoring.sqlite3; fi
+for file in /appdata/config.yaml /appdata/portail.sqlite3 /appdata/.portal.lock $history; do
   test -f "$file"
   test -s "$file" || test "$file" = /appdata/.portal.lock
   permissions=$(stat -c '%u:%g:%a' "$file")
@@ -193,7 +195,7 @@ probe() {
   if grep -Eiq '^(Server:|Set-Cookie:)' /tmp/response; then exit 1; fi
   # Un refus générique de Caddy ne prouve pas que le collecteur a répondu.
   case "$2" in
-    api/*|decors/*) grep -iq '^Cross-Origin-Resource-Policy: same-origin[[:space:]]*$' /tmp/response ;;
+    api/*|decors/*|monitoring|monitoring/*) grep -iq '^Cross-Origin-Resource-Policy: same-origin[[:space:]]*$' /tmp/response ;;
   esac
 }
 probe GET "" 200
@@ -201,6 +203,11 @@ probe HEAD cadrans.json 200
 probe GET api/positions 200
 probe HEAD api/positions 200
 probe GET api/reglages 404
+probe GET monitoring 404
+probe GET monitoring/app.js 404
+probe GET monitoring/app.css 404
+probe GET api/monitoring/cpu 404
+probe GET api/monitoring/raid/synced/60d 404
 probe PATCH api/reglages 404
 probe POST api/reglages/login 404
 probe POST api/reglages/logout 404
@@ -209,8 +216,8 @@ grep -iq '^Content-Type: image/webp[[:space:]]*$' /tmp/response
 probe GET decors/nature/01.webp 404
 probe GET decors/espace/theme.yaml 404
 case "$2" in
-  minimal) last=33; outside=34 ;;
-  partial) last=31; outside=32 ;;
+  minimal) last=30; outside=31 ;;
+  partial) last=29; outside=30 ;;
   demo) last=05; outside=06 ;;
 esac
 get "decors/espace/$last.webp" > /tmp/served
@@ -225,7 +232,7 @@ for method in POST PUT PATCH DELETE OPTIONS TRACE; do
   grep -iq '^Allow: GET, HEAD[[:space:]]*$' /tmp/response
 done
 for file in .env .progress .next-portal-rust Caddyfile src/main.rs config.yaml portail.sqlite3 \
-    .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 backup/manifest.json \
+    .portal.lock manifest.json appdata/config.yaml appdata/portail.sqlite3 monitoring.sqlite3 appdata/monitoring.sqlite3 backup/manifest.json \
     themes/espace/theme.yaml themes/espace/01.webp appdata/themes/espace/01.webp next-portail.sock \
     .public-a/site/cadrans.json .public-b/site/cadrans.json current/cadrans.json \
     icons/Next.svg portal/modules.TXT portal/debug.js portal/components.js.bak modules/clock/Module.json \
@@ -245,7 +252,7 @@ while IFS= read -r file; do
   # Les fiches et l’index peuvent tourner pendant la lecture des ressources.
   case "$file" in ./modules/*|./icons/*|./portal/*|./index.html) cmp "$file" /tmp/served ;; esac
 done < /tmp/list
-if grep -rFq private-sentinel-test . /appdata/config.yaml /appdata/portail.sqlite3; then
+if grep -rFq private-sentinel-test . /appdata/config.yaml /appdata/portail.sqlite3 $history; then
   exit 1
 else
   test "$?" -eq 1
@@ -340,8 +347,8 @@ try {
     null,'prowlarr','deemix','github',null,
     'cloudflare','airvpn','c411-site','alerts'
   ];
-  const active = ['settings','clock','weather','alerts'];
-  if (mode === 'partial') active.push('cpu','github');
+  const active = ['settings','clock','weather','alerts','cpu','ram','storage'];
+  if (mode === 'partial') active.push('github');
   const positions = slots.map(slot=>mode === 'demo' || active.includes(slot) ? slot : null);
   const appearance = get('modules/clock/module.json').interface.apparence;
   if (appearance.theme_decor !== 'espace' || appearance.couleur_lueur !== 'jaune' ||
@@ -349,11 +356,21 @@ try {
   const visible = 'additions airvpn docker_updates downloads dsm freebox location maintenance myelectricaldata plex raid releases requests storage system tautulli uploads vpn weather';
   const hidden = 'bookorbit disks operation services volumes waiting';
   for (const [index, keys] of [[local, visible+' '+hidden], [page, visible]]) {
-    const expected = mode === 'demo' ? keys.split(' ').sort().join() : '';
+    const expected = mode === 'demo' ? keys.split(' ').sort().join() :
+      index === local ? 'storage,system,volumes' : 'storage,system';
     if (Object.keys(index.failures).length || Object.keys(index.observed).sort().join() !== expected) throw Error();
   }
   if (mode !== 'demo' && page.status.weather.state !== 'unconfigured') throw Error();
-  if (mode === 'partial' && page.status.cpu.state !== 'unconfigured') throw Error();
+  if (mode !== 'demo') {
+    // Ces profils Linux démarrent sans RAID ni accès à un système de fichiers
+    // physique. La première mesure CPU a besoin d’un intervalle complet.
+    if (!['fresh','unavailable'].includes(page.status.cpu.state) ||
+        (page.status.cpu.state === 'fresh') !== Number.isFinite(page.system.cpu) ||
+        page.status.ram.state !== 'fresh' || !Number.isFinite(page.system.ram) ||
+        page.status.storage.state !== 'unavailable' || page.storage.shared !== false ||
+        ['raid','raidSmart','disks','containers','_monitoring'].some(key=>key in page) ||
+        'raid' in page.status) throw Error();
+  }
   if (mode === 'demo' && (!page.weatherRevision ||
       Object.keys(page.versions).sort().join() !== 'additions,plex,releases,requests')) throw Error();
   if (mode === 'demo') checkProxy(run('exec',id,'sh','-eu','-c',proxy));

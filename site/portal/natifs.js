@@ -26,11 +26,22 @@ const cadrans=[
   ]
 ];
 export function completer(modules,widgets) {
+  // Les trois compléments de la météo partagent sa fiche et son horloge.
+  const native=modules.some(m=>m.id==='cpu' && m.monitoring===true);
+  if(native) {
+    for(const [id,name] of [['sun','Soleil'],['moon','Lune'],['tonight','Ce soir']]) {
+      modules.push({id,name,dial:[id,name,'#ffd54a',''],informative:true});
+      widgets.set(id,{passive:true,refresh(){}});
+    }
+    const energy=modules.find(m=>m.id==='myelectricaldata');
+    if(energy) energy.direct=true;
+  }
   for(const dial of cadrans) {
     const [id,name]=dial;
     const source=modules.find(m=>m.id===id);
     if(!source) modules.push({id,name,dial});
     else if(!source.dial)source.dial=dial;
+    if(id==='weather' && native) (source??modules.at(-1)).informative=true;
     if(id==='clock' && !source)widgets.set(id,{passive:true});
     if(id==='settings')widgets.set(id,{
       allowEmpty:true,refresh(){},

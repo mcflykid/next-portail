@@ -220,3 +220,18 @@ test('Un document incomplet ne doit ni lever une exception ni altérer les autre
   assert.equal(complication('cpu', data, now).text, '8 %');
   assert.notEqual(complication('bookorbit', data, now)?.tone, 'good');
 });
+
+test('Le bilan SMART seul conserve les alarmes du RAID sans exposer de disque',()=>{
+  const base={observed:{raid:timestamp},raid:'healthy',status:{raid:fresh}};
+  assert.deepEqual(read('raid',{...base,raidSmart:true}),healthy);
+  assert.deepEqual(read('raid',{...base,raidSmart:false}),error);
+  assert.deepEqual(read('raid',{...base,raidSmart:null}),check);
+  const partial={...base,raid:'unknown',status:{raid:{state:'partial'}},raidSmart:false};
+  assert.deepEqual(read('raid',partial),error);
+  for(const extra of [{offline:true},{stale:{raid:timestamp}},{status:{raid:{state:'stale'}}},
+      {expiredSamples:new Set(['raid'])},{observed:{raid:timestamp-2000}}]){
+    assert.deepEqual(read('raid',{...partial,...extra}),check);
+  }
+  assert.notEqual(read('raid',{...partial,raidSmart:true}).tone,'good');
+  assert.deepEqual(read('raid',{...base,raid:'degraded',raidSmart:true}),error);
+});

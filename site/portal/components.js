@@ -124,13 +124,13 @@ export function fact(parent,{label,value,tone,field,detail}) {
   return row;
 }
 
-export function capacity(parent,{label,value,used,free,thresholds,stale}) {
+export function capacity(parent,{label,value,used,free,thresholds,stale,tone:level}) {
   const row=node(parent,'article','capacity');
   const head=node(row,'div','capacity-head');
   node(head,'strong','',label);
-  const tone=toneAt(value,thresholds,stale);
+  const tone=!stale && Object.hasOwn(colors,level)?level:toneAt(value,thresholds,stale);
   node(head,'b','',value==null?'—':decimal.format(value)+' %').dataset.tone=tone;
-  bar(row,{value,label,thresholds,stale});
+  bar(row,{value,label,thresholds,stale,tone});
   const legend=node(row,'div','keys');
   node(legend,'span','',used);
   node(legend,'b','',free);

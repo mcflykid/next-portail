@@ -1,0 +1,72 @@
+# Next Sonde · qualification avant activation
+
+Next Sonde fournit au [Monitoring du serveur](guide.md#monitoring-du-serveur) un relevé de santé en mémoire. Ce profil de banc est facultatif. Le monitoring, le cache, les alertes et la base locale restent dans Next Portail. L’entrée `raid` du YAML est la seule déclaration de grappe.
+
+**La lecture de matériel réel reste à qualifier.** Aucun appareil n’est configuré dans la pile de base. Les noms `EXEMPLE-A` et `EXEMPLE-B` désignent des emplacements fictifs. Laisser Beszel en place pendant la comparaison. L’historique natif débute dans une base neuve, sans import, avec un maximum de 60 jours, agrégats compris.
+
+## Choisir une seule source
+
+| Composition de la pile | Source et comportement |
+|---|---|
+| `compose.yaml` seul | Portail seul. Lectures Linux disponibles localement. Pour une grappe déclarée, le compte Beszel et le système explicitement choisis peuvent encore fournir SMART. |
+| Complément [sonde](../compose.sonde.yaml) et profil `sonde` | Deux services applicatifs, sans disque exposé. Next Sonde lit la durée de fonctionnement, l’interface et les capteurs accessibles. Avec zéro disque, une éventuelle source SMART de transition reste indépendante. |
+| Complément sonde puis copie locale privée du [modèle de disques](../compose.smart.example.yaml), même profil | Les deux services partagent le nombre d’emplacements. Seule la sonde connaît les périphériques et identités. Avec un nombre positif, SMART provient exclusivement de cette sonde. Une panne reste visible sans bascule automatique vers Beszel. |
+
+Charger un complément modifie aussi les variables du Portail. Pour renoncer au profil, retirer les compléments. Conserver les références antérieures et les données de l’installation avant chaque essai.
+
+| Fonction | Emplacement et accès | Limite de la preuve |
+|---|---|---|
+| SMART | Next Sonde seule. Un nœud bloc explicite par emplacement, sous `/dev/npdiskN`, règle de périphérique `r`. | Aucun accès matériel du Portail. La lecture du nœud et l’autorisation des commandes du pilote sont deux questions distinctes. |
+| Température et ventilation | Sonde si active. Lecture d’au plus 16 canaux de `/sys/class/hwmon` déjà exposés. | L’étiquette du paquet CPU doit être vérifiée. Une absence ou un refus n’est pas une vitesse nulle. Pas de second lecteur local dans ce profil. |
+| Disponibilité et réseau | Sonde si active. `/proc/uptime`, `/proc/net/dev` et `/sys/class/net`. Démarrage estimé, état du lien et compteurs d’une seule interface physique identifiée. | Une interface virtuelle de la pile ne prouve pas le trafic de l’hôte. Vérifier le périmètre et les remises à zéro. Aucun cumul en cas d’ambiguïté. |
+| CPU et mémoire | Portail. Compteurs de `/proc/stat`, `/proc/meminfo` et `/proc/loadavg` déjà accessibles, avec vérification de procfs. | Confirmer sur le banc que les valeurs décrivent bien l’hôte. Déplacer ces lectures seules n’enlèverait aucun montage au Portail. |
+| RAID, volumes et E/S | Portail. Métadonnées de `/sys/block` déjà visibles si `PORTAL_MD=1`. Montages locaux exacts et compteurs du périphérique identifié. Avec des volumes hôte déclarés, les capacités proviennent des témoins vérifiés par la sonde. | Ne pas donner AppData à la sonde. Refuser les montages absents, une racine overlay ou un rattachement ambigu. Une grappe distincte ne prouve pas sa capacité montée. Aucun choix arbitraire entre plusieurs grappes. |
+| Docker et Dockhand | Relais filtré existant, séparé de la sonde. Inventaire privé autorisé et agrégat public existant. | Aucune action Docker. Ni socket moteur, ni détail public, ni extrapolation de CPU, mémoire ou trafic par conteneur. |
+
+Une mesure non attestée reste indisponible. Tout montage supplémentaire exige une décision préalable et une réduction démontrée de la surface d’accès.
+
+## Configuration privée du banc
+
+- Réserver `PORTAL_SONDE_IMAGE` à l’image acceptée par empreinte. Le modèle exige une valeur. Le contrôle de l’empreinte incombe à la qualification de l’image.
+- Fournir aux deux services la même `PORTAL_PROBE_KEY` dans le seul `.env` privé. Utiliser 32 octets aléatoires propres à l’installation, écrits en 64 caractères hexadécimaux. Renouveler ensemble la clé et la configuration en cas de réaffectation d’un emplacement. Ne pas imprimer la configuration résolue avec des secrets.
+- Associer chaque lien stable local à `/dev/npdisk1`, `/dev/npdisk2` et ainsi de suite. Définir `x-smart-count` dans le complément privé. Garder la correspondance avec les emplacements md numérotés à partir de 1. Limite de 16. Aucune découverte ni chemin distant.
+- `PORTAL_SMART_DEVICES` ne va qu’à la sonde. Liste ordonnée séparée par des virgules. Pour ATA ou SAT, `ata:wwn-` ou `sat:wwn-` puis 16 chiffres hexadécimaux minuscules. Pour un numéro de série, employer le transport suivi de `:serial-` et du SHA-256 hexadécimal minuscule du numéro privé sans blancs périphériques. NVMe utilise cette seconde forme avec `nvme`. Les identités et leurs empreintes restent privées. Refuser les doublons et les partitions prises pour des disques.
+- Le serveur répond en TCP interne sur `next-sonde:9625`. Aucun port publié. La sonde n’appartient qu’au [réseau interne](https://docs.docker.com/reference/compose-file/networks/). Requête fixe avec défi aléatoire et preuve HMAC, réponse de 8 Kio maximum hors en-tête liée au défi. Le transport vérifie l’authenticité et l’intégrité. Il ne chiffre pas le contenu. Aucun chemin, nom d’appareil ou identifiant stable ne traverse ce canal. Le numéro majeur et mineur sert au rapprochement interne et reste absent de l’interface.
+- L’interface lit le dernier relevé. Elle ne pilote aucune commande. La sonde n’a ni base, ni configuration du Portail, ni accès au relais Docker. L’utilisateur `1000:1000`, le système de fichiers en lecture seule, la suppression de toutes les capacités et `no-new-privileges` s’appliquent en configuration proposée.
+
+## Interpréter le relevé
+
+Les capteurs et le lien sont relevés toutes les 30 secondes et expirent au bout de 90 secondes. Les lectures SMART sont espacées de 30 minutes après un passage. Leur limite de fraîcheur est de 35 minutes. Le Portail partage la lecture en mémoire pendant 15 secondes, ou 5 secondes en cas d’échec. La sonde interroge un seul périphérique à la fois, avec un délai de 5 secondes et 64 Kio maximum de JSON accepté par appareil.
+
+La sonde utilise exclusivement les lectures d’information, d’état de santé et d’attributs de [smartctl](https://man.archlinux.org/man/smartctl.8). Pour ATA et SAT, `--nocheck=standby,3,5` distingue une lecture sautée et une vérification non prise en charge. Vérifier le comportement réel du pont. Le statut de sortie est un masque. Un JSON cohérent, une identité reconnue et le bit 3 positionné signalent une défaillance, y compris si un autre bit est positionné. Une lecture sautée ne prouve aucune guérison et ne renouvelle aucune date. Une confirmation exige un autre relevé.
+
+En présence d’une grappe déclarée, les détails apparaissent dans **RAID**. Une grappe inconnue ne dissimule pas une panne SMART attestée. Si la grappe est identifiée, la sonde et md doivent désigner le même disque physique. Sans grappe, les seuls disques explicitement déclarés apparaissent dans **Stockage**. La grille et les alertes n’acquièrent pas de RAID. Aucun résultat par disque ne rejoint le JSON public ou les séries SQLite.
+
+## Critères avant tout essai matériel
+
+1. Sur la révision publiée rapprochée, consigner le noyau, l’architecture native, le moteur, Buildx, BuildKit, les pilotes, le format d’export et les deux empreintes candidates. Vérifier la base Alpine par empreinte, la version verrouillée de smartmontools, le chemin du binaire, les licences distribuées et l’architecture effective. Rejouer les tests ci-dessous. Une validation Compose seule ne prouve pas le démarrage.
+2. Sur un banc autorisé sans disque, contrôler l’absence de port publié, les réseaux, les capacités et les seuls montages prévus. Vérifier les refus de session, la perte et la rotation de clé, la confidentialité des journaux, le redémarrage ciblé et l’absence de double collecte. Confirmer l’origine des mesures au même instant que sur l’hôte. Garder les canaux de notification coupés.
+3. Avant d’ajouter un seul appareil, présenter le type, le pilote ou pont, le mode d’ouverture exigé, le groupe du nœud, la politique du noyau et les restrictions de conteneur. Ne pas publier les identités. Commencer uniquement avec le mapping et les droits admis. Une permission `r` ne garantit ni l’autorisation ni le confinement des requêtes `ioctl`. Aucune commande d’écriture, de test interne, de réveil forcé ou d’administration.
+4. Si l’accès est refusé, s’arrêter à ce refus. Pour ATA ou SAT, [Scrutiny](https://github.com/scrutiny-org/scrutiny) illustre notamment `SYS_RAWIO`. Pour NVMe, le [pilote Linux](https://github.com/torvalds/linux/blob/master/drivers/nvme/host/ioctl.c) contrôle les opérations d’administration et peut exiger `SYS_ADMIN`. La sonde ne prend en charge qu’un nœud bloc vérifiable. Un contrôleur caractère seul, un pont non pris en charge ou un besoin de droit plus large impose un arbitrage séparé. Conserver SMART Beszel dans l’intervalle. Ne jamais ajouter ces [capacités](https://man7.org/linux/man-pages/man7/capabilities.7.html) par défaut, au service web ou au profil d’essai.
+5. Pour une lecture autorisée, comparer à Beszel au même instant et sur les mêmes appareils, sans modifier l’état du disque. Éprouver les erreurs et la veille sur fixtures. Mesurer la mémoire et le CPU du N150, la veille, les temps de collecte, la purge réelle à 60 jours et le retour à l’image connue. Documenter les écarts avant toute bascule. Conserver Beszel et ses données. La décision ultérieure de retrait du routage Cloudflare reste distincte.
+
+## Vérifications sans matériel
+
+```sh
+cargo test --manifest-path sonde/Cargo.toml --locked --offline -- --test-threads=1
+cargo clippy --manifest-path sonde/Cargo.toml --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline --lib -- --test-threads=1 sonde private_monitoring_socket_routes_and_no_store
+node --test tests/monitoring.test.mjs sonde/stack.test.mjs
+```
+
+Le contrôle de stack utilise uniquement la commande de configuration de Docker Compose, avec des entrées fictives et un chemin de socket inexistant. Voir également le [manuel du collecteur](https://github.com/AnalogJ/scrutiny/blob/master/docs/TROUBLESHOOTING_DEVICE_COLLECTOR.md), la [sélection des périphériques Docker](https://docs.docker.com/engine/containers/run/) et les [profils Compose](https://docs.docker.com/reference/compose-file/profiles/).
+
+### Volumes hôte optionnels
+
+Le bloc YAML facultatif `volumes: {root: Système, home: Home, data: Data}` sélectionne des rôles et des noms publics. Retirer les rôles absents. Utiliser des noms distincts de 1 à 12 caractères, lettres, chiffres, espaces et traits d’union. Aucun chemin ou secret. Après relecture, une source absente ou remplacée doit redevenir indisponible jusqu’à un vrai relevé. Un changement de nom conserve le rôle. Sans ce bloc, seules les capacités locales réellement identifiées sont utilisables.
+
+Le profil de base n’ajoute aucun montage. Le protocole est conçu pour un fichier témoin ordinaire vide, sans contenu ni identifiant, par système de fichiers, aux chemins fixes `/run/volumes/root`, `/run/volumes/home` et `/run/volumes/data` dans la sonde uniquement. Le rôle doit être vérifié avant toute mise en service. Les montages des dossiers, des racines et des appareils de stockage ne sont pas requis pour cette mesure.
+
+Sur un futur banc Linux autorisé, vérifier pour chaque source le point de montage, son identité et sa disponibilité avant démarrage. Refuser les répertoires, liens symboliques, fichiers non vides et chemins créés implicitement. Prévoir un montage individuel en lecture seule avec `bind.create_host_path` désactivé. Vérifier la vue effective du processus, le numéro de périphérique et l’absence de doublon. Le collecteur contrôle le montage exact, le type de système de fichiers, le mode de lecture, la taille et la cohérence des compteurs. Il utilise `statvfs` sans lire le contenu. Un périphérique partagé entre deux rôles explicites reste ambigu. Écarter les deux mesures jusqu’à correction.
+
+Comparer au même instant les octets totaux, utilisés et disponibles hors réserves au relevé de référence. Simuler la perte d’un témoin, la perte de la sonde et l’expiration de sa date de lecture. L’interface ne doit jamais emprunter la racine d’un autre système de fichiers. L’historique des rôles hôte est distinct des séries locales. Aucune E/S locale du conteneur ne doit être imputée au volume hôte. Le branchement de ces témoins et la validation de la correspondance après redémarrage restent à effectuer avant activation.

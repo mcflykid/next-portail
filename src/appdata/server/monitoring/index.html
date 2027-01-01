@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitoring · Next Portail</title>
+  <link rel="stylesheet" href="/monitoring/app.css">
+  <script type="module" src="/monitoring/app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><a class="back" href="/">← Next Portail</a><h1>Monitoring du serveur</h1></div>
+    <button id="refresh" type="button">Actualiser</button>
+  </header>
+  <p id="status" role="status">Vérification de la session…</p>
+  <div id="monitor" hidden>
+    <nav id="sections" aria-label="Sections du monitoring"></nav>
+    <div class="filters">
+      <label>Période <select id="period">
+        <option value="1h">1 h</option><option value="24h">24 h</option>
+        <option value="7d">7 j</option><option value="30d">30 j</option><option value="60d">60 j</option>
+      </select></label>
+      <label>Série <select id="series"></select></label>
+    </div>
+    <div id="overview"></div>
+    <p id="link-state" hidden></p>
+    <section id="inventory" hidden>
+      <h2>Santé des disques</h2>
+      <p id="smart-date"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Disques">
+        <table><thead><tr><th>Disque</th><th id="md-column">RAID</th><th>SMART</th><th>Température</th><th>Capacité</th></tr></thead><tbody id="drives"></tbody></table>
+      </div>
+    </section>
+    <section id="containers" hidden>
+      <h2>Conteneurs</h2>
+      <label>Filtrer par nom <input id="filter" type="search" autocomplete="off" maxlength="96"></label>
+      <p id="coverage" role="status"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Conteneurs">
+        <table><thead><tr><th>Nom</th><th>État</th><th>Santé</th><th>Image</th><th>Ports internes</th></tr></thead><tbody id="inventory-rows"></tbody></table>
+      </div>
+    </section>
+    <figure>
+      <div class="heading"><h2 id="metric"></h2><button id="expand" type="button" aria-pressed="false">Agrandir</button></div>
+      <p id="empty" role="status"></p>
+      <div id="graph" hidden>
+        <div class="plot">
+          <svg id="chart" aria-hidden="true"></svg>
+          <output id="tooltip" aria-hidden="true" hidden></output>
+        </div>
+        <p id="legend"></p>
+        <label class="cursor">Point de mesure <input id="cursor" type="range" min="0"></label>
+        <p id="reading" role="status"></p>
+        <details id="table"><summary>Valeurs du graphique</summary>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Mesures">
+            <table><thead><tr><th>Date et heure</th><th>Valeur</th><th>Min.</th><th>Max.</th><th>Relevés</th></tr></thead><tbody id="values"></tbody></table>
+          </div>
+          <button type="button" id="older">Plus anciennes</button>
+          <button type="button" id="newer">Plus récentes</button>
+        </details>
+      </div>
+    </figure>
+    <section id="hardware" hidden>
+      <h2>Matériel du serveur</h2>
+      <p id="boot"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Capteurs et ventilateurs">
+        <table><thead><tr><th>Capteur</th><th>Dernier relevé</th></tr></thead><tbody id="channels"></tbody></table>
+      </div>
+    </section>
+    <small id="source"></small>
+  </div>
+  <noscript>JavaScript est requis pour consulter les graphiques.</noscript>
+</main>
+</body>
+</html>

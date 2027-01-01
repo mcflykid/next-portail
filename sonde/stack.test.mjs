@@ -1,0 +1,75 @@
+// Ne lance que le validateur Compose hors ligne sur des entrées synthétiques.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+const root=new URL('../',import.meta.url);
+function config(t,files,vars={}){
+  const dir=mkdtempSync(join(tmpdir(),'sonde-config-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  return spawnSync('docker-compose',['--env-file','.env.example','-f','compose.yaml',
+    ...files.flatMap(f=>['-f',f]),'--profile','sonde','config','--format','json'],{
+    cwd:root,env:{PATH:process.env.PATH,HOME:dir,DOCKER_HOST:'unix://'+dir+'/absent.sock',...vars},
+    timeout:10000,encoding:'utf8'});
+}
+const fixture={PORTAL_PROBE_KEY:'012a'.repeat(16),
+  PORTAL_SONDE_IMAGE:'example.invalid/local/sonde@sha256:'+'4'.repeat(64),
+  PORTAL_SMART_DEVICES:'sat:wwn-5000001000000002,sat:wwn-5000001000000003'};
+test('profil explicite, aucun droit matériel du portail ni voie d’administration',t=>{
+  const base=config(t,[]);
+  assert.equal(base.status,0);
+  assert.deepEqual(Object.keys(JSON.parse(base.stdout).services),['next-portail']);
+  const noDevices=config(t,['compose.sonde.yaml'],fixture);
+  assert.equal(noDevices.status,0);
+  const optional=JSON.parse(noDevices.stdout).services;
+  assert(!optional['next-sonde'].devices && !optional['next-sonde'].volumes);
+  assert.equal(optional['next-portail'].environment.PORTAL_SMART_COUNT,'0');
+  assert.equal(optional['next-sonde'].environment.PORTAL_SMART_COUNT,'0');
+  assert(!optional['next-sonde'].environment.PORTAL_SMART_DEVICES);
+  const c=config(t,['compose.sonde.yaml','compose.smart.example.yaml'],fixture);
+  assert.equal(c.status,0);
+  const {services,networks}=JSON.parse(c.stdout);
+  assert.deepEqual(Object.keys(services).sort(),['next-portail','next-sonde']);
+  const web=services['next-portail'],probe=services['next-sonde'];
+  assert.equal(networks.sonde.internal,true);
+  assert.deepEqual(Object.keys(probe.networks),['sonde']);
+  assert.deepEqual(Object.keys(web.networks).sort(),['default','sonde']);
+  for(const s of [web,probe]){
+    assert.equal(s.user,'1000:1000');
+    assert.equal(s.read_only,true);
+    assert.deepEqual(s.cap_drop,['ALL']);
+    assert.deepEqual(s.security_opt,['no-new-privileges:true']);
+    for(const k of ['privileged','pid','network_mode','cap_add','group_add','device_cgroup_rules'])
+      assert(!s[k],k);
+    assert(!JSON.stringify(s).includes('docker.sock'));
+  }
+  assert(!web.devices && !web.environment.PORTAL_SMART_DEVICES);
+  assert(!probe.ports && !probe.volumes && !probe.expose);
+  assert.deepEqual(Object.keys(probe.environment).sort(),['PORTAL_PROBE_KEY','PORTAL_SMART_COUNT','PORTAL_SMART_DEVICES']);
+  assert.equal(probe.devices.length,Number(web.environment.PORTAL_SMART_COUNT));
+  for(const [i,d] of probe.devices.entries()){
+    assert.match(d.source,/^\/dev\/disk\/by-id\/[^/]+$/);
+    assert.equal(d.target,'/dev/npdisk'+(i+1));
+    assert.equal(d.permissions,'r');
+  }
+});
+test('les champs du profil ne peuvent être omis',t=>{
+  for(const key of Object.keys(fixture)){
+    const c=config(t,['compose.sonde.yaml','compose.smart.example.yaml'],{...fixture,[key]:''});
+    assert.notEqual(c.status,null);
+    assert.notEqual(c.status,0);
+  }
+});
+test('construction de la sonde sans configuration, secret ni code du portail web',()=>{
+  const text=f=>readFileSync(new URL(f,root),'utf8');
+  const files=text('sonde/Dockerfile.dockerignore').trim().split('\n');
+  assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!src/monitoring/physical.rs',
+    '!src/smart_wire.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt']);
+  const build=text('sonde/Dockerfile');
+  assert(!/curl|wget|socket|privileged|sys_admin|rawio|\/dev\/|EXPOSE|--mount|--network=host/i.test(build));
+  assert.match(build,/USER 1000:1000\nENTRYPOINT \["\/usr\/local\/bin\/next-sonde"\]/);
+  assert(!text('.dockerignore').includes('!sonde/'));
+  assert(!text('Dockerfile').includes('smartctl'));
+});

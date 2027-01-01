@@ -1,3 +1,11 @@
+# Préparation isolée 0.5.0
+
+Le travail sur la signature et la lumière de la remise `b010b3e`, issue de `9bf3fb9`, a été repris sur la copie de banc `801c62b` avec Réglages et Monitoring. Les preuves de l’ancienne remise restent attachées à leur révision. La version d’application est celle de la base provisoire. Aucune publication 0.5.0.
+
+Les lots ciblés utilisent des données fictives et des dossiers privés temporaires. Voir [les critères 0.5](TESTS.md#qualification-isolée-050) avant le rapprochement sur le SHA 0.4.0 publié. Les résultats du banc local ne valident ni la chaîne de construction du runner, ni les droits sur l’hôte, ni une migration réelle. Le point 0.4 de P1 reste ci-dessous.
+
+---
+
 # Point de reprise · passage direct à la 0.4.0
 
 **1er janvier 2027 · E21 · PR nº 10.** En tête de la branche, `302a06b` a réussi le pré-envoi complet, dont 599 tests Rust, 1 004 tests Node et 36 contrôles complémentaires. Les deux architectures ont éprouvé le premier démarrage, la migration et deux restaurations. L’exécution GitHub `53074272510` confirme les sources et la correction Alertes. La rotation du reflet dans la ruche et une requête annulée du parcours de fenêtres bloquent la distribution. Le diagnostic nº 7 reste séparé.

@@ -54,7 +54,7 @@ fn wait_for(ready: impl Fn() -> bool) {
 }
 
 #[test]
-fn fresh_defaults_keep_two_native_dials_without_secrets_or_network() {
+fn fresh_defaults_keep_native_monitoring_without_secrets_or_network() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     success(once(root));
@@ -62,18 +62,92 @@ fn fresh_defaults_keep_two_native_dials_without_secrets_or_network() {
     let yaml = fs::read_to_string(root.join("appdata/config.yaml")).unwrap();
     assert!(yaml.contains("# Apparence") && yaml.trim_end().ends_with("..."));
     let items = catalog(root);
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[0].0, "clock");
-    assert_eq!(items[1].0, "weather");
+    assert_eq!(
+        items.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["clock", "cpu", "ram", "storage", "weather"]
+    );
+    for (id, spec) in &items {
+        assert_eq!(
+            spec["monitoring"] == true,
+            matches!(id.as_str(), "cpu" | "ram" | "storage")
+        );
+    }
+    assert!(root.join("appdata/monitoring.sqlite3").is_file());
+    let public = index(root);
+    for id in ["cpu", "ram", "storage"] {
+        assert_ne!(public["status"][id]["state"], "unconfigured");
+        if !cfg!(target_os = "linux") {
+            assert_eq!(public["status"][id]["state"], "unavailable");
+            assert!(public["status"][id]["lastSuccess"].is_null());
+        }
+    }
+    assert!(public["status"].get("raid").is_none());
+    assert!(public["system"]["cpu"].is_null()); // le premier intervalle n’est pas encore mesuré
+    for secret in ["_monitoring", "containers", "disks", "raid"] {
+        assert!(public.get(secret).is_none());
+    }
     assert_eq!(index(root)["status"]["weather"]["state"], "unconfigured");
     for name in [
         "config.yaml",
         "portail.sqlite3",
+        "monitoring.sqlite3",
         ".progress",
         ".next-portal-rust",
         "meteo.json",
     ] {
         assert!(!root.join("out/current").join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn monitoring_declared_raid_stays_unknown_without_access_then_disappears() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = root.join("appdata");
+    fs::create_dir(&data).unwrap();
+    let yaml = data.join("config.yaml");
+    for declared in [true, false] {
+        let raid = if declared {
+            "  - {id: raid, categorie: accueil, afficher: false}\n"
+        } else {
+            ""
+        };
+        let contents = config(
+            "Essai",
+            &format!("  - {{id: alerts, categorie: accueil}}\n{raid}"),
+        );
+        fs::write(&yaml, &contents).unwrap();
+        success(once(root));
+        assert_eq!(fs::read_to_string(&yaml).unwrap(), contents);
+        let page = index(root);
+        let items = catalog(root);
+        assert_eq!(items.iter().any(|(id, _)| id == "raid"), declared);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|(_, s)| s["monitoring"] == true)
+                .count(),
+            if declared { 4 } else { 3 }
+        );
+        assert!(
+            items
+                .iter()
+                .filter(|(id, _)| id == "raid")
+                .all(|(_, s)| s["monitoring"] == true)
+        );
+        assert_eq!(page["status"].get("raid").is_some(), declared);
+        assert!(page.get("disks").is_none());
+        assert!(page["alerts"].is_object());
+        if declared {
+            assert_eq!(page["raid"], "unknown");
+            assert_eq!(page["status"]["raid"]["state"], "partial");
+            assert!(page["status"]["raid"]["lastSuccess"].is_null());
+        } else {
+            assert!(page.get("raid").is_none());
+            assert!(page.get("raidSmart").is_none());
+            assert!(!page["alerts"].to_string().contains("RAID"));
+            assert!(!page["alerts"].to_string().contains("SMART"));
+        }
     }
 }
 
@@ -103,7 +177,7 @@ fn migrates_whitelisted_environment_once_and_never_rewrites_the_owner_file() {
     fs::write(&path, &owner).unwrap();
     success(once(root));
     assert_eq!(fs::read_to_string(&path).unwrap(), owner);
-    assert_eq!(catalog(root).len(), 2);
+    assert_eq!(catalog(root).len(), 5);
 }
 
 #[test]
@@ -136,7 +210,7 @@ fn invalid_edit_and_restart_keep_the_complete_last_configuration() {
     fs::write(&path, fixture).unwrap();
     success(once(root));
     let before = catalog(root);
-    assert_eq!(before.len(), 3);
+    assert_eq!(before.len(), 6);
     for broken in [
         config("Faux", "  - {id: github, categorie: accueil}\n"),
         config("Faux", "  - {id: invalide, categorie: accueil}\n"),
@@ -152,7 +226,7 @@ fn invalid_edit_and_restart_keep_the_complete_last_configuration() {
     }
     fs::write(&path, config("Reprise", "")).unwrap();
     success(once(root));
-    assert_eq!(catalog(root).len(), 2);
+    assert_eq!(catalog(root).len(), 5);
     assert_eq!(
         catalog(root)[0].1["interface"]["apparence"]["titre"],
         "Reprise"
@@ -194,21 +268,22 @@ fn hot_reload_changes_one_generation_and_rejects_mixed_edits() {
         .replace("seuils: []","seuils: [{mesure: cpu, avertissement: 70, critique: 90}]")
         .replace("raccourcis: []","raccourcis: [{id: aide, nom: Aide, categorie: accueil, ordre: 3, url: 'https://help.example.invalid/'}]");
     fs::write(&path, next).unwrap();
-    wait_for(|| catalog(root).len() == 3);
+    wait_for(|| catalog(root).len() == 6);
     let items = catalog(root);
     let ui = &items[0].1["interface"];
+    let github = &items.iter().find(|(id, _)| id == "github").unwrap().1;
     assert_eq!(ui["apparence"]["titre"], "Clairière");
     assert_eq!(ui["apparence"]["theme"], "clair");
     assert_eq!(ui["apparence"]["animations"], false);
     assert_eq!(ui["raccourcis"][0]["id"], "aide");
     assert!(ui.get("alertes").is_none());
-    assert_eq!(items[1].1["size"], "L");
-    assert_eq!(items[1].1["order"], 1);
-    assert_eq!(items[1].1["placement"], serde_json::json!({"order":1}));
+    assert_eq!(github["size"], "L");
+    assert_eq!(github["order"], 1);
+    assert_eq!(github["placement"], serde_json::json!({"order":1}));
     assert!(items[0].1.get("placement").is_none());
-    assert_eq!(items[1].1["color"], "#fefedd");
+    assert_eq!(github["color"], "#fefedd");
     fs::write(&path, config("Retour", "")).unwrap();
-    wait_for(|| catalog(root).len() == 2);
+    wait_for(|| catalog(root).len() == 5);
     assert!(!root.join("out/current/modules/github").exists());
     drop(child);
     success(once(root));

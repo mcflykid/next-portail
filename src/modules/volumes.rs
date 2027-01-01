@@ -8,6 +8,8 @@ use std::{
     path::Path,
 };
 
+mod native;
+
 fn device(s: &str) -> bool {
     if let Some(end) = s.strip_prefix("sd") {
         return !end.is_empty() && end.bytes().all(|c| c.is_ascii_lowercase());
@@ -177,32 +179,25 @@ fn scan_array(md: &Path) -> Option<Array> {
 }
 fn usage(path: &Path) -> Option<(u64, Value)> {
     let device = fs::metadata(path).ok()?.dev();
-    let p = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: chaîne C vivante, structure initialisée seulement après succès de statvfs.
-    let v = unsafe {
-        if libc::statvfs(p.as_ptr(), stat.as_mut_ptr()) != 0 {
-            return None;
-        }
-        stat.assume_init()
-    };
+    let v = crate::monitoring::linux::filesystem_stats(path).ok()?;
     Some((device, usage_stats(&v)?))
 }
 fn usage_stats(v: &libc::statvfs) -> Option<Value> {
-    if v.f_blocks == 0 || v.f_frsize == 0 || v.f_bavail > v.f_bfree {
-        return None;
-    }
-    let gib = |n: f64| (n * v.f_frsize as f64 / 1073741824. * 100.).round() / 100.;
-    let used = v.f_blocks.checked_sub(v.f_bfree)? as f64;
-    Some(
-        json!({"total":gib(v.f_blocks as f64),"used":gib(used),"free":gib(v.f_bavail as f64),"percent":round(100.*used/v.f_blocks as f64)}),
-    )
+    Some(space_values(crate::monitoring::linux::capacity(v)?))
+}
+
+fn space_values([total, used, free]: [u64; 3]) -> Value {
+    let gib = |n: u64| (n as f64 / 1073741824. * 100.).round() / 100.;
+    json!({"total":gib(total),"used":gib(used),"free":gib(free),"percent":round(100.*used as f64/total as f64)})
 }
 pub fn read(ctx: &Context) -> Result<Value> {
+    if ctx.monitoring() {
+        return native::collect(ctx, Path::new("/"), ctx.now());
+    }
     if !ctx.owns("volumes", "raid") {
         return Ok(json!({"storage":storage(ctx,&current(ctx).unwrap_or_default())}));
     }
-    let mut md = ctx.blocks.as_deref().and_then(scan).unwrap_or_default();
+    let md = ctx.blocks.as_deref().and_then(scan).unwrap_or_default();
     let snapshot = current(ctx);
     let smart = match &snapshot {
         Ok(sample) => string(&sample["query"])
@@ -222,6 +217,14 @@ pub fn read(ctx: &Context) -> Result<Value> {
             _ => Err("unavailable"),
         };
     }
+    let mut fields = combine(md, smart.unwrap_or_default());
+    if ctx.owns("volumes", "storage") {
+        fields["storage"] = storage(ctx, &snapshot);
+    }
+    Ok(fields)
+}
+
+fn combine(mut md: Array, smart: Vec<Value>) -> Value {
     let mut raid = None;
     let fallback = if md.members.is_empty() {
         "unknown"
@@ -229,7 +232,7 @@ pub fn read(ctx: &Context) -> Result<Value> {
         "other"
     };
     let mut disks = Vec::new();
-    for d in smart.unwrap_or_default() {
+    for d in smart {
         let state = d["state"].as_str().unwrap_or("");
         let kind = d["type"].as_str().unwrap_or("");
         if kind == "mdraid" {
@@ -332,11 +335,7 @@ pub fn read(ctx: &Context) -> Result<Value> {
                 .any(|disk| disk["ok"].is_boolean())
                 .then_some("unknown")
         });
-    let mut fields = json!({"raid":raid,"disks":disks,"operation":md.operation});
-    if ctx.owns("volumes", "storage") {
-        fields["storage"] = storage(ctx, &snapshot);
-    }
-    Ok(fields)
+    json!({"raid":raid,"disks":disks,"operation":md.operation})
 }
 
 fn storage(ctx: &Context, snapshot: &Value) -> Value {

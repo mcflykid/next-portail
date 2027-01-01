@@ -17,14 +17,15 @@ const stamp = t => Number.isSafeInteger(t) && t > 0 && t <= 8640000000000;
 
 // Le statut appartient au cadran. L’âge et les échecs concernent le relevé
 // utilisé, qui peut servir à plusieurs cadrans ou à une partie d’un seul.
-function freshness(data, id, key, now, at = data.observed?.[key]) {
+function freshness(data, id, key, now, at = data.observed?.[key], partial=false) {
   const state = data.status?.[id]?.state;
   if (!stamp(data.timestamp) || !Number.isFinite(now) || data.timestamp > now ||
       state === 'unconfigured' || state === 'waiting') return unknown;
   if (data.offline || now-data.timestamp >= 90 || data.stale?.[key] != null ||
       (data.expiredSamples instanceof Set && data.expiredSamples.has(key)) || data.failures?.[key] ||
       state === 'stale' || state === 'unavailable') return check;
-  if (state === 'partial' && key !== 'docker_updates') return check;
+  const smartFailure = id === 'raid' && data.raidSmart === false;
+  if (state === 'partial' && key !== 'docker_updates' && !smartFailure && !partial) return check;
   if (state && state !== 'fresh' && state !== 'partial') return unknown;
   if (!stamp(at) || at > data.timestamp) return unknown;
   // La cadence maximale configurable est de 1 800 s, avec 60 s de marge.
@@ -32,7 +33,7 @@ function freshness(data, id, key, now, at = data.observed?.[key]) {
 }
 
 const paris = new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Paris'});
-function day(seconds, zone) {
+export function day(seconds, zone) {
   if (!stamp(seconds) || typeof zone !== 'string') return null;
   try {
     const format = zone === 'Europe/Paris' ? paris : new Intl.DateTimeFormat('sv-SE', {timeZone:zone});
@@ -72,11 +73,12 @@ function storage(volumes) {
   return label ? normal(label+' '+Math.round(highest)+' %') : unknown;
 }
 
-function raid({raid, disks}) {
-  if (raid === 'degraded' || raid === 'offline') return error;
+function raid({raid, disks, raidSmart}) {
+  if (raid === 'degraded' || raid === 'offline' || raidSmart === false) return error;
   if (Array.isArray(disks) && disks.some(d => d?.ok === false || ['fault','missing'].includes(d?.state))) return error;
   if (raid === 'busy' || raid === 'warning') return check;
   if (raid !== 'healthy') return unknown;
+  if (raidSmart === true && !Array.isArray(disks)) return healthy;
   return Array.isArray(disks) && disks.length && disks.every(d => d?.ok === true && d.state !== 'pending')
     ? healthy : check;
 }
@@ -153,6 +155,14 @@ const sources = {
   'freebox-delta':'freebox', plex:'plex',
   seerr:'requests', releases:'releases', alerts:'alerts'
 };
+
+// Un volume absent ne doit pas masquer la défaillance d'un autre volume.
+export function current(data,id,now) {
+  const key=sources[id]??id;
+  const seconds=Math.floor(now/1000);
+  return !freshness(data,id,key,seconds,undefined,true) &&
+    !(id==='storage' && data.storage?.names && seconds-data.observed[key]>=90);
+}
 
 // now est exprimé en millisecondes, les horodatages du collecteur en secondes.
 // null laisse le logo et le titre seuls, y compris pour MyElectricalData.

@@ -374,6 +374,11 @@ impl SessionStore {
         self.verify(req, Access::Read).map(|_| ())
     }
 
+    /// L’affichage du monitoring ne prolonge pas une session inactive.
+    pub(super) fn remaining_ms(&mut self, req: Request<'_>) -> Result<u32, Error> {
+        self.verify(req, Access::Read)?.remaining_ms(Instant::now())
+    }
+
     /// Après une lecture réussie, refaire sync puis revérifier et renouveler.
     pub(super) fn read(&mut self, req: Request<'_>) -> Result<SessionInfo<'_>, Error> {
         self.verify(req, Access::Read)?.refresh(Instant::now())

@@ -312,86 +312,58 @@ function signature() {
   const logo=document.querySelector('body > #signature');
   if(!logo || getComputedStyle(logo).visibility!=='visible') return 'Signature absente';
   const bounds=logo.getBoundingClientRect();
-  const compact=logo.hasAttribute('data-symbol');
-  const bee=logo.querySelector('#np-abeille');
-  const text=logo.querySelector('#np-nom');
-  const honey=logo.querySelector('#np-miel-bord');
-  if(!bee || !text || !honey || logo.querySelectorAll('#np-rayon').length!==1 ||
-     !logo.querySelector('#np-alveoles use[href="#np-cavite"]') ||
-     !logo.querySelector('#np-alveoles use[href="#np-nectar"]')) return 'Rayon de cire absent';
-  const scale=bounds.height/206;
-  if(bounds.x<0 || bounds.y<0 || bounds.x>24 || bounds.y>24 ||
-     bounds.height<46 || bounds.height>86 ||
-     Math.abs(bounds.width/bounds.height-(compact?216:464)/206)>.01 ||
-     (compact && innerWidth>=390 && innerHeight>=800)) return 'Taille du cartouche';
-  if(Math.abs(bee.getScreenCTM().a/scale-1.4)>.01 ||
-     Math.abs(text.getScreenCTM().a/scale-1)>.01 ||
-     getComputedStyle(text).fill!=='rgb(255, 255, 255)') return 'Échelle du symbole ou du nom';
-  if(getComputedStyle(logo).pointerEvents!=='none' || logo.tabIndex>=0) return 'Logo interactif';
-  for(const node of document.querySelectorAll('nav > div:not([hidden]) .orbit, #pages:not([hidden])')) {
+  const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
+  const mesh=document.querySelector('#plate-mesh'),m=mesh.getCTM();
+  const slot=document.querySelector('nav [data-position]').getBoundingClientRect();
+  if(Math.abs(bounds.width-slot.width)>1)return 'Pas de la signature distinct de la grille';
+  if(bounds.left<0 || bounds.top<0 || bounds.right>innerWidth || bounds.bottom>innerHeight ||
+     x>innerWidth/2 || y>innerHeight/2 || Math.abs(bounds.width-110*m.a)>.1 ||
+     Math.abs(bounds.height-123*m.d)>.1) return 'Taille ou emplacement de la signature';
+  if(![...mesh.children].some(node=>Math.hypot(x-m.e-m.a*node.x.baseVal.value,
+     y-m.f-m.d*node.y.baseVal.value)<.1)) return 'Signature hors motif';
+  if(getComputedStyle(logo).pointerEvents!=='none' || logo.tabIndex>=0 ||
+     logo.closest('nav') || logo.querySelector('a,button,[tabindex]')) return 'Logo interactif';
+  if(logo.querySelector('#np-vol,#np-perle,#np-miel-bord') ||
+     !logo.querySelector('#decoupe-logo #forme-logo') || !logo.querySelector('#cire use[href="#np-cavite"]'))
+    return 'Ancienne signature ou découpe absente';
+  const slots=[...document.querySelectorAll('nav [data-position]')];
+  if(slots.length!==37)return 'Nombre de positions';
+  for(const node of slots) {
     const b=node.getBoundingClientRect();
-    if(b.left>=bounds.right+2 || b.top>=bounds.bottom+2) continue;
-    // Le bord inférieur remonte sous le nom. Vérifier les silhouettes
-    // effectivement peintes jusque dans les coins, y compris le filet de miel.
-    for(const shape of logo.querySelectorAll('#np-rayon, #np-filet, #np-miel-bord')) {
-      if(!shape.getClientRects().length) continue;
-      const inverse=shape.getScreenCTM().inverse();
-      for(let y=b.top-2;y<=bounds.bottom;y++)
-        for(let x=b.left-2;x<=Math.min(b.right+2,bounds.right);x++)
-          if(shape.isPointInFill(new DOMPoint(x,y).matrixTransform(inverse)))
-            return 'Cartouche sur une alvéole ou la pagination';
-    }
+    const dx=Math.abs(b.left+b.width/2-x),dy=Math.abs(b.top+b.height/2-y);
+    // Séparer les silhouettes convexes, y compris les coins obliques.
+    if(Math.max(dx,dx/2+dy*Math.sqrt(3)/2)<=.5*b.width+bounds.width*50.1/110)
+      return 'Signature sur la grille';
   }
   if(document.querySelector('link[rel=icon]')?.getAttribute('href')!=='/icons/next.svg')
     return 'Favicon absent';
   return 'ok';
 }
 
-// Échantillonner une période CSS sans attendre la prochaine visite de l’abeille.
 function signatureMotion() {
   const logo=document.querySelector('#signature');
-  const drop=logo.querySelector('#np-miel-bord');
-  const visitor=logo.querySelector('#np-vol');
-  if(!visitor?.querySelector('use[href="#np-abeille"]')) throw Error('Abeille de passage absente');
-  const box=logo.getBoundingClientRect();
-  const unit=box.height/206;
-  const [honey,flight]=[drop.closest('g'),visitor].map(n=>n.getAnimations()[0]);
-  if(!honey || !flight) throw Error('Mouvement du cartouche absent');
+  const animations=logo.getAnimations({subtree:true});
+  if(logo.dataset.style!=='maison') {
+    if(animations.length || logo.dataset.style!=='neutre' ||
+       logo.getAttribute('aria-label')!=='Votre logo ici') throw Error('Installation non neutre');
+    return;
+  }
+  const visitor=logo.querySelector('#butineuse'),emblem=visitor.nextElementSibling;
+  if(!visitor.querySelector('#pattes') || visitor.querySelector('use[href="#abeille-source"]') ||
+     !emblem.querySelector('use[href="#abeille-source"]') || !emblem.nextElementSibling.querySelector('path'))
+    throw Error('La petite abeille doit passer derrière le symbole et les lettres');
+  const flight=visitor.getAnimations()[0];
   const timing=flight.effect.getTiming();
-  if(timing.iterations!==Infinity || timing.duration<30000 || timing.delay<1000)
-    throw Error('Le passage doit rester rare');
-  const shapes=[...document.querySelectorAll('nav > div:not([hidden]) .orbit, #pages:not([hidden])')]
-    .map(e=>e.getBoundingClientRect());
-  const center=el=>{
-    const b=el.getBoundingClientRect();
-    if(b.left<box.left-1 || b.right>box.right+1 || b.top<box.top-1 || b.bottom>box.bottom+1 ||
-       shapes.some(r=>r.left<b.right && r.right>b.left && r.top<b.bottom && r.bottom>b.top))
-      throw Error('Trajectoire hors cartouche ou sur la grille');
-    return [b.x+b.width/2,b.y+b.height/2];
-  };
-  const measure=(animation,step)=>{
-    // Changer seulement le temps. Un appel à play() prendrait la main sur
-    // animation-play-state et empêcherait la pause CSS à l’ouverture.
-    const start=animation.currentTime;
-    const {duration,delay}=animation.effect.getTiming();
-    const points=[];
-    for(let i=0;i<=200;i++) {
-      animation.currentTime=delay+i*duration/200;
-      step(points);
-    }
-    animation.currentTime=start;
-    return points;
-  };
-  const ys=measure(honey,a=>a.push(center(drop)[1]));
-  const distance=(Math.max(...ys)-Math.min(...ys))/unit;
-  if(distance<8 || distance>25 || Math.abs(ys[0]-ys.at(-1))>.1 ||
-     ys.some((y,i)=>i && Math.abs(y-ys[i-1])>unit))
-    throw Error('Étirement et retour de la goutte');
-  const trail=measure(flight,a=>{
-    if(Number(getComputedStyle(visitor).opacity)>.08) a.push(center(visitor));
-  });
-  if(trail.length<3 || trail.length>12 || trail.at(-1)[0]<=trail[0][0] ||
-     trail.at(-1)[1]>=trail[0][1]-60*unit) throw Error('Trajectoire ou durée du passage');
+  if(animations.length!==4 || timing.iterations!==Infinity || timing.duration!==90000 ||
+     flight.effect.getKeyframes().length<500)throw Error('Trajectoire non conforme');
+  const start=flight.currentTime,box=logo.getBoundingClientRect();
+  for(let i=0;i<=200;i++){
+    flight.currentTime=i*timing.duration/200;
+    const b=visitor.getBoundingClientRect();
+    if(b.left<box.left-1 || b.right>box.right+1 || b.top<box.top-1 || b.bottom>box.bottom+1)
+      throw Error('Trajectoire hors alvéole');
+  }
+  flight.currentTime=start;
 }
 
 function checkReflection(samples,period,functional) {
@@ -577,6 +549,7 @@ async function exercise(browser,width,height) {
     }
     assert.deepEqual(await page.evaluate(geometry,width===320 && height===568),expected);
     await clockCenter(page);
+    await page.locator('#signature[data-placed]').waitFor();
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
     if(width===1344) {
@@ -651,7 +624,7 @@ async function exercise(browser,width,height) {
     assert.equal(await page.locator('nav .grid-glint').count(),0,'Reflet arrêté sous la fenêtre');
     assert(!await page.locator('#signature').isVisible(),'Signature visible sur la fenêtre');
     assert.deepEqual(await page.locator('#signature').evaluate(el=>
-      el.getAnimations({subtree:true}).map(a=>a.playState)),['paused','paused']);
+      el.getAnimations({subtree:true}).map(a=>a.playState)),[],'Signature neutre immobile');
     assert(await dialog.evaluate(n=>n.contains(document.activeElement)),'Focus dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.locator('dialog[open]').waitFor({state:'hidden'});
@@ -791,6 +764,8 @@ async function appearance(browser) {
   const errors=[],missing=[];
   const {page,context}=await localPage(browser,demo,'desktop',errors,()=>{});
   const icon='custom-0011223344556677.svg',background='background-0123456789abcdef.png';
+  const brandName='logo-0123456789abcdef.png';
+  const brandURL=origin+'/modules/clock/'+brandName;
   const logoURL=origin+'/modules/github/'+icon,photoURL=origin+'/modules/clock/'+background;
   const builtin=origin+'/modules/github/'+JSON.parse(read('modules/github/module.json')).icon;
   const logo=page.locator('nav [data-key=github] img');
@@ -798,7 +773,7 @@ async function appearance(browser) {
   const plate=layer.locator('svg');
   const photo=layer.locator('img');
   let body,absent=false;
-  async function visit(mode,material,customIcon,wallpaper,preview=false) {
+  async function visit(mode,material,customIcon,wallpaper,preview=false,brand='next') {
     body=[header,...catalog.map(line=>{
       const [id,encoded]=line.split(' ');
       if(id!=='clock' && id!=='github') return line;
@@ -808,11 +783,15 @@ async function appearance(browser) {
         spec.interface.apparence.animation_fond=mode;
         spec.interface.apparence.matiere_fond=material;
         spec.background=wallpaper;
+        spec.brand=brand;
       } else spec.customIcon=customIcon;
       return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
     })].join('\n')+'\n';
     await page.goto(origin+'/');
     await page.locator('nav.ready').waitFor();
+    const variant=brand==='next'?'maison':brand===brandName&&!absent?'perso':'neutre';
+    await page.locator('#signature[data-placed][data-style='+variant+']').waitFor();
+    if(variant!=='maison')await badge();
   }
   const motion=async (names,state='running')=>{
     const active=await layer.evaluate(n=>{
@@ -828,8 +807,7 @@ async function appearance(browser) {
   const badge=async state=>{
     const active=await page.locator('#signature').evaluate(el=>
       el.getAnimations({subtree:true}).map(a=>a.playState));
-    assert.deepEqual(active,state?[state,state]:[],'Animation du rayon');
-    if(!state) assert.equal(await page.locator('#np-vol').evaluate(n=>getComputedStyle(n).opacity),'0');
+    assert.deepEqual(active,state?Array(4).fill(state):[],'Vol de la petite abeille');
   };
   const modes={pulse:['portal-pulse'],balayage:sweep,balayage_libre:sweep,fixe:[]};
   const native=async (mode,material)=>{
@@ -849,6 +827,7 @@ async function appearance(browser) {
       [logoURL,{contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"><rect width="7" height="7" fill="#fd0"/></svg>'}],
       [photoURL,{contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4AWOUU9L8z8PNygAACDwBhgF9YwoAAAAASUVORK5CYII=','base64')}]
     ]);
+    assets.set(brandURL,assets.get(photoURL));
     for(const [url,response] of assets) await page.route(url,r=>{
       if(!absent) return r.fulfill(response);
       missing.push(url);
@@ -861,14 +840,43 @@ async function appearance(browser) {
       }),hash);
       await page.evaluate(async()=>{await (await import('/portal/backdrop.js')).backdropReady});
     }
+    await visit('fixe','plastique',null,null,false,'https://fixture.invalid/'+brandName);
+    assert.equal(await page.locator('#image-locale').getAttribute('href'),null);
+    await visit('fixe','plastique',null,null,false,brandName);
+    assert.equal(await page.locator('#image-locale').getAttribute('href'),'/modules/clock/'+brandName);
+    assert.equal(await page.evaluate(signature),'ok');
     await visit('fixe');
     await native('fixe','plastique');
+    const surface=layer.locator('canvas[data-renderer]:not([hidden])');
+    await surface.waitFor();
+    // Les animations WebGL ne figurent pas dans Element.getAnimations().
+    // Attendre la fin de l'entrée avant de compter les dessins à géométrie fixe.
+    await page.evaluate(async()=>{
+      await Promise.allSettled(document.querySelector('nav').getAnimations()
+        .filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
+    });
+    if(await surface.getAttribute('data-renderer')==='webgl') {
+      const idle=await surface.evaluate(async canvas=>{
+        const gl=canvas.getContext('webgl2'),draw=gl.drawArraysInstanced;
+        let calls=0;
+        gl.drawArraysInstanced=function(...args){calls++;return draw.apply(this,args)};
+        try {await new Promise(r=>setTimeout(r,200));return calls}
+        finally {delete gl.drawArraysInstanced}
+      });
+      assert.equal(idle,0,'Le mode Fixe reste au repos sans survol');
+    }
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await layer.locator('canvas[data-renderer=canvas]:not([hidden])').waitFor();
+    await badge();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await badge('running');
+    await page.evaluate(signatureMotion);
     const inks=await page.evaluate(()=>{
       const root=document.documentElement;
       const previous=root.dataset.theme;
       const values=['clair','sombre'].map(theme=>{
         root.dataset.theme=theme;
-        return [getComputedStyle(document.querySelector('#np-nom')).fill,
+        return [getComputedStyle(document.querySelector('#proprietaire [paint-order]')).fill,
           getComputedStyle(document.querySelector('#np-lisere')).display!=='none',
           getComputedStyle(document.querySelector('#np-monogramme')).fill];
       });
@@ -876,7 +884,7 @@ async function appearance(browser) {
       return values;
     });
     // Quel que soit le thème, la signature dispose de son propre support sombre.
-    assert.deepEqual(inks,Array(2).fill(['rgb(255, 255, 255)',true,'rgb(0, 0, 0)']));
+    assert.deepEqual(inks,Array(2).fill(['rgb(255, 253, 243)',true,'rgb(0, 0, 0)']));
     await fragment('metal_brosse/balayage');
     await native('fixe','plastique');
     await fragment('carbone/balayage_libre');
@@ -959,14 +967,17 @@ async function appearance(browser) {
     }
     assert.deepEqual(errors,[]);
     absent=true;
-    await visit('balayage','metal_texture',icon,background);
+    const rejected=page.waitForResponse(r=>r.url()===brandURL&&r.status()===404);
+    await visit('balayage','metal_texture',icon,background,false,brandName);
+    await rejected;
+    await page.locator('#signature[data-style=neutre]').waitFor();
     await picture(logo,builtin);
     await photo.waitFor({state:'detached'});
     await native('balayage','metal_texture');
     assert.deepEqual(missing.sort(),[...assets.keys()].sort());
-    // Les moteurs peuvent signaler les deux 404 simulées dans la console.
+    // Les moteurs peuvent signaler les trois 404 simulées dans la console.
     assert(errors.length<=missing.length && errors.every(e=>/^error Failed to load resource:.*404/.test(e)),
-      'Erreur en dehors des deux images manquantes');
+      'Erreur en dehors des trois images manquantes');
   } finally {await context.close()}
 }
 

@@ -3,7 +3,7 @@
 //! appartiennent au service appelant.
 use super::{migration, normalized, validate};
 use crate::settings::{
-    Background, BackgroundMaterial, Settings,
+    Background, BackgroundMaterial, Settings, Theme, Threshold,
     grid::{DecorTheme, Glow},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Catalog {
     pub active: BTreeSet<String>,
+    pub monitoring: bool,
     pub generation: u64,
     pub themes: BTreeMap<DecorTheme, String>,
     pub images: [u8; 32],
@@ -53,6 +54,10 @@ fn appearance<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Appearance>, D:
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Appearance {
+    #[serde(default, deserialize_with = "present")]
+    titre: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    theme: Option<Theme>,
     #[serde(deserialize_with = "choice")]
     matiere_fond: BackgroundMaterial,
     #[serde(deserialize_with = "choice")]
@@ -66,6 +71,18 @@ struct Appearance {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Visibility {
+    id: String,
+    afficher: bool,
+}
+
+fn configurable(id: &str) -> bool {
+    !crate::settings::grid::native(id)
+        && !matches!(id, "cpu" | "ram" | "storage" | "raid" | "additions")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Patch {
     revision: String,
     #[serde(default, deserialize_with = "appearance")]
@@ -74,6 +91,10 @@ struct Patch {
     positions: Option<Vec<Option<String>>>,
     #[serde(default, deserialize_with = "present")]
     libres: Option<[usize; 5]>,
+    #[serde(default, deserialize_with = "present")]
+    seuils_alertes: Option<Vec<Threshold>>,
+    #[serde(default, deserialize_with = "present")]
+    affichage: Option<Vec<Visibility>>,
 }
 
 pub(crate) struct View {
@@ -128,12 +149,28 @@ impl View {
 
     pub fn public_positions(&self) -> Value {
         let grid = self.settings.grid().expect("grille validée");
-        json!(grid.project(&self.catalog.active))
+        let mut layout = json!(grid.project(&self.catalog.active));
+        if self.catalog.monitoring
+            && let Some(slots) = layout["positions"].as_array_mut()
+            && let Some(ram) = slots.iter().position(|v| v == "ram")
+        {
+            // Le YAML garde les deux propriétaires des mesures. Seul l'affichage
+            // réutilise la case RAM et deux cases libres, jamais une réservation.
+            let [moon, tonight, ..] = grid.free();
+            slots[ram] = json!("sun");
+            slots[moon] = json!("moon");
+            slots[tonight] = json!("tonight");
+        }
+        layout
+    }
+
+    pub fn volumes(&self) -> &BTreeMap<String, String> {
+        &self.settings.volumes
     }
 
     pub fn appearance(&self) -> Value {
         let a = &self.settings.apparence;
-        json!({"matiere_fond":a.matiere_fond,"animation_fond":a.animation_fond,
+        json!({"titre":a.titre,"theme":a.theme,"matiere_fond":a.matiere_fond,"animation_fond":a.animation_fond,
             "animations":a.animations,"couleur_lueur":a.couleur_lueur,"theme_decor":self.selected()})
     }
 
@@ -146,7 +183,21 @@ impl View {
             .iter()
             .map(|(id, nom)| json!({"id":id.id(),"nom":nom}))
             .collect::<Vec<_>>();
+        let affichage: Vec<_> = self
+            .settings
+            .modules
+            .iter()
+            .filter(|m| configurable(&m.id))
+            .map(|m| json!({"id":m.id, "afficher":m.afficher}))
+            .collect();
+        let raid_declare = self
+            .settings
+            .modules
+            .iter()
+            .any(|module| module.id == "raid");
         json!({"revision":self.revision,"valeurs":self.appearance(),"themes":themes,
+            "raid_declare":raid_declare, "affichage":affichage,
+            "seuils_alertes":self.settings.alertes.seuils,
             "positions":self.settings.positions,"libres":self.settings.libres})
     }
 
@@ -162,7 +213,10 @@ impl View {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             || patch.positions.is_some() != patch.libres.is_some()
-            || (patch.positions.is_none() && patch.valeurs.is_none())
+            || (patch.positions.is_none()
+                && patch.valeurs.is_none()
+                && patch.seuils_alertes.is_none()
+                && patch.affichage.is_none())
         {
             return Err(Refusal::Invalid);
         }
@@ -179,8 +233,52 @@ impl View {
                 return Err(Refusal::Invalid);
             }
         }
+        if let Some(changes) = patch.seuils_alertes {
+            let mut seen = BTreeSet::new();
+            if changes.is_empty() {
+                return Err(Refusal::Invalid);
+            }
+            for change in changes {
+                if !change.valid() || !seen.insert(change.mesure) {
+                    return Err(Refusal::Invalid);
+                }
+                let row = next
+                    .alertes
+                    .seuils
+                    .iter_mut()
+                    .find(|t| t.mesure == change.mesure)
+                    .ok_or(Refusal::Invalid)?;
+                *row = change;
+            }
+        }
+        if let Some(changes) = patch.affichage {
+            let mut seen = BTreeSet::new();
+            if changes.is_empty() {
+                return Err(Refusal::Invalid);
+            }
+            for change in changes {
+                if !configurable(&change.id) || !seen.insert(change.id.clone()) {
+                    return Err(Refusal::Invalid);
+                }
+                let module = next
+                    .modules
+                    .iter_mut()
+                    .find(|m| m.id == change.id)
+                    .ok_or(Refusal::Invalid)?;
+                module.afficher = change.afficher;
+            }
+        }
         if let Some(changes) = patch.valeurs {
             let appearance = &mut next.apparence;
+            if let Some(titre) = changes.titre {
+                if !crate::settings::label(&titre) {
+                    return Err(Refusal::Invalid);
+                }
+                appearance.titre = titre;
+            }
+            if let Some(theme) = changes.theme {
+                appearance.theme = theme;
+            }
             appearance.matiere_fond = changes.matiere_fond;
             appearance.animation_fond = changes.animation_fond;
             appearance.animations = changes.animations;

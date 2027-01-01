@@ -59,6 +59,39 @@ pub(crate) fn icon(appdata: &Path, id: &str) -> Option<Art> {
     })
 }
 
+pub(crate) enum Brand {
+    Custom(Art),
+    Next,
+}
+
+// Les images personnelles priment sur la variante animée. Une image présente
+// mais inutilisable ne vaut jamais consentement à l'animation.
+pub(crate) fn brand(appdata: &Path) -> Option<Brand> {
+    let mut supplied = false;
+    for ext in ["webp", "png"] {
+        let name = format!("logo.{ext}");
+        if appdata
+            .join(&name)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        supplied = true;
+        if let Some(art) = read_stable(appdata, "", &name, ICON_LIMIT, |bytes| {
+            pixels(bytes, ext, true)
+        }) {
+            return Some(Brand::Custom(art));
+        }
+    }
+    if supplied {
+        return None;
+    }
+    verified(appdata, "", "logo.next", 13, |bytes| {
+        (bytes == b"next-portail" || bytes == b"next-portail\n").then_some(Brand::Next)
+    })
+}
+
 pub(crate) fn background(appdata: &Path, name: &str) -> Option<Art> {
     if !valid_background_name(name) {
         return None;
@@ -94,7 +127,11 @@ fn open_art(appdata: &Path, directory: &str, name: &str) -> Option<(File, File, 
         .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_NONBLOCK)
         .open(appdata.components().as_path())
         .ok()?;
-    let dir = open_child(&root, directory, libc::O_DIRECTORY)?;
+    let dir = if directory.is_empty() {
+        root.try_clone().ok()?
+    } else {
+        open_child(&root, directory, libc::O_DIRECTORY)?
+    };
     let file = open_child(&dir, name, 0)?;
     Some((root, dir, file))
 }
@@ -123,6 +160,18 @@ fn read_stable(
     limit: usize,
     decode: impl FnOnce(&[u8]) -> Option<Art>,
 ) -> Option<Art> {
+    verified(appdata, directory, name, limit, |bytes| {
+        decode(bytes).filter(|art| art.bytes.len() <= limit)
+    })
+}
+
+fn verified<T>(
+    appdata: &Path,
+    directory: &str,
+    name: &str,
+    limit: usize,
+    decode: impl FnOnce(&[u8]) -> Option<T>,
+) -> Option<T> {
     let (root, dir, file) = open_art(appdata, directory, name)?;
     let before = file.metadata().ok()?;
     if !before.is_file() || before.nlink() != 1 || !(1..=limit as u64).contains(&before.len()) {
@@ -151,8 +200,7 @@ fn read_stable(
     // Conserver les trois descripteurs jusqu'au contrôle du chemin évite
     // qu'un remplacement récupère un ancien numéro d'inode.
     let (new_root, new_dir, new_file) = open_art(appdata, directory, name)?;
-    (art.bytes.len() <= limit
-        && identity(&root.metadata().ok()?) == identity(&new_root.metadata().ok()?)
+    (identity(&root.metadata().ok()?) == identity(&new_root.metadata().ok()?)
         && identity(&dir.metadata().ok()?) == identity(&new_dir.metadata().ok()?)
         && stamp(&before) == stamp(&new_file.metadata().ok()?))
     .then_some(art)

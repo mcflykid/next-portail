@@ -1,3 +1,4 @@
+mod sonde;
 use crate::{Result, cache::Cache};
 use serde_json::Value;
 use std::{
@@ -143,6 +144,9 @@ impl Context {
             ctx.blocks = Some("/sys/block".into());
         }
         ctx
+    }
+    pub(crate) fn monitoring(&self) -> bool {
+        self.appdata.is_some() && !self.simulated()
     }
     pub fn simulated(&self) -> bool {
         self.mock.is_some()
