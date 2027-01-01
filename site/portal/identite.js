@@ -97,17 +97,13 @@ export function identite(brand){
     show('maison','NEXT PORTAIL');
   }
   // Le placement ne dépend ni du chargement des effets ni du lecteur WebGL.
-  let frame;
-  function queue(){
-    cancelAnimationFrame(frame);
-    if(!document.hidden)frame=requestAnimationFrame(()=>position(logo));
+  function align(){
+    if(!document.hidden)position(logo);
   }
-  addEventListener('portal-geometry',queue);
-  addEventListener('resize',queue);
-  addEventListener('pageshow',queue);
-  document.addEventListener('visibilitychange',queue);
-  document.querySelector('main').addEventListener('scroll',queue,{passive:true});
-  queue();
+  addEventListener('portal-geometry',align);
+  addEventListener('pageshow',align);
+  document.addEventListener('visibilitychange',align);
+  align();
 }
 
 function position(logo){

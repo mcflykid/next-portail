@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {apparence,installer} from '../site/portal/lumiere.js';
+import {identite} from '../site/portal/identite.js';
 
 test('matières et quatre lueurs existantes, intensités fixes sans entrée de réglage',()=>{
   const gains={plastique:1,metal_texture:.79,metal_brosse:.84,carbone:1.13};
@@ -18,19 +19,21 @@ test('matières et quatre lueurs existantes, intensités fixes sans entrée de r
   assert.match(code,/drawArraysInstanced/);
 });
 
-test('la plaque éclairée suit la géométrie dans la même image, même en pause',t=>{
+test('la plaque éclairée et le logo suivent la géométrie dans la même image, même en pause',t=>{
   const events=new EventTarget(), frames=new Map(),layers=[];
   let next=0,panel=false;
   const host={dataset:{mode:'circuit'},append:n=>layers.push(n)};
-  const surfaces={};
+  const surfaces={},logo={style:{},toggleAttribute(){}};
   const paint={setTransform(){},clearRect(){},translate(){},scale(){},stroke(){},drawImage(){},
     createRadialGradient(){return {addColorStop(){}}},fillRect(){surfaces.width=globalThis.innerWidth}};
   const mesh={getCTM:()=>({a:1,d:1,e:0,f:0}),childElementCount:1,
-    children:[{getAttribute:()=>'#plate-grain-0',x:{baseVal:{value:40}},y:{baseVal:{value:30}}}]};
+    children:[{getAttribute:()=>'#plate-grain-0',x:{baseVal:{value:100}},y:{baseVal:{value:100}}}]};
   const dom=Object.assign(new EventTarget(),{
     hidden:false,body:{hasAttribute:()=>false},documentElement:{dataset:{}},
     getElementById:()=>host,createElement:()=>({dataset:{},style:{},setAttribute(){},getContext:()=>paint}),
+    querySelectorAll:()=>[],
     querySelector:selector=>{
+      if(selector==='#signature')return logo;
       if(selector==='#plate-mesh')return mesh;
       if(selector==='#portal-backdrop')return host;
       if(selector==='#plate-cell')return {getAttribute:()=>''};
@@ -49,13 +52,16 @@ test('la plaque éclairée suit la géométrie dans la même image, même en pau
     if(saved[key])Object.defineProperty(globalThis,key,saved[key]);else delete globalThis[key];
   }});
   installer(()=> 'espace');
+  identite();
   for(const frame of [...frames.values()])frame(0);
   assert.equal(layers[0].width,700);
   for(const width of [840,930,700]){
     panel=width===930;
     globalThis.innerWidth=width;
+    mesh.children[0].x.baseVal.value=width/5;
     events.dispatchEvent(new Event('resize'));
     events.dispatchEvent(new Event('portal-geometry'));
+    assert.equal(parseFloat(logo.style.left)+55,width/5);
     assert.equal(surfaces.width,width);
     assert.equal(layers[0].width,width);
     assert.equal(layers.length,1);
