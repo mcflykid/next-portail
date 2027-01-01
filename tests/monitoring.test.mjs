@@ -618,6 +618,13 @@ test('Horloge • deux matrices, minuit local, édition et rattrapage sans réve
   assert.match(lastDay,/>DÉC\.</);
   assert.doesNotMatch(before,/<text/);
   assert.match(before,/#ffc04c/);
+  // Safari peut ne rien peindre pour un trait de longueur sous-pixel.
+  // Une surface fermée par point, groupée par couleur, même pour les points éteints.
+  for(const [art,count,paths] of [[before,21*7,3],[lastDay,10*7,2]]){
+    const layers=art.split('class="matrix"')[1].split('</g>')[0];
+    assert.equal(layers.match(/<path /g)?.length,paths);
+    assert.equal(layers.match(/z/gi)?.length,count);
+  }
   t.mock.timers.tick(29000);
   assert.equal(button.writes,1);
   assert.equal(calendar.writes,1);

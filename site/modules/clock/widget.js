@@ -17,18 +17,21 @@ const digits=[
 function matrix(value,pitch){
   const paths=['','',''];
   const glyphs=[...value].map(c=>c===':'?[1,[0,0,1,0,1,0,0]]:[5,digits[+c]]);
-  let x=110-pitch*(glyphs.reduce((n,[width])=>n+width+1,0)-2)/2;
+  const start=110-pitch*(glyphs.reduce((n,[width])=>n+width+1,0)-2)/2;
+  // Deux demi-cercles pleins. Un trait quasi nul à bouts ronds disparaît sur Safari.
+  const dot='m-.398 0a.398 .398 0 0 0 .796 0a.398 .398 0 0 0-.796 0z';
+  let x=0;
   for(const [width,rows] of glyphs){
     for(let row=0;row<7;row++)for(let col=0;col<width;col++){
       const on=rows[row]&(1<<(width-1-col));
-      paths[on?(width===1?2:1):0]+='M'+(x+col*pitch)+' '+(123+(row-3)*pitch)+'h.001';
+      paths[on?(width===1?2:1):0]+='M'+(x+col)+' '+(row-3)+dot;
     }
-    x+=pitch*(width+1);
+    x+=width+1;
   }
   // Trois chemins au maximum, sans nœud DOM par point.
   const colors=['#202129','#f8f2df','#ffc04c'];
-  return '<g class="matrix" fill="none" stroke-linecap="round" stroke-width="'+pitch*.796+'">'+
-    paths.map((d,i)=>d?'<path stroke="'+colors[i]+'" d="'+d+'"/>':'').join('')+'</g>';
+  return '<g class="matrix" transform="translate('+start+' 123) scale('+pitch+')">'+
+    paths.map((d,i)=>d?'<path fill="'+colors[i]+'" d="'+d+'"/>':'').join('')+'</g>';
 }
 
 function face(outline,content){
