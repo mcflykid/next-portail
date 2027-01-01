@@ -10,7 +10,12 @@ export function addLogo(face,{id,icon,customIcon,name}) {
   logo.alt='';
   const builtin=icon && '/modules/'+id+'/'+icon;
   const fallback=document.createTextNode((name || id).slice(0,2).toUpperCase());
-  let personal=Boolean(customIcon);
+  // Le lien C411 autorisé peut déjà fournir la marque de la Seedbox.
+  // Une personnalisation propre au module garde la priorité.
+  const source=id==='c411' && !customIcon ? modules.find(m=>m.id==='c411-site') : null;
+  const image=source?.customIcon ? '/modules/c411-site/'+source.customIcon :
+    customIcon ? '/modules/'+id+'/'+customIcon : null;
+  let personal=Boolean(image);
   logo.hidden=true;
   logo.onerror=()=>{
     if(personal && builtin) {
@@ -27,7 +32,7 @@ export function addLogo(face,{id,icon,customIcon,name}) {
     logo.hidden=false;
   };
   face.append(logo);
-  logo.src=personal ? '/modules/'+id+'/'+customIcon : builtin;
+  logo.src=image || builtin;
 }
 
 const links = services.map(service => {

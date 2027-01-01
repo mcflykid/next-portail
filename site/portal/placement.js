@@ -99,7 +99,10 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
   area.innerHTML='<header><strong>Disposition de la grille</strong>'+
     '<span id="order-status" role="status" aria-live="polite"></span></header>'+
     '<footer><button type="button" class="order-cancel">Annuler</button>'+
-    '<button type="button" class="order-save"><span aria-hidden="true"></span>Verrouiller et enregistrer</button></footer>'+
+    '<button type="button" class="order-save">'+
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">'+
+    '<path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M12 15v2"/></svg>'+
+    'Verrouiller et enregistrer</button></footer>'+
     '<span class="order-ghost" hidden aria-hidden="true"></span>';
   const message=area.querySelector('[role=status]'),ghost=area.querySelector('.order-ghost');
   const cancel=area.querySelector('.order-cancel'),save=area.querySelector('.order-save');
