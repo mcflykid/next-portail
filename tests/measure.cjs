@@ -360,7 +360,7 @@ function clockAlignment({edgeTop,edgeBottom,faceHeight},h,[first,last]) {
   return {withinPixel:scale>0 && Math.abs(offset)<=scale,delta:offset/scale};
 }
 
-module.exports = {prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage, gridService, readCatalog,
+module.exports = {driverReadback, prepare, provenance, quantile, differences, cls, summarize, origin, viewports, localPage, gridService, readCatalog,
   clockAlignment,
   measurement, phases, defects, gestureRelay, parseOptions, actionProfile, actionCounts, actionResult};
 
@@ -667,6 +667,14 @@ async function snapshot(cdp) {
   return Object.fromEntries(metrics.filter(m => names.includes(m.name)).map(m => [m.name,m.value]));
 }
 
+// Le compositeur de Chromium peut lire la surface dès un simple gl.clear().
+// Un avertissement JavaScript, même de texte identique, a des arguments.
+function driverReadback(engine,message) {
+  return engine==='chromium' && message.type()==='warning' &&
+    message.args().length===0 && message.location().lineNumber===0 &&
+    /^\[\.WebGL-0x[\da-fA-F]+\]GL Driver Message \(OpenGL, Performance, GL_CLOSE_PATH_NV, High\): GPU stall due to ReadPixels(?: \(this message will no longer repeat\))?$/.test(message.text());
+}
+
 async function localPage(browser, demo, viewport, errors, requestStarted, deviceScaleFactor=1) {
   // Les essais grille et fenêtres emploient directement la démo, sans
   // répertoire de mesures. Seules les mêmes routes publiques sont ouvertes.
@@ -705,8 +713,14 @@ async function localPage(browser, demo, viewport, errors, requestStarted, device
     const page = await context.newPage();
     page.setDefaultTimeout(4500);
     page.on('pageerror', e => errors.push('JavaScript ' + e.message));
+    const engine=browser.browserType().name();
+    let readbacks=0;
     page.on('console', message => {
-      if (['error','warning'].includes(message.type())) errors.push(message.type() + ' ' + message.text());
+      if (driverReadback(engine,message)) readbacks++;
+      else if (['error','warning'].includes(message.type())) errors.push(message.type() + ' ' + message.text());
+    });
+    page.once('close',()=>{
+      if (readbacks) console.log('NP_WEBGL '+JSON.stringify({engine,viewport,readbacks}));
     });
     page.on('requestfailed', request => errors.push('Échec ' + request.resourceType() + ' ' + request.failure()?.errorText));
     await page.clock.setFixedTime(clock);
