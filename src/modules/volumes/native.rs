@@ -576,6 +576,50 @@ mod tests {
     }
 
     #[test]
+    fn old_or_conflicting_arrays_must_not_restore_health_or_hide_smart_failure() {
+        use std::sync::{Arc, Mutex};
+        let cycle = Arc::new(Mutex::new(Vec::new()));
+        let source = cycle.clone();
+        let mut ctx = Context::mock(125, move |service, path| {
+            assert_eq!((service, path), ("sonde", "/snapshot"));
+            Ok(source.lock().unwrap().clone())
+        });
+        ctx.inputs = Some(Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("1".to_owned())),
+            ]
+            .into(),
+        ));
+        ctx.active = Some(Arc::new(["raid".to_owned()].into()));
+        let read = |at: i64, healthy: bool| {
+            let fields = json!({"version":2,"checked":121,"disks":[{"slot":1,"block":[8,0],"state":"failed"}],
+                "system":{"at":124,"cores":[],"swap":[null,null],"load":[1.25,2.0,1.0]},
+                "storage":{"at":at,"array":{"block":[9,0],"state":if healthy{"healthy"}else{"degraded"},
+                  "members":[{"slot":1,"block":[8,0],"state":if healthy{"sync"}else{"fault"}}],
+                  "details":{"members":1,"degraded":if healthy{0}else{1},"condition":"clean","action":"idle"}},
+                  "volumes":[null,null,null]}});
+            *cycle.lock().unwrap() = serde_json::to_vec(&fields).unwrap();
+            ctx.cache_put("monitoring.sonde", Value::Null, 0);
+            let projected = super::collect(&ctx, 125).unwrap();
+            assert_eq!(projected["disks"][0]["ok"], false);
+            assert_eq!(
+                ctx.sonde(125).unwrap().system.unwrap().load.unwrap()[0],
+                1.25
+            );
+            projected["raid"].clone()
+        };
+        assert_eq!(read(120, false), "degraded");
+        assert_eq!(read(120, false), "degraded");
+        assert_eq!(read(119, true), "unknown");
+        assert_eq!(read(120, true), "unknown");
+        assert_eq!(read(121, true), "healthy");
+        assert_eq!(read(121, false), "unknown");
+        assert_eq!(read(121, true), "unknown");
+        assert_eq!(read(122, false), "degraded");
+    }
+
+    #[test]
     fn sonde_failure_does_not_fall_back_to_beszel() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

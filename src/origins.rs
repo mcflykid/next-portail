@@ -494,6 +494,7 @@ mod tests {
         let (before, _) = scope(&ctx, &plan, &[7; 32]).unwrap();
         for name in [
             "monitoring.sonde",
+            "monitoring.sonde.md",
             "monitoring.nic",
             "monitoring.ticks",
             "other",
@@ -517,6 +518,7 @@ mod tests {
         );
         invalidate(&ctx, &changes, Some(&old));
         assert!(ctx.cache_get("monitoring.sonde").is_none());
+        assert!(ctx.cache_get("monitoring.sonde.md").is_none());
         assert!(ctx.cache_get("monitoring.nic").is_none());
         assert!(ctx.cache_get("monitoring.ticks").is_none());
         assert_eq!(ctx.cache_get("other"), Some(json!(true)));

@@ -76,6 +76,34 @@ impl Context {
         fetch(&mut stream, key, until)
     }
 
+    // La Sonde répète entre deux lectures md. Accepter une répétition exacte,
+    // écarter un retour en arrière et figer un instant devenu contradictoire.
+    // Le verrou samples couvre simultanément le contrôle et le cache de réponse.
+    fn ordered_array(&self, sample: &mut wire::storage::Storage) {
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+        let key = "monitoring.sonde.md";
+        let ttl = (wire::storage::PERIOD * 3) as u64;
+        let old = self.cache_get(key).unwrap_or_default();
+        let at = sample.at;
+        let previous = old["at"].as_i64().unwrap_or_default();
+        if at >= previous
+            && let Ok(body) = serde_json::to_vec(&sample.array)
+        {
+            let signature = json!(Sha256::digest(body)[..]);
+            if at > previous {
+                self.cache_put(key, json!({"at":at,"signature":signature}), ttl);
+                return;
+            }
+            if old["signature"] == signature {
+                return;
+            }
+            self.cache_put(key, json!({"at":at}), ttl);
+        }
+        sample.array = None;
+        sample.raid_io = None;
+    }
+
     pub(crate) fn sonde(&self, now: i64) -> Option<Snapshot> {
         let n = wire::count(&self.env("PORTAL_SMART_COUNT").ok()?)?;
         let key = Key::parse(&self.env("PORTAL_PROBE_KEY").ok()?)?;
@@ -90,9 +118,12 @@ impl Context {
             if bytes.len() > MAX_FRAME {
                 return None;
             }
-            let s: Snapshot = serde_json::from_slice(&bytes).ok()?;
+            let mut s: Snapshot = serde_json::from_slice(&bytes).ok()?;
             if (s.version == 1 && bytes.len() > 8192) || !s.valid(n, now) {
                 return None;
+            }
+            if let Some(storage) = &mut s.storage {
+                self.ordered_array(storage);
             }
             // Un cache plus long que le cycle CPU sauterait des générations de compteurs.
             let ttl = if s.system.is_some() {
