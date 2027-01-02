@@ -212,7 +212,10 @@ export function installer(getTheme){
     clearTimeout(timer);cancelAnimationFrame(frame);frame=timer=previous=0;
   }
   function tick(t){
-    frame=0;if(!pass||!scene||blocked()||light())return;
+    frame=0;
+    if(!pass||!scene||blocked())return;
+    // La préférence peut être lisible avant la notification de changement.
+    if(light()){render();return}
     const dt=previous?Math.min(.11,(t-previous)/1000):.044;
     // Fixe garde la surface et les particules à phase constante. Le survol
     // n'anime que sa transition, puis le fond ne programme plus de trame.

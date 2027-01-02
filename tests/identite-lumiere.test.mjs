@@ -22,7 +22,7 @@ test('matières et quatre lueurs existantes, intensités fixes sans entrée de r
 test('la plaque éclairée et le logo suivent la géométrie dans la même image, même en pause',t=>{
   const events=new EventTarget(), frames=new Map(),layers=[];
   let next=0,panel=false;
-  let reduced=true;
+  let reduced=true,timer;
   const contexts=new Set(), sources=[];
   class Texture {
     set src(url){sources.push(url);this.complete=true;this.naturalWidth=256;this.naturalHeight=792}
@@ -50,6 +50,7 @@ test('la plaque éclairée et le logo suivent la géométrie dans la même image
   });
   const globals={document:dom,Image:Texture,innerWidth:700,innerHeight:500,Path2D:class{},
     MutationObserver:class{observe(){}},addEventListener:events.addEventListener.bind(events),
+    setTimeout:fn=>{timer=fn;return 1},clearTimeout:()=>{timer=undefined},
     matchMedia:query=>({get matches(){return reduced&&query.includes('reduce')},addEventListener(){}}),
     requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)};
   const saved=Object.getOwnPropertyDescriptors(globalThis);
@@ -83,6 +84,25 @@ test('la plaque éclairée et le logo suivent la géométrie dans la même image
   assert.deepEqual(sources,['/portal/relief-rouge.png','/portal/relief-jaune.png']);
   assert.deepEqual([...contexts],['2d']);
   assert.equal(layers.length,1, 'une surface pour tous les modes');
+
+  // Le prochain dessin peut voir la préférence avant sa notification.
+  host.dataset.mode='circuit';
+  events.dispatchEvent(new Event('portal-geometry'));
+  assert.equal(layers[0].dataset.renderer,'texture2d');
+  timer();
+  timer=undefined;
+  const [[id,paintNext]]=frames;
+  frames.delete(id);
+  reduced=true;
+  paintNext(80);
+  assert.equal(layers[0].dataset.renderer,'canvas');
+  assert.equal(timer,undefined);
+  assert.equal(frames.size,0);
+  reduced=false;
+  host.dataset.mode='fixe';
+  events.dispatchEvent(new Event('portal-geometry'));
+  assert.equal(layers[0].dataset.renderer,'texture2d');
+  assert.equal(frames.size,0);
 });
 
 test('aucune source arbitraire et aucune animation implicite pour une image personnelle',async()=>{
