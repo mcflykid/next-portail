@@ -102,11 +102,11 @@ pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Set
                     },
                 ));
             }
-            if let (Some(cpu), Some(ram)) = (
-                number(&p["dsm"]["cpu"], 100.),
-                number(&p["dsm"]["ram"], 100.),
-            ) {
-                let (level, text) = if cpu >= 90. || ram >= 90. {
+            let cpu = number(&p["dsm"]["cpu"], 100.);
+            let ram = number(&p["dsm"]["ram"], 100.);
+            let high = cpu.is_some_and(|v| v >= 90.) || ram.is_some_and(|v| v >= 90.);
+            if high || (cpu.is_some() && ram.is_some()) {
+                let (level, text) = if high {
                     (
                         Warning,
                         "Le NAS signale une forte utilisation de ses ressources.",
@@ -114,14 +114,27 @@ pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Set
                 } else {
                     (Level::Ok, "Le NAS a transmis ses mesures de charge.")
                 };
-                let mut row =
-                    Reading::new(id, "Ressources du NAS", Some(at), level, text).detail(format!(
-                        "Processeur à {} %, mémoire à {} %.",
-                        decimal(cpu),
-                        decimal(ram)
-                    ));
+                let charge = |n: Option<f64>| {
+                    n.map_or_else(
+                        || "indisponible".to_owned(),
+                        |v| format!("à {} %", decimal(v)),
+                    )
+                };
+                let mut row = Reading::new(id, "Ressources du NAS", Some(at), level, text).detail(
+                    format!("Processeur {}, mémoire {}.", charge(cpu), charge(ram)),
+                );
                 row.resource = true;
                 rows.push(row);
+            } else {
+                // Le volume a son propre incident. Une mesure de charge
+                // manquante doit suspendre, sans oublier, celui du NAS.
+                rows.push(Reading::new(
+                    id,
+                    "Ressources du NAS",
+                    None,
+                    Level::Unknown,
+                    "Les mesures de charge du NAS sont incomplètes.",
+                ));
             }
         }
         "myelectricaldata" => {

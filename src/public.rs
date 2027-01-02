@@ -378,10 +378,20 @@ pub(crate) fn freebox(router: &Value, current: bool) -> Value {
     data
 }
 
+// Un index restauré peut provenir d'un ancien collecteur DSM.
+pub(crate) fn valid_nas_load(value: &Value) -> bool {
+    value.as_f64().is_some_and(|v| (0.0..=100.).contains(&v))
+}
+
 fn statistics(ctx: &Context, frame: &Value, out: &mut Value) {
     let nas = &frame["dsm"];
     if ctx.owns("dsm", "dsm") && nas.is_object() {
-        let mut data = fields(nas, &["cpu", "ram", "latency", "uptime"], &[]);
+        let mut data = fields(nas, &["latency", "uptime"], &[]);
+        for key in ["cpu", "ram"] {
+            if valid_nas_load(&nas[key]) {
+                data[key] = nas[key].clone();
+            }
+        }
         if nas["volume"].is_object() {
             data["volume"] = fields(&nas["volume"], &["total", "free"], &[]);
         }

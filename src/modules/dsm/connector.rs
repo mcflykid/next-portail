@@ -106,18 +106,30 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
         return Err("invalid");
     };
     let uptime = u64::from(*h) * 3600 + u64::from(*m) * 60 + u64::from(*s);
+    // Valider chaque charge avant arrondi. Une donnée invalide ne doit pas
+    // devenir un zéro, ni masquer l'autre charge ou le volume du NAS.
+    let percent = |v: f64| {
+        (0.0..=100.0)
+            .contains(&v)
+            .then(|| v.round_ties_even() as u8)
+    };
+    let load = |v: &Value| number(v).ok().filter(|n| *n >= 0.);
+    let cpu = load(&usage["cpu"]["user_load"])
+        .zip(load(&usage["cpu"]["system_load"]))
+        .and_then(|(user, system)| percent(user + system));
     let mem = &usage["memory"];
     let ram = if mem["real_usage"].is_null() {
-        let total = number(&mem["total_real"])?;
-        if total <= 0. {
-            return Err("invalid");
-        }
-        100. - 100. * (number(&mem["avail_real"])? + number(&mem["cached"])?) / total
+        load(&mem["total_real"])
+            .zip(load(&mem["avail_real"]))
+            .zip(load(&mem["cached"]))
+            .filter(|((total, available), cached)| *total > 0. && available + cached <= *total)
+            .and_then(|((total, available), cached)| {
+                percent(100. - 100. * (available + cached) / total)
+            })
     } else {
-        number(&mem["real_usage"])?
+        load(&mem["real_usage"]).and_then(percent)
     };
-    let cpu = number(&usage["cpu"]["user_load"])? + number(&usage["cpu"]["system_load"])?;
-    let mut result = json!({"cpu":cpu.round_ties_even() as i64,"ram":ram.round_ties_even() as i64,"latency":latency,"uptime":uptime});
+    let mut result = json!({"cpu":cpu,"ram":ram,"latency":latency,"uptime":uptime});
     if let Ok(storage) = call(
         ctx,
         &apis,
@@ -132,6 +144,51 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
         result["volume"] = json!({"free":total-used,"total":total});
     }
     Ok(json!({"dsm":result}))
+}
+#[test]
+fn nas_inconsistent_load_preserves_the_other_readings() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let frame = |cpu: Value, memory: Value| {
+        let i = AtomicUsize::new(0);
+        let ctx = Context::mock(100, move |_, _| {
+            let data = match i.fetch_add(1, Ordering::SeqCst) {
+                0 => json!({"up_time":"240:00:00"}),
+                1 => json!({"cpu":cpu,"memory":memory}),
+                2 => json!({"vol_info":[{"total_size":1000,"used_size":980}]}),
+                _ => panic!("lecture inattendue"),
+            };
+            Ok(json!({"success":true,"data":data}).to_string().into_bytes())
+        });
+        ctx.cache_put("dsm_info", json!({}), 3600);
+        ctx.cache_put("dsm_sid", json!("fixture"), 1800);
+        read(&ctx, "dsm").unwrap()["dsm"].clone()
+    };
+    let high = json!({"user_load":89,"system_load":2});
+    for bad in [
+        json!({"real_usage":-0.1}),
+        json!({"real_usage":100.1}),
+        json!({"total_real":100,"avail_real":101,"cached":1}),
+        json!({"total_real":100,"avail_real":-5,"cached":20}),
+    ] {
+        let row = frame(high.clone(), bad);
+        assert!(row["ram"].is_null(), "{row}");
+        assert_eq!(row["cpu"], 91);
+        assert_eq!(row["volume"]["free"], 20);
+    }
+    for bad in [
+        json!({"user_load":-1,"system_load":2}),
+        json!({"user_load":91,"system_load":10}),
+    ] {
+        let row = frame(bad, json!({"real_usage":"93"}));
+        assert!(row["cpu"].is_null());
+        assert_eq!(row["ram"], 93);
+    }
+    let valid = frame(
+        json!({"user_load":0,"system_load":0}),
+        json!({"total_real":100,"avail_real":0,"cached":0}),
+    );
+    assert_eq!(valid["cpu"], 0);
+    assert_eq!(valid["ram"], 100);
 }
 #[test]
 fn http_denial_renews_on_next_poll() {

@@ -510,6 +510,14 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
             }
         }
         ("system", "cpu" | "ram") => frame["system"][id].is_number(),
+        ("dsm", "dsm")
+            if frame[id].is_object()
+                && !["cpu", "ram"]
+                    .iter()
+                    .all(|key| crate::public::valid_nas_load(&frame[id][*key])) =>
+        {
+            return Partial;
+        }
         ("volumes", "raid") => match frame["raid"].as_str() {
             Some("unknown") => return Partial,
             Some("healthy" | "busy" | "warning" | "offline" | "degraded") => true,
@@ -1016,6 +1024,43 @@ mod tests {
         assert_eq!(report["events"][0]["kind"], "open");
         assert_eq!(report["events"][0]["code"], format!("collect_{id}"));
         report
+    }
+
+    #[test]
+    fn nas_inconsistent_load_cannot_hide_a_confirmed_warning() {
+        let mut ctx = service_context("dsm", &["dsm"]);
+        let settings = Arc::make_mut(ctx.settings.as_mut().unwrap());
+        settings.modules = vec![
+            crate::settings::Module::new("dsm"),
+            crate::settings::Module::new("alerts"),
+        ];
+        let frame = |at, cpu, ram| {
+            json!({"timestamp":at,"observed":{"dsm":at},
+            "dsm":{"cpu":cpu,"ram":ram,"latency":1,"uptime":25,"volume":{"free":80,"total":100}}})
+        };
+        for (cpu, ram) in [(91, -1), (101, 93)] {
+            let start = frame(1000, cpu, ram);
+            let public = crate::public::project(&ctx, &start);
+            assert!(public["dsm"][if cpu == 91 { "ram" } else { "cpu" }].is_null());
+            assert_eq!(public["dsm"]["volume"]["free"], 80);
+            let pending = service_report(&ctx, "dsm", &start, "partial", &Value::Null);
+            let open = service_report(&ctx, "dsm", &frame(1060, cpu, ram), "partial", &pending);
+            assert_eq!(open["report"]["level"], "warning");
+            assert_eq!(open["events"][0]["kind"], "open");
+            assert_eq!(open["events"][0]["code"], "dsm");
+            let gap = service_report(&ctx, "dsm", &frame(1090, -1, 50), "partial", &open);
+            assert_eq!(gap["memory"]["dsm"]["active"], "warning");
+            assert_eq!(gap["report"]["level"], "unknown");
+            assert!(gap["report"]["recoveries"].as_array().unwrap().is_empty());
+            assert_eq!(gap["events"], json!([]));
+            let complete = service_report(&ctx, "dsm", &frame(1120, 0, 10), "fresh", &gap);
+            let recovered = service_report(&ctx, "dsm", &frame(1180, 0, 10), "fresh", &complete);
+            assert_eq!(recovered["report"]["level"], "ok");
+            assert_eq!(
+                recovered["report"]["recoveries"].as_array().unwrap().len(),
+                1
+            );
+        }
     }
 
     #[test]
