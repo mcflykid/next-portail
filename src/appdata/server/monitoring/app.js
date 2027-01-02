@@ -520,7 +520,9 @@ function renderPlot(plot,spec,series,position,legend){
     const available=plot.getBoundingClientRect().height||224;
     const height=Math.max(108,Math.floor(available-29-(legend?.getBoundingClientRect().height||0)));
     const ticks=Array.from({length:5},(_,i)=>min+(max-min)*i/4);
-    const labels=ticks.map(n=>format(n,unit));
+    // Une faible profondeur de file peut tenir tout entière sous 0,01.
+    const fine=ticks[1]-ticks[0]<.01;
+    const labels=ticks.map(n=>format(n,unit,fine));
     const left=Math.max(33,Math.min(width*.32,Math.max(...labels.map(t=>t.length))*6.4+12));
     const right=width-5;
     const chart=svg(geometry,'svg',{viewBox:'0 0 '+width+' '+(height+29),'aria-hidden':'true'});

@@ -236,6 +236,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
+    if(metric==='home_queue')return {status:200,json:async()=>({from:0,to:120,points:[raw(0),raw(60,.001)]})};
     if(url.endsWith('ram/used/12h')||url.endsWith('ram/buffers/24h'))return {status:503};
     if(url.endsWith('/12h')&&section==='ram'&&['cache','buffers'].includes(metric)){
       return {status:200,json:async()=>({from:0,to:43200,points:[raw(7200,metric==='cache'?4:6)]})};
@@ -455,6 +456,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(callsTo('storage/home_read_time/60d'),0);
   open('home_read');await tick();
   assert.equal(callsTo('storage/home_read_time/60d'),1);
+  const queue=card('home_queue',true);
+  assert.deepEqual(chart(queue).children.filter(c=>c.tag==='text').slice(0,5).map(c=>c.textContent),
+    ['0','0,00025','0,0005','0,00075','0,001'],'Les graduations de file d’attente restent distinctes');
+  keydown(elPlot(queue),'End');
+  assert.match(elPlot(queue)['aria-valuetext'],/File.*0,001/);
   assert.equal(callsTo('storage/home_read/60d'),1);
   const last=calls.length;
   document.hidden=true;
