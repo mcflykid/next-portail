@@ -83,26 +83,39 @@ nav :is(.dial,.face) > :is(img,svg) {
   width:39%;height:35%;object-fit:contain;display:block
 }
 nav :is(.dial,.face):has(b:not(:empty)) > :is(img,svg) {width:29%;height:26%;top:32%}
-/* Ajuster les marges optiques des logos sans étirer leur dessin.
-   Le même facteur s’applique avec ou sans indicateur. */
-nav [data-key=beszel] {--logo-scale:.714}
-nav [data-key=freshrss] {--logo-scale:1.09}
-nav :is([data-key=airvpn],[data-key=posterizarr],[data-key=prowlarr]) {--logo-scale:1.02}
-nav [data-key=dsm] {--logo-scale:.95}
+/* Couleurs du voile intérieur. Les cadres gardent la couleur de leur accès. */
+nav [data-key=agregarr] {--service-tint:#f97316}
+nav [data-key=airvpn] {--service-tint:#6096ff}
+nav [data-key=homebridge] {--service-tint:#987df2}
+nav [data-key=freetv] {--service-tint:#ff3c4e}
+nav [data-key=tautulli] {--service-tint:#ffbe3e}
+nav [data-key=cloudflare] {--service-tint:#ff8c35}
+nav [data-key=freshrss] {--service-tint:#348fff}
+nav [data-key=plex] {--service-tint:#ffc65d}
+nav [data-key=dockhand] {--service-tint:#fb8135;--logo-scale:1.077}
+nav [data-key=sonarr] {--service-tint:#37c7f7}
+nav [data-key=seerr] {--service-tint:#a578ff}
+nav [data-key=bookorbit] {--service-tint:#aa89ec}
+nav [data-key=freebox-delta] {--service-tint:#69b9e8;--logo-scale:1.146}
+nav [data-key=radarr] {--service-tint:#ffd842}
+/* Les corrections de marge suivent la silhouette sans changer ses proportions.
+   Agregarr garde la boîte commune, sans agrandir ses branches ajourées. */
+nav :is([data-key=posterizarr],[data-key=prowlarr]) {--logo-scale:1.02}
 nav [data-key=c411-site] {--logo-scale:1.22}
-nav [data-key=cloudflare] {--logo-scale:.94}
-/* Compenser la surface perdue dans les angles, sans ajouter de fond
-   aux images personnelles ni redécouper les pictogrammes intégrés. */
-nav [data-key=dsm] img[src*="/custom-"][src$=".png"],
-nav [data-key=cloudflare] img[src*="/custom-"][src$=".svg"] {
+nav [data-key=deemix] {--logo-scale:1.06}
+nav [data-key=dsm] {--logo-scale:.95}
+nav [data-key=dsm] img[src*="/custom-"][src$=".png"] {
   clip-path:circle(closest-side);--logo-scale:1.04
 }
+nav [data-key=cloudflare] img[src*="/custom-"][src$=".svg"] {clip-path:circle(closest-side)}
 nav [data-key=bookorbit] img[src*="/custom-"] {
-  padding:1.85%;--logo-scale:1.08;
+  padding:1.85%;
   background:radial-gradient(circle closest-side,#15142e 92%,#605697 95% 98%,transparent);
 }
-nav [data-key=freebox-delta] {--logo-scale:1.13}
-nav :is([data-key=radarr],[data-key=deemix],[data-key=dockhand]) {--logo-scale:1.06}
+nav [data-key=freshrss] img,nav [data-key=radarr] img {
+  padding:2.8%;border-radius:50%;background:#e8f1ff
+}
+nav [data-key=radarr] img {padding:3.1%}
 nav .bubble img[src*="/custom-"] {scale:var(--logo-scale,1)}
 nav .dial:has(img:not([hidden])) > svg,nav .bubble img[hidden] {display:none}
 nav .dial > svg {width:41%;height:37%;top:32%}
@@ -142,6 +155,37 @@ nav .bubble:has(.monogram) .caption {
 /* Le nom complet reste accessible dans le menu, le titre et le libellé vocal. */
 nav .caption.extended {
   left:50%;translate:-50% 0;width:clamp(31%,calc(116% - 7.5em),54%);text-wrap:wrap
+}
+/* L’édition retire href. La présence de l’image distingue toujours le
+   service d’un raccourci et l’indicateur peut apparaître en cours de lecture. */
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) {
+  --name-y:28.2%;--icon-y:58.3%;--icon-size:calc(var(--size)*42.5/104)
+}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img):has(b:not(:empty)) {
+  --name-y:25.8%;--icon-y:46.4%;--icon-size:calc(var(--size)*28.2/104)
+}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) .caption {
+  top:var(--name-y);translate:0 -50%;white-space:nowrap;color:#f6f8fc;
+  font-weight:560;font-size:calc(var(--size)*.116)
+}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) :is(.dial,.face) > :is(img,svg) {
+  top:var(--icon-y);width:var(--icon-size);height:var(--icon-size)
+}
+nav [data-key=c411] .bubble .face[data-direction]::before {top:var(--icon-y);translate:0 -50%}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) b {
+  top:68.1%;font-size:calc(var(--size)*.141);font-weight:635
+}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) b.long {font-size:calc(var(--size)*.122)}
+nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img) b.dense {font-size:calc(var(--size)*.102)}
+nav [data-access][data-tone=unknown]:not([data-key=myelectricaldata]) .bubble:has(img) b {color:#ccd4df}
+@media (forced-colors:none) {
+  nav [data-access]:not([data-key=myelectricaldata]) .bubble:has(img)::before {
+    content:"";position:absolute;inset:0;z-index:-2;clip-path:url(#hex-decoupe);
+    --tint:var(--service-tint,var(--module-color,#5199fb));
+    background:radial-gradient(ellipse 66% 66% at 50% 58%,
+      color-mix(in srgb,var(--tint) 28%,transparent),
+      color-mix(in srgb,var(--tint) 11.5%,transparent) 67%,transparent)
+  }
 }
 @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
   nav :is(a,button):hover path.orbit-edge {fill:color-mix(in srgb,currentColor 5%,#000)}

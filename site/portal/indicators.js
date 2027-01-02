@@ -24,6 +24,7 @@ function indicate(node,id,label,d,now,zone) {
   if(b.dataset.value!==text) {
     b.dataset.value=text;
     b.classList.toggle('long',text.length>10);
+    b.classList.toggle('dense',text.length>12);
     if(id==='ram' && text.endsWith(' Go libres')) {
       // Garder les chiffres ensemble. Sur deux lignes l’unité reste lisible.
       const amounts=document.createElement('span');

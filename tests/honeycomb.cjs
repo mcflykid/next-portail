@@ -108,13 +108,35 @@ function geometry(compact) {
       check(visible(title) && title.innerText.trim(),id+' · titre absent');
       const t=title.getBoundingClientRect();
       near(t.left+t.width/2,x,id+' · centrage du titre');
-      check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
-      near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+      const service=node.hasAttribute('data-access') && id!=='myelectricaldata' && !face.querySelector('.monogram');
+      if(service){
+        const value=face.querySelector('b:not(:empty)'),logo=face.querySelector('img');
+        check(logo,id+' · image du service absente');
+        near(t.top+t.height/2-r.top,r.height*(value ? .258 : .282),id+' · titre du service');
+        if(visible(logo)){
+          const icon=logo.getBoundingClientRect();
+          near(icon.left+icon.width/2,x,id+' · centrage du logo');
+          if(id==='agregarr' || id==='beszel')near(icon.width,r.width*42.5/104,id+' · taille du logo');
+          near(icon.top+icon.height/2-r.top,r.height*(value ? .464 : .583),id+' · position du logo');
+          check(t.bottom<=icon.top+1 && icon.bottom<=r.bottom,id+' · logo hors de sa ligne');
+          if(value)check(icon.bottom<=value.getBoundingClientRect().top+1,id+' · logo sur la valeur');
+        }
+        if(value){
+          const v=value.getBoundingClientRect();
+          near(v.top+v.height/2-r.top,r.height*.681,id+' · indicateur du service');
+          near(v.left+v.width/2,x,id+' · centrage de la valeur');
+          check(visible(value) && value.scrollWidth<=value.clientWidth+1 &&
+            v.height<=parseFloat(getComputedStyle(value).lineHeight)+1,id+' · valeur coupée ou sur deux lignes');
+        }
+      }else{
+        check(t.top-r.top>=r.height*.665-1,id+' · titre trop haut');
+        near(t.top-r.top,captionY??=t.top-r.top,id+' · alignement du titre');
+      }
       check(t.left>=r.left-1 && t.right<=r.right+1 && t.top>=r.top-1 && t.bottom<=r.bottom+1 &&
         title.scrollWidth<=title.clientWidth+1 && title.scrollHeight<=title.clientHeight+1,id+' · titre coupé');
       const range=document.createRange();
       range.selectNodeContents(title);
-      check(new Set([...range.getClientRects()].map(line=>line.top)).size<=2,id+' · plus de deux lignes');
+      check(new Set([...range.getClientRects()].map(line=>line.top)).size<=(service?1:2),id+' · trop de lignes de titre');
       return tile;
     }).sort((a,b)=>a.x-b.x);
   });
