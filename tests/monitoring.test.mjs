@@ -695,6 +695,25 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.status.textContent,/Vue privée masquée/);
   assert.equal(calls.length,priorWake,'La reprise ne réauthentifie personne');
   for(const key of Object.keys(deadlines))delete deadlines[key];
+  // Réveil sans focus ni clic, avec pointeur déjà au-dessus d'un graphique.
+  globalThis.cancelAnimationFrame=()=>{};
+  globalThis.requestAnimationFrame=fn=>{fn();return 1;};
+  t.after(()=>{delete globalThis.cancelAnimationFrame;delete globalThis.requestAnimationFrame;});
+  for(const kind of ['pointermove','pointerover','wheel','scroll','resize','hashchange']){
+    Object.assign(deadlines,{docker:212});
+    await dom.refresh.onclick();await tick();
+    const before=calls.length;
+    const target=['resize','hashchange'].includes(kind)?window:document;
+    wall+=13000;
+    target.dispatchEvent(new Event(kind));
+    assert.equal(rows.children.length,0,'Échéance Docker avant '+kind);
+    assert.equal(dom.monitor.hidden,false);
+    wall+=48000;
+    target.dispatchEvent(new Event(kind));
+    assert.equal(dom.monitor.hidden,true,'Vue masquée avant '+kind);
+    assert.equal(calls.length,before,'Aucun accès automatique sur '+kind);
+  }
+  delete deadlines.docker;
   const direct=globalThis.fetch;
   // Page à 60 jours, deux conteneurs partagent la même pile réseau.
   const cohort='b'.repeat(32),roster=[

@@ -1317,12 +1317,18 @@ function install(){
   for(const name of ['pointerdown','focusin','keydown'])document.addEventListener(name,e=>{
     if(recheck?.())selectors?.dismiss(e);
   });
-  window.addEventListener('focus',()=>recheck?.());
+  // Une reprise peut commencer sur le graphique, sans clic, focus ni
+  // exécution des temporisateurs. Vérifier avant ses gestionnaires locaux.
+  const wake=()=>recheck?.();
+  for(const name of ['pointermove','pointerover','wheel','scroll'])
+    document.addEventListener(name,wake,{capture:true,passive:true});
+  window.addEventListener('focus',wake);
   window.addEventListener('resize',()=>{
+    if(!wake())return;
     cancelAnimationFrame(update);
-    update=requestAnimationFrame(()=>{for(const paint of redraw.values())paint();});
+    update=requestAnimationFrame(()=>{if(wake())for(const paint of redraw.values())paint();});
   });
-  window.addEventListener('hashchange',()=>{if(!current)load();else if(!monitor.hidden){close();position();}});
+  window.addEventListener('hashchange',()=>{if(!current)load();else if(wake()&&!monitor.hidden){close();position();}});
   window.addEventListener('pagehide',hide);
   window.addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden)load();else recheck?.();});
   document.addEventListener('visibilitychange',()=>document.hidden?hide():load());
