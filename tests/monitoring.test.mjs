@@ -141,9 +141,31 @@ test('La grille authentifiée suit la référence, les détails ne sont pas dupl
   assert(only.some(c=>c.id==='home_used'));
 });
 
+test('Docker classe chaque carte par cumul décroissant, sans modifier l’inventaire',()=>{
+  const series=(a,b)=>({from:0,to:120,points:[raw(0,a),raw(60,b)]});
+  const containers=[
+    {name:'a',series:{cpu:series(1,8),memory:series(40,40),network:series(0,0)}},
+    {name:'b',series:{cpu:series(6,5),memory:series(30,40),network:series(0,0)}},
+    {name:'c',series:{cpu:series(1,1),memory:series(60,40),disk:series(13,0)}},
+    {name:'vide',series:{cpu:{from:0,to:120,points:[]}}},
+    {name:'inventaire'}
+  ];
+  const cards=charts({cpu:{values:{}},ram:{values:{}},network:{values:{}},storage:{values:{}},docker:{containers}});
+  const lines=key=>cards.find(c=>c.id==='docker_'+key).lines;
+  const labels=key=>lines(key).map(c=>c.label);
+  assert.deepEqual(labels('cpu'),['b','a','c']);
+  assert.deepEqual(labels('memory'),['c','a','b']);
+  assert.deepEqual(labels('disk'),['c']);
+  assert.deepEqual(labels('network'),['a','b']);
+  assert.deepEqual(lines('cpu').map(c=>c.color),['hsl(0 60% 55%)','hsl(120 60% 55%)','hsl(240 60% 55%)']);
+  assert.deepEqual(lines('network').map(c=>c.color),['hsl(0 60% 55%)','hsl(180 60% 55%)']);
+  assert.deepEqual(containers.map(c=>c.name),['a','b','c','vide','inventaire']);
+});
+
 test('Les piles n’inventent pas les états absents',()=>{
   const series=[new Map([[0,raw(0,20)],[60,raw(60,40)]]),new Map([[0,raw(0,80)]])];
   assert.deepEqual(stacked(series),[[[0,0,20,0,20,1]],[[0,0,100,20,100,1]]]);
+  assert.deepEqual(stacked(series,true),[[[0,0,100,80,100,1]],[[0,0,80,0,80,1]]]);
   assert.deepEqual(stacked([]),[]);
   assert.deepEqual(stacked([series[0],new Map()]),[[],[]]);
 });

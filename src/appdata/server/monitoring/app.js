@@ -165,8 +165,19 @@ function storageGraphs(data,raid){
 function dockerGraph(data,metric,title,caption,unit){
   if(!data)return;
   const items=data.containers||[];
-  const lines=items.filter(item=>item.name&&item.series?.[metric]).map((item,i,list)=>({
-    ...curve(metric,item.name,hue(i,list.length,226)),stack:item.stack,series:item.series[metric]
+  // Beszel classe chaque métrique par cumul sur la période, avant le filtre.
+  const usage=[];
+  for(const item of items){
+    if(!item.name||!item.series?.[metric])continue;
+    let series;
+    try{series=seriesData(item.series[metric]);}catch{continue;}
+    if(!series.points.length)continue;
+    const sum=series.points.reduce((total,row)=>total+row[2],0);
+    usage.push({item,series,sum});
+  }
+  usage.sort((a,b)=>b.sum-a.sum);
+  const lines=usage.map(({item,series},i)=>({
+    ...curve(metric,item.name,hue(i,usage.length)),stack:item.stack,series
   }));
   return graph('docker',title,caption,unit,lines,{id:'docker_'+metric,items,
     filter:'docker',stack:true,total:true,note:'Statistiques par conteneur indisponibles.'});
@@ -241,8 +252,9 @@ function describe([at,width,mean,min,max,count,composite],unit){
 
 // Une pile exige des relevés simultanés de même résolution. Un capteur
 // manquant ne peut pas être remplacé par zéro pour compléter une aire.
-export function stacked(collection){
+export function stacked(collection,reverse=false){
   if(!collection.length)return [];
+  if(reverse)return stacked([...collection].reverse()).reverse();
   const result=collection.map(()=>[]);
   for(const [at] of collection[0]){
     const rows=collection.map(c=>c.get(at));
@@ -343,7 +355,8 @@ function renderPlot(plot,spec,series,position,legend){
   // Le libellé conserve le début réel de l’agrégat fourni par le serveur.
   const center=p=>p[0]+p[1]/2;
   const map=series.map(s=>new Map(s.points.map(p=>[center(p),p])));
-  const groups=spec.stack?stacked(map):series.map(s=>s.points);
+  const docker=spec.filter==='docker';
+  const groups=spec.stack?stacked(map,docker):series.map(s=>s.points);
   if(spec.memory&&spec.layer){
     // L'aire principale reste visible là où le cache n'a pas été mesuré.
     const summed=stacked(map);
@@ -370,8 +383,11 @@ function renderPlot(plot,spec,series,position,legend){
       tip.replaceChildren();
       el('strong',tip,values[0]);
       let sum=0,all=true;
-      lines.forEach(({label,color,dim},i)=>{
-        if(dim)return;
+      const order=Array.from(lines.keys());
+      if(docker)order.sort((a,b)=>map[b].get(at)[2]-map[a].get(at)[2]);
+      for(const i of order){
+        const {label,color,dim}=lines[i];
+        if(dim)continue;
         const p=map[i].get(at);
         const description=p?describe(p,unit):'Indisponible';
         if(!p)all=false;else sum+=p[2];
@@ -379,8 +395,8 @@ function renderPlot(plot,spec,series,position,legend){
         const row=el('div',tip);
         badge(row,label,color);
         el('span',row,description);
-      });
-      if(spec.total&&all&&values.length>2){
+      }
+      if(spec.total&&all&&values.length>(docker?1:2)){
         const row=el('div',tip);
         row.className='total';
         el('strong',row,'Total');
@@ -522,7 +538,7 @@ function client(mainPeriod){
     view:key=>read(key),
     series(section,line,period=mainPeriod,detail=false){
       const key=line.key;
-      if(line.series)return Promise.resolve(seriesData(line.series));
+      if(line.series)return Promise.resolve(line.series);
       const path=section+'/'+key+'/'+period;
       if(!known.has(path)){
         const promise=read(path,detail).then(raw=>seriesData(raw,section==='cpu'&&(key==='temperature'||key.startsWith('sensor'))));
