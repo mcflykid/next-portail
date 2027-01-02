@@ -551,6 +551,8 @@ function driveRows(data,md){
     const title='Grappe RAID';
     const model='Linux MD RAID'+(summary.level?' ('+summary.level.toUpperCase()+')':'');
     const health=state[data.raid]||'Inconnu';
+    // Sans mesure md, l'heure de section peut provenir du seul disque SMART.
+    const measured=Object.hasOwn(state,data.raid)||Object.keys(data.values||{}).length>0;
     const capacity=known(summary.bytes)?summary.bytes/1073741824:null;
     const synced=data.values?.synced;
     const attrs=[
@@ -560,7 +562,7 @@ function driveRows(data,md){
     ];
     list.push({name:title,attrs,kind:'array',cells:[word(title),word(model),numeric(capacity,'Gio'),
       word(health,data.raid==='healthy'?'ok':data.raid==='degraded'||data.raid==='offline'?'failed':''),
-      word('MDRAID'),word(),word(),word(),instant(data.at)]});
+      word('MDRAID'),word(),word(),word(),instant(measured?data.at:null)]});
   }
   const labels={sync:'Synchronisé',missing:'Absent',pending:'En attente',spare:'Réserve',fault:'Défaillant'};
   for(const d of data.disks||[]){

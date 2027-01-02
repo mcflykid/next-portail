@@ -201,7 +201,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     ]})};
     const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
     return {status,json:async()=>metric?{from:0,to:300,points}:
-      {values:live[section],at:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
+      {values:live[section],at:section==='raid'&&!Object.keys(live.raid).length?190:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
@@ -375,7 +375,21 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     await route(name);
     assert(callsTo('/api/monitoring/'+name)>0);
   }
+  // Une grappe partiellement mesurée dispose d'une date d'observation.
+  assert.notEqual(dom.drives.children[0].children.at(-1).textContent,'—');
+  // Si md est illisible, la seule date de section vient du disque en panne.
+  live.raid={};
+  await dom.refresh.onclick();await tick();
   assert.equal(dom.drives.children[0].children[3].textContent,'Inconnu');
+  assert.equal(dom.drives.children[0].children.at(-1).textContent,'—');
+  const checked=dom.drives.children[1].children.at(-1).textContent;
+  assert.notEqual(checked,'—');
+  dom.drives.children[0].onclick();
+  const facts=dom['detail-charts'].children[0].children[1].children;
+  const updated=facts.findIndex(n=>n.textContent==='Mis à jour');
+  assert.ok(updated>=0);
+  assert.equal(facts[updated+1].textContent,'—');
+  dom.close.onclick();
   assert.deepEqual(dom.drives.children.slice(1).map(row=>row.children[3].textContent),
     ['Échec','En veille','Absent','Inaccessible','Délai dépassé','Accès refusé','Non pris en charge','Périmé','Inconnu']);
   dom['disk-filter'].value='atlas';
