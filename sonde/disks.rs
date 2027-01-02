@@ -119,7 +119,14 @@ pub fn status(exit: i32, v: &Value) -> Health {
             .take(16)
             .any(|m| m["string"].as_str().is_some_and(|s| s.contains(pattern)))
     };
+    if exit & 8 != 0 || v["smart_status"]["passed"] == false {
+        return Health::Failed;
+    }
+    if exit != 0 && (message("Permission denied") || message("Operation not permitted")) {
+        return Health::Denied;
+    }
     if exit == 3 {
+        // SLEEP (-1) est aussi produit si CHECK POWER MODE échoue.
         // smartctl 7.5 donne le nom et le code ATA. Un texte ne corrige jamais
         // un mode structuré incohérent, et le code de sortie seul ne suffit pas.
         let standby = match &v["power_mode"] {
@@ -128,30 +135,18 @@ pub fn status(exit: i32, v: &Value) -> Health {
                     mode.get("ata_value").and_then(Value::as_i64),
                     mode.get("name").and_then(Value::as_str)
                 ),
-                (Some(-1), Some("SLEEP"))
-                    | (Some(0), Some("STANDBY"))
-                    | (Some(1), Some("STANDBY_Y"))
+                (Some(0), Some("STANDBY")) | (Some(1), Some("STANDBY_Y"))
             ),
-            Value::String(name) => matches!(name.as_str(), "SLEEP" | "STANDBY" | "STANDBY_Y"),
-            Value::Null => {
-                message("in STANDBY mode")
-                    || message("in STANDBY_Y mode")
-                    || message("in SLEEP mode")
-            }
+            Value::String(name) => matches!(name.as_str(), "STANDBY" | "STANDBY_Y"),
+            Value::Null => message("in STANDBY mode") || message("in STANDBY_Y mode"),
             _ => false,
         };
         if standby {
             return Health::Standby;
         }
     }
-    if exit & 8 != 0 || v["smart_status"]["passed"] == false {
-        return Health::Failed;
-    }
     if exit == 5 || v["smart_support"]["available"] == false {
         return Health::Unsupported;
-    }
-    if exit != 0 && (message("Permission denied") || message("Operation not permitted")) {
-        return Health::Denied;
     }
     if exit & 2 != 0 && exit != 3 {
         return Health::Unavailable;

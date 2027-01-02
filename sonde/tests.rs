@@ -371,10 +371,39 @@ fn sleep_is_not_a_fault_and_open_errors_are_not_sleep() {
 }
 
 #[test]
-fn ata_power_object_proves_sleep_without_publishing_a_measurement() {
+fn sleep_error_needs_a_confirmed_standby_state() {
+    // Depuis smartctl 7.5, SLEEP/-1 peut désigner une commande refusée.
+    let mut v = json!({"smartctl":{"exit_status":3}});
+    for mode in [
+        json!({"ata_value":-1,"name":"SLEEP"}),
+        json!("SLEEP"),
+        serde_json::Value::Null,
+    ] {
+        v["power_mode"] = mode;
+        v["smartctl"]["messages"] = json!([{"string":"Device is in SLEEP mode, exit(3)"}]);
+        assert_eq!(status(3, &v), Health::Unknown);
+        v["smartctl"]["messages"] = json!([{"string":"Operation not permitted"}]);
+        assert_eq!(status(3, &v), Health::Denied);
+    }
+    v["power_mode"] = json!({"ata_value":0,"name":"STANDBY"});
+    assert_eq!(status(3, &v), Health::Denied);
+    v["smart_status"] = json!({"passed":false});
+    assert_eq!(status(3, &v), Health::Failed);
+    assert_eq!(status(11, &v), Health::Unknown);
+    v["smartctl"]["exit_status"] = json!(11);
+    assert_eq!(status(11, &v), Health::Failed);
+    let no_identity = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
+    assert_eq!(
+        decode(no_identity, [8, 0], 11, &serde_json::to_vec(&v).unwrap()).state,
+        Health::Unknown
+    );
+}
+
+#[test]
+fn ata_power_object_proves_standby_without_publishing_a_measurement() {
     let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
     let read = |v: &serde_json::Value| decode(d, [8, 0], 3, &serde_json::to_vec(v).unwrap());
-    for (ata, name) in [(-1, "SLEEP"), (0, "STANDBY"), (1, "STANDBY_Y")] {
+    for (ata, name) in [(0, "STANDBY"), (1, "STANDBY_Y")] {
         let v = json!({
             "smartctl":{"exit_status":3},
             "power_mode":{"ata_value":ata,"name":name},
