@@ -202,8 +202,9 @@ const full=new Intl.DateTimeFormat('fr-FR',{dateStyle:'long',timeZone:'UTC'});
 // Calendrier de présence. Un jour manquant n'est pas une valeur nulle.
 export function activityMap({list,element,content,history,date,formatCount}) {
   const start=i=>Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-11+i,1);
-  const values=Object.entries(history).filter(([key])=>key>=iso(start(0))).map(([,n])=>n);
-  const peak=Math.max(0,...values);
+  const firstDay=iso(start(0));
+  let peak=0;
+  for(const key of Object.keys(history)) if(key>=firstDay) peak=Math.max(peak,history[key]);
   const box=element(list,'div');
   box.className='watch-history';
   const days=[];
