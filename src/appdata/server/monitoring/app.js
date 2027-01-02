@@ -734,7 +734,8 @@ function install(){
       el('option',select,text).value=value;
     select.value='1h';
   }
-  let current,timer,expiry,update,drawer,selectors;
+  let current,timer,update,drawer,selectors;
+  const expiries=[],descriptions=new Map();
   const redraw=new Map(),pending=new Map(),anchors=new Map();
   const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries)if(isIntersecting){
@@ -762,22 +763,28 @@ function install(){
   byId('close').onclick=()=>close();
   dialog.oncancel=event=>{event.preventDefault();close();};
   dialog.onclick=event=>{if(event.target===dialog&&event.clientX<dialog.getBoundingClientRect().left)close();};
-  function clearTables(){
-    for(const id of ['drive-columns','container-columns','drives','inventory-rows','coverage','page'])byId(id).replaceChildren();
-    byId('inventory').hidden=byId('containers').hidden=byId('pagination').hidden=true;
-    for(const id of ['filter','disk-filter']){
-      byId(id).value='';
-      byId(id).oninput=null;
+  function clearTable(docker){
+    if(drawer?.docker===docker)close(false);
+    const filter=byId(docker?'filter':'disk-filter');
+    filter.value='';
+    filter.oninput=null;
+    byId(docker?'containers':'inventory').hidden=true;
+    const ids=docker?['container-columns','inventory-rows','coverage','page']:['drive-columns','drives'];
+    for(const id of ids)byId(id).replaceChildren();
+    if(docker){
+      byId('pagination').hidden=true;
+      byId('size').onchange=byId('first').onclick=byId('previous').onclick=byId('next').onclick=byId('last').onclick=null;
     }
-    byId('size').onchange=byId('first').onclick=byId('previous').onclick=byId('next').onclick=byId('last').onclick=null;
   }
   function hide(){
     current?.stop();
     current=selectors=null;
     clearTimeout(timer);
-    clearTimeout(expiry);
+    for(const expiry of expiries)clearTimeout(expiry);
+    expiries.length=0;
+    descriptions.clear();
     redraw.clear();pending.clear();observer?.disconnect();anchors.clear();
-    close(false);clearTables();
+    close(false);clearTable(false);clearTable(true);
     monitor.hidden=period.hidden=refresh.hidden=true;
     status.replaceChildren();
     main.replaceChildren();
@@ -802,7 +809,7 @@ function install(){
     dialog.scrollTop=0;
   }
   function showRow(opener,item,columns){
-    drawer={opener};
+    drawer={opener,docker:item.kind==='container'};
     period2.hidden=true;
     title.hidden=false;
     title.textContent=(item.kind==='container'?'':'Détails S.M.A.R.T. · ')+item.name;
@@ -833,7 +840,10 @@ function install(){
     if(!panel&&spec.anchor&&!anchors.has(spec.anchor))anchors.set(spec.anchor,figure);
     el('h2',caption,spec.title);
     el('p',caption,spec.caption);
-    if(spec.info)caption.title=spec.info;
+    if(spec.info){
+      caption.title=spec.info;
+      descriptions.set(caption,spec.section);
+    }
     if(spec.detail){
       const button=el('button',head,'⋯');
       button.type='button';
@@ -943,20 +953,26 @@ function install(){
       const available=all.some(v=>v.at);
       status.textContent=available?'':'Mesures actuelles indisponibles.';
       refresh.hidden=available;
-      const ttl=Math.min(...all.map(v=>Number.isFinite(v.expires)&&Number.isFinite(v.now)?v.expires-v.now:Infinity));
-      if(Number.isFinite(ttl))expiry=setTimeout(()=>{
-        if(reader!==current)return;
-        if(drawer&&!drawer.spec)close(false);
-        clearTables();
-        for(const figure of main.children)figure.firstElementChild.firstElementChild.removeAttribute('title');
-        status.textContent='Relevé périmé. Actualisez pour vérifier la disponibilité.';
-        refresh.hidden=false;
-      },Math.max(0,ttl*1000-(performance.now()-started)));
+      // Les capteurs, le RAID et Docker ne suivent pas la même cadence.
+      // Seule l’expiration de la session efface toute la vue privée.
+      const diskView=views.raid||views.storage;
+      for(const [section,view] of Object.entries(views)){
+        if(!Number.isFinite(view.expires)||!Number.isFinite(view.now))continue;
+        const left=(view.expires-view.now)*1000-(performance.now()-started);
+        expiries.push(setTimeout(()=>{
+          if(reader!==current)return;
+          if(view===diskView)clearTable(false);
+          if(section==='docker')clearTable(true);
+          for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
+          status.textContent='Relevé périmé. Actualisez pour vérifier la disponibilité.';
+          refresh.hidden=false;
+        },Math.max(0,left)));
+      }
       monitor.hidden=period.hidden=false;
       selectors=filters(views.docker);
       for(const spec of charts(views))card(spec,main);
       if(!anchors.has('storage'))anchors.set('storage',anchors.get('raid')||main);
-      if(views.raid||views.storage.disks?.length)table(false,views.raid||views.storage,showRow);
+      if(views.raid||diskView.disks?.length)table(false,diskView,showRow);
       if(views.docker){
         table(true,views.docker,showRow);
         anchors.set('docker',byId('containers'));

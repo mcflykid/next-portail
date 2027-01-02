@@ -179,6 +179,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const calls=[];
   t.mock.timers.enable({apis:['setTimeout']});
   let locked=false,enabled=false,conflict=false;
+  const deadlines={};
   const live={cpu:{busy:0,core0:50,core1:40},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
     calls.push([url,options.credentials,options.cache]);
@@ -190,7 +191,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     ]})};
     const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
     return {status,json:async()=>metric?{from:0,to:300,points}:
-      {values:live[section],at:200,now:200,expires:300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
+      {values:live[section],at:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
@@ -381,6 +382,37 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   conflict=false;
   await dom.refresh.onclick();await tick();
   assert.equal(dom.monitor.hidden,false);
+  // Une température en fin de validité n’invalide ni un inventaire récent
+  // ni le panneau d’un disque qui a été contrôlé indépendamment.
+  Object.assign(deadlines,{cpu:204,docker:212,raid:218});
+  await dom.refresh.onclick();await tick();
+  dom.drives.children[1].onclick();
+  const prior=calls.length;
+  t.mock.timers.tick(5000);
+  assert.equal(card('temperature').firstElementChild.firstElementChild.title,undefined);
+  assert.equal(dom.refresh.hidden,false);
+  assert.equal(rows.children.length,2,'Inventaire plus récent que les capteurs');
+  assert.equal(dom.detail.open,true,'Échéance SMART indépendante des capteurs');
+  t.mock.timers.tick(8000);
+  assert.equal(dom.containers.hidden,true);
+  assert.equal(rows.children.length,0);
+  assert.equal(dom.detail.open,true,'Échéance SMART indépendante de Docker');
+  t.mock.timers.tick(6000);
+  assert.equal(dom.inventory.hidden,true);
+  assert.equal(dom.drives.children.length,0);
+  assert.equal(dom.detail.open,false);
+  assert.equal(calls.length,prior,'Aucune relecture automatique');
+  Object.assign(deadlines,{raid:204,docker:210});
+  await dom.refresh.onclick();await tick();
+  rows.children[0].onclick();
+  t.mock.timers.tick(5000);
+  assert.equal(dom.drives.children.length,0);
+  assert.equal(dom.detail.open,true,'L’inventaire reste consultable après péremption du RAID');
+  t.mock.timers.tick(6000);
+  assert.equal(dom.detail.open,false);
+  assert.equal(dom.detail['aria-label'],undefined);
+  assert.equal(rows.children.length,0);
+  for(const key of Object.keys(deadlines))delete deadlines[key];
   const direct=globalThis.fetch;
   let aborts=0;
   const stalled=signal=>new Promise((resolve,reject)=>{
