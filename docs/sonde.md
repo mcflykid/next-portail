@@ -69,6 +69,23 @@ node --test tests/monitoring.test.mjs sonde/stack.test.mjs
 
 Le contrôle de stack utilise uniquement la commande de configuration de Docker Compose, avec des entrées fictives et un chemin de socket inexistant. Voir également le [manuel du collecteur](https://github.com/AnalogJ/scrutiny/blob/master/docs/TROUBLESHOOTING_DEVICE_COLLECTOR.md), la [sélection des périphériques Docker](https://docs.docker.com/engine/containers/run/) et les [profils Compose](https://docs.docker.com/reference/compose-file/profiles/).
 
+### Interface hôte en réseau isolé
+
+La sonde peut mesurer un seul lien physique explicitement désigné sans partager le réseau de l’hôte. Vérifier localement, sur l’hôte, que c’est bien l’interface à suivre. Ne pas sélectionner automatiquement la première interface active. Le choix reste privé.
+
+Après accord sur les accès, ajouter à la **sonde seule** quatre montages individuels de type `bind`, chacun avec `read_only: true` et `bind.create_host_path: false`. Les sources sont les fichiers de la même interface sous `/sys/class/net/<interface>/`, après résolution de son chemin physique.
+
+| Source relative | Cible dans la sonde | Usage |
+|---|---|---|
+| `ifindex` | `/run/host-net/ifindex` | Détecter un changement d’interface |
+| `operstate` | `/run/host-net/operstate` | Afficher l’état du lien |
+| `statistics/rx_bytes` | `/run/host-net/rx_bytes` | Octets reçus |
+| `statistics/tx_bytes` | `/run/host-net/tx_bytes` | Octets émis |
+
+Ne pas monter le répertoire réseau ni celui des périphériques. Vérifier les quatre lignes de montage du processus en lecture seule sur le même sysfs matériel. Toute sélection partielle, virtuelle ou mélangée rend la mesure indisponible. Sans répertoire `/run/host-net`, la détection existante ne retient qu’une interface physique unique du contexte courant.
+
+Comparer les cumuls au relevé de l’hôte juste avant et après le relevé de la sonde. Un seul point initial ne permet pas de calculer le débit. Vérifier la période suivante, les trous en cas de perte et la reprise après réinitialisation. Si l’interface est remplacée, revalider ses fichiers et les montages avant toute reprise. Aucun compteur de conteneur ne se déduit de ces valeurs.
+
 ### Volumes hôte optionnels
 
 Le bloc YAML facultatif `volumes: {root: Système, home: Home, data: Data}` sélectionne des rôles et des noms publics. Retirer les rôles absents. Utiliser des noms distincts de 1 à 12 caractères, lettres, chiffres, espaces et traits d’union. Aucun chemin ou secret. Après relecture, une source absente ou remplacée doit redevenir indisponible jusqu’à un vrai relevé. Un changement de nom conserve le rôle. Sans ce bloc, seules les capacités locales réellement identifiées sont utilisables.

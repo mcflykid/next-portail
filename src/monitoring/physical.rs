@@ -100,7 +100,7 @@ impl Mounts {
         self.exact_mode(path, false)
     }
 
-    fn exact_mode(&self, path: &str, readonly: bool) -> Option<(&str, &str, &str)> {
+    pub(crate) fn exact_mode(&self, path: &str, readonly: bool) -> Option<(&str, &str, &str)> {
         let mut found = None;
         for line in self.0.lines() {
             let (left, right) = line.split_once(" - ")?;
@@ -141,6 +141,23 @@ impl Mounts {
     }
 }
 
+pub(crate) fn interface_status(path: &Path) -> Result<(u32, Result<Link, Issue>), Issue> {
+    let index = read(&path.join("ifindex"), 32)?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|v| *v != 0)
+        .ok_or(Issue::Unknown)?;
+    let link = read(&path.join("operstate"), 32).and_then(|s| match s.trim() {
+        "up" => Ok(Link::Up),
+        "down" => Ok(Link::Down),
+        "lowerlayerdown" => Ok(Link::LowerLayerDown),
+        "dormant" => Ok(Link::Dormant),
+        _ => Err(Issue::Unknown),
+    });
+    Ok((index, link))
+}
+
 // Les compteurs et l’état doivent provenir de la même interface physique.
 // Plusieurs candidats, un pont ou le seul veth de la stack ne suffisent pas.
 pub fn interface(root: &Path) -> Result<Interface, Issue> {
@@ -166,19 +183,7 @@ pub fn interface(root: &Path) -> Result<Interface, Issue> {
         if found.is_some() {
             return Err(Issue::Unknown);
         }
-        let index = read(&path.join("ifindex"), 32)?
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|v| *v != 0)
-            .ok_or(Issue::Unknown)?;
-        let link = read(&path.join("operstate"), 32).and_then(|s| match s.trim() {
-            "up" => Ok(Link::Up),
-            "down" => Ok(Link::Down),
-            "lowerlayerdown" => Ok(Link::LowerLayerDown),
-            "dormant" => Ok(Link::Dormant),
-            _ => Err(Issue::Unknown),
-        });
+        let (index, link) = interface_status(&path)?;
         found = Some(Interface {
             index,
             link,

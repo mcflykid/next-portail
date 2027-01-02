@@ -115,6 +115,56 @@ fn marker(table: &Mounts, name: &str) -> Result<Space, Issue> {
     sample.valid().then_some(sample).ok_or(Issue::Unknown)
 }
 
+// Quatre fichiers sysfs d'un même lien physique, sélectionnés par l'opérateur.
+// Le nom de l'interface et les chemins de l'hôte ne quittent pas la sonde.
+fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interface, Issue> {
+    let path = root.join("run/host-net");
+    let mut origin = None;
+    for (name, suffix) in [
+        ("ifindex", "/ifindex"),
+        ("operstate", "/operstate"),
+        ("rx_bytes", "/statistics/rx_bytes"),
+        ("tx_bytes", "/statistics/tx_bytes"),
+    ] {
+        let target = format!("/run/host-net/{name}");
+        let Some((dev, source, "sysfs")) = mounts.exact_mode(&target, true) else {
+            return Err(Issue::Unsupported);
+        };
+        let base = source.strip_suffix(suffix).ok_or(Issue::Unknown)?;
+        let (bus, nic) = base.rsplit_once("/net/").ok_or(Issue::Unknown)?;
+        if !dev.starts_with("0:")
+            || !bus.starts_with("/devices/")
+            || bus.split('/').any(|p| matches!(p, "." | ".." | "virtual"))
+            || nic.is_empty()
+            || nic.len() > 15
+            || matches!(nic, "." | "..")
+            || !nic
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || origin.is_some_and(|prior| prior != (dev, base))
+            || !fs::symlink_metadata(path.join(name))
+                .map_err(issue)?
+                .is_file()
+        {
+            return Err(Issue::Unknown);
+        }
+        origin = Some((dev, base));
+    }
+    let (index, link) = crate::physical::interface_status(&path)?;
+    let bytes = |name| {
+        read(&path.join(name), 32)?
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| Issue::Unknown)
+    };
+    Ok(crate::wire::Interface {
+        index,
+        link,
+        rx: bytes("rx_bytes")?,
+        tx: bytes("tx_bytes")?,
+    })
+}
+
 pub fn collect(root: &Path, now: i64) -> Host {
     let mounts = Mounts::read(root);
     let allowed = |paths: &[&str]| mounts.as_ref().is_some_and(|m| m.proc_files(paths));
@@ -131,10 +181,20 @@ pub fn collect(root: &Path, now: i64) -> Host {
     } else {
         Err(Issue::Unsupported)
     };
-    let network = if allowed(&["/proc/net", "/proc/net/dev", "/proc/self/net/dev"]) {
-        interface(root)
-    } else {
-        Err(Issue::Unsupported)
+    let network = match fs::symlink_metadata(root.join("run/host-net")) {
+        Ok(meta) if meta.is_dir() => mounts
+            .as_ref()
+            .ok_or(Issue::Unknown)
+            .and_then(|table| bound_interface(root, table)),
+        Ok(_) => Err(Issue::Unsupported),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if allowed(&["/proc/net", "/proc/net/dev", "/proc/self/net/dev"]) {
+                interface(root)
+            } else {
+                Err(Issue::Unsupported)
+            }
+        }
+        Err(e) => Err(issue(e)),
     };
     Host {
         at: now,

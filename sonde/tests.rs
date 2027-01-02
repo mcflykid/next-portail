@@ -225,6 +225,72 @@ fn host_only_profile_does_not_require_a_disk() {
 }
 
 #[test]
+fn explicit_host_link_requires_four_read_only_files_from_one_physical_interface() {
+    use std::fs;
+    use wire::{Issue, Link};
+    let root = env::temp_dir().join(format!("next-sonde-net-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root).unwrap();
+    let seed = |name: &str, text: &str| {
+        let p = root.join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    let mut table = String::from("1 0 0:18 / /proc rw - proc proc rw\n");
+    seed(
+        "proc/net/dev",
+        "h\nh\nveth: 40 0 0 0 0 0 0 0 55 0 0 0 0 0 0 0\n",
+    );
+    for (i, (field, v)) in [
+        ("ifindex", "4"),
+        ("operstate", "up"),
+        ("statistics/rx_bytes", "0"),
+        ("statistics/tx_bytes", "500"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dest = format!("run/host-net/{}", field.rsplit('/').next().unwrap());
+        seed(&dest, v);
+        table.push_str(&format!(
+            "{} 1 0:32 /devices/pci0/bus/net/wan/{field} /{dest} ro,nodev - sysfs sysfs rw\n",
+            i + 2
+        ));
+    }
+    let sample = |text: &str| {
+        seed("proc/self/mountinfo", text);
+        host::collect(&root, 1800).network
+    };
+    let nic = sample(&table).unwrap();
+    assert_eq!(
+        (nic.index, nic.link, nic.rx, nic.tx),
+        (4, Ok(Link::Up), 0, 500)
+    );
+    assert!(!json!(nic).to_string().contains("wan"));
+    // Aucun repli sur le namespace conteneur si le montage explicite est partiel.
+    seed("sys/class/net/veth/device/marker", "private");
+    seed("sys/class/net/veth/ifindex", "5");
+    seed("sys/class/net/veth/operstate", "up");
+    for invalid in [
+        table.replace("/devices/pci0/bus", "/devices/virtual"),
+        table.replace("wan/statistics/tx_bytes", "other/statistics/tx_bytes"),
+        table.replace("wan/statistics/tx_bytes", "wan/statistics/rx_bytes"),
+        table.replacen("0:32", "0:33", 1),
+        table.replace("ro,nodev", "rw,nodev"),
+        table.replace(" - sysfs", " - ext4"),
+        table.replace("net/wan/", "net/../"),
+        table.lines().take(4).collect::<Vec<_>>().join("\n"),
+        format!("{}{}\n", table, table.lines().last().unwrap()),
+    ] {
+        assert!(sample(&invalid).is_err());
+    }
+    seed("run/host-net/operstate", "unknown");
+    assert_eq!(sample(&table).unwrap().link, Err(Issue::Unknown));
+    seed("run/host-net/rx_bytes", "-1");
+    assert_eq!(sample(&table), Err(Issue::Unknown));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn sensors_boot_link_and_failures_on_an_isolated_tree() {
     use std::fs;
     use wire::{Issue, Kind, Link};
