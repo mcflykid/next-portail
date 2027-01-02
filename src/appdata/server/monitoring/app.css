@@ -59,7 +59,10 @@ text{font-size:.75rem;fill:var(--hint);font-variant-numeric:tabular-nums;letter-
 .guide{stroke:var(--hint);stroke-width:1}
 figure:has(output:not([hidden])){z-index:2}
 .plot output{top:4%;z-index:4;max-width:96%;min-width:min(100%,13rem);padding:.375rem .625rem;font-size:.75rem;line-height:1.33;font-variant-numeric:tabular-nums;pointer-events:none;overflow-wrap:anywhere}
-.plot output>div{display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin-top:.35rem;text-align:right}
+@media (pointer:fine){
+  .series-rows{max-height:min(50vh,16.5rem);overflow-y:auto;scrollbar-width:thin;margin-right:-.625rem;padding-right:.625rem}
+}
+.plot output div:not(.series-rows){display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin-top:.35rem;text-align:right}
 .plot output .key{color:var(--hint);max-width:44%;text-align:left}
 .plot output .total{border-top:1px solid var(--line);padding-top:.35rem}
 .legend{position:absolute;inset:auto 1rem var(--bottom);flex-wrap:wrap;justify-content:center;gap:.25rem 1rem;padding:.75rem 0 0 1rem;font-size:.75rem;line-height:1rem}

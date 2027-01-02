@@ -367,6 +367,15 @@ function renderPlot(plot,spec,series,position,legend){
   if(!times.length)return;
   const geometry=el('div',plot);
   const tip=el('output',plot);tip.hidden=true;tip.setAttribute('aria-hidden','true');
+  // La molette arrive sur le graphique. Seule une longue liste sous pointeur
+  // précis peut la retenir, et seulement tant que la liste défile réellement.
+  const dense=lines.filter(line=>!line.dim).length>15;
+  if(dense)plot.onwheel=event=>{
+    if(tip.hidden||event.ctrlKey||Math.abs(event.deltaX)>=Math.abs(event.deltaY))return;
+    const rows=tip.children[1],before=rows.scrollTop;
+    rows.scrollTop+=event.deltaY*(event.deltaMode===1?16:1);
+    if(rows.scrollTop!==before)event.preventDefault();
+  };
   plot.tabIndex=0;
   plot.setAttribute('role','slider');
   plot.setAttribute('aria-label',spec.title);
@@ -381,8 +390,11 @@ function renderPlot(plot,spec,series,position,legend){
       // L’heure locale peut se répéter. Conserver les deux instants au curseur.
       const offset=shift&&offsetLabel.formatToParts(start*1000).find(p=>p.type==='timeZoneName');
       const values=[stamp(start)+' · '+(offset?.value||zone)];
+      const scroll=dense&&tip.children[1]?.scrollTop;
       tip.replaceChildren();
       el('strong',tip,values[0]);
+      const rows=dense?el('div',tip):tip;
+      if(dense)rows.className='series-rows';
       let sum=0,all=true;
       const order=Array.from(lines.keys());
       if(docker)order.sort((a,b)=>map[b].get(at)[2]-map[a].get(at)[2]);
@@ -393,10 +405,11 @@ function renderPlot(plot,spec,series,position,legend){
         const description=p?describe(p,unit):'Indisponible';
         if(!p)all=false;else sum+=p[2];
         values.push(label+'  '+description);
-        const row=el('div',tip);
+        const row=el('div',rows);
         badge(row,label,color);
         el('span',row,description);
       }
+      if(scroll)rows.scrollTop=scroll;
       if(spec.total&&all&&values.length>(docker?1:2)){
         const row=el('div',tip);
         row.className='total';
@@ -945,7 +958,7 @@ function install(){
       plot.replaceChildren();legend.replaceChildren();
       plot.removeAttribute('role');plot.removeAttribute('tabindex');
       for(const field of ['label','valuenow','valuemax','valuemin','valuetext'])plot.removeAttribute('aria-'+field);
-      plot.onfocus=plot.onblur=plot.onkeydown=plot.onpointermove=plot.onpointerdown=plot.onpointerleave=plot.onpointercancel=null;
+      plot.onfocus=plot.onblur=plot.onkeydown=plot.onpointermove=plot.onpointerdown=plot.onpointerleave=plot.onpointercancel=plot.onwheel=null;
       note.textContent='';
       if(spec.items&&spec.items.length&&!spec.items.some(c=>match(c.name||'',c.stack)))note.textContent='Aucun résultat.';
       else if(spec.filter==='sensor'&&lines.length&&lines.every(c=>c.dim))note.textContent='Aucun capteur correspondant.';

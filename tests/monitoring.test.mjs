@@ -450,8 +450,28 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.status.textContent,/configuration/i);
   assert.doesNotMatch(dom.status.textContent,/Session terminée/);
   conflict=false;
+  for(let i=2;i<32;i++)live.cpu['core'+i]=i;
   await dom.refresh.onclick();await tick();
   assert.equal(dom.monitor.hidden,false);
+  open('busy');await tick();
+  const dense=elPlot(card('core0',true));
+  dense.onfocus();
+  const list=dense.children[1].children[1];
+  assert.equal(list.children.length,32);
+  assert.match(dense['aria-valuetext'],/CPU 31/);
+  list.scrollTop=0;
+  let handled=0;
+  const wheel={deltaX:0,deltaY:1,deltaMode:1,preventDefault(){handled++;}};
+  dense.onwheel({...wheel,ctrlKey:true});
+  dense.onwheel({...wheel,deltaX:2});
+  assert.equal(handled,0);
+  dense.onwheel(wheel);
+  assert.equal(list.scrollTop,16);
+  assert.equal(handled,1);
+  dense.onblur();
+  dense.onwheel(wheel);
+  assert.equal(handled,1);
+  dom.close.onclick();
   // Une température en fin de validité n’invalide ni un inventaire récent
   // ni le panneau d’un disque qui a été contrôlé indépendamment.
   Object.assign(deadlines,{cpu:204,docker:212,raid:218});
