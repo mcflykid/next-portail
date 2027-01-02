@@ -197,7 +197,10 @@ function edit(model,revision,csrf,session,enregistrer,fin) {
     fin?.();
     if(!ok && !paint(model.restore()))text='Rechargez la page pour retrouver la disposition enregistrée.';
     for(const [node,values] of originals){
-      attrs.forEach((key,i)=>mark(node,key,values[i]));
+      // Seuls les décors ont reçu un nom temporaire. Un relevé peut avoir renommé la tuile.
+      attrs.forEach((key,i)=>{
+        if(key!=='aria-label' || !node.dataset.key)mark(node,key,values[i]);
+      });
       delete node.dataset.modifiable;
     }
     delete document.body.dataset.placement;

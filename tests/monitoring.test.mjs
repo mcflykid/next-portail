@@ -35,6 +35,49 @@ test('La projection gérée réserve les cadrans du ciel et la date sans perdre 
   assert.ok(appliquerPositions(reference));
 });
 
+const nativeGrid=Object.assign(reference.slice(),{1:'sun',6:'moon',9:'tonight',14:'date'});
+for (const [profile,visible,expected] of [
+  ['historique',reference,1260],
+  ['natif complet',nativeGrid,1260],
+  ['natif sans RAID ni Seerr',nativeGrid.with(2,null).with(20,null),1122]
+]) test('Échanges de grille · '+profile,t=>{
+  const plan={positions:reference.slice(),libres:[6,9,14,28,32]};
+  const model=edition(plan,visible);
+  const fixed=i=>i===18 || (reference[i]!==null && visible[i]===null);
+  // Les trois cadrans installés sur des cases libres conservent leur rang de décor.
+  let rank=0,accepted=0,rejected=0;
+  const ranks=reference.map((key,i)=>key===null || visible[i]===null ? ++rank : null);
+  for(let i=0;i<37;i++)for(let j=0;j<37;j++){
+    const pair=i+' → '+j;
+    const next=model.swap(i,j);
+    if(i===j || fixed(i) || fixed(j)){
+      assert.equal(next,undefined,pair);
+      assert.deepEqual(model.current(),plan,pair);
+      rejected++;
+      continue;
+    }
+    // Oracle indépendant du moteur : transposer les deux cases, toutes les autres restent fixes.
+    const exchange=values=>values.with(i,values[j]).with(j,values[i]);
+    assert.ok(model.accept(next),pair);
+    assert.ok(model.changed(),pair);
+    const saved=model.current();
+    assert.deepEqual(saved.positions,exchange(plan.positions),pair);
+    assert.deepEqual(saved.libres,plan.libres.map(k=>k===i?j:k===j?i:k),pair);
+    const projected=model.project();
+    assert.deepEqual(projected,{positions:exchange(visible),ordre:exchange(ranks)},pair);
+    assert.deepEqual(edition(saved,projected.positions).project().positions,projected.positions,pair);
+    assert.ok(model.accept(model.swap(j,i)),pair);
+    assert.equal(model.changed(),false,pair);
+    assert.ok(model.accept(next),pair);
+    assert.deepEqual(model.restore(),{positions:visible,ordre:ranks},pair);
+    assert.deepEqual(model.current(),plan,pair);
+    accepted++;
+  }
+  assert.equal(accepted,expected);
+  assert.equal(accepted+rejected,37*37);
+  t.diagnostic(accepted+' échanges autorisés, '+rejected+' refusés');
+});
+
 test('Les cadrans du ciel sont passifs et réservés au mode natif',()=>{
   for(const monitoring of [true,false]){
     const catalog=['cpu','ram','storage','weather','myelectricaldata'].map(id=>({id,monitoring}));

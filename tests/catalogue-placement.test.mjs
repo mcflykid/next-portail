@@ -14,10 +14,11 @@ async function fixture(status=200,open=true,decor=null) {
   const reference=Array.from({length:37},(_,i)=>'module-'+i);
   const libres=[6,9,14,28,32];
   for(const i of libres)reference[i]=null;
-  Object.assign(reference,{0:'cpu',1:'ram',3:'settings',12:'weather',18:'clock',36:'alerts'});
-  const el=()=>Object.assign(new EventTarget(),{dataset:{},remove(){},focus(){},append(){},
+  Object.assign(reference,{0:'cpu',1:'ram',3:'settings',12:'weather',18:'clock',20:'seerr',36:'alerts'});
+  const el=()=>Object.assign(new EventTarget(),{dataset:{},attrs:new Map(),remove(){},focus(){document.activeElement=this},append(){},
     getBoundingClientRect(){return {top:0,bottom:0,left:0,right:0}},
-    getAttribute(){return null},setAttribute(){},removeAttribute(){},querySelector(){return null}});
+    getAttribute(k){return this.attrs.get(k)??null},setAttribute(k,v){this.attrs.set(k,String(v))},
+    removeAttribute(k){this.attrs.delete(k)},querySelector(){return null}});
   const tiles=reference.map((key,i)=>Object.assign(el(),{dataset:{position:String(i),key},closest(){return this}}));
   const select=i=>tiles[i];
   const nav=Object.assign(el(),{contains:t=>tiles.includes(t),querySelectorAll:()=>[],
@@ -30,6 +31,7 @@ async function fixture(status=200,open=true,decor=null) {
     querySelectorAll:s=>s.startsWith('nav.ready')?tiles:[],
     querySelector(s){
       if(s==='nav.ready')return nav;
+      if(s==='nav [data-key=settings]')return tiles.find(t=>t.dataset.key==='settings');
       if(s.includes('dialog[open]') && dialog.open)return dialog;
       if(s.includes('dialog[data-placement]') && dialog.dataset.placement)return dialog;
       if(s.includes('body[data-placement]') && body.dataset.placement)return body;
@@ -87,7 +89,7 @@ async function fixture(status=200,open=true,decor=null) {
     }
     assert.equal(tiles[0].dataset.key,'ram');
   }
-  return {state,body,dialog,apply:mode=>window.dispatchEvent(new CustomEvent('portal-appearance',{detail:{animation_fond:mode}})),session,unlock,close,swap,tiles,check:api.checkModules,
+  return {state,body,dialog,document,apply:mode=>window.dispatchEvent(new CustomEvent('portal-appearance',{detail:{animation_fond:mode}})),session,unlock,close,swap,tiles,check:api.checkModules,
     confirm:()=>api.enregistrer(plan,plan),
     leave:()=>window.dispatchEvent(new Event('pagehide')),
     cancel:()=>cancel.dispatchEvent(new Event('click')),save:()=>save.dispatchEvent(new Event('click'))};
@@ -238,6 +240,45 @@ test('la lecture du catalogue entre la fermeture et son événement conserve le 
   f.cancel();
   assert.equal(f.tiles[0].dataset.key,'cpu');
   assert.equal(f.state.reloads,1);
+});
+
+for(const end of ['annulation','sauvegarde','conflit','expiration','confirmation tardive'])
+test('La grille garde le nom vocal actualisé après '+end,async()=>{
+  const f=await fixture();
+  const service=f.tiles[20],decor=f.tiles[6];
+  service.setAttribute('aria-label','Seerr · 1 demande');
+  service.setAttribute('aria-haspopup','dialog');
+  decor.setAttribute('aria-hidden','true');
+  let requests=0,confirm;
+  f.unlock(plan=>{
+    requests++;
+    if(end==='conflit')throw Error('Conflit de révision');
+    return new Promise(resolve=>{confirm=()=>resolve(plan)});
+  });
+  f.close();
+  assert.equal(decor.getAttribute('aria-label'),'Case libre 7');
+  assert.equal(service.getAttribute('aria-haspopup'),null);
+  assert.equal(service.getAttribute('aria-pressed'),'false');
+  f.swap();
+  // Le relevé suivant modifie le nom du service pendant l'édition.
+  service.setAttribute('aria-label','Seerr · 2 demandes');
+  if(end==='annulation')f.cancel();
+  else if(end==='expiration')f.session.abort();
+  else {
+    f.save();
+    if(end==='confirmation tardive')f.session.abort();
+    confirm?.();
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.equal(requests,end==='annulation'||end==='expiration'?0:1);
+  assert.equal(f.body.dataset.placement,undefined);
+  assert.equal(f.tiles[0].dataset.key,end==='sauvegarde'?'ram':'cpu');
+  assert.equal(f.document.activeElement,f.tiles[3]);
+  assert.equal(service.getAttribute('aria-haspopup'),'dialog');
+  assert.equal(service.getAttribute('aria-pressed'),null);
+  assert.equal(decor.getAttribute('aria-hidden'),'true');
+  assert.equal(decor.getAttribute('aria-label'),null);
+  assert.equal(service.getAttribute('aria-label'),'Seerr · 2 demandes');
 });
 
 test('un retrait agit immédiatement et le conflit de révision rétablit le plan sans réessai',async()=>{
