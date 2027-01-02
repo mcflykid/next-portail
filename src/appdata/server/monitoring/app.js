@@ -303,14 +303,17 @@ function drawLegend(legend,lines,width){
 function renderPlot(plot,spec,series,position,legend){
   const {unit,lines}=spec;
   const from=Math.min(...series.map(s=>s.from)),to=Math.max(...series.map(s=>s.to));
-  const map=series.map(s=>new Map(s.points.map(p=>[p[0],p])));
+  // Le tracé, son guide et la sélection partagent le centre de l’intervalle.
+  // Le libellé conserve le début réel de l’agrégat fourni par le serveur.
+  const center=p=>p[0]+p[1]/2;
+  const map=series.map(s=>new Map(s.points.map(p=>[center(p),p])));
   const groups=spec.stack?stacked(map):series.map(s=>s.points);
   if(spec.memory&&spec.layer){
     // L'aire principale reste visible là où le cache n'a pas été mesuré.
     const summed=stacked(map);
     groups[1]=summed[1];
   }
-  const times=[...new Set(groups.flatMap(g=>g.map(p=>p[0])))].sort((a,b)=>a-b);
+  const times=[...new Set(groups.flatMap(g=>g.map(center)))].sort((a,b)=>a-b);
   if(!times.length)return;
   const geometry=el('div',plot);
   const tip=el('output',plot);tip.hidden=true;tip.setAttribute('aria-hidden','true');
@@ -324,7 +327,8 @@ function renderPlot(plot,spec,series,position,legend){
     next=Math.max(0,Math.min(next,times.length-1));
     if(next!==position.index||!tip.children.length){
       position.index=index=next;
-      const at=times[index],values=[stamp(at)+' · '+zone];
+      const at=times[index],start=map.find(m=>m.has(at)).get(at)[0];
+      const values=[stamp(start)+' · '+zone];
       tip.replaceChildren();
       el('strong',tip,values[0]);
       let sum=0,all=true;
@@ -397,7 +401,7 @@ function renderPlot(plot,spec,series,position,legend){
     const right=width-5;
     const chart=svg(geometry,'svg',{viewBox:'0 0 '+width+' '+(height+29),'aria-hidden':'true'});
     const X=t=>left+(right-left)*(t-from)/(to-from),Y=v=>height-(height-9)*(v-min)/(max-min);
-    const x=p=>X(p[0]+p[1]/2);
+    const x=p=>X(center(p));
     for(let i=0;i<ticks.length;i++){
       const n=ticks[i];
       svg(chart,'path',{class:'axis',d:'M'+left+','+Y(n)+'H'+right});
