@@ -96,8 +96,10 @@ test('construction de la sonde sans configuration, secret ni code du portail web
   assert.match(build,/^FROM base AS tools$/m);
   assert.match(build,/^FROM base\nCOPY --link --from=tools \/suite\/ \/$/m);
   const selected=build.split('RUN mkdir -p /suite/')[1]?.split('FROM base\n')[0]||'';
-  assert.match(selected,/mkdir -m 0700 \/suite\/run\/next-probe/);
-  assert.match(selected,/chown 1000:1000 \/suite\/run\/next-probe/);
+  assert.doesNotMatch(selected,/next-probe/);
+  assert.match(build,/mkdir -m 0700 \/image\/run\/next-probe/);
+  assert.match(build,/chown 1000:1000 \/image\/run\/next-probe/);
+  assert.match(build,/^COPY --from=builder \/image\/ \/$/m);
   assert.match(build,/^HEALTHCHECK .*CMD \["\/usr\/local\/bin\/next-sonde","--health"\]$/m);
   assert.match(selected,/cp \/usr\/sbin\/smartctl \/suite\/usr\/sbin\//);
   assert.match(selected,/\/usr\/share\/smartmontools\/drivedb\.h/);

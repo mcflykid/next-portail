@@ -179,7 +179,9 @@ function configuration(config,count,probe) {
       typeof h.created_by === 'string' && (h.empty_layer === undefined || typeof h.empty_layer === 'boolean')) &&
     history.filter(h => !h.empty_layer).length === count, 'historique ou inventaire incorrect');
   if (probe) {
-    check(only(run,['User','Entrypoint','Env','Labels','WorkingDir']) &&
+    check(only(run,['User','Entrypoint','Env','Labels','WorkingDir','Healthcheck']) &&
+      same(run.Healthcheck,{Test:['CMD','/usr/local/bin/next-sonde','--health'],
+        Interval:15e9,Timeout:2e9,StartPeriod:20e9,Retries:3}) &&
       run.User==='1000:1000' && same(run.Entrypoint,['/usr/local/bin/next-sonde']) && run.WorkingDir==='/' &&
       same(run.Env,['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin']),
       'configuration de lancement de la sonde inattendue');
@@ -374,7 +376,10 @@ function project(probe) {
       'licenses/alpine-3.24.4-NOTICE.txt',probeNotice.path]){
       licenses.set('usr/share/licenses/next-sonde/'+path.split('/').at(-1),{path});
     }
-    return [new Map([['usr/local/bin/next-sonde',{mode:0o555}]]),licenses];
+    return [new Map([
+      ['usr/local/bin/next-sonde',{mode:0o555}],
+      ['run/next-probe',{directory:true,mode:0o700,owner:1000}]
+    ]),licenses];
   }
   for (const rule of source('.dockerignore').toString().split(/\r?\n/)) {
     if (!rule.startsWith('!site/')) continue;

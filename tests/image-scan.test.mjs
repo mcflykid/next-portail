@@ -85,7 +85,7 @@ function fixture(edit={}, format='containerd') {
   binary.write('\x7fELF\x02\x01\x01');
   binary.writeUInt16LE(native ? 62 : 183, 18);
   const project = edit.probe ? [
-    [file('usr/local/bin/next-sonde',binary,0o555)],
+    [file('usr/local/bin/next-sonde',binary,0o555),dir('run/next-probe')],
     ['LICENSE','licenses/cargo.txt','licenses/rust/rust-runtime.txt','licenses/alpine-3.24.4-NOTICE.txt',
       'licenses/alpine-3.24.4-sonde-NOTICE.txt'].map(path=>file(
         'usr/share/licenses/next-sonde/'+path.split('/').at(-1),read(path)))
@@ -120,7 +120,9 @@ function fixture(edit={}, format='containerd') {
   if(edit.probe){
     const {User,Env,Labels}=config.config;
     Labels['org.opencontainers.image.title']='Next Sonde';
-    config.config={User,Env:Env.slice(0,1),Labels,WorkingDir:'/',Entrypoint:['/usr/local/bin/next-sonde']};
+    config.config={User,Env:Env.slice(0,1),Labels,WorkingDir:'/',Entrypoint:['/usr/local/bin/next-sonde'],
+      Healthcheck:{Test:['CMD','/usr/local/bin/next-sonde','--health'],
+        Interval:15e9,Timeout:2e9,StartPeriod:20e9,Retries:3}};
   }
   if (format==='docker28') config.created='2027-01-01T00:00:00Z';
   edit.config?.(config);
@@ -176,6 +178,13 @@ test('Sonde • profil explicite, quatre couches, droits et notices sur les troi
   }
   for(const edit of [
     {config:c=>c.config.ExposedPorts={'9625/tcp':{}}},
+    {config:c=>{delete c.config.Healthcheck;}},
+    {config:c=>c.config.Healthcheck.Test=['CMD','true']},
+    {config:c=>c.config.Healthcheck.Timeout=9e9},
+    {files:rows=>rows[0].pop()},
+    {files:rows=>rows[0][1].owner=0},
+    {files:rows=>rows[0][1].mode=0o755},
+    {files:rows=>rows[0].push(file('run/next-probe/key',Buffer.from(marker),0o600,1000))},
     {config:c=>c.config.Env.push('EXTRA=1')},
     {config:c=>c.config.User='root'},
     {config:c=>c.config.Entrypoint=['/bin/sh']},
