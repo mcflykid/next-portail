@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {toneAt,curveStops,domain,bar,colors,percentage,duration,hourMinute,indicators,facts} from '../site/portal/components.js';
+import {detailView as raidDetail} from '../site/modules/raid/widget.js';
 import {megabits,missedCalls} from '../site/modules/freebox-delta/widget.js';
 
 test('la couleur dépend du seuil absolu et de la fraîcheur, pas du maximum visible',()=>{
@@ -53,6 +54,30 @@ test('la barre 1 garde une unité et un nom accessibles, sans inventer de zéro'
     assert.equal(meter['aria-label'],'Disque 1');
     assert.equal(meter['aria-valuetext'],'55 °C');
   } finally {globalThis.document=old}
+});
+
+test('la fenêtre RAID choisit les seuils de la Sonde ou ceux de l’ancien modèle',t=>{
+  const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)},setAttribute(k,v){this[k]=v}});
+  globalThis.document={createElement};
+  t.after(()=>delete globalThis.document);
+  const reading=(disk,temp,stale=false)=>{
+    const list=createElement();
+    raidDetail({list,data:{disks:[{slot:1,state:'sync',temp,ok:true,...disk}],stale:{raid:stale}},x:'healthy'});
+    const meter=list.children.find(el=>el.className==='drive').children[1];
+    if(!meter)return null;
+    const gauge=meter.children[0];
+    assert.equal(gauge.dataset.tone,meter.dataset.tone);
+    return [gauge.dataset.tone,gauge.max];
+  };
+  const nvme={power:{kind:'nvme'},display:'Banc · n° 1'};
+  assert.deepEqual(reading(nvme,56),['good',85]);
+  assert.deepEqual(reading(nvme,65),['warning',85]);
+  assert.deepEqual(reading(nvme,75),['critical',85]);
+  assert.deepEqual(reading(nvme,75,true),['unknown',85]);
+  assert.deepEqual(reading({power:{kind:'ata'},model:'NVMe'},56),['critical',65]);
+  assert.deepEqual(reading({model:'NVMe'},56),['good',85]);
+  assert.deepEqual(reading({},45),['warning',65]);
+  assert.equal(reading(nvme,null),null);
 });
 
 test('Freebox convertit les octets par seconde et conserve les bits par seconde',()=>{

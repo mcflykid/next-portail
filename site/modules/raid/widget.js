@@ -60,7 +60,8 @@ function drives(list,disks,stale) {
     node(info,'span','note',[disk.label,size,role,disk.state==='missing'?'':smart].filter(Boolean).join(' · '));
     if(Number.isFinite(disk.temp)) {
       const meter=node(row,'div','thermometer',disk.temp.toLocaleString('fr-FR')+' °C');
-      const warm=disk.model==='NVMe'?65:45;
+      const nvme=disk.power?.kind ? disk.power.kind==='nvme' : disk.model==='NVMe';
+      const warm=nvme?65:45;
       const thresholds=[warm,warm+10];
       meter.dataset.tone=toneAt(disk.temp,thresholds,stale);
       bar(meter,{value:disk.temp,label:'Température · '+label,max:warm+20,unit:'°C',thresholds,stale});
