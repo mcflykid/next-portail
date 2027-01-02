@@ -710,6 +710,64 @@ test('Une lacune sépare les courbes et un relevé isolé reste un point',()=>{
     assert.deepEqual(trend(s,1,300,60,100),[]);
 });
 
+test('La déconnexion retire les deux aperçus privés et toute réponse tardive', async t=>{
+  const original=globalThis.fetch;
+  const channels=new Set();
+  class Channel {
+    constructor(name){assert.equal(name,'next-portail:session');channels.add(this)}
+    close(){channels.delete(this)}
+  }
+  globalThis.window=Object.assign(new EventTarget(),{BroadcastChannel:Channel});
+  globalThis.document=Object.assign(new EventTarget(),{hidden:false});
+  const controller=new AbortController();
+  t.after(()=>{
+    controller.abort();
+    release(result);
+    delete globalThis.window;
+    delete globalThis.document;
+    globalThis.fetch=original;
+  });
+  const calls=[];
+  let release;
+  const late=new Promise(resolve=>{release=resolve});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const result={rx:50,disks:[{slot:1}],now:100,expires:160,reste_ms:30000};
+  globalThis.fetch=async (path,{signal})=>{
+    calls.push({path,signal});
+    return {status:200,json:async()=>calls.length<=2?result:late};
+  };
+  const views=['cpu','raid'].map(id=>{
+    const ctrl=new AbortController();
+    controller.signal.addEventListener('abort',()=>ctrl.abort());
+    const options={id,signal:ctrl.signal,data:{observed:{system:100,raid:100}},
+      detail(){options.last=privateSnapshot(options)}};
+    options.detail();
+    return options;
+  });
+  await tick();
+  for(const view of views)assert.equal(view.last,result);
+  views[1].data.observed.raid++;
+  views[1].detail();
+  await tick();
+  assert.equal(calls.length,3);
+  assert.equal(calls.at(-1).signal.aborted,false);
+  for(const bus of channels)bus.onmessage({data:'autre'});
+  assert.equal(views[1].last,result);
+  for(const bus of channels)bus.onmessage({data:'logout'});
+  assert.deepEqual(views.map(view=>view.last),[null,null]);
+  assert.equal(calls.at(-1).signal.aborted,true);
+  release(result);
+  await tick();
+  for(const view of views){
+    view.data.observed.system++;
+    view.data.observed.raid++;
+    assert.equal(privateSnapshot(view),null);
+  }
+  assert.equal(calls.length,3);
+  controller.abort();
+  assert.equal(channels.size,0);
+});
+
 test('Le dialogue révoque les détails privés en cas de refus, masquage et fermeture',async t=>{
   const original=globalThis.fetch;
   globalThis.window=new EventTarget();

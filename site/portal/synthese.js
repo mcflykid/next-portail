@@ -2,6 +2,7 @@
 // survit ni au dialogue ni à sa session et n'est jamais recopié dans l'index.
 import {bar,colors,duration,node} from './components.js';
 import {current} from './complications.js';
+import {surDeconnexion} from './cache.js';
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 const measured=(v,limit)=>Number.isFinite(v) && v>=0 && v<=limit;
@@ -95,6 +96,11 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
     const show=()=>{
       if(!document.hidden && state.hidden){state.hidden=false;detail(id);}
     };
+    surDeconnexion(signal,()=>{
+      state.denied=true;
+      clear();
+      if(!state.hidden)detail(id);
+    });
     document.addEventListener('visibilitychange',()=>document.hidden?hide():show(),{signal});
     window.addEventListener('pagehide',hide,{signal});
     window.addEventListener('pageshow',show,{signal});
