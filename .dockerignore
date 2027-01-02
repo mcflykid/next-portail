@@ -250,6 +250,7 @@
 !src/comparisons.rs
 !src/config.rs
 !src/context.rs
+!src/context/probe_key.rs
 !src/context/sonde.rs
 !src/demo-art/101.jpg
 !src/demo-art/102.jpg

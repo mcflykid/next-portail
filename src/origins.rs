@@ -510,6 +510,33 @@ mod tests {
     }
 
     #[test]
+    fn sonde_late_key_is_recaptured_without_restarting() {
+        let mut ctx = configured();
+        let data = tempfile::tempdir().unwrap();
+        ctx.appdata = Some(data.path().into());
+        let capture = |ctx: &Context, ids: &[u64]| {
+            let mut ids = ids.iter();
+            capture_with(ctx, |name| match name {
+                "PORTAL_SMART_COUNT" => Ok(("0".into(), None)),
+                "PORTAL_PROBE_KEY" => {
+                    let ino = *ids.next().ok_or("invalid")?;
+                    Ok(("1bf4".repeat(16), Some((1, ino, 42, 0))))
+                }
+                _ => Err("unavailable"),
+            })
+        };
+        ctx.inputs = Some(Arc::new(capture(&ctx, &[])));
+        assert!(ctx.sonde_configured() && ctx.env("PORTAL_PROBE_KEY").is_err());
+        let absent = token(&ctx, &[7; 32], "system").unwrap();
+        ctx.inputs = Some(Arc::new(capture(&ctx, &[2, 2])));
+        assert!(ctx.env("PORTAL_PROBE_KEY").is_ok());
+        assert!(token(&ctx, &[7; 32], "system").unwrap() != absent);
+        ctx.inputs = Some(Arc::new(capture(&ctx, &[2, 3])));
+        assert!(ctx.env("PORTAL_PROBE_KEY").is_err());
+        assert!(token(&ctx, &[7; 32], "system").unwrap() == absent);
+    }
+
+    #[test]
     fn sonde_scope_rotates_cpu_ram_and_configured_volumes() {
         let mut ctx = configured();
         let data = tempfile::tempdir().unwrap();

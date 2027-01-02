@@ -1,3 +1,4 @@
+mod probe_key;
 mod sonde;
 use crate::{Result, cache::Cache};
 use serde_json::Value;
@@ -210,42 +211,17 @@ impl Context {
         if let Some(path) = std::env::var_os(format!("{key}_FILE"))
             && !path.is_empty()
         {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            use std::os::unix::fs::MetadataExt;
             let path = std::path::Path::new(&path);
-            if path.parent() != Some(std::path::Path::new("/run/secrets")) {
-                return Err("invalid");
-            }
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-                .open(path)
-                .map_err(|_| "invalid")?;
-            let before = file.metadata().map_err(|_| "invalid")?;
-            if !before.is_file() || before.len() > 65536 {
-                return Err("invalid");
-            }
-            let mut data = Vec::new();
-            (&file)
-                .take(65537)
-                .read_to_end(&mut data)
-                .map_err(|_| "invalid")?;
-            if data.len() as u64 != before.len()
-                || !path.symlink_metadata().is_ok_and(|m| {
-                    m.is_file()
-                        && m.dev() == before.dev()
-                        && crate::files::identity(&m) == crate::files::identity(&before)
-                })
-            {
-                return Err("invalid");
-            }
-            let secret = std::str::from_utf8(&data)
-                .map_err(|_| "invalid")?
-                .trim_end_matches(['\r', '\n']);
-            if secret.is_empty() {
-                return Err("invalid");
-            }
+            let (secret, before) =
+                if key == "PORTAL_PROBE_KEY" && path.as_os_str() == probe_key::KEY {
+                    probe_key::Volume::installed(true).and_then(|v| v.read())
+                } else {
+                    probe_key::secret(path)
+                }
+                .ok_or("invalid")?;
             let (ino, changed, nanos) = crate::files::identity(&before);
-            return Ok((secret.into(), Some((before.dev(), ino, changed, nanos))));
+            return Ok((secret, Some((before.dev(), ino, changed, nanos))));
         }
         std::env::var(key)
             .ok()

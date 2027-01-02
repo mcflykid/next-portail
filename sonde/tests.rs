@@ -4,6 +4,164 @@ use serde_json::json;
 use wire::{Health, MAX_FRAME};
 
 #[test]
+fn pairing_publishes_once_and_health_only_reads() {
+    use std::{
+        ffi::OsStr,
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt},
+    };
+    let root = env::temp_dir().join(format!("np-key-{}-{}", std::process::id(), now()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let path = root.join("key");
+    let m = root.metadata().unwrap();
+    let open = || probe_key::Volume::open(&root, (m.uid(), m.gid()), false);
+    let load = |create| pairing::load(None, None, true, create, open);
+    assert!(pairing::load(None, None, false, true, open).is_none());
+    let explicit = "1bf4".repeat(16);
+    let token = Some(OsStr::new(&explicit));
+    assert!(pairing::load(token, None, true, true, open).is_some());
+    assert!(pairing::load(token, Some(OsStr::new("/invalid")), true, true, open).is_none());
+    for bad in ["", "bad"] {
+        assert!(pairing::load(Some(OsStr::new(bad)), None, true, true, open).is_none());
+        assert!(pairing::load(None, Some(OsStr::new(bad)), true, true, open).is_none());
+    }
+    assert!(load(false).is_none() && !path.exists());
+    let barrier = std::sync::Barrier::new(6);
+    let keys = thread::scope(|scope| {
+        let workers = (0..6)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    load(true).expect("démarrage concurrent")
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let proof = keys[0]
+        .proof(Feed::Host, &[3; 32], None)
+        .finalize()
+        .into_bytes();
+    for key in keys {
+        assert!(
+            key.proof(Feed::Host, &[3; 32], None)
+                .verify_slice(&proof)
+                .is_ok()
+        );
+    }
+    let metadata = path.metadata().unwrap();
+    assert_eq!(metadata.len(), 64);
+    assert_eq!(metadata.mode() & 0o7777, 0o600);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    assert!(probe_key::Volume::open(&root, (m.uid(), m.gid()), true).is_none());
+    let selected =
+        pairing::load(token, Some(OsStr::new(probe_key::KEY)), true, true, open).unwrap();
+    assert!(
+        selected
+            .proof(Feed::Host, &[3; 32], None)
+            .verify_slice(&proof)
+            .is_ok()
+    );
+    assert!(load(false).is_some() && load(true).is_some());
+    assert_eq!(path.metadata().unwrap().ino(), metadata.ino());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pairing_never_replaces_invalid_or_exposed_files() {
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
+    };
+    let root = env::temp_dir().join(format!("np-invalid-key-{}-{}", std::process::id(), now()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let path = root.join("key");
+    let m = root.metadata().unwrap();
+    let owner = (m.uid(), m.gid());
+    let open = || probe_key::Volume::open(&root, owner, false);
+    let load = || pairing::load(None, None, true, true, open);
+    assert!(probe_key::Volume::open(&root, (owner.0 ^ 1, owner.1), false).is_none());
+    assert!(probe_key::Volume::open(&root, (owner.0, owner.1 ^ 1), false).is_none());
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(load().is_none() && !path.exists());
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let alias = root.join("alias");
+    symlink(&root, &alias).unwrap();
+    assert!(probe_key::Volume::open(&alias, owner, false).is_none());
+    fs::remove_file(&alias).unwrap();
+    let token = "1bf4".repeat(16);
+    for bad in [
+        String::new(),
+        "0".repeat(64),
+        "X".repeat(64),
+        token.repeat(1024),
+    ] {
+        fs::write(&path, &bad).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let inode = path.metadata().unwrap().ino();
+        assert!(load().is_none() && path.metadata().unwrap().ino() == inode);
+    }
+    fs::write(&path, token).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(load().is_none());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    assert!(load().is_none());
+    fs::remove_file(&path).unwrap();
+    symlink(&alias, &path).unwrap();
+    assert!(load().is_none() && path.is_symlink());
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(load().is_none() && path.is_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pairing_pins_the_directory_before_reading_the_key() {
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    };
+    let root = env::temp_dir().join(format!("np-swap-key-{}-{}", std::process::id(), now()));
+    let private = |p: &std::path::Path| fs::DirBuilder::new().mode(0o700).create(p).unwrap();
+    private(&root);
+    let path = root.join("volume");
+    private(&path);
+    let m = path.metadata().unwrap();
+    let volume = probe_key::Volume::open(&path, (m.uid(), m.gid()), false).unwrap();
+    fs::rename(&path, root.join("previous")).unwrap();
+    private(&path);
+    fs::write(path.join("key"), "1bf4".repeat(16)).unwrap();
+    fs::set_permissions(path.join("key"), fs::Permissions::from_mode(0o600)).unwrap();
+    let refused = volume.read().is_none();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(refused);
+}
+
+#[test]
+fn pairing_health_requires_a_current_authenticated_local_snapshot() {
+    let key = Key::parse(&"1bf4".repeat(16)).unwrap();
+    let nonce = [2; 32];
+    let mut challenge = [0; 64];
+    challenge[..32].copy_from_slice(&nonce);
+    challenge[32..].copy_from_slice(&key.proof(Feed::Host, &nonce, None).finalize().into_bytes());
+    let body = br#"{"version":2,"checked":101,"disks":[],"system":{"at":101,"cores":[],"swap":[null,null]}}"#;
+    let mut reply = answer(&key, Feed::Host, &challenge, body).unwrap();
+    let check = |bytes: &[u8], time| pairing::check(bytes, &key, &nonce, 0, || time).is_some();
+    assert!(check(&reply, 101) && check(&reply, 115));
+    assert!(!check(&reply, 116) && !check(&reply, 100));
+    assert!(!check(&reply[..34], 101));
+    assert!(!check(&[255; 34], 101));
+    assert!(pairing::check(&reply[..], &key, &nonce, 1, || 101).is_none());
+    assert!(pairing::check(&reply[..], &key, &[4; 32], 0, || 101).is_none());
+    reply[3] ^= 1;
+    assert!(!check(&reply, 101));
+}
+
+#[test]
 fn acquisition_flags_reject_unknown_values_instead_of_disabling_a_source() {
     use std::{env::VarError, ffi::OsString, os::unix::ffi::OsStringExt};
     assert_eq!(acquisition_flag(Err(VarError::NotPresent)), Some(false));

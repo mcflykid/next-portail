@@ -5,8 +5,11 @@ mod disks;
 mod smart_wire;
 use smart_wire as wire;
 mod host;
+mod pairing;
 #[path = "../src/monitoring/physical.rs"]
 mod physical;
+#[path = "../src/context/probe_key.rs"]
+mod probe_key;
 mod storage;
 mod system;
 use hmac::Mac;
@@ -223,14 +226,18 @@ fn acquisition_flag(value: Result<String, env::VarError>) -> Option<bool> {
 }
 
 fn run() -> Option<()> {
-    if !cfg!(target_os = "linux") || env::args_os().len() != 1 {
+    if !cfg!(target_os = "linux") {
         return None;
     }
-    let key = Key::parse(&env::var("PORTAL_PROBE_KEY").ok()?)?;
     let count = wire::count(&env::var("PORTAL_SMART_COUNT").ok()?)?;
+    let mut args = env::args_os().skip(1);
+    if let Some(flag) = args.next() {
+        return (flag == "--health" && args.next().is_none()).then(|| pairing::health(count))?;
+    }
     let list = disks::devices(&env::var("PORTAL_SMART_DEVICES").unwrap_or_default(), count)?;
     let md = acquisition_flag(env::var("PORTAL_MD"))?;
     let collect_containers = acquisition_flag(env::var("PORTAL_PROBE_DOCKER"))?;
+    let key = pairing::key(true)?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT)).ok()?;
     let cache = Arc::new(RwLock::new(Vec::new()));
     let slow = Arc::new(RwLock::new(Readings::default()));
