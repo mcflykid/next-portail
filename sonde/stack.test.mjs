@@ -20,6 +20,23 @@ function config(t,files,vars={}){
 const fixture={PORTAL_PROBE_KEY:'012a'.repeat(16),
   PORTAL_SONDE_IMAGE:'example.invalid/local/sonde@sha256:'+'4'.repeat(64),
   PORTAL_SMART_DEVICES:'sat:wwn-5000001000000002,sat:wwn-5000001000000003'};
+test('la pile ne transmet plus les anciens accès Beszel et garde le raccourci facultatif',t=>{
+  const legacy={NEXT_BESZEL_URL:'https://example.invalid/',BESZEL_PASSWORD:'fictif',BESZEL_USERNAME:'fictif',
+    BESZEL_SYSTEM_ID:'fixture',BESZEL_VOLUME:'fixture',NEXT_LINK_BESZEL:'https://example.invalid/shortcut'};
+  const result=config(t,['compose.sonde.yaml'],{...fixture,...legacy});
+  assert.equal(result.status,0);
+  const stack=JSON.parse(result.stdout).services;
+  assert.equal(stack['next-portail'].environment.NEXT_LINK_BESZEL,legacy.NEXT_LINK_BESZEL);
+  for(const name of Object.keys(legacy).filter(k=>k!=='NEXT_LINK_BESZEL')){
+    for(const service of Object.values(stack))assert(!Object.hasOwn(service.environment,name),name);
+    assert(!readFileSync(new URL('.env.example',root),'utf8').includes(name+'='));
+  }
+  for(const name of ['cpu','ram','storage','raid']){
+    const m=JSON.parse(readFileSync(new URL('site/modules/'+name+'/module.json',root)));
+    assert.deepEqual(m.requires[m.sources[0]],[]);
+  }
+});
+
 test('profil explicite, aucun droit matériel du portail ni voie d’administration',t=>{
   const base=config(t,[]);
   assert.equal(base.status,0);

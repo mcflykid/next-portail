@@ -212,10 +212,9 @@ function variables(id, spec, owner, source) {
     names.add('NEXT_LINK_' + suffix(id));
   }
   if (source.refreshSeconds && source.sources?.length) names.add('NEXT_REFRESH_' + suffix(owner));
-  if (names.has('NEXT_BESZEL_URL')) names.add('BESZEL_SYSTEM_ID');
   const options = {
     airvpn: ['GLUETUN_CONTAINER'], clock: ['TZ'], raid: ['PORTAL_MD'],
-    storage: ['BESZEL_VOLUME'], weather: ['TZ', 'WEATHER_DAYS']
+    weather: ['TZ', 'WEATHER_DAYS']
   };
   for (const key of options[id] || []) names.add(key);
   for (const service of ['radarr', 'sonarr']) {

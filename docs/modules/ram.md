@@ -16,13 +16,13 @@ L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gest
 
 ## Accès et données
 
-La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, la mesure native reste disponible sans compte Beszel si les compteurs sont accessibles. La mémoire utilisée correspond à la mémoire totale moins celle disponible dans `/proc/meminfo`. Les séries de cache et de swap dépendent des champs fournis par le noyau.
+La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, [Next Sonde](../sonde.md) est nécessaire pour lire les compteurs de l’hôte. La mémoire utilisée correspond à la mémoire totale moins celle disponible dans `/proc/meminfo`. Les séries de cache et de swap dépendent des champs fournis par le noyau.
 
-CPU et RAM utilisent un même relevé du noyau Linux visible. La cadence est la plus courte des deux, avec 5 s par défaut et au minimum. La portée hôte doit être confirmée sur l’installation.
+CPU et RAM utilisent le même relevé de Next Sonde. Le Portail applique la plus courte des deux cadences, avec un minimum de 5 s. Les compteurs expirent après 15 s. Le capteur de température suit sa propre cadence.
 
 Le pourcentage libre vaut 100 % moins la part utilisée. Si le relevé récent ne fournit aucune valeur fiable, la grille affiche « Inconnu ».
 
-Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. La collecte native de ce cadran ne requiert aucune de ces variables. `NEXT_REFRESH_RAM` initialise sa cadence. Une mesure absente reste indisponible.
+`NEXT_REFRESH_RAM` initialise sa cadence. Une mesure absente reste indisponible.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

@@ -95,7 +95,7 @@ Sur les cartes qui le proposent, **⋯** (« Voir plus ») ouvre un panneau lat�
 
 En mode réseau géré, la tuile commune CPU et RAM et la tuile Stockage restent présentes même sans mesure. Ajoutez une entrée `- {id: raid, categorie: accueil}` dans `modules` pour [déclarer la grappe](modules/raid.md). Choisissez une catégorie existante. Sa détection matérielle seule ne crée aucune tuile. En cas de perte d’accès, gardez la déclaration pour suivre l’incident. Sans cette entrée, la grille et le bilan omettent le RAID.
 
-Le [profil facultatif Next Sonde](sonde.md) est prévu pour les capteurs et les disques explicitement autorisés. Son accès au matériel doit être qualifié avant activation. Le tableau privé **S.M.A.R.T.** présente les disques lorsque la grappe est déclarée ou que la Sonde fournit des disques. Sélectionnez une ligne pour voir son détail. L’état synchronisé du RAID ne garantit pas la santé des disques. Sur un petit écran, faites défiler le tableau horizontalement pour lire les dernières colonnes.
+Le [profil Next Sonde](sonde.md) est facultatif pour utiliser le Portail. Activez-le pour mesurer la machine, les volumes, la grappe déclarée et les disques explicitement autorisés. Sans ce profil, les mesures système restent indisponibles. Beszel peut rester un raccourci indépendant. Son accès au matériel doit être qualifié avant activation. Le tableau privé **S.M.A.R.T.** présente les disques lorsque la grappe est déclarée ou que la Sonde fournit des disques. Sélectionnez une ligne pour voir son détail. L’état synchronisé du RAID ne garantit pas la santé des disques. Sur un petit écran, faites défiler le tableau horizontalement pour lire les dernières colonnes.
 
 ## Activer les modules
 
@@ -287,7 +287,7 @@ Monitoring démarre avec sa propre base `monitoring.sqlite3` dans AppData, sans 
 
 [AirVPN](modules/airvpn.md) et [Dockhand](modules/dockhand.md) partagent un inventaire. Avec Dockhand actif, la page privée réutilise cette lecture pour présenter au maximum 128 conteneurs. Les colonnes manquantes restent inconnues. Le relais actuel ne fournit ni charge CPU, ni mémoire, ni trafic par conteneur. Les noms, images et ports restent hors du JSON public et de l’historique. Si vous disposez d’un relais privé nommé `proxy-portail`, joignable depuis le conteneur, autorisez uniquement `GET /containers/json?all=1`. `NEXT_DOCKER_URL` accepte ce nom exact en HTTP(S), avec un port éventuel, sans chemin ni requête. Sinon, laissez la variable vide. Le reste du portail fonctionne sans relais.
 
-Ne montez ni socket Docker ni périphérique brut dans le service Next Portail. Pour le [RAID](modules/raid.md), `PORTAL_MD=1` autorise seulement les métadonnées Linux déjà visibles. Une synchronisation réussie ne suffit pas à confirmer la santé SMART.
+Ne montez ni socket Docker ni périphérique brut dans le service Next Portail. Pour le [RAID](modules/raid.md), `PORTAL_MD=1` permet à Next Sonde de lire les seules métadonnées Linux déjà visibles. Une synchronisation réussie ne suffit pas à confirmer la santé SMART.
 
 ## Mise à jour
 

@@ -237,7 +237,7 @@ for (const [title, id, from, to, reason] of [
   ['guide absent', 'github', '[Guide](../guide.md)', '', /lien attendu/],
   ['champ de lien absent', 'github', '`lien`', '`adresse`', /champ lien/],
   ['perte du retour vers les modules', 'github', '../../README.md#modules', '../../README.md', /lien attendu/],
-  ['variable d’accès', 'cpu', 'BESZEL_USERNAME', 'BESZEL_PASSWORD', /BESZEL_USERNAME/],
+  ['variable d’accès', 'dsm', 'DSM_USER_API', 'DSM_PASSWORD_API', /DSM_USER_API/],
   ['période du cadran', 'cpu', 'NEXT_REFRESH_CPU', 'NEXT_REFRESH_RAM', /NEXT_REFRESH_CPU/],
   ['période partagée', 'deemix', 'NEXT_REFRESH_ADDITIONS', 'NEXT_REFRESH_PLEX', /NEXT_REFRESH_ADDITIONS/],
   ['source Plex partagée', 'radarr', 'PLEX_API', 'BOOKORBIT_API', /PLEX_API/],

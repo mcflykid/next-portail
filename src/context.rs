@@ -15,6 +15,32 @@ pub(crate) type Input = (String, Option<(u64, u64, i64, i64)>);
 type Handler = dyn Fn(&str, &str) -> Result<Vec<u8>> + Send + Sync;
 
 #[test]
+fn legacy_beszel_is_simulation_only() {
+    let mut ctx = Context::network();
+    // Schéma volontairement impossible, même avant le contrôle d'accès.
+    ctx.inputs = Some(Arc::new(
+        [("NEXT_BESZEL_URL", Ok("fixture-invalid:".to_owned()))].into(),
+    ));
+    assert_eq!(ctx.address("beszel", "/api"), Err("invalid"));
+    assert_eq!(ctx.api("beszel", "/api"), Err("invalid"));
+    assert_eq!(
+        ctx.post(
+            "beszel",
+            "/api/collections/users/auth-with-password",
+            Value::Null
+        ),
+        Err("invalid")
+    );
+    for key in ["volumes", "system"] {
+        let (_, names) = crate::modules::SOURCE_INPUTS
+            .iter()
+            .find(|row| row.0 == key)
+            .unwrap();
+        assert!(names.is_empty());
+    }
+}
+
+#[test]
 fn docker_only_reads_the_container_summary() {
     let ctx = Context::mock(0, |_, _| Ok(b"[]".to_vec()));
     let summary = "/containers/json?all=1";
@@ -301,6 +327,9 @@ impl Context {
     ) -> Result<Vec<u8>> {
         // Valider avant toute conversion en nom de variable d’environnement.
         // Un alias de casse ne doit jamais pouvoir contourner la règle du relais.
+        if service == "beszel" && !self.simulated() {
+            return Err("invalid");
+        }
         if !matches!(
             service,
             "airvpn"

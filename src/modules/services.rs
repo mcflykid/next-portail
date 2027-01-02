@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 impl Context {
     pub(crate) fn address(&self, service: &str, path: &str) -> Result<String> {
         let base = match service {
+            "beszel" => return Err("invalid"),
             "weather" => {
                 return Ok(self
                     .env("METEO_URL")?
@@ -29,7 +30,8 @@ impl Context {
     pub fn post(&self, service: &str, path: &str, body: Value) -> Result<Value> {
         let token = match service {
             "bookorbit" => Some(self.env("BOOKORBIT_API")?),
-            "airvpn" | "beszel" => None,
+            "airvpn" => None,
+            "beszel" if self.simulated() => None,
             _ => return Err("invalid"),
         };
         let headers: Vec<_> = token
@@ -53,13 +55,16 @@ impl Context {
                 format!("Bearer {}", self.env("SEEDBOX_API")?),
             ),
             "plex" => ("X-Plex-Token", self.env("PLEX_API")?),
-            "beszel" => {
+            // Les scénarios de démonstration conservent leurs réponses locales.
+            "beszel" if self.simulated() => {
                 let token = match self.cache_get("beszel_token") {
                     Some(v) => v,
                     None => {
-                        let login=self.post("beszel","/api/collections/users/auth-with-password",json!({
-                            "identity":self.env("BESZEL_USERNAME")?,"password":self.env("BESZEL_PASSWORD")?
-                        }))?;
+                        let login = self.post(
+                            "beszel",
+                            "/api/collections/users/auth-with-password",
+                            json!({}),
+                        )?;
                         let token = json!(string(&login["token"])?);
                         self.cache_put("beszel_token", token.clone(), 3600);
                         token

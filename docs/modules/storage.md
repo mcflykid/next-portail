@@ -16,15 +16,13 @@ L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gest
 
 ## Accès et données
 
-La session de Réglages est nécessaire pour lire les mesures privées. Les montages locaux sont vérifiés individuellement. Une racine de type overlay ou un montage absent restent indisponibles. Pour les volumes de l’hôte, déclarez les rôles et les libellés de [Next Sonde](../sonde.md#volumes-hôte-optionnels). Par exemple, `volumes: {root: Système, data: Archives}` affiche ces deux volumes. Sans leurs témoins valides, le portail conserve les libellés et indique les mesures absentes.
+La session de Réglages est nécessaire pour lire les mesures privées. Next Sonde vérifie chaque montage déclaré. Une racine de type overlay ou un montage absent restent indisponibles. Pour les volumes de l’hôte, déclarez les rôles et les libellés de [Next Sonde](../sonde.md#volumes-hôte-optionnels). Par exemple, `volumes: {root: Système, data: Archives}` affiche ces deux volumes. Sans leurs témoins valides, le portail conserve les libellés et indique les mesures absentes.
 
 Sans grappe déclarée, la page privée **Stockage** présente aussi la santé des disques explicitement confiés à Next Sonde. Ces emplacements sont indépendants des points de montage. Cette lecture réutilise le relevé de la sonde, sans activer de tuile ni d’alerte RAID. Avec une grappe déclarée, consultez **RAID** pour ce tableau.
 
 La collecte commune au RAID et au stockage suit la période la plus courte, 30 s par défaut, 15 s au minimum. La variable initiale est `NEXT_REFRESH_STORAGE`.
 
-La racine du conteneur et `/appdata` sont regroupées quand elles partagent le même système de fichiers. Les E/S se rapportent au périphérique identifié pour les données du portail. La ligne Hôte reste indisponible sans mesure dédiée.
-
-Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. `BESZEL_VOLUME` désignait le volume distant. La lecture native des montages locaux ne requiert aucune de ces variables.
+Lorsque deux témoins correspondent au même système de fichiers, la Sonde évite de compter deux fois la même occupation. Le Portail ne substitue jamais le stockage de son conteneur à celui de l’hôte.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

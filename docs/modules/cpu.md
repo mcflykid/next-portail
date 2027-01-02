@@ -16,13 +16,13 @@ L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gest
 
 ## Accès et données
 
-La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, la mesure native reste disponible sans compte Beszel si les compteurs sont accessibles. Le calcul utilise les variations des compteurs Linux. Il exclut le repos et l’attente des E/S. Après un redémarrage ou une remise à zéro, il faut deux relevés compatibles.
+La session de Réglages est nécessaire pour lire les mesures privées. En mode géré, [Next Sonde](../sonde.md) est nécessaire pour lire les compteurs de l’hôte. Le calcul utilise les variations des compteurs Linux. Il exclut le repos et l’attente des E/S. Après un redémarrage ou une remise à zéro, il faut deux relevés compatibles.
 
-CPU et RAM utilisent un même relevé du noyau Linux visible. La cadence est la plus courte des deux, avec 5 s par défaut et au minimum. La portée hôte doit être confirmée sur l’installation.
+CPU et RAM utilisent le même relevé de Next Sonde. Le Portail applique la plus courte des deux cadences, avec un minimum de 5 s. Les compteurs expirent après 15 s. Le capteur de température suit sa propre cadence.
 
 La température dépend du capteur Linux `coretemp`, paquet 0. Sans ce capteur, la charge reste consultable. La page privée présente aussi la charge moyenne, les états CPU et jusqu’à 32 cœurs logiques. Avec Next Sonde, elle indique le dernier démarrage estimé, les températures et les vitesses de ventilateurs lorsque ces données sont accessibles. Une lecture refusée est signalée à part.
 
-Dans l’ancien parcours Beszel, les accès passaient par `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID`. La collecte native de ce cadran ne requiert aucune de ces variables. `NEXT_REFRESH_CPU` initialise sa cadence. Une mesure absente reste indisponible.
+`NEXT_REFRESH_CPU` initialise sa cadence. Une mesure absente reste indisponible.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 

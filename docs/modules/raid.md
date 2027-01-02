@@ -20,11 +20,11 @@ La session de Réglages est nécessaire pour lire les mesures privées. Seule l�
 
 La collecte commune au RAID et au stockage suit la période la plus courte, 30 s par défaut, 15 s au minimum. La variable initiale est `NEXT_REFRESH_RAID`.
 
-`PORTAL_MD=1` dans `.env` permet la lecture des métadonnées déjà visibles dans `/sys/block`. Sans accès ou en présence de plusieurs grappes, le portail ne peut pas identifier une grappe unique et affiche un état inconnu. Ne donnez aucun accès aux périphériques bruts.
+`PORTAL_MD=1` dans `.env` autorise [Next Sonde](../sonde.md) à effectuer la lecture des métadonnées déjà visibles dans `/sys/block`. Sans accès ou en présence de plusieurs grappes, le portail ne peut pas identifier une grappe unique et affiche un état inconnu. Ne donnez aucun accès aux périphériques bruts.
 
 La page privée indique séparément la dernière mesure SMART disponible. Un disque en veille ou une lecture omise conservent un état indéterminé. Ces tentatives ne confirment ni une panne ni une guérison.
 
-Sans source SMART native activée, la lecture SMART transitoire nécessite l’accès existant à `smart_devices`, `NEXT_BESZEL_URL`, `BESZEL_USERNAME`, `BESZEL_PASSWORD` et `BESZEL_SYSTEM_ID` explicite. Une erreur SMART récente reste signalée même si le RAID est inconnu. Une synchronisation réussie ne valide pas SMART.
+Sans appareil explicitement confié à la Sonde, la santé SMART reste inconnue. Une erreur SMART récente reste signalée même si le RAID est inconnu. Une synchronisation réussie ne valide pas SMART.
 
 Ce cadran ne prend pas de champ `lien`. Pour rejoindre un site, ajoutez un [raccourci distinct](../guide.md#personnaliser-la-grille).
 
