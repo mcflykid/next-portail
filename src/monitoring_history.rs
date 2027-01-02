@@ -290,18 +290,30 @@ impl History {
         // longues périodes, vérifier la 4 097e ligne dans les index avant de
         // construire un vecteur détaillé qui serait aussitôt écarté.
         const MAX_RAW: i64 = (RAW_WINDOW + HOUR) / MIN_INTERVAL;
-        if end - start > (MAX_ROWS as i64 - MAX_RAW) * HOUR
-            && self.0.query_row(
+        if end - start > (MAX_ROWS as i64 - MAX_RAW) * HOUR {
+            // Les mesures assemblées sur la carte mémoire doivent garder la
+            // même résolution, y compris si un compteur est apparu plus tard.
+            let group: &[&str] = match series {
+                "ram.used" | "ram.cache" | "ram.buffers" => {
+                    &["ram.used", "ram.cache", "ram.buffers"]
+                }
+                "ram.swap_in" | "ram.swap_out" => &["ram.swap_in", "ram.swap_out"],
+                _ => std::slice::from_ref(&series),
+            };
+            let mut size = self.0.prepare(
                 "SELECT EXISTS(
                     SELECT 1 FROM points WHERE series = ?1 AND ts >= ?2 AND ts < ?3
                     UNION ALL
                     SELECT 1 FROM hours WHERE series = ?1 AND ts >= ?2 AND ts <= ?3 - 3600
                     LIMIT 1 OFFSET ?4)",
-                params![series, start, end, MAX_ROWS as i64],
-                |row| row.get::<_, bool>(0),
-            )?
-        {
-            return self.query_points(series, start, end, true);
+            )?;
+            for key in group {
+                if size.query_row(params![key, start, end, MAX_ROWS as i64], |row| {
+                    row.get::<_, bool>(0)
+                })? {
+                    return self.query_points(series, start, end, true);
+                }
+            }
         }
         // Un autre cycle a pu écrire depuis le test, ou l’entretien être retardé.
         let points = self.query_points(series, start, end, false)?;
@@ -640,6 +652,66 @@ mod tests {
                 .unwrap();
             assert_eq!(count, 0);
         }
+    }
+
+    #[test]
+    fn memory_layers_keep_the_same_recent_hours_after_a_new_series_appears() {
+        let history = History::open(Path::new(":memory:")).unwrap();
+        let end = BASE + RETENTION;
+        let raw = end - RAW_WINDOW;
+        history
+            .0
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1391)
+             INSERT INTO hours SELECT 'ram.used', ?1+i*3600, 7,7,420,60 FROM n",
+                [BASE],
+            )
+            .unwrap();
+        history
+            .0
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<2879)
+             INSERT INTO points SELECT 'ram.used', ?1+i*60, 7 FROM n
+             UNION ALL SELECT 'ram.cache', ?1+i*60, 2 FROM n
+             UNION ALL SELECT 'ram.buffers', ?1+i*60, i%60 FROM n WHERE i/60 IN (45,47)",
+                [raw],
+            )
+            .unwrap();
+        let read = |key, start| history.read(key, end - 1, start, end).unwrap();
+        let boundary = BASE + 176 * HOUR;
+        assert_eq!(read("ram.used", boundary).len(), MAX_ROWS);
+        assert_eq!(read("ram.buffers", boundary).len(), 120);
+        for key in ["ram.used", "ram.cache", "ram.buffers"] {
+            let points = read(key, BASE);
+            let last = points.last().unwrap();
+            assert_eq!(
+                (last.at, last.width, last.samples),
+                (end - HOUR, HOUR, 60),
+                "{key}"
+            );
+        }
+        let buffers = read("ram.buffers", BASE);
+        assert_eq!(buffers.len(), 2);
+        assert_eq!(buffers[0].at, end - 3 * HOUR);
+        assert_eq!(
+            (buffers[1].minimum, buffers[1].maximum, buffers[1].mean()),
+            (0., 59., 29.5)
+        );
+        // Une autre pile évolue indépendamment de la mémoire.
+        history
+            .0
+            .execute("INSERT INTO points VALUES ('ram.swap_out', ?1, 0)", [raw])
+            .unwrap();
+        assert_eq!(read("ram.swap_out", BASE)[0].width, 0);
+        history
+            .0
+            .execute_batch(
+                "UPDATE points SET series='ram.swap_in' WHERE series='ram.used';
+             UPDATE hours SET series='ram.swap_in' WHERE series='ram.used';",
+            )
+            .unwrap();
+        assert_eq!(read("ram.swap_out", BASE)[0].width, HOUR);
+        assert_eq!(read("ram.buffers", BASE).len(), 120);
     }
 
     #[test]
