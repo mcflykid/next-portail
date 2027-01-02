@@ -41,7 +41,7 @@ svg{display:block;width:100%;height:auto;touch-action:pan-y}
 text{font-size:12px;fill:var(--hint)}
 .plot output{position:absolute;top:.3rem;right:.4rem;max-width:90%;background:var(--card);border:1px solid var(--line);border-radius:.4rem;padding:.35rem .6rem;pointer-events:none;font-size:.87rem}
 .cursor{display:block;margin-top:.8rem;color:var(--hint)}
-input[type=range]{display:block;width:100%;height:2rem;margin:0;accent-color:var(--series)}
+input[type=range]{display:block;width:100%;height:2rem;margin:.5rem 0;accent-color:var(--series)}
 #reading{font-variant-numeric:tabular-nums;min-height:2em}
 .table-wrap{overflow:auto;max-height:22rem;margin:.5rem 0}
 table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:.93rem}
