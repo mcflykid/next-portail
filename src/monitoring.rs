@@ -480,6 +480,71 @@ mod tests {
     }
 
     #[test]
+    fn history_holds_the_allowed_host_after_a_change_of_mount_profile() {
+        let mut db = History::open(Path::new(":memory:")).unwrap();
+        let mut keys = Vec::new();
+        let mut family = |group: &str, name: &str| {
+            let api = group.strip_prefix("host.").unwrap_or(group);
+            assert!(allowed(api, name), "{group}.{name}");
+            keys.push(format!("{group}.{name}"));
+        };
+        for (group, names) in [
+            (
+                "cpu",
+                "user nice system idle iowait irq softirq steal busy temperature uptime load1 load5 load15",
+            ),
+            (
+                "ram",
+                "percent used free total cache buffers swap swap_total swap_in swap_out",
+            ),
+            (
+                "network",
+                "rx tx rx_bytes tx_bytes rx_errors tx_errors rx_dropped tx_dropped",
+            ),
+            ("docker", "running total"),
+            ("raid", "synced progress"),
+        ] {
+            for name in names.split_whitespace() {
+                family(group, name);
+            }
+        }
+        for n in 0..32 {
+            family("cpu", &format!("core{n}"));
+        }
+        for role in crate::smart_wire::VOLUMES {
+            for kind in ["", "_used", "_free", "_total", "_inodes", "_inodes_total"] {
+                let name = format!("{role}{kind}");
+                family("host.storage", &name);
+                if role != "data" {
+                    family("storage", &name);
+                }
+            }
+        }
+        for field in "read write iops queue io_ms busy latency read_time write_time read_wait write_wait read_bytes write_bytes".split_whitespace(){
+            family("storage",field);
+            family("raid",field);
+            for role in crate::smart_wire::VOLUMES{family("host.storage",&format!("{role}_{field}"));}
+        }
+        let mut accepted = 0;
+        for chunk in keys.chunks(32) {
+            let samples = chunk
+                .iter()
+                .map(|series| Sample {
+                    series,
+                    at: 400,
+                    value: 1.,
+                })
+                .collect::<Vec<_>>();
+            accepted += db.record(400, &samples).unwrap();
+        }
+        assert_eq!(accepted, keys.len());
+        assert_eq!(accepted, 163);
+        assert!(
+            accepted + crate::smart_wire::CHANNEL_LIMIT <= crate::monitoring_history::MAX_SERIES
+        );
+    }
+
+    #[test]
     fn monitoring_ingests_once_after_acceptance_without_exposing_or_replaying_frames() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::mock(200, |_, _| panic!("réseau interdit"));

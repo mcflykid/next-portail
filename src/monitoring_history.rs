@@ -8,7 +8,10 @@ const APPLICATION: i64 = 0x4e504d31;
 const HOUR: i64 = 3600;
 const RAW_WINDOW: i64 = 48 * HOUR;
 pub const RETENTION: i64 = 60 * 24 * HOUR;
-pub const MAX_SERIES: usize = 128;
+// Les 32 cœurs, trois volumes, RAID et l’autre profil de montages
+// encore retenu représentent 163 séries. Réserver les capteurs sans
+// augmenter le nombre de points lisibles ni la durée de conservation.
+pub const MAX_SERIES: usize = 192;
 pub const MAX_ROWS: usize = 4096;
 const MIN_INTERVAL: i64 = 60;
 
