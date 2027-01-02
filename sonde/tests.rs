@@ -419,6 +419,40 @@ fn tcp_uses_only_two_readonly_host_summaries_or_nothing() {
 }
 
 #[test]
+fn sensors_hotplug_preserves_the_neighbouring_package() {
+    use std::{fs, os::unix::fs::symlink};
+    use wire::{Issue, Kind};
+    let root = env::temp_dir().join(format!(
+        "next-sonde-hotplug-{}-{}",
+        std::process::id(),
+        now()
+    ));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join("sys/class/hwmon");
+    fs::create_dir_all(&dir).unwrap();
+    symlink("removed", dir.join("hwmon4")).unwrap();
+    let absent = host::collect(&root, 1800).sensors;
+    let cpu = dir.join("hwmon0");
+    fs::create_dir(&cpu).unwrap();
+    fs::write(cpu.join("name"), "coretemp").unwrap();
+    fs::write(cpu.join("temp1_label"), "Package id 0").unwrap();
+    fs::write(cpu.join("temp1_input"), "43800").unwrap();
+    let partial = host::collect(&root, 1830).sensors;
+    fs::create_dir(dir.join("removed")).unwrap();
+    fs::write(dir.join("removed/temp1_input"), "31000").unwrap();
+    let back = host::collect(&root, 1860).sensors;
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(absent, Err(Issue::Missing));
+    let found = partial.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, Kind::Package);
+    assert_eq!(found[0].value, Ok(43800));
+    let found = back.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].value, Ok(31000));
+}
+
+#[test]
 fn sensors_boot_link_and_failures_on_an_isolated_tree() {
     use std::fs;
     use wire::{Issue, Kind, Link};

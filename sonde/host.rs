@@ -12,6 +12,7 @@ fn index(name: &str, prefix: &str) -> Option<u8> {
 
 fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
     let mut found = Vec::new();
+    let mut empty = Issue::Unsupported;
     for (i, chip) in fs::read_dir(root.join("sys/class/hwmon"))
         .map_err(issue)?
         .enumerate()
@@ -24,9 +25,18 @@ fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
             continue;
         };
         let path = chip.path();
+        // Le lien de classe peut disparaître avec son périphérique pendant le relevé.
+        let channels = match fs::read_dir(&path) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                empty = Issue::Missing;
+                continue;
+            }
+            Err(e) => return Err(issue(e)),
+        };
         let package = read(&path.join("name"), 64).is_ok_and(|s| s.trim() == "coretemp")
             && read(&path.join("temp1_label"), 96).is_ok_and(|s| s.trim() == "Package id 0");
-        for (j, entry) in fs::read_dir(&path).map_err(issue)?.enumerate() {
+        for (j, entry) in channels.enumerate() {
             if j >= 512 {
                 return Err(Issue::Unknown);
             }
@@ -74,7 +84,7 @@ fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
     }
     found.sort_by_key(|x| (x.chip, x.kind == Kind::Fan, x.channel));
     if found.is_empty() {
-        Err(Issue::Unsupported)
+        Err(empty)
     } else {
         Ok(found)
     }
