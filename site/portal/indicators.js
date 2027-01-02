@@ -54,9 +54,13 @@ export function renderDials(d,dials,selected,only) {
     const widget=widgets.get(id);
     const button=dials[index];
     if(button.hidden || widget?.refresh) return;
-    const stale=d.stale?.[widget?.readingSource ?? id];
-    button.classList.toggle('stale',!!stale);
-    button.title=stale?'Dernier relevé à '+new Date(stale*1000).toLocaleTimeString('fr-FR',{timeZone:zone}):'';
+    // Alertes calcule son propre titre et sa propre échéance.
+    if(id!=='alerts' || !widget?.dialView){
+      const stale=d.stale?.[widget?.readingSource ?? id];
+      button.classList.toggle('stale',!!stale);
+      const title=stale?'Dernier relevé à '+new Date(stale*1000).toLocaleTimeString('fr-FR',{timeZone:zone}):'';
+      if(button.title!==title)button.title=title;
+    }
     try {
       // L’horloge et l’expiration du rapport ont leur propre cadence.
       if(id==='clock')return widget?.dialView?.({button,calendar:dials.find(n=>n.dataset.key==='date')});

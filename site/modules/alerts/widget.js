@@ -69,13 +69,16 @@ function update(report,refreshView=true) {
   clearTimeout(expiry);
   latest=report;
   const {level,title,unavailable,updatedAt}=report;
-  dial.dataset.level=level;
+  if(dial.dataset.level!==level)dial.dataset.level=level;
   dial.classList.remove('stale');
   dial.style.setProperty('--hi',colors[level]);
-  dial.querySelector('b').textContent=unavailable?(updatedAt?'Ancien':'—'):labels[level];
-  dial.title=title+(updatedAt?' · '+date(updatedAt):'');
-  dial.setAttribute('aria-label','Alertes');
-  dial.setAttribute('aria-description',dial.title);
+  const badge=dial.querySelector('b');
+  const label=unavailable?(updatedAt?'Ancien':'—'):labels[level];
+  if(badge.textContent!==label)badge.textContent=label;
+  const description=title+(updatedAt?' · '+date(updatedAt):'');
+  if(dial.title!==description)dial.title=description;
+  if(dial.getAttribute('aria-label')!=='Alertes')dial.setAttribute('aria-label','Alertes');
+  if(dial.getAttribute('aria-description')!==description)dial.setAttribute('aria-description',description);
   if(!unavailable) {
     // Une requête suspendue ne doit pas prolonger la validité du bilan.
     expiry=setTimeout(()=>update(snapshot({alerts:report,timestamp:report.updatedAt,status:statuses})),

@@ -32,17 +32,19 @@ export function iconView({link,data}) {
   if(!down && !up) {
     delete face.dataset.direction;
     number?.remove();
-    link.setAttribute('aria-label','Seedbox');
+    if(link.getAttribute('aria-label')!=='Seedbox')link.setAttribute('aria-label','Seedbox');
     return;
   }
   if(!number) face.append(number=document.createElement('b'));
   function show(direction) {
-    face.dataset.direction=direction;
-    number.textContent=direction==='down' ? down : up;
+    if(face.dataset.direction!==direction)face.dataset.direction=direction;
+    const value=String(direction==='down' ? down : up);
+    if(number.textContent!==value)number.textContent=value;
   }
   show(down && up ? face.dataset.direction || 'down' : down ? 'down' : 'up');
-  link.setAttribute('aria-label','Seedbox'+(down==null?'':' · '+down+' en réception')+
-    (up==null?'':' · '+up+' en envoi'));
+  const label='Seedbox'+(down==null?'':' · '+down+' en réception')+
+    (up==null?'':' · '+up+' en envoi');
+  if(link.getAttribute('aria-label')!==label)link.setAttribute('aria-label',label);
   if(down && up && !timer && !document.hidden) {
     timer=setInterval(()=>show(face.dataset.direction==='down' ? 'up' : 'down'),4000);
   }
