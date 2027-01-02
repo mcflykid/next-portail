@@ -8,6 +8,7 @@
 !sonde/storage.rs
 !sonde/containers.rs
 !sonde/pairing.rs
+!sonde/diagnostic.rs
 !src/context/probe_key.rs
 !src/monitoring/physical.rs
 !src/smart_wire.rs

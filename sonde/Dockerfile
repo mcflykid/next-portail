@@ -2,7 +2,7 @@
 FROM rust:1.101.0-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997 AS builder
 WORKDIR /build
 RUN apk add --no-cache musl-dev build-base
-COPY sonde/Cargo.toml sonde/Cargo.lock sonde/main.rs sonde/disks.rs sonde/host.rs sonde/system.rs sonde/storage.rs sonde/containers.rs sonde/pairing.rs sonde/
+COPY sonde/Cargo.toml sonde/Cargo.lock sonde/main.rs sonde/disks.rs sonde/host.rs sonde/system.rs sonde/storage.rs sonde/containers.rs sonde/pairing.rs sonde/diagnostic.rs sonde/
 COPY src/context/probe_key.rs src/context/
 COPY src/smart_wire.rs src/
 COPY src/smart_wire/storage.rs src/smart_wire/containers.rs src/smart_wire/

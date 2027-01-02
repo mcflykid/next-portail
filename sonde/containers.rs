@@ -246,16 +246,21 @@ pub fn enable() -> Option<std::sync::Arc<std::sync::RwLock<Vec<u8>>>> {
         .name("docker".into())
         .spawn(move || {
             let mut tracker = Tracker::default();
+            let mut log = crate::diagnostic::Journal::default();
             loop {
+                let started = std::time::Instant::now();
                 let input = read();
                 let frame = tracker.receive(crate::now(), input.as_deref());
                 let bytes = frame
-                    .and_then(|f| serde_json::to_vec(&f).ok())
+                    .as_ref()
+                    .and_then(|f| serde_json::to_vec(f).ok())
                     .filter(|b| b.len() <= MAX_FRAME)
                     .unwrap_or_default();
+                let valid = !bytes.is_empty();
                 if let Ok(mut cache) = output.write() {
                     *cache = bytes;
                 }
+                log.docker(input.is_some(), frame.as_ref(), valid, started.elapsed());
                 std::thread::sleep(std::time::Duration::from_secs(
                     crate::wire::SYSTEM_PERIOD as u64,
                 ));

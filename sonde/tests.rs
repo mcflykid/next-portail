@@ -176,6 +176,130 @@ fn acquisition_flags_reject_unknown_values_instead_of_disabling_a_source() {
     );
 }
 
+fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Vec<u8>> {
+    packet(key, &authenticate(key, feed, challenge)?, body)
+}
+
+#[test]
+fn logging_distinguishes_absent_keys_from_failed_provisioning() {
+    use crate::diagnostic::Stop;
+    assert!(matches!(required_key(None, false), Err(Stop::KeyMissing)));
+    assert!(matches!(required_key(None, true), Err(Stop::KeyInvalid)));
+    assert!(required_key(Key::parse(&"01a9".repeat(16)), true).is_ok());
+}
+
+#[test]
+fn logging_only_authenticated_frames_correlate_by_a_fixed_prefix() {
+    let secret = "01a9".repeat(16);
+    let key = Key::parse(&secret).unwrap();
+    let mut nonce = [0xf1; 32];
+    nonce[..8].copy_from_slice(&[0, 1, 2, 3, 4, 5, 6, 0xab]);
+    let mut challenge = [0; 64];
+    challenge[..32].copy_from_slice(&nonce);
+    let elapsed = Duration::from_millis(42);
+    let mut log = diagnostic::Journal::default();
+    assert!(authenticate(&key, Feed::Host, &challenge).is_none());
+    for _ in 0..100 {
+        log.rejected(elapsed);
+    }
+    assert_eq!(log.lines.len(), 1);
+    let refusal: serde_json::Value = serde_json::from_str(&log.lines[0]).unwrap();
+    assert_eq!(refusal["code"], "sonde.request.rejected");
+    assert!(refusal.get("frame_id").is_none());
+    for (feed, source) in [
+        (Feed::Host, "host_v2"),
+        (Feed::HostV1, "host_v1"),
+        (Feed::Containers, "docker"),
+    ] {
+        challenge[32..].copy_from_slice(&key.proof(feed, &nonce, None).finalize().into_bytes());
+        let wanted = if feed == Feed::Containers {
+            feed
+        } else {
+            Feed::Host
+        };
+        let auth = authenticate(&key, wanted, &challenge).unwrap();
+        let before = log.lines.len();
+        let mut correlation = None;
+        for (sent, code) in [
+            (None, "unavailable"),
+            (Some(false), "write"),
+            (Some(true), "restored"),
+        ] {
+            log.response(&auth, sent, elapsed);
+            let line = log.lines.last().unwrap();
+            assert!(line.len() <= 1024 && line.lines().count() == 1);
+            assert!(!line.contains(&secret) && !line.contains("f1f1f1"));
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(event["frame_id"], "00010203040506ab");
+            assert_eq!(event["source"], source);
+            assert_eq!(event["service"], "sonde");
+            assert_eq!(event["code"], format!("sonde.frame.{code}"));
+            assert_eq!(event["duration_ms"], 42);
+            assert_eq!(
+                event["correlation"].as_u64().unwrap(),
+                *correlation.get_or_insert(event["correlation"].as_u64().unwrap())
+            );
+        }
+        assert_eq!(log.lines.len(), before + 3);
+    }
+}
+
+#[test]
+fn logging_separates_incidents_and_omits_raw_sensor_data() {
+    let mut sample:Snapshot=serde_json::from_value(json!({
+        "version":2, "checked":2000,
+        "disks":[{"slot":1,"state":"denied"},{"slot":2,"block":[8,0],"state":"failed","bytes":123456789}],
+        "system":{"at":2000,"cores":[],"swap":[null,null]},
+        "host":{"at":2000,"uptime":{"Err":"unknown"},"network":{"Err":"unsupported"},
+            "tcp":{"Err":"denied"},"sensors":{"Err":"missing"},
+            "volumes":[{"Err":"denied"},{"Err":"missing"},{"Err":"missing"}]},
+        "storage":{"at":2000,"volumes":[null,null,null]}
+    })).unwrap();
+    assert!(sample.valid(2, 2000));
+    let mut log = diagnostic::Journal::default();
+    log.snapshot(&sample, true, true, true, Duration::ZERO);
+    let codes = log
+        .lines
+        .iter()
+        .map(|line| {
+            assert!(
+                !line.contains("123456789") && !line.contains("slot") && !line.contains("block")
+            );
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(v.get("frame_id").is_none() && v["hint"].is_string());
+            v["code"].as_str().unwrap().to_string()
+        })
+        .collect::<Vec<_>>();
+    for code in [
+        "cpu.epoch",
+        "ram.unavailable",
+        "smart.failed",
+        "raid.unavailable",
+        "host.unknown",
+        "temperature.missing",
+        "network.unsupported",
+        "tcp.denied",
+        "volumes.denied",
+    ] {
+        assert!(codes.contains(&format!("sonde.{code}")), "{code}");
+    }
+    let count = log.lines.len();
+    log.snapshot(&sample, true, true, true, Duration::ZERO);
+    assert_eq!(log.lines.len(), count);
+    sample.host.as_mut().unwrap().tcp = None;
+    sample.disks.clear();
+    let mut initial = diagnostic::Journal::default();
+    initial.snapshot(&sample, false, false, true, Duration::ZERO);
+    assert!(initial.lines.iter().all(|l| !l.contains("sonde.tcp.")
+        && !l.contains("sonde.raid.")
+        && !l.contains("sonde.smart.")));
+    log.snapshot(&sample, true, false, true, Duration::ZERO);
+    assert!(log.lines.last().unwrap().contains("sonde.tcp.missing"));
+    sample.host.as_mut().unwrap().volumes = Some([Err(wire::Issue::Missing); 3]);
+    log.snapshot(&sample, true, false, true, Duration::ZERO);
+    assert!(log.lines.last().unwrap().contains("sonde.volumes.missing"));
+}
+
 #[test]
 fn volume_markers_follow_the_same_root_as_the_mount_table() {
     use std::{fs, os::unix::fs::symlink};
@@ -563,7 +687,26 @@ fn containers_link_to_a_generation_and_one_network_reporter() {
         let mut tr = containers::Tracker::default();
         let first = get(&mut tr, &batch(1000, 0)).unwrap();
         assert_eq!(first.rows[0].1.as_ref().unwrap().cpu, None);
+        let mut recovery = diagnostic::Journal::default();
+        recovery.docker(false, None, false, Duration::ZERO);
+        recovery.docker(true, Some(&first), true, Duration::ZERO);
+        assert!(
+            !recovery
+                .lines
+                .last()
+                .unwrap()
+                .contains("sonde.docker.restored")
+        );
         let f = get(&mut tr, &batch(1001, delta)).unwrap();
+        recovery.docker(true, Some(&f), true, Duration::ZERO);
+        assert_eq!(
+            recovery
+                .lines
+                .last()
+                .unwrap()
+                .contains("sonde.docker.restored"),
+            ok
+        );
         let member = f.rows[1].1.as_ref().unwrap();
         assert_eq!(member.memory, Some(750));
         assert_eq!(member.cpu, ok.then_some(10.));
@@ -578,6 +721,18 @@ fn containers_link_to_a_generation_and_one_network_reporter() {
         get(&mut tr, &batch(t, 0)).unwrap();
     }
     let mut f = get(&mut tr, &batch(1090, 0)).unwrap();
+    let mut journal = diagnostic::Journal::default();
+    journal.docker(false, None, false, Duration::ZERO);
+    journal.docker(true, None, false, Duration::ZERO);
+    journal.docker(true, Some(&f), true, Duration::ZERO);
+    for (line, code) in journal
+        .lines
+        .iter()
+        .zip(["unreadable", "invalid", "restored"])
+    {
+        assert!(line.contains(&format!("sonde.docker.{code}")) && !line.contains("service-"));
+    }
+    assert_eq!(journal.lines.len(), 3);
     let s = serde_json::to_vec(&f).unwrap();
     let r: wire::containers::Frame = serde_json::from_slice(&s).unwrap();
     assert!(r.valid(1120) && !r.valid(1121));

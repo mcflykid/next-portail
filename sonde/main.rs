@@ -1,5 +1,6 @@
 //! Next Sonde. Le serveur lit une copie expurgée, jamais les périphériques.
 mod containers;
+mod diagnostic;
 mod disks;
 #[path = "../src/smart_wire.rs"]
 mod smart_wire;
@@ -30,7 +31,12 @@ fn now() -> i64 {
         .map_or(0, |t| t.as_secs() as i64)
 }
 
-fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Vec<u8>> {
+struct Authenticated<'a> {
+    feed: Feed,
+    nonce: &'a [u8; 32],
+}
+
+fn authenticate<'a>(key: &Key, feed: Feed, challenge: &'a [u8; 64]) -> Option<Authenticated<'a>> {
     let nonce = challenge[..32].try_into().ok()?;
     let accepts = |f| {
         key.proof(f, nonce, None)
@@ -44,6 +50,11 @@ fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Ve
     } else {
         return None;
     };
+    Some(Authenticated { feed, nonce })
+}
+
+fn packet(key: &Key, request: &Authenticated<'_>, body: &[u8]) -> Option<Vec<u8>> {
+    let Authenticated { feed, nonce } = *request;
     // Projeter uniquement sur demande historique authentifiée, à partir de la
     // même génération de cache, sans refaire de lecture matérielle.
     let legacy;
@@ -79,18 +90,37 @@ fn serve(
     key: &Key,
     cache: &RwLock<Vec<u8>>,
     docker: Option<&RwLock<Vec<u8>>>,
-) -> Option<()> {
-    let until = Instant::now() + Duration::from_millis(500);
+    log: &mut diagnostic::Journal,
+) {
+    let start = Instant::now();
+    let until = start + Duration::from_millis(500);
     let mut request = [0; 64];
+    let local = stream.peer_addr().is_ok_and(|addr| addr.ip().is_loopback());
     let mut input = wire::Reader(stream, until);
-    input.read_exact(&mut request).ok()?;
-    let mut stream = input.0;
-    let bytes = answer(key, Feed::Host, &request, &cache.read().ok()?)
-        .or_else(|| answer(key, Feed::Containers, &request, &docker?.read().ok()?))?;
-    stream
-        .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
-        .ok()?;
-    stream.write_all(&bytes).ok()
+    let Some(verified) = input.read_exact(&mut request).ok().and_then(|_| {
+        authenticate(key, Feed::Host, &request)
+            .or_else(|| authenticate(key, Feed::Containers, &request))
+    }) else {
+        log.rejected(start.elapsed());
+        return;
+    };
+    let selected = match verified.feed {
+        Feed::Host | Feed::HostV1 => Some(cache),
+        Feed::Containers => docker,
+    };
+    let bytes = selected.and_then(|c| packet(key, &verified, &c.read().ok()?));
+    let result = bytes.map(|bytes| {
+        until
+            .checked_duration_since(Instant::now())
+            .is_some_and(|remaining| {
+                input.0.set_write_timeout(Some(remaining)).is_ok()
+                    && input.0.write_all(&bytes).is_ok()
+            })
+    });
+    // Le contrôle de santé sur localhost ne confirme pas une reprise du Portail.
+    if !local {
+        log.response(&verified, result, start.elapsed());
+    }
 }
 
 fn next_client<T>(incoming: &mut impl Iterator<Item = io::Result<T>>) -> Option<T> {
@@ -225,20 +255,33 @@ fn acquisition_flag(value: Result<String, env::VarError>) -> Option<bool> {
     }
 }
 
-fn run() -> Option<()> {
-    if !cfg!(target_os = "linux") {
-        return None;
+fn required_key(value: Option<Key>, configured: bool) -> Result<Key, diagnostic::Stop> {
+    value.ok_or(if configured {
+        diagnostic::Stop::KeyInvalid
+    } else {
+        diagnostic::Stop::KeyMissing
+    })
+}
+
+fn run() -> Result<(), diagnostic::Stop> {
+    use diagnostic::Stop;
+    let start = Instant::now();
+    if !cfg!(target_os = "linux") || env::args_os().len() != 1 {
+        return Err(Stop::Invalid);
     }
-    let count = wire::count(&env::var("PORTAL_SMART_COUNT").ok()?)?;
-    let mut args = env::args_os().skip(1);
-    if let Some(flag) = args.next() {
-        return (flag == "--health" && args.next().is_none()).then(|| pairing::health(count))?;
-    }
-    let list = disks::devices(&env::var("PORTAL_SMART_DEVICES").unwrap_or_default(), count)?;
-    let md = acquisition_flag(env::var("PORTAL_MD"))?;
-    let collect_containers = acquisition_flag(env::var("PORTAL_PROBE_DOCKER"))?;
-    let key = pairing::key(true)?;
-    let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT)).ok()?;
+    let count =
+        wire::count(&env::var("PORTAL_SMART_COUNT").unwrap_or_default()).ok_or(Stop::Devices)?;
+    let list = disks::devices(&env::var("PORTAL_SMART_DEVICES").unwrap_or_default(), count)
+        .ok_or(Stop::Devices)?;
+    let md = acquisition_flag(env::var("PORTAL_MD")).ok_or(Stop::Flag)?;
+    let collect_containers = acquisition_flag(env::var("PORTAL_PROBE_DOCKER")).ok_or(Stop::Flag)?;
+    let auto = acquisition_flag(env::var("PORTAL_PROBE_AUTOKEY")).ok_or(Stop::Flag)?;
+    let configured = auto
+        || env::var_os("PORTAL_PROBE_KEY").is_some()
+        || env::var_os("PORTAL_PROBE_KEY_FILE").is_some();
+    let key = required_key(pairing::key(true), configured)?;
+    let listener =
+        TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT)).map_err(|_| Stop::Bind)?;
     let cache = Arc::new(RwLock::new(Vec::new()));
     let slow = Arc::new(RwLock::new(Readings::default()));
     let (wake, changes) = std::sync::mpsc::sync_channel(1);
@@ -272,7 +315,7 @@ fn run() -> Option<()> {
                     thread::sleep(Duration::from_secs(PERIOD as u64));
                 }
             })
-            .ok()?;
+            .map_err(|_| Stop::Worker)?;
         // Un seul vérificateur si SMART est déclaré. Le noyau peut bloquer
         // une lecture sysfs : ne jamais garder de verrou pendant cette lecture.
         let checks = Arc::clone(&slow);
@@ -299,7 +342,7 @@ fn run() -> Option<()> {
                     }
                 }
             })
-            .ok()?;
+            .map_err(|_| Stop::Worker)?;
     }
     let sensors = Arc::clone(&slow);
     thread::Builder::new()
@@ -333,22 +376,24 @@ fn run() -> Option<()> {
                 thread::sleep(wait.max(Duration::from_millis(100)));
             }
         })
-        .ok()?;
+        .map_err(|_| Stop::Worker)?;
     // Les lectures lentes (capteurs, SMART) ne bloquent pas les compteurs du noyau.
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .ok()?
+        .map_err(|_| Stop::Clock)?
         .as_nanos();
     let output = Arc::clone(&cache);
     thread::Builder::new()
         .name("system".into())
         .spawn(move || {
+            let mut log = diagnostic::Journal::default();
             loop {
                 let begin = Instant::now();
                 let at = now();
                 let sample = system::collect(std::path::Path::new("/"), at, started);
                 let (host, storage, smart) =
                     slow.read().ok().map(|v| v.select(at)).unwrap_or_default();
+                let verified = smart.is_some();
                 let mut data = smart.unwrap_or_else(|| Snapshot {
                     version: 2,
                     checked: at,
@@ -375,30 +420,48 @@ fn run() -> Option<()> {
                 } else {
                     Vec::new()
                 };
+                let valid = !bytes.is_empty() && bytes.len() <= wire::MAX_FRAME;
                 if let Ok(mut cache) = output.write() {
                     *cache = bytes;
                 }
+                log.snapshot(&data, md, verified, valid, begin.elapsed());
                 let wait =
                     Duration::from_secs(wire::SYSTEM_PERIOD as u64).saturating_sub(begin.elapsed());
                 thread::sleep(wait.max(Duration::from_millis(100)));
             }
         })
-        .ok()?;
+        .map_err(|_| Stop::Worker)?;
     let docker = if collect_containers {
-        Some(containers::enable()?)
+        Some(containers::enable().ok_or(Stop::Worker)?)
     } else {
         None
     };
+    diagnostic::started(md, count, collect_containers, start.elapsed());
     let mut incoming = listener.incoming();
+    let mut log = diagnostic::Journal::default();
     while let Some(stream) = next_client(&mut incoming) {
-        let _ = serve(stream, &key, &cache, docker.as_deref());
+        serve(stream, &key, &cache, docker.as_deref(), &mut log);
     }
-    None
+    Err(Stop::Listener)
 }
 
 fn main() -> ExitCode {
-    if run().is_none() {
-        eprintln!("Next Sonde indisponible. Vérifier la configuration et le réseau interne.");
+    // Une vérification locale ne démarre aucun collecteur et ne crée jamais de clé.
+    if env::args_os().len() == 2 && env::args_os().nth(1).is_some_and(|v| v == "--health") {
+        return if env::var("PORTAL_SMART_COUNT")
+            .ok()
+            .and_then(|v| wire::count(&v))
+            .and_then(pairing::health)
+            .is_some()
+        {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let start = Instant::now();
+    if let Err(cause) = run() {
+        diagnostic::stop(cause, start.elapsed());
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
