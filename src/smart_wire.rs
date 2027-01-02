@@ -151,6 +151,9 @@ pub struct Interface {
     pub link: Result<Link, Issue>,
     pub rx: u64,
     pub tx: u64,
+    /// Erreurs RX/TX puis paquets rejetés RX/TX. Aucun identifiant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faults: Option<[u64; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

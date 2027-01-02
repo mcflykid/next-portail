@@ -82,6 +82,8 @@ Après accord sur les accès, ajouter à la **sonde seule** quatre montages indi
 | `statistics/rx_bytes` | `/run/host-net/rx_bytes` | Octets reçus |
 | `statistics/tx_bytes` | `/run/host-net/tx_bytes` | Octets émis |
 
+Les erreurs et rejets disposent d’un groupe facultatif de quatre fichiers du **même** lien. Monter individuellement `statistics/rx_errors`, `statistics/tx_errors`, `statistics/rx_dropped` et `statistics/tx_dropped` en lecture seule sous `/run/host-net/`, chacun sous son nom final. Si l’un des quatre manque ou ne correspond pas au lien, le trafic reste mesurable et les erreurs et rejets restent indéterminés. Les graphiques privés comptent les événements entre deux observations historiques. Les remises à zéro interrompent la série concernée.
+
 Ne pas monter le répertoire réseau ni celui des périphériques. Vérifier les quatre lignes de montage du processus en lecture seule sur le même sysfs matériel. Toute sélection partielle, virtuelle ou mélangée rend la mesure indisponible. Sans répertoire `/run/host-net`, la détection existante ne retient qu’une interface physique unique du contexte courant.
 
 Comparer les cumuls au relevé de l’hôte juste avant et après le relevé de la sonde. Un seul point initial ne permet pas de calculer le débit. Vérifier la période suivante, les trous en cas de perte et la reprise après réinitialisation. Si l’interface est remplacée, revalider ses fichiers et les montages avant toute reprise. Aucun compteur de conteneur ne se déduit de ces valeurs.

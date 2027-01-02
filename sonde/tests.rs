@@ -266,6 +266,32 @@ fn explicit_host_link_requires_four_read_only_files_from_one_physical_interface(
         (4, Ok(Link::Up), 0, 500)
     );
     assert!(!json!(nic).to_string().contains("wan"));
+    assert!(json!(nic)["faults"].is_null());
+    let mut extra = table.clone();
+    for (i, key) in ["rx_errors", "tx_errors", "rx_dropped", "tx_dropped"]
+        .iter()
+        .enumerate()
+    {
+        seed(&format!("run/host-net/{key}"), &format!("{i}"));
+        extra.push_str(&format!("{} 1 0:32 /devices/pci0/bus/net/wan/statistics/{key} /run/host-net/{key} ro,nodev - sysfs sysfs rw\n",i+8));
+    }
+    assert_eq!(
+        json!(sample(&extra).unwrap())["faults"],
+        json!([0, 1, 2, 3])
+    );
+    for bad in [
+        extra.replace("wan/statistics/tx_errors", "other/statistics/tx_errors"),
+        extra.replace("rx_errors ro", "rx_errors rw"),
+        extra.replace(
+            "net/wan/statistics/tx_dropped",
+            "net/wan/statistics/tx_bytes",
+        ),
+        extra.lines().take(7).collect::<Vec<_>>().join("\n"),
+    ] {
+        let entry = sample(&bad).unwrap();
+        assert_eq!(entry.tx, 500);
+        assert!(json!(entry)["faults"].is_null());
+    }
     // Aucun repli sur le namespace conteneur si le montage explicite est partiel.
     seed("sys/class/net/veth/device/marker", "private");
     seed("sys/class/net/veth/ifindex", "5");

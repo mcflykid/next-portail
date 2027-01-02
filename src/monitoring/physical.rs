@@ -37,6 +37,7 @@ pub fn temperature_celsius(millidegrees: &str) -> Option<f64> {
 pub struct Traffic {
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    pub faults: Option<[u64; 4]>,
 }
 
 pub fn interface_counters(text: &str) -> Option<BTreeMap<&str, Traffic>> {
@@ -51,6 +52,14 @@ pub fn interface_counters(text: &str) -> Option<BTreeMap<&str, Traffic>> {
         let traffic = Traffic {
             rx_bytes: columns[0].parse().ok()?,
             tx_bytes: columns[8].parse().ok()?,
+            faults: (|| {
+                Some([
+                    columns[2].parse().ok()?,
+                    columns[10].parse().ok()?,
+                    columns[3].parse().ok()?,
+                    columns[11].parse().ok()?,
+                ])
+            })(),
         };
         if result.insert(name, traffic).is_some() {
             return None;
@@ -198,6 +207,7 @@ pub fn interface(root: &Path) -> Result<Interface, Issue> {
             link,
             rx: bytes.rx_bytes,
             tx: bytes.tx_bytes,
+            faults: bytes.faults,
         });
     }
     found.ok_or(Issue::Unsupported)

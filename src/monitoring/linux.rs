@@ -232,9 +232,21 @@ fn traffic(
     use crate::monitoring_history::{Counter, rate};
     let id = format!("{generation}/{}", nic.index);
     let old = ctx.cache_get("monitoring.nic").unwrap_or_default();
-    let repeated =
-        old["id"] == id && old["at"] == now && old["rx"] == nic.rx && old["tx"] == nic.tx;
+    let repeated = old["id"] == id
+        && old["at"] == now
+        && old["rx"] == nic.rx
+        && old["tx"] == nic.tx
+        && old["faults"] == json!(nic.faults);
     let mut previous = json!({"id":id,"at":now,"rx":nic.rx,"tx":nic.tx});
+    if let Some(counts) = nic.faults {
+        previous["faults"] = json!(counts);
+        data["packet_totals"] = json!(counts);
+        if old["id"] == id && (repeated || recent(&old, now, period)) {
+            let valid: [bool; 4] =
+                std::array::from_fn(|i| old["faults"][i].as_u64().is_some_and(|v| v <= counts[i]));
+            data["packet_continuous"] = json!(valid);
+        }
+    }
     for (key, count) in [("rx", nic.rx), ("tx", nic.tx)] {
         data[format!("network.{key}_bytes")] = json!(count);
         let before = old["id"]
@@ -656,6 +668,44 @@ mod tests {
         assert!(host_memory("MemTotal: 1 kB\nMemAvailable: 2 kB").is_none());
         assert!(host_memory("MemTotal: 0 kB\nMemAvailable: 0 kB").is_none());
         assert!(host_memory("MemTotal: 12 MB\nMemAvailable: 3 kB").is_none());
+    }
+    #[test]
+    fn host_packet_faults_are_counts_between_recorded_samples() {
+        use crate::monitoring_history::History;
+        let temp = host();
+        let root = temp.path();
+        let ctx = Context::mock(200, |_, _| panic!("hors réseau"));
+        seed(root, "sys/class/net/eno1/ifindex", "1");
+        fs::create_dir(root.join("sys/class/net/eno1/device")).unwrap();
+        let mut recorder = super::super::Recorder::start(root);
+        for t in (140..=200).step_by(5) {
+            let (rx, tx, drop) = match t {
+                140 => (10, 9, 65),
+                145 => (20, 2, 70),
+                _ => (21, 12, 71),
+            };
+            seed(
+                root,
+                "proc/net/dev",
+                &format!("h\nh\neno1: 100 8 {rx} {drop} 0 0 0 0 200 6 {tx} 7 0 0 0 0\n"),
+            );
+            let mut f = system(&ctx, root, t).unwrap();
+            recorder.observe(&ctx, "system", &mut f, t, 5);
+            assert!(f.get("_monitoring").is_none());
+        }
+        drop(recorder);
+        let db = History::reader(root).unwrap();
+        let read = |suffix| {
+            db.read(&format!("network.{suffix}"), 200, 100, 201)
+                .unwrap()
+        };
+        for (key, n) in [("rx_errors", 11.), ("rx_dropped", 6.), ("tx_dropped", 0.)] {
+            let points = read(key);
+            assert_eq!(points.len(), 1, "{key}");
+            assert_eq!(points[0].mean(), n);
+            assert!(super::super::allowed("network", key));
+        }
+        assert!(read("tx_errors").is_empty());
     }
     #[test]
     fn native_network_never_adds_virtual_and_physical_counters() {

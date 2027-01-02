@@ -152,14 +152,33 @@ fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interfac
         origin = Some((dev, base));
     }
     let (index, link) = crate::physical::interface_status(&path)?;
-    let bytes = |name| {
+    let bytes = |name: &str| {
         read(&path.join(name), 32)?
             .trim()
             .parse::<u64>()
             .map_err(|_| Issue::Unknown)
     };
+    let faults = (|| {
+        let (dev, base) = origin?;
+        let mut counters = [0; 4];
+        for (i, key) in ["rx_errors", "tx_errors", "rx_dropped", "tx_dropped"]
+            .iter()
+            .enumerate()
+        {
+            let dest = format!("/run/host-net/{key}");
+            let source = format!("{base}/statistics/{key}");
+            if mounts.exact_mode(&dest, true) != Some((dev, source.as_str(), "sysfs"))
+                || !fs::symlink_metadata(path.join(key)).ok()?.is_file()
+            {
+                return None;
+            }
+            counters[i] = bytes(key).ok()?;
+        }
+        Some(counters)
+    })();
     Ok(crate::wire::Interface {
         index,
+        faults,
         link,
         rx: bytes("rx_bytes")?,
         tx: bytes("tx_bytes")?,

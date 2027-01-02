@@ -61,7 +61,11 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
         )
         | ("docker", "running" | "total")
         | ("raid", "progress" | "synced")
-        | ("network", "rx" | "tx" | "rx_bytes" | "tx_bytes") => true,
+        | (
+            "network",
+            "rx" | "tx" | "rx_bytes" | "tx_bytes" | "rx_errors" | "tx_errors" | "rx_dropped"
+            | "tx_dropped",
+        ) => true,
         ("storage", n) => {
             io_metric(n)
                 || volume_io(n)
@@ -191,6 +195,7 @@ pub(crate) struct Recorder {
     sender: Option<SyncSender<Batch>>,
     worker: Option<thread::JoinHandle<()>>,
     next: BTreeMap<&'static str, i64>,
+    packet_starts: [Option<u64>; 4],
     maintenance: i64,
     journal: Collection,
 }
@@ -232,6 +237,7 @@ impl Recorder {
             sender: Some(sender),
             worker,
             next: BTreeMap::new(),
+            packet_starts: [None; 4],
             maintenance: 0,
             journal: Collection::default(),
         }
@@ -282,6 +288,30 @@ impl Recorder {
         let Some(metrics) = fields.as_object_mut() else {
             return;
         };
+        let due = self.next.get(source).is_none_or(|t| at >= *t);
+        if source == "system" && ctx.owns("system", "cpu") {
+            // Les relevés intermédiaires détectent aussi un compteur reparti de
+            // zéro puis revenu au-dessus de la valeur du point historique.
+            let counts = metrics.remove("packet_totals").unwrap_or_default();
+            let valid = metrics.remove("packet_continuous").unwrap_or_default();
+            for (i, name) in ["rx_errors", "tx_errors", "rx_dropped", "tx_dropped"]
+                .into_iter()
+                .enumerate()
+            {
+                if valid[i] != true {
+                    self.packet_starts[i] = None;
+                }
+                if due {
+                    let end = counts[i].as_u64();
+                    if let Some((start, last)) = self.packet_starts[i].zip(end)
+                        && let Some(n) = last.checked_sub(start)
+                    {
+                        metrics.insert(format!("network.{name}"), json!(n));
+                    }
+                    self.packet_starts[i] = end;
+                }
+            }
+        }
         let containers = metrics.remove("containers");
         let standalone = metrics.remove("standalone").filter(|_| {
             source == "system"
@@ -363,7 +393,7 @@ impl Recorder {
             current["containers"] = inventory;
         }
         ctx.cache_put(&format!("monitoring.live.{source}"), current, ttl);
-        if self.next.get(source).is_some_and(|t| at < *t) {
+        if !due {
             return;
         }
         self.next.insert(source, at.saturating_add(60));
