@@ -76,32 +76,63 @@ impl Context {
         fetch(&mut stream, key, until)
     }
 
-    // La Sonde répète entre deux lectures md. Accepter une répétition exacte,
-    // écarter un retour en arrière et figer un instant devenu contradictoire.
-    // Le verrou samples couvre simultanément le contrôle et le cache de réponse.
-    fn ordered_array(&self, sample: &mut wire::storage::Storage) {
+    // La Sonde répète entre deux lectures. Le verrou samples protège à la
+    // fois ce contrôle et la publication. Le cache ne conserve ni modèle ni nom.
+    fn ordered(&self, key: &str, at: i64, ttl: i64, value: &impl serde::Serialize) -> bool {
         use serde_json::json;
         use sha2::{Digest, Sha256};
-        let key = "monitoring.sonde.md";
-        let ttl = (wire::storage::PERIOD * 3) as u64;
         let old = self.cache_get(key).unwrap_or_default();
-        let at = sample.at;
         let previous = old["at"].as_i64().unwrap_or_default();
-        if at >= previous
-            && let Ok(body) = serde_json::to_vec(&sample.array)
-        {
-            let signature = json!(Sha256::digest(body)[..]);
-            if at > previous {
-                self.cache_put(key, json!({"at":at,"signature":signature}), ttl);
-                return;
-            }
-            if old["signature"] == signature {
-                return;
-            }
-            self.cache_put(key, json!({"at":at}), ttl);
+        if at < previous {
+            return false;
         }
-        sample.array = None;
-        sample.raid_io = None;
+        let Ok(body) = serde_json::to_vec(value) else {
+            return false;
+        };
+        let signature = format!("{:x}", Sha256::digest(body));
+        if at > previous {
+            self.cache_put(key, json!({"at":at,"signature":signature}), ttl as u64);
+            return true;
+        }
+        if old["signature"] == signature {
+            return true;
+        }
+        if old.get("signature").is_some() {
+            self.cache_put(key, json!({"at":at}), ttl as u64);
+        }
+        false
+    }
+
+    fn order_readings(&self, s: &mut Snapshot) {
+        if let Some(md) = &mut s.storage
+            && !self.ordered(
+                "monitoring.sonde.md",
+                md.at,
+                wire::storage::PERIOD * 3,
+                &md.array,
+            )
+        {
+            md.array = None;
+            md.raid_io = None;
+        }
+        for d in &mut s.disks {
+            // Le message d’attente au démarrage ne date pas la première
+            // lecture SMART, qui peut avoir commencé quelques secondes avant.
+            if d.state == wire::Health::Unavailable && d.block.is_none() {
+                continue;
+            }
+            let key = format!("monitoring.sonde.smart.{}", d.slot);
+            if !self.ordered(&key, s.checked, wire::MAX_AGE, d) {
+                *d = wire::Disk {
+                    slot: d.slot,
+                    state: wire::Health::Unknown,
+                    block: None,
+                    celsius: None,
+                    power: None,
+                    bytes: None,
+                };
+            }
+        }
     }
 
     pub(crate) fn sonde(&self, now: i64) -> Option<Snapshot> {
@@ -122,9 +153,7 @@ impl Context {
             if (s.version == 1 && bytes.len() > 8192) || !s.valid(n, now) {
                 return None;
             }
-            if let Some(storage) = &mut s.storage {
-                self.ordered_array(storage);
-            }
+            self.order_readings(&mut s);
             // Un cache plus long que le cycle CPU sauterait des générations de compteurs.
             let ttl = if s.system.is_some() {
                 (wire::SYSTEM_PERIOD - 1) as u64

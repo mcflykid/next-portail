@@ -620,6 +620,54 @@ mod tests {
     }
 
     #[test]
+    fn old_or_contradictory_smart_cannot_clear_a_failure() {
+        use std::sync::{Arc, Mutex};
+        let cycle = Arc::new(Mutex::new(Vec::new()));
+        let source = cycle.clone();
+        let mut ctx = Context::mock(140, move |service, _| {
+            assert_eq!(service, "sonde");
+            Ok(source.lock().unwrap().clone())
+        });
+        ctx.inputs = Some(Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("2".to_owned())),
+            ]
+            .into(),
+        ));
+        ctx.active = Some(Arc::new(["raid".to_owned()].into()));
+        let read = |checked: i64, state: &str| {
+            let d = json!({"version":2,"checked":checked,"disks":[{"slot":1,"block":[8,0],"state":state},{"slot":2,"block":[8,16],"state":"failed"}],
+               "system":{"at":139,"cores":[],"swap":[null,null]}});
+            *cycle.lock().unwrap() = serde_json::to_vec(&d).unwrap();
+            ctx.cache_put("monitoring.sonde", Value::Null, 0);
+            let f = super::collect(&ctx, 140).unwrap();
+            assert_eq!(f["raid"], "unknown");
+            f["disks"].clone()
+        };
+        *cycle.lock().unwrap() = serde_json::to_vec(&json!({"version":2,"checked":138,
+           "disks":[{"slot":1,"state":"unavailable"},{"slot":2,"state":"unavailable"}],
+           "system":{"at":139,"cores":[],"swap":[null,null]}}))
+        .unwrap();
+        assert_eq!(
+            super::collect(&ctx, 140).unwrap()["disks"][0]["smart"],
+            "unavailable"
+        );
+        assert_eq!(read(120, "failed")[0]["ok"], false);
+        let old = read(119, "passed");
+        assert!(old[0]["ok"].is_null() && old[0]["smartAt"].is_null());
+        let conflict = read(120, "passed");
+        assert!(conflict[0]["ok"].is_null() && conflict[0]["smartAt"].is_null());
+        assert_eq!(conflict[1]["ok"], false);
+        assert_eq!(conflict[1]["smartAt"], 120);
+        let current = read(125, "passed");
+        assert_eq!(current[0]["ok"], true);
+        assert_eq!(current[0]["smartAt"], 125);
+        assert_eq!(read(130, "standby")[0]["smart"], "standby");
+        assert!(read(125, "passed")[0]["ok"].is_null());
+    }
+
+    #[test]
     fn sonde_failure_does_not_fall_back_to_beszel() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
