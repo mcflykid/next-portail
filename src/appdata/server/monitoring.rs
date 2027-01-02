@@ -479,6 +479,17 @@ fn data(
                     }
                     if let Some(at) = volume_at {
                         expires = expires.min(at.saturating_add(HOST_AGE));
+                        // L'espace et les compteurs bloc ont des cadences indépendantes.
+                        if let Some(io_at) = block_at
+                            && view["values"].as_object().is_some_and(|values| {
+                                values.keys().any(|key| crate::monitoring::volume_io(key))
+                            })
+                        {
+                            view["ioAt"] = json!(io_at);
+                            view["ioUntil"] = json!(
+                                expires.min(io_at.saturating_add(crate::monitoring::BLOCK_AGE))
+                            );
+                        }
                         if scope.raid
                             && !block_expired
                             && let Some(role) = frame["volume_raid"].as_str()
@@ -1226,7 +1237,12 @@ mod tests {
         assert_eq!(v["raidUntil"], 145);
         assert_eq!(v["raid"], "healthy");
         assert_eq!(v["values"]["synced"], 1);
-        assert_eq!(read("storage", 144)["values"]["home_read"], 2);
+        let volume = read("storage", 144);
+        assert_eq!(volume["values"]["home_read"], 2);
+        assert_eq!(volume["at"], 141);
+        assert_eq!(volume["ioAt"], 100);
+        assert_eq!(volume["ioUntil"], 145);
+        assert!(v.get("ioAt").is_none());
         let v = read("raid", 145);
         assert_eq!(v["raid"], "unknown");
         assert_eq!(v["at"], 141);
@@ -1235,7 +1251,10 @@ mod tests {
         assert_eq!(v["disks"][0]["ok"], false);
         assert_eq!(v["disks"][0]["state"], "unknown");
         assert!(v["disks"][0].get("display").is_none());
-        assert_eq!(read("storage", 145)["values"], json!({"home":32}));
+        let volume = read("storage", 145);
+        assert_eq!(volume["values"], json!({"home":32}));
+        assert_eq!(volume["at"], 141);
+        assert!(volume.get("ioAt").is_none() && volume.get("ioUntil").is_none());
         // Une seule mesure ancienne ne doit pas faire expirer la grappe et les autres disques.
         let now = 3000;
         ctx.cache.put(
