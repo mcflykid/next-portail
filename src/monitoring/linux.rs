@@ -144,6 +144,18 @@ fn usage(current: CpuTicks, previous: CpuTicks) -> Option<[f64; 9]> {
     Some(delta.map(|v| 100. * v / total))
 }
 
+const CPU_LABELS: [&str; 9] = [
+    "cpu.user",
+    "cpu.nice",
+    "cpu.system",
+    "cpu.idle",
+    "cpu.iowait",
+    "cpu.irq",
+    "cpu.softirq",
+    "cpu.steal",
+    "cpu.busy",
+];
+
 fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) {
     let Some(raw) = text(&root.join("proc/stat"), 1024 * 1024) else {
         return;
@@ -161,9 +173,6 @@ fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut 
     if prior["boot"] != generation || !recent(&prior, now, period) {
         return;
     }
-    let labels = [
-        "user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal", "busy",
-    ];
     for (name, current) in ticks {
         let Ok(before) = serde_json::from_value::<CpuTicks>(prior["ticks"][name].clone()) else {
             continue;
@@ -172,8 +181,8 @@ fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut 
             continue;
         };
         if name == "cpu" {
-            for (key, value) in labels.into_iter().zip(values) {
-                data[format!("cpu.{key}")] = json!(value);
+            for (key, value) in CPU_LABELS.into_iter().zip(values) {
+                data[key] = json!(value);
             }
         } else if let Some(core) = name
             .strip_prefix("cpu")
@@ -182,6 +191,61 @@ fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut 
         {
             data[format!("cpu.core{core}")] = json!(values[8]);
         }
+    }
+}
+
+// Le relevé instantané porte sur un seul cycle. L'historique doit compter
+// les ticks entre deux points retenus, même si le dernier cycle est inactif.
+pub(super) fn cpu_history(
+    ctx: &Context,
+    start: &mut Value,
+    fields: &mut Value,
+    at: i64,
+    due: bool,
+) {
+    // Une réinitialisation intermédiaire invalide uniquement le compteur
+    // correspondant, même s'il a rattrapé son ancienne valeur entre-temps.
+    if let Some(ticks) = start.get_mut("ticks").and_then(Value::as_object_mut) {
+        ticks.retain(|name, _| {
+            if name == "cpu" {
+                fields.get("cpu.busy").is_some()
+            } else {
+                name.strip_prefix("cpu")
+                    .is_some_and(|id| fields.get(format!("cpu.core{id}")).is_some())
+            }
+        });
+    }
+    if !due {
+        return;
+    }
+    let end = ctx.cache_get("monitoring.ticks").filter(|v| v["at"] == at);
+    let first = std::mem::replace(start, end.unwrap_or_default());
+    if start.is_null() && first.is_null() {
+        return;
+    }
+    let delta = |name: &str| {
+        if first["boot"] != start["boot"] {
+            return None;
+        }
+        let previous = serde_json::from_value(first["ticks"][name].clone()).ok()?;
+        let current = serde_json::from_value(start["ticks"][name].clone()).ok()?;
+        usage(current, previous)
+    };
+    let total = delta("cpu");
+    if let Some(data) = fields.as_object_mut() {
+        data.retain(|key, value| {
+            let mean = if let Some(id) = key.strip_prefix("cpu.core") {
+                delta(&format!("cpu{id}")).map(|v| v[8])
+            } else if let Some(i) = CPU_LABELS.iter().position(|k| k == key) {
+                total.map(|v| v[i])
+            } else {
+                return true;
+            };
+            if let Some(n) = mean {
+                *value = json!(n);
+            }
+            mean.is_some()
+        });
     }
 }
 
@@ -676,6 +740,45 @@ mod tests {
         assert!(host_memory("MemTotal: 1 kB\nMemAvailable: 2 kB").is_none());
         assert!(host_memory("MemTotal: 0 kB\nMemAvailable: 0 kB").is_none());
         assert!(host_memory("MemTotal: 12 MB\nMemAvailable: 3 kB").is_none());
+    }
+    #[test]
+    fn cpu_history_spans_the_recording_interval_and_rejects_an_intermediate_reset() {
+        let temp = host();
+        let root = temp.path();
+        let ctx = Context::mock(200, |_, _| panic!("aucun accès distant"));
+        let mut recorder = super::super::Recorder::start(root);
+        for i in 0..=12 {
+            let at = 140 + i * 5;
+            let user = 100 + i.min(11) * 5;
+            let idle = 100 + (i - 11).max(0) * 5;
+            let reset = if i == 3 { 0 } else { user };
+            seed(
+                root,
+                "proc/stat",
+                &format!(
+                    "cpu {user} 0 0 {idle} 0 0 0 0\ncpu0 {user} 0 0 {idle} 0 0 0 0\ncpu1 {reset} 0 0 {idle} 0 0 0 0\ncpu2 0 0 0 {at} 0 0 0 0"
+                ),
+            );
+            let mut frame = system(&ctx, root, at).unwrap();
+            recorder.observe(&ctx, "system", &mut frame, at, 5);
+            assert!(frame.get("_monitoring").is_none());
+        }
+        let cached = ctx.cache_get("monitoring.live.system").unwrap();
+        assert_eq!(cached["values"]["cpu.busy"], 0.);
+        assert_eq!(cached["values"]["cpu.core0"], 0.);
+        assert!(!cached.to_string().contains(BOOT));
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        let read = |key| db.read(key, 200, 140, 201).unwrap();
+        for key in ["cpu.busy", "cpu.user", "cpu.core0"] {
+            let points = read(key);
+            assert_eq!(points.len(), 1);
+            let value = points[0].mean();
+            assert!((value - 100. * 55. / 60.).abs() < 1e-10, "{key}: {value}");
+        }
+        assert!((read("cpu.idle")[0].mean() - 100. / 12.).abs() < 1e-10);
+        assert!(read("cpu.core1").is_empty());
+        assert_eq!(read("cpu.core2")[0].mean(), 0.);
     }
     #[test]
     fn host_packet_faults_are_counts_between_recorded_samples() {

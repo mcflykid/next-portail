@@ -215,6 +215,7 @@ pub(crate) struct Recorder {
     sender: Option<SyncSender<Batch>>,
     worker: Option<thread::JoinHandle<()>>,
     next: BTreeMap<&'static str, i64>,
+    cpu_start: Value,
     packet_starts: [Option<u64>; 4],
     maintenance: i64,
     journal: Collection,
@@ -257,6 +258,7 @@ impl Recorder {
             sender: Some(sender),
             worker,
             next: BTreeMap::new(),
+            cpu_start: Value::Null,
             packet_starts: [None; 4],
             maintenance: 0,
             journal: Collection::default(),
@@ -426,6 +428,9 @@ impl Recorder {
             current["containers"] = inventory;
         }
         ctx.cache_put(&format!("monitoring.live.{source}"), current, ttl);
+        if source == "system" && ctx.owns("system", "cpu") {
+            linux::cpu_history(ctx, &mut self.cpu_start, &mut fields, at, due);
+        }
         if !due {
             return;
         }
