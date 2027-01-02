@@ -50,10 +50,11 @@ function run(t, script, failure='', args=['synthetic', candidate]) {
 
 const visible = 'additions airvpn docker_updates downloads dsm freebox location maintenance myelectricaldata plex raid releases requests storage system tautulli uploads vpn weather';
 const hidden = 'bookorbit disks operation services volumes waiting';
-const sample = keys => JSON.stringify({
+const unavailable = {state:'unavailable',attempt:100,lastSuccess:null};
+const sample = (keys,measured=true) => JSON.stringify({
   failures:{}, observed:Object.fromEntries(keys ? keys.split(' ').map(k => [k,true]) : []),
-  status:{weather:{state:'unconfigured'},cpu:{state:'unavailable'},ram:{state:'fresh'},storage:{state:'unavailable'}},
-  system:{ram:42},storage:{shared:false},weatherRevision:1,
+  status:{weather:{state:'unconfigured'},cpu:unavailable,ram:measured?{state:'fresh'}:unavailable,storage:unavailable},
+  ...(measured?{system:{ram:42}}:{}),storage:{shared:false},weatherRevision:1,
   versions:{additions:1,plex:1,releases:1,requests:1}
 });
 const dials = 'cpu ram raid settings storage dockhand - beszel freebox-delta - homebridge myelectricaldata weather freetv - dsm tautulli releases clock plex seerr bookorbit agregarr freshrss posterizarr radarr sonarr c411 - prowlarr deemix github - cloudflare airvpn c411-site alerts'.split(' ');
@@ -197,8 +198,13 @@ case "$1" in
     case "$mode-$3" in
       demo-cat) echo '${sample(visible+' '+hidden)}' ;;
       demo-wget) echo '${sample(visible)}' ;;
-      *-cat) echo '${sample('storage system volumes')}' ;;
-      *-wget) echo '${sample('storage system')}' ;;
+      *-cat) echo '${sample('storage volumes',false)}' ;;
+      *-wget)
+        case "$FAILURE" in
+          false-ram) echo fault >> "$LOG"; echo '${sample('storage')}' ;;
+          false-cpu) echo fault >> "$LOG"; echo '${sample('storage',false).replace('"cpu":{"state":"unavailable"','"cpu":{"state":"fresh"')}' ;;
+          *) echo '${sample('storage',false)}' ;;
+        esac ;;
     esac ;;
   *) exit 88 ;;
 esac
@@ -329,7 +335,7 @@ test('smoke exige le 502 de la socket absente et refuse chaque témoin dans les 
 });
 
 for (const failure of ['failed-run-probe','failed-run-profile','foreign-run','lost-run','bad-platform',
-  'private-slots','old-ram','missing-moon','missing-date','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
+  'private-slots','old-ram','missing-moon','missing-date','false-ram','false-cpu','hidden-plex','missing-cpu','missing-alerts','bad-theme','proxy-leak',
   'log-error','log-signal','logs-cut']) {
   test('smoke refuse un résultat incomplet et protège les autres conteneurs · '+failure, t => {
     const result = run(t,'smoke',failure);

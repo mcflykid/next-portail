@@ -367,16 +367,17 @@ try {
   const hidden = 'bookorbit disks operation services volumes waiting';
   for (const [index, keys] of [[local, visible+' '+hidden], [page, visible]]) {
     const expected = mode === 'demo' ? keys.split(' ').sort().join() :
-      index === local ? 'storage,system,volumes' : 'storage,system';
+      index === local ? 'storage,volumes' : 'storage';
     if (Object.keys(index.failures).length || Object.keys(index.observed).sort().join() !== expected) throw Error();
   }
   if (mode !== 'demo' && page.status.weather.state !== 'unconfigured') throw Error();
   if (mode !== 'demo') {
-    // Ces profils Linux démarrent sans RAID ni accès à un système de fichiers
-    // physique. La première mesure CPU a besoin d’un intervalle complet.
-    if (!['fresh','unavailable'].includes(page.status.cpu.state) ||
-        (page.status.cpu.state === 'fresh') !== Number.isFinite(page.system.cpu) ||
-        page.status.ram.state !== 'fresh' || !Number.isFinite(page.system.ram) ||
+    // Sans Sonde, aucune ressource du conteneur ne doit passer pour l’hôte.
+    if ('system' in local || 'system' in page || ['cpu','ram'].some(id=>{
+          const row = page.status[id];
+          return row.state !== 'unavailable' || row.lastSuccess !== null ||
+            !Number.isSafeInteger(row.attempt) || row.attempt <= 0;
+        }) ||
         page.status.storage.state !== 'unavailable' || page.storage.shared !== false ||
         ['raid','raidSmart','disks','containers','_monitoring'].some(key=>key in page) ||
         'raid' in page.status) throw Error();

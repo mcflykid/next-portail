@@ -223,16 +223,54 @@ def request(path, status=200, payload=None, csrf=None):
     return response.read(), response
 
 
-def verify_public():
-    body, _ = request("/cadrans.json")
-    page = json.loads(body)
-    check(
-        not {"_monitoring", "host", "sensors", "raid", "disks", "raidSmart", "containers"} & page.keys()
-        and "raid" not in page["status"]
-        and "host" not in page["system"]
-        and "ram" in page["system"],
-        "projection non conforme",
-    )
+def source_state(page, active, previous=None):
+    if not active and any("system" in page.get(k, {}) for k in ("observed", "stale")):
+        return False
+    if not active and "system" in page:
+        return False
+    for name in ("cpu", "ram"):
+        row = page["status"][name]
+        at = row["attempt"]
+        success = row["lastSuccess"]
+        if type(at) is not int or at <= 0 or row["state"] != ("fresh" if active else "unavailable"):
+            return False
+        if previous is not None and at <= previous[name]["attempt"]:
+            return False
+        if active:
+            value = page.get("system", {}).get(name)
+            if type(value) not in (int, float) or not 0 <= value <= 100:
+                return False
+            if type(success) is not int or not 0 < success <= at:
+                return False
+            if previous is not None and success <= previous[name]["attempt"]:
+                return False
+        elif previous is None:
+            if success is not None:
+                return False
+        elif type(success) is not int or not previous[name]["lastSuccess"] <= success < at:
+            return False
+    return True
+
+
+def verify_public(active, previous=None):
+    # La publication publique suit la lecture privée. Attendre la transition,
+    # sans accepter la trame du cycle précédent ni des chiffres de substitution.
+    end = time.monotonic() + 46
+    public = bytearray()
+    while True:
+        body, _ = request("/cadrans.json")
+        public.extend(body)
+        page = json.loads(body)
+        check(
+            not {"_monitoring", "host", "sensors", "raid", "disks", "raidSmart", "containers"} & page.keys()
+            and "raid" not in page["status"]
+            and "host" not in page.get("system", {}),
+            "projection non conforme",
+        )
+        if source_state(page, active, previous):
+            break
+        check(time.monotonic() < end, "état public CPU/RAM incohérent")
+        time.sleep(2)
     positions = json.loads(request("/api/positions")[0])["positions"]
     check(
         len(positions) == 37
@@ -244,7 +282,7 @@ def verify_public():
         and "ram" not in positions,
         "grille non conforme",
     )
-    return body
+    return public, page["status"]
 
 
 def private(path):
@@ -435,7 +473,7 @@ def launch(image, volume, modern):
         check(
             [positions[i] for i in [0, 1, 4, 6, 9]] == ["cpu", "sun", "storage", "moon", "tonight"], "grille gérée"
         )
-        check(get("cadrans.json")["status"]["ram"]["state"] == "fresh", "mémoire indisponible")
+        check(source_state(get("cadrans.json"), False), "mesure CPU/RAM sans Sonde")
     else:
         check(not set(positions).intersection(["sun", "cpu", "storage", "moon", "tonight"]), "grille initiale")
     read("exec", cid, "next-portal", "--check-config", "/appdata/config.yaml")
@@ -496,7 +534,7 @@ try:
         check(time.monotonic() - start_time < 40, "santé du Portail")
         time.sleep(1)
     phase = "anonyme"
-    public = verify_public()
+    public, available = verify_public(True)
     for path in ["/monitoring", "/api/monitoring/cpu", "/monitoring/app.js", "/api/alertes"]:
         request(path, 401)
     print(arch, "· isolation, grille et refus anonymes OK", flush=True)
@@ -518,7 +556,12 @@ try:
     request("/api/alertes")
     request("/api/monitoring/raid", 404)
     request("/api/monitoring/cpu/busy/61j", 400)
+    # Une Sonde encore en démarrage peut avoir manqué le premier point SQLite.
+    until = time.monotonic() + 75
     series = private("ram/percent/60d")
+    while not series["points"] and time.monotonic() < until:
+        time.sleep(3)
+        series = private("ram/percent/60d")
     check(
         0 < len(series["points"]) <= 4096 and series["to"] - series["from"] == 60 * 86400,
         "fenêtre historique réelle",
@@ -545,13 +588,28 @@ try:
     docker("stop", "-t", "2", probe)
     lost = host_state("unavailable", 90)
     check(
-        "uptime" not in lost["values"]
-        and "temperature" not in lost["values"]
+        lost["at"] is None
+        and not lost["values"]
+        and not private("ram")["values"]
         and not private("network")["values"],
         "repli trompeur après coupure",
     )
+    body, unavailable = verify_public(False, available)
+    public += body
+    check(private("ram/percent/60d")["points"], "historique perdu pendant la panne")
+    phase = "reprise de la Sonde"
+    check(owned("container", probe), "sonde étrangère")
+    docker("start", probe)
+    body, _ = verify_public(True, unavailable)
+    public += body
+    resumed = host_state("current", 46)
+    check(
+        resumed["host"]["at"] > cpu["host"]["at"]
+        and "busy" in resumed["values"]
+        and "percent" in private("ram")["values"],
+        "mesures non renouvelées après reprise",
+    )
     phase = "confidentialité"
-    public += verify_public()
     for rid in (web, probe):
         out = docker("logs", rid)
         public += out.stdout + out.stderr
@@ -563,7 +621,7 @@ try:
     request("/api/reglages/logout", 204, {}, csrf)
     request("/api/monitoring/cpu", 401)
     request("/api/alertes", 401)
-    print(arch, "· perte de source, confidentialité et révocation OK", flush=True)
+    print(arch, "· perte et reprise de la source, confidentialité et révocation OK", flush=True)
     check(owned("container", web), "portail étranger")
     docker("stop", "-t", "10", web)
     phase = "installation 0.4.0"
