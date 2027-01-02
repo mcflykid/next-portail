@@ -1,4 +1,4 @@
-import {portalClock} from '/portal/cache.js';
+import {portalClock,surDeconnexion} from '/portal/cache.js';
 import {reportList,fitMessages} from '/portal/navigation.js';
 import {node,action} from '/portal/components.js';
 
@@ -323,6 +323,7 @@ function ownerView(content,body,actions,signal) {
     open.focus({preventScroll:true});
   }
   const lose=()=>{if(!panel.hidden)clear()};
+  surDeconnexion(signal,lose);
   signal.addEventListener('abort',clear,{once:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)lose()},{signal});
   window.addEventListener('pagehide',lose,{signal});

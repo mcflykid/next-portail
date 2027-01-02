@@ -33,6 +33,10 @@ function element(tag) {
     tag,children:[],style:{},isConnected:true,
     append(child){this.children.push(child)},
     replaceChildren(){this.children=[]},
+    querySelectorAll(selector){
+      assert.equal(selector,'input[type=text],input[type=password]');
+      return this.all().filter(n=>n.tag==='input'&&['text','password'].includes(n.type));
+    },
     setAttribute(){},focus(){},setCustomValidity(message){this.validationMessage=message;},
     get valueAsNumber(){return this.value===''?NaN:Number(this.value)},
     set valueAsNumber(n){this.value=String(n)},
@@ -50,7 +54,13 @@ async function fixture(t,protocol,...statuses) {
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const calls=[],list=element('div');
   const location=new URL(protocol+'//portail.invalid/');
-  const window=Object.assign(new EventTarget(),{location});
+  let bus;
+  const sent=[];
+  const window=Object.assign(new EventTarget(),{location,BroadcastChannel:class {
+    constructor(name){this.name=name;bus=this;}
+    postMessage(data){sent.push(data);}
+    close(){this.closed=true;}
+  }});
   Object.assign(globalThis,{window,location,document:Object.assign(new EventTarget(),{createElement:element})});
   t.after(()=>{delete globalThis.window;delete globalThis.location;delete globalThis.document});
   t.mock.method(globalThis,'fetch',async(path,options)=>{
@@ -60,7 +70,8 @@ async function fixture(t,protocol,...statuses) {
     const thisPayload=typeof entry==='object'?entry:session;
     return {status:typeof entry==='object'?200:entry,async json(){call.read=true;return thisPayload}};
   });
-  const signal=new AbortController().signal;
+  const controller=new AbortController();
+  const {signal}=controller;
   const pages=[];
   detailView({list,signal,content:{},paginate:rows=>pages.push(rows)});
   await settle();
@@ -71,7 +82,7 @@ async function fixture(t,protocol,...statuses) {
     assert(event.defaultPrevented);
     await settle();
   }
-  return {calls,list,find,submit,signal,pages};
+  return {calls,list,find,submit,signal,pages,bus,sent,controller};
 }
 
 for(const status of [401,200,404])test('HTTP, diagnostic anonyme sans saisie après '+status,async t=>{
@@ -116,7 +127,7 @@ test('HTTPS, le GET retrouve la session existante sans nouvelle connexion',async
 });
 
 test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
-  const {calls,list,find,submit,signal}=await fixture(t,'https:',401,200,200,200,204);
+  const {calls,list,find,submit,signal,sent}=await fixture(t,'https:',401,200,200,200,204);
   const fields=list.all().filter(n=>n.tag==='input');
   assert.deepEqual(fields.map(n=>n.type),['text','password','checkbox']);
   assert(!fields[2].checked);
@@ -138,6 +149,24 @@ test('HTTPS, connexion, apparence, disposition puis déconnexion',async t=>{
   assert(calls.every(c=>c.credentials==='same-origin' && c.redirect==='error' && c.cache==='no-store'));
   assert(calls.slice(2).every(c=>c.headers['X-CSRF-Token']===session.csrf));
   assert.equal(find('form').className,'reg-login');
+  assert.deepEqual(sent,['logout']);
+});
+
+test('Une déconnexion confirmée dans une autre fenêtre prime sur une réponse tardive',async t=>{
+  const {list,find,bus,sent,controller,submit,calls}=await fixture(t,'https:',200,200);
+  assert.equal(bus.name,'next-portail:session');
+  bus.onmessage({data:'inconnu'});
+  assert.equal(find('form').className,'reg-appearance');
+  list.all().find(n=>n.value==='bleu').onchange();
+  find('form').onchange();
+  const saving=submit();
+  bus.onmessage({data:'logout'});
+  await saving;
+  assert.equal(calls.at(-1).method,'PATCH');
+  assert.equal(find('form').className,'reg-login');
+  assert.deepEqual(sent,[]);
+  controller.abort();
+  assert.equal(bus.closed,true);
 });
 
 test('La durée de sept jours ne part que sur choix explicite à la connexion HTTPS',async t=>{

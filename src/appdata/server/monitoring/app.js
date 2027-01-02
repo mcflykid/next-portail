@@ -821,7 +821,7 @@ function install(){
       el('option',select,text).value=value;
     select.value='1h';
   }
-  let current,timer,update,drawer,selectors;
+  let current,timer,update,drawer,selectors,notices;
   const expiries=[],descriptions=new Map();
   const redraw=new Map(),pending=new Map(),anchors=new Map();
   const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
@@ -865,6 +865,8 @@ function install(){
     }
   }
   function hide(){
+    notices?.close();
+    notices=undefined;
     current?.stop();
     current=selectors=null;
     clearTimeout(timer);
@@ -1017,6 +1019,11 @@ function install(){
     hide();
     if(document.hidden)return;
     const reader=current=client(period.value);
+    // Page autonome. Une notification ne peut qu’effacer cette lecture.
+    if(window.BroadcastChannel)try{
+      notices=new window.BroadcastChannel('next-portail:session');
+      notices.onmessage=({data})=>{if(reader===current&&data==='logout')failed(401);};
+    }catch{ /* Le contrôle côté serveur et l’expiration restent actifs. */ }
     const started=performance.now();
     status.textContent='Lecture des mesures…';
     try{

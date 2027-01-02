@@ -17,6 +17,17 @@ export function referenceClock(mono=()=>performance.now(),wall=()=>Date.now()) {
 }
 export const portalClock=referenceClock();
 
+// Une autre fenêtre peut seulement demander le masquage. Aucun contenu de
+// session n’est partagé. À défaut de canal, les délais et le serveur font foi.
+export function surDeconnexion(signal,masquer){
+  if(signal.aborted||!window.BroadcastChannel)return;
+  let canal;
+  try{canal=new window.BroadcastChannel('next-portail:session');}catch{return;}
+  canal.onmessage=({data})=>{if(data==='logout'&&!signal.aborted)masquer();};
+  signal.addEventListener('abort',()=>canal.close(),{once:true});
+  return canal;
+}
+
 // Même délai pour les en-têtes et le corps, y compris sur les anciens WebKit.
 export async function readPortal(url, {signal, text=false, cache='no-cache',revision}={}) {
   const controller=new AbortController();

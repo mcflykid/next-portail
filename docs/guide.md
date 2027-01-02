@@ -63,6 +63,8 @@ Sur votre navigateur personnel, vous pouvez cocher **Rester connecté 7 jours su
 
 **Se déconnecter**, une nouvelle connexion, un redémarrage du service ou un changement d’identifiants pris en compte invalident la session précédente. La suppression des cookies retire aussi l’accès de ce navigateur.
 
+Après **Se déconnecter**, les autres fenêtres du même portail et du même profil reçoivent un signal de fermeture si le navigateur autorise les échanges entre onglets. Les réglages non enregistrés et les déplacements en cours dans ces fenêtres sont alors annulés. Le signal ne contient aucune donnée de session. Si les fenêtres ne peuvent pas communiquer, la prochaine lecture privée vérifie la session sur le serveur. Fermez les vues privées avant de quitter un appareil partagé.
+
 ### Fournir un accès par fichier
 
 Le [Compose fourni](../compose.yaml) transmet les adresses et les clés des API de collecte dans l’environnement du service. Il ne monte aucun secret. Ajouter `NEXT_PLEX_URL_FILE` ou `PLEX_API_FILE` uniquement dans `.env` ne suffit donc pas.

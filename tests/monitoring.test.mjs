@@ -194,6 +194,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   globalThis.document=Object.assign(new EventTarget(),{documentElement:element('html'),getElementById:id=>dom[id],
     createElement:element,createElementNS:(_,tag)=>element(tag)});
   globalThis.window=new EventTarget();
+  let session;
+  window.BroadcastChannel=class {
+    constructor(name){this.name=name;session=this;}
+    close(){this.closed=true;}
+  };
   globalThis.location={hash:'#cpu'};
   let scroll=0;
   window.scrollTo=(_x,y)=>{scroll=y;};
@@ -587,6 +592,19 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(rows.children.length,2);
   rows.children[0].onclick();
   assert.equal(dom.detail['aria-label'],'autre');
+  assert.equal(session.name,'next-portail:session');
+  session.onmessage({data:'inconnu'});
+  assert.equal(dom.detail.open,true);
+  session.onmessage({data:'logout'});
+  assert.equal(dom.detail.open,false);
+  assert.equal(rows.children.length,0);
+  assert.equal(dom.monitor.hidden,true);
+  assert.equal(session.closed,true);
+  assert.match(dom.status.textContent,/Session terminée/);
+  delete window.BroadcastChannel;
+  await route('docker');
+  assert.equal(rows.children.length,2);
+  rows.children[0].onclick();
   locked=true;
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,true);

@@ -1,5 +1,6 @@
 // Réglages privés du lot de raccord. Les cartes restent gérées par le cœur.
 import {appliquerPositions} from './grille.js';
+import {surDeconnexion} from './cache.js';
 import {deverrouiller,valide} from './placement.js';
 import {circuit} from './circuit.js';
 import {node,action,title as sectionTitle} from './components.js';
@@ -33,7 +34,7 @@ function limite(ms,parent) {
   if(parent?.aborted) stop();
   else parent?.addEventListener('abort',stop,{once:true});
   const timer=setTimeout(stop,ms);
-  return {signal:controller.signal,fin(){
+  return {signal:controller.signal,stop,fin(){
     clearTimeout(timer);
     parent?.removeEventListener('abort',stop);
   }};
@@ -97,7 +98,12 @@ export function detailView({list, signal, panel, content, paginate}) {
   status.setAttribute('role','status');
   status.setAttribute('aria-live','polite');
   const live = () => !signal.aborted && view.isConnected;
-  let busy = false, expiry, checkAge;
+  let busy = false, expiry, checkAge, generation=0;
+  const canal = https() && surDeconnexion(signal,()=>{
+    if(!live())return;
+    generation++;
+    login('Session terminée dans une autre fenêtre.');
+  });
   const checkPrivate = () => checkAge?.();
   document.addEventListener('visibilitychange',checkPrivate,{signal});
   window.addEventListener('pageshow',checkPrivate,{signal});
@@ -217,7 +223,12 @@ export function detailView({list, signal, panel, content, paginate}) {
       // de la session confirmée, distincte du signal de cette fenêtre.
       const reste=delai(reste_ms,debut);
       if(!reste) return mask();
-      const session={positions,libres,revision,csrf,...limite(reste)};
+      const duree=limite(reste);
+      const edition=surDeconnexion(duree.signal,duree.stop);
+      const session={positions,libres,revision,csrf,signal:duree.signal,fin(){
+        edition?.close();
+        duree.fin();
+      }};
       if(!deverrouiller(session,enregistrer,view.closest('dialog'))) {
         session.fin();
         status.textContent='La grille a changé. Rechargez la page pour la modifier.';
@@ -382,6 +393,7 @@ export function detailView({list, signal, panel, content, paginate}) {
     let result, data;
     const debut={mur:Date.now(),mono:performance.now()};
     const attente=limite(10000,signal);
+    const depart=generation;
     try {
       result = await fetch(base + route, {
         method, headers, body:payload, cache:'no-store',
@@ -396,7 +408,7 @@ export function detailView({list, signal, panel, content, paginate}) {
       busy = false;
       body.inert = false;
     }
-    if (!live()) return;
+    if (!live() || depart!==generation) return;
     if (result?.status === 404) return help(true);
     if (!secure) return help(false);
     if (result?.status === 429) {
@@ -406,7 +418,10 @@ export function detailView({list, signal, panel, content, paginate}) {
     }
     if (result?.status === 401) return login(route === '/login' ? 'Connexion refusée.' :
       csrf ? 'Session expirée. Reconnectez-vous.' : '');
-    if (result?.status === 204 && route === '/logout') return login('Déconnexion réussie.');
+    if (result?.status === 204 && route === '/logout') {
+      canal?.postMessage('logout');
+      return login('Déconnexion réussie.');
+    }
     if (result?.status === 409 && method === 'PATCH') {
       return request('GET','',undefined,undefined,'Les réglages ont changé. Vérifiez les valeurs actualisées.');
     }
