@@ -33,6 +33,10 @@ fn io_metric(name: &str) -> bool {
             | "io_ms"
             | "busy"
             | "latency"
+            | "read_time"
+            | "write_time"
+            | "read_wait"
+            | "write_wait"
             | "read_bytes"
             | "write_bytes"
     )

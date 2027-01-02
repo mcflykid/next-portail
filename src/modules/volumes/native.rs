@@ -185,6 +185,16 @@ fn io_delta(a: [u64; 8], b: [u64; 8], seconds: f64, section: &str, data: &mut Va
     set("iops", (d[0] + d[3]) / seconds);
     set("queue", d[7] / ms);
     set("io_ms", d[6]);
+    // Les durées de requêtes se cumulent en parallèle et peuvent dépasser
+    // le temps écoulé. Une attente moyenne sans opération reste inconnue.
+    set("read_time", 100. * d[2] / ms);
+    set("write_time", 100. * d[5] / ms);
+    if d[0] > 0. {
+        set("read_wait", d[2] / d[0]);
+    }
+    if d[3] > 0. {
+        set("write_wait", d[5] / d[3]);
+    }
     if d[6] <= ms {
         set("busy", 100. * d[6] / ms);
     }
@@ -784,6 +794,40 @@ mod tests {
         fs::write(part.join("dev"), "8:1").unwrap();
         assert!(read(240, 150)["storage.root_read_bytes"].is_null());
         assert!(read(270, 260)["storage.root_read"].is_null());
+    }
+
+    #[test]
+    fn separate_parallel_io_time_and_wait_per_direction() {
+        let mut data = json!({});
+        let current = [30, 82, 2100, 0, 0, 0, 800, 2300];
+        io_delta([0; 8], current, 1., "raid", &mut data).unwrap();
+        assert_eq!(data["raid.busy"], 80.);
+        assert_eq!(data["raid.read_time"], 210.);
+        assert_eq!(data["raid.write_time"], 0.);
+        assert_eq!(data["raid.read_wait"], 70.);
+        assert!(data["raid.write_wait"].is_null());
+        assert_eq!(data["raid.queue"], 2.3);
+        let mut second = json!({});
+        io_delta(
+            current,
+            [30, 82, 2100, 5, 37, 35, 980, 2400],
+            1.,
+            "storage.home",
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(second["storage.home_write_time"], 3.5);
+        assert!(second["storage.home_read_wait"].is_null());
+        assert_eq!(second["storage.home_write_wait"], 7.);
+        for frame in [data, second] {
+            for id in frame.as_object().unwrap().keys() {
+                let (group, key) = id.split_once('.').unwrap();
+                assert!(crate::monitoring::allowed(group, key), "{id}");
+            }
+        }
+        let mut reset = json!({});
+        assert!(io_delta(current, [0; 8], 1., "raid", &mut reset).is_none());
+        assert_eq!(reset, json!({}));
     }
 
     #[test]
