@@ -436,7 +436,9 @@ fn probe_system(
         data["cpu.uptime"] = json!(seconds);
     }
     if let (Ok(nic), Some(id)) = (h.network, generation) {
-        traffic(ctx, h.at, &format!("probe/{id}"), nic, HOST_PERIOD, data);
+        // La sonde échantillonne à son rythme, le Portail peut la lire moins souvent.
+        let cadence = HOST_PERIOD.max(interval(ctx, "cpu", "ram", 5));
+        traffic(ctx, h.at, &format!("probe/{id}"), nic, cadence, data);
     }
     let sensors = h.sensors.as_ref().ok()?;
     for s in sensors {
@@ -517,6 +519,10 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
     } else {
         temperature(root).map(|t| (now, t))
     };
+    if !data["network.rx_bytes"].is_u64() {
+        // Ne pas calculer un débit à travers une interruption constatée.
+        ctx.cache_put("monitoring.nic", Value::Null, 0);
+    }
     if let Some((at, t)) = measured {
         data["cpu.temperature"] = json!(t);
         summary["temp"] = json!(t);
@@ -664,6 +670,63 @@ mod tests {
         let aged = read(180 + crate::smart_wire::HOST_AGE);
         assert!(aged["_monitoring"]["cpu.uptime"].is_null() && aged["system"]["temp"].is_null());
         assert_eq!(aged["_monitoring"]["host"]["state"], "stale");
+    }
+
+    #[test]
+    fn probe_network_follows_the_configured_reader_interval_and_stops_at_gaps() {
+        let temp = host();
+        let root = temp.path();
+        let cache = std::sync::Arc::default();
+        let mut cfg = crate::appdata::validate(crate::settings::EXAMPLE.as_bytes()).unwrap();
+        cfg.collectes = [("cpu".into(), 120), ("ram".into(), 300)].into();
+        let settings = std::sync::Arc::new(cfg);
+        let inputs = std::sync::Arc::<crate::origins::Inputs>::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("0".to_owned())),
+            ]
+            .into(),
+        );
+        let mut recorder = super::super::Recorder::start(root);
+        for at in [120, 240, 360, 480, 600, 900] {
+            let mut ctx = Context::mock(at + 2, |_, _| panic!("aucun accès distant"));
+            ctx.cache = std::sync::Arc::clone(&cache);
+            ctx.settings = Some(settings.clone());
+            ctx.inputs = Some(inputs.clone());
+            let nic = if at == 360 {
+                json!({"Err":"unavailable"})
+            } else {
+                json!({"Ok":{"index":2,"link":{"Ok":"up"},"rx":at*10,"tx":0,
+                    "faults":[at/60,0,0,0]}})
+            };
+            ctx.cache_put(
+                "monitoring.sonde",
+                json!({"version":1,"checked":20,"disks":[],
+                    "host":{"at":at,"uptime":{"Ok":at-5},"network":nic,"sensors":{"Err":"missing"}}}),
+                60,
+            );
+            let mut frame = system(&ctx, root, at + 2).unwrap();
+            let speed = frame["_monitoring"]["network.rx"].as_f64();
+            let expected = matches!(at, 240 | 600).then_some(10.);
+            assert_eq!(speed, expected, "lecture à {at}");
+            if at < 900 {
+                recorder.observe(&ctx, "system", &mut frame, at + 2, 120);
+            }
+        }
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        for (key, value) in [
+            ("network.rx", 10.),
+            ("network.tx", 0.),
+            ("network.rx_errors", 2.),
+        ] {
+            let points = db.read(key, 902, 100, 903).unwrap();
+            assert_eq!(
+                points.iter().map(|p| (p.at, p.mean())).collect::<Vec<_>>(),
+                [(240, value), (600, value)],
+                "{key}"
+            );
+        }
     }
 
     #[test]
