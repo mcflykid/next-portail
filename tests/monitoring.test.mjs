@@ -228,11 +228,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   });
   const calls=[];
   t.mock.timers.enable({apis:['setTimeout']});
-  let locked=false,enabled=false,conflict=false;
+  let locked=false,enabled=false,conflict=false,revision='a'.repeat(43);
   const deadlines={};
   const live={cpu:{busy:0,core0:50,core1:40},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
-    calls.push([url,options.credentials,options.cache]);
+    calls.push([url,options.credentials,options.cache,options.headers?.['X-Portal-Revision']]);
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
@@ -255,7 +255,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     ]})};
     const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
     return {status,json:async()=>metric?{from:0,to:300,points}:
-      {values:live[section],at:section==='raid'&&!Object.keys(live.raid).length?190:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
+      {values:live[section],revision:section==='cpu'?revision:undefined,at:section==='raid'&&!Object.keys(live.raid).length?190:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
@@ -282,6 +282,9 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const legend=figure=>figure.children.at(-1).children.map(n=>n.textContent);
   assert.deepEqual(legend(card('busy')),['Utilisation du CPU']);
   assert.deepEqual(legend(card('tcp')),['Établies','Time wait']);
+  assert.equal(calls[0][3],undefined);
+  assert(calls.slice(1).every(([path,,,guard])=>guard===revision&&!path.includes(guard)),
+    'Les sections et les courbes portent la révision de la grille, jamais dans l’adresse');
   assert.equal(callsTo('network/tcp_established/1h'),1);
   assert.equal(callsTo('network/tcp_time_wait/1h'),1);
   assert.deepEqual(legend(card('used')),['Utilisé','Cache / Tampons']);
@@ -505,10 +508,20 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.status.textContent,/configuration/i);
   assert.doesNotMatch(dom.status.textContent,/Session terminée/);
   conflict=false;
+  revision='';
+  const missing=calls.length;
+  await dom.refresh.onclick();await tick();
+  assert.equal(calls.length,missing+1,'Une révision absente interdit de charger les autres sections');
+  assert.equal(dom.monitor.hidden,true);
+  assert.match(dom.status.textContent,/configuration/i);
+  revision='b'.repeat(43);
+  const afterConflict=calls.length;
   for(let i=2;i<32;i++)live.cpu['core'+i]=i;
   await dom.refresh.onclick();await tick();
   assert.equal(dom.monitor.hidden,false);
   open('busy');await tick();
+  assert.equal(calls[afterConflict][3],undefined);
+  assert(calls.slice(afterConflict+1).every(([,,,guard])=>guard===revision),'Le volet utilise la révision actuelle');
   const dense=elPlot(card('core0',true));
   dense.onfocus();
   const list=dense.children[1].children[1];

@@ -573,7 +573,7 @@ function renderPlot(plot,spec,series,position,legend){
 // une réponse sans annuler les lectures encore utilisées par la grille.
 function client(mainPeriod){
   const active=new Set(),waiting=[],known=new Map();
-  let stopped=false;
+  let stopped=false,revision;
   async function drain(){
     if(stopped||!waiting.length||active.size>=2)return;
     const job=waiting.shift();
@@ -581,10 +581,17 @@ function client(mainPeriod){
     active.add(job);
     const deadline=setTimeout(()=>task.abort(),10000);
     try{
-      const response=await fetch('/api/monitoring/'+path,{method:'GET',signal:task.signal,cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
+      const headers=revision?{'X-Portal-Revision':revision}:undefined;
+      const response=await fetch('/api/monitoring/'+path,{method:'GET',headers,signal:task.signal,cache:'no-store',
+        credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
       if(response.status!==200)throw Object.assign(Error('unavailable'),{status:response.status});
       const data=await response.json();
       if(task.signal.aborted)throw Error();
+      if(path==='cpu'){
+        if(typeof data.revision!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(data.revision))
+          throw Object.assign(Error('configuration'),{status:409});
+        revision=data.revision;
+      }
       resolve(data);
     }catch(error){reject(error);}
     finally{clearTimeout(deadline);active.delete(job);drain();}

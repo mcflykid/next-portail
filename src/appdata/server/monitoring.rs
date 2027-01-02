@@ -39,6 +39,7 @@ struct Scope {
     root: PathBuf,
     generation: u64,
     document: [u8; 32],
+    revision: String,
     raid: bool,
     docker: bool,
     theme: Value,
@@ -65,6 +66,18 @@ fn access(state: &Mutex<Handler>, message: &Message) -> Result<(Scope, u32), u16
     .map_err(denied)?;
     let remaining = access.store.remaining_ms(req).map_err(denied)?;
     let published = handler.published.as_ref().ok_or(503u16)?;
+    // Une lecture différée peut suivre la republication de la configuration.
+    // Ne jamais renvoyer la courbe d’un nouveau rôle sous son ancien titre.
+    let revision = published.view.revision();
+    let mut guards = message
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("x-portal-revision"));
+    if let Some((_, guard)) = guards.next()
+        && (guard != revision || guards.next().is_some())
+    {
+        return Err(409);
+    }
     let catalog = &published.catalog;
     if !["cpu", "ram", "storage"]
         .iter()
@@ -77,6 +90,7 @@ fn access(state: &Mutex<Handler>, message: &Message) -> Result<(Scope, u32), u16
             root: handler.root.clone(),
             generation: catalog.generation,
             document: catalog.source.ok_or(503u16)?,
+            revision: revision.to_owned(),
             raid: catalog.active.contains("raid"),
             docker: catalog.active.contains("dockhand"),
             theme: published.view.appearance()["theme"].clone(),
@@ -240,6 +254,9 @@ fn data(
         [section] => {
             let mut view = json!({"at":null,"values":{},"now":now,"reste_ms":remaining,
                 "theme":scope.theme,"raid_declare":scope.raid,"docker":scope.docker});
+            if *section == "cpu" {
+                view["revision"] = json!(scope.revision);
+            }
             if from_host {
                 view["volumes"] = json!(scope.volumes);
             }
@@ -593,11 +610,79 @@ mod tests {
     }
 
     #[test]
+    fn private_monitoring_keeps_the_declared_volume_scope_between_requests() {
+        let (root, state, cookie, _) = fixture();
+        let cache = Cache::default();
+        let now = jiff::Timestamp::now().as_second();
+        let at = now - 60;
+        let mut writer = History::open(&root.path().join(FILE)).unwrap();
+        writer
+            .record(
+                now,
+                &[
+                    Sample {
+                        series: "storage.root_used",
+                        at,
+                        value: 12.,
+                    },
+                    Sample {
+                        series: "host.storage.root_used",
+                        at,
+                        value: 85.,
+                    },
+                ],
+            )
+            .unwrap();
+        let mut get = request("GET", "/api/monitoring/cpu");
+        get.headers.push(("Cookie".into(), cookie));
+        let read = |q: &Message| {
+            let ans = serve(&state, &cache, q, || {});
+            assert_eq!(ans.status, 200);
+            serde_json::from_slice::<Value>(&ans.body).unwrap()
+        };
+        let prior = read(&get)["revision"].as_str().unwrap().to_owned();
+        assert_eq!(prior.len(), 43);
+        get.headers
+            .push(("X-Portal-Revision".into(), prior.clone()));
+        get.path = "/api/monitoring/storage".into();
+        assert!(read(&get)["volumes"].is_null());
+        get.path = "/api/monitoring/storage/root_used/1h".into();
+        assert_eq!(read(&get)["points"][0][2], 12.);
+        // La grille contient les mêmes modules après la déclaration de la
+        // racine hôte. Le nom de la série est inchangé, son origine diffère.
+        {
+            let mut s = state.lock().unwrap();
+            let document =
+                EXAMPLE.replacen("\nversion: 1", "\nversion: 1\nvolumes: {root: Système}", 1);
+            let mut catalog = s.published.as_ref().unwrap().catalog.clone();
+            catalog.source = Some(Sha256::digest(document.as_bytes()).into());
+            let view = View::read(document.as_bytes(), &catalog, &s.key).unwrap();
+            s.published = Some(Published::new(catalog, view, Collections::default()));
+        }
+        let mixed = serve(&state, &cache, &get, || {});
+        assert_eq!(mixed.status, 409);
+        assert!(mixed.body.is_empty());
+        get.headers.pop();
+        get.path = "/api/monitoring/cpu".into();
+        let current = read(&get)["revision"].as_str().unwrap().to_owned();
+        assert_ne!(current, prior);
+        get.headers
+            .push(("x-portal-revision".into(), current.clone()));
+        get.path = "/api/monitoring/storage".into();
+        assert_eq!(read(&get)["volumes"]["root"], "Système");
+        get.path = "/api/monitoring/storage/root_used/1h".into();
+        assert_eq!(read(&get)["points"][0][2], 85.);
+        get.headers.push(("X-Portal-Revision".into(), current));
+        assert_eq!(serve(&state, &cache, &get, || {}).status, 409);
+    }
+
+    #[test]
     fn private_monitoring_only_authorizes_the_declared_volumes() {
         let scope = Scope {
             root: PathBuf::new(),
             generation: 1,
             document: [0; 32],
+            revision: "a".repeat(43),
             raid: false,
             docker: false,
             theme: Value::Null,

@@ -174,6 +174,10 @@ impl View {
         layout
     }
 
+    pub(super) fn revision(&self) -> &str {
+        &self.revision
+    }
+
     pub fn volumes(&self) -> &BTreeMap<String, String> {
         &self.settings.volumes
     }
