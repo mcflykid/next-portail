@@ -278,6 +278,9 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             }
             if *section == "raid" {
                 view["raid"] = frame["raid"].clone();
+                if let Some(info) = frame.get("array") {
+                    view["array"] = info.clone();
+                }
                 view["disks"] = frame["disks"].clone();
             } else if let Some(s) = &standalone {
                 view["disks"] = s["standalone"].clone();
@@ -298,6 +301,9 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                         disk["size"] = Value::Null;
                         disk["ok"] = Value::Null;
                         disk["smartAt"] = Value::Null;
+                        if let Some(obj) = disk.as_object_mut() {
+                            obj.remove("power");
+                        }
                     } else if let Some(at) = disk["smartAt"].as_i64() {
                         last_smart = last_smart.max(Some(at));
                         expires = expires.min(at.saturating_add(crate::smart_wire::MAX_AGE));
@@ -641,7 +647,7 @@ mod tests {
         // Les emplacements explicitement suivis restent privés et ne déclarent pas de grappe.
         cache.put("monitoring.live.system",json!({"at":now-3,"expires":now+60,
             "standalone":[{"slot":1,"smart":"failed","ok":false,"smartAt":now-30,"temp":44,"size":128},
-                {"slot":2,"smart":"passed","ok":true,"smartAt":now-4000,"temp":39,"size":64},
+                {"slot":2,"smart":"passed","ok":true,"smartAt":now-4000,"temp":39,"size":64,"power":{"kind":"ata","cycles":0}},
                 {"slot":3,"smart":"passed","ok":true,"temp":44},
                 {"slot":4,"smart":"passed","ok":true,"smartAt":now-1}]}),60,None);
         let (_, body) = get("/api/monitoring/storage", &auth);
@@ -650,7 +656,7 @@ mod tests {
         assert_eq!(storage["at"], now - 30, "pas la date du cycle CPU");
         for disk in storage["disks"].as_array().unwrap().iter().skip(1) {
             assert_eq!(disk["smart"], "stale");
-            for key in ["size", "ok", "temp", "smartAt"] {
+            for key in ["size", "ok", "temp", "smartAt", "power"] {
                 assert!(disk[key].is_null());
             }
         }
@@ -761,13 +767,13 @@ mod tests {
         ctx.active = Some(Arc::new(["raid".to_owned()].into()));
         ctx.appdata = Some(Default::default());
         let mut frame = json!({"raid":"healthy","disks":[
-            {"state":"sync","slot":1,"label":"Atlas A12","device":"sda","serial":"secret","wwn":"secret"},
+            {"state":"sync","slot":1,"label":"Atlas A12","device":"sda","serial":"secret","wwn":"secret","smart":"passed","ok":true,"smartAt":now,"power":{"kind":"ata","hours":0,"cycles":104}},
             {"state":"fault","slot":2,"label":"serial-1234"},
             {"state":"missing","slot":3,"label":"Ancien disque"},
             {"state":"pending","slot":4,"label":"/dev/sdx"},
             {"state":"sync","slot":5,"label":"5698cdef12344567"},
             {"state":"other","slot":6,"label":"Autre système"}],
-            "_monitoring":{"raid.synced":1}});
+            "_monitoring":{"raid.synced":1,"array":{"level":"raid6","members":5,"condition":"clean","action":"idle","degraded":0}}});
         let mut recorder = crate::monitoring::Recorder::start(root.path());
         recorder.observe(&ctx, "volumes", &mut frame, now, 30);
         drop(recorder);
@@ -795,6 +801,12 @@ mod tests {
         let data: Value = serde_json::from_str(&body).unwrap();
         let disks = data["disks"].as_array().unwrap();
         assert_eq!(disks.len(), 5);
+        assert_eq!(data["array"]["level"], "raid6");
+        assert_eq!(
+            disks[0]["power"],
+            json!({"kind":"ata","hours":0,"cycles":104})
+        );
+        assert!(frame["disks"][0].get("power").is_none());
         assert_eq!(disks[0]["display"], "Atlas A12 · n° 1");
         assert!(disks[1..].iter().all(|d| d["display"].is_null()));
         for private in [

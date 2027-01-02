@@ -101,6 +101,7 @@ fn run() -> Option<()> {
                                 state: wire::Health::Unavailable,
                                 celsius: None,
                                 bytes: None,
+                                power: None,
                             })
                             .collect(),
                         host: None,

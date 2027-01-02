@@ -28,6 +28,21 @@ pub enum Health {
     Unknown,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bus {
+    Ata,
+    Nvme,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Power {
+    pub kind: Bus,
+    pub hours: Option<u32>,
+    pub cycles: Option<u32>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Disk {
@@ -36,6 +51,8 @@ pub struct Disk {
     pub state: Health,
     pub celsius: Option<i16>,
     pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<Power>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -69,7 +86,7 @@ impl Snapshot {
                 let measured = matches!(d.state, Health::Passed | Health::Failed);
                 usize::from(d.slot) == i + 1
                     && (!measured || d.block.is_some())
-                    && (measured || (d.celsius.is_none() && d.bytes.is_none()))
+                    && (measured || (d.celsius.is_none() && d.bytes.is_none() && d.power.is_none()))
                     && (d.state != Health::Missing || d.block.is_none())
                     && d.celsius.is_none_or(|t| (-40..=125).contains(&t))
                     && d.bytes.is_none_or(|b| (1..=i64::MAX as u64).contains(&b))

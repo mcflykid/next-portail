@@ -122,8 +122,18 @@ fn identity_range_and_minimisation() {
     let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
     let read = |v: &serde_json::Value| decode(d, [8, 0], 0, &serde_json::to_vec(v).unwrap());
     let mut v = demo();
+    v["power_on_time"] = json!({"hours":437,"minutes":14});
+    v["power_cycle_count"] = json!(0);
     let result = read(&v);
     assert_eq!(result.state, Health::Passed);
+    assert_eq!(
+        json!(result)["power"],
+        json!({"kind":"ata","hours":437,"cycles":0})
+    );
+    v["power_on_time"]["hours"] = json!(u64::MAX);
+    v["power_cycle_count"] = json!(-1);
+    let invalid = json!(read(&v));
+    assert!(invalid["power"]["hours"].is_null() && invalid["power"]["cycles"].is_null());
     assert_eq!(result.celsius, Some(0));
     let payload = serde_json::to_string(&result).unwrap();
     for field in [
@@ -143,6 +153,7 @@ fn identity_range_and_minimisation() {
     v["smart_status"]["passed"] = json!(false);
     assert_eq!(read(&v).state, Health::Unknown);
     assert!(read(&v).bytes.is_none());
+    assert!(json!(read(&v))["power"].is_null());
     assert_eq!(decode(d, [8, 1], 0, b"{").state, Health::Unknown);
     assert_eq!(decode(d, [8, 1], 0, &vec![0; 65537]).state, Health::Unknown);
 }
@@ -196,8 +207,11 @@ fn bounded_authenticated_snapshot_is_bound_to_one_challenge() {
 #[test]
 fn raid_01_exit_bit_three_preserves_the_failure_without_identifiers() {
     let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
-    let expected: serde_json::Value =
-        serde_json::from_slice(include_bytes!("raid-01.json")).unwrap();
+    let legacy = include_bytes!("raid-01.json");
+    let prior: Snapshot = serde_json::from_slice(legacy).unwrap();
+    assert!(prior.valid(1, 100) && prior.disks[0].power.is_none());
+    let mut expected: serde_json::Value = serde_json::from_slice(legacy).unwrap();
+    expected["disks"][0]["power"] = json!({"kind":"ata","hours":null,"cycles":null});
     for code in [8, 12] {
         let mut v = demo();
         v["temperature"]["current"] = json!(40);

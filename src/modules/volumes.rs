@@ -104,6 +104,7 @@ struct Array {
     members: BTreeMap<String, Value>,
     state: Option<&'static str>,
     operation: Value,
+    details: Value,
 }
 fn severity(state: Option<&str>) -> u8 {
     match state {
@@ -199,6 +200,13 @@ fn scan_array(md: &Path) -> Option<Array> {
     }
     let degraded = read(&md.join("degraded"))?.parse::<u32>().ok()?;
     let action = read(&md.join("sync_action"))?;
+    array.details = json!({"members":count, "degraded":degraded});
+    if matches!(
+        action.as_str(),
+        "idle" | "check" | "repair" | "recover" | "resync" | "reshape" | "frozen"
+    ) {
+        array.details["action"] = json!(action);
+    }
     array.state = if degraded > 0 || !empty.is_empty() {
         Some("degraded")
     } else if action != "idle" {

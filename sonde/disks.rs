@@ -164,6 +164,16 @@ pub fn decode(device: &Device, block: [u32; 2], exit: i32, data: &[u8]) -> Disk 
         if device.matches(&value) != Some(true) {
             return disk;
         }
+        let count = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+        disk.power = Some(crate::wire::Power {
+            kind: if device.transport == "nvme" {
+                crate::wire::Bus::Nvme
+            } else {
+                crate::wire::Bus::Ata
+            },
+            hours: count(&value["power_on_time"]["hours"]),
+            cycles: count(&value["power_cycle_count"]),
+        });
         disk.celsius = value["temperature"]["current"]
             .as_i64()
             .filter(|v| (-40..=125).contains(v))
@@ -183,6 +193,7 @@ fn empty(device: &Device, state: Health, block: Option<[u32; 2]>) -> Disk {
         block,
         celsius: None,
         bytes: None,
+        power: None,
     }
 }
 

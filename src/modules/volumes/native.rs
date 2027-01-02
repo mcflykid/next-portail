@@ -19,7 +19,36 @@ fn single(root: &Path) -> Option<Array> {
         }
         let md = path.join("md");
         let mut selected = scan_array(&md)?;
+        if let Some(level) = linux::text(&md.join("level"), 32)
+            && matches!(
+                level.trim(),
+                "raid0" | "raid1" | "raid4" | "raid5" | "raid6" | "raid10" | "linear"
+            )
+        {
+            selected.details["level"] = json!(level.trim());
+        }
+        if let Some(bytes) = linux::text(&path.join("size"), 64)
+            .and_then(|n| n.trim().parse::<u64>().ok())
+            .and_then(|n| n.checked_mul(512))
+            .filter(|n| *n > 0)
+        {
+            selected.details["bytes"] = json!(bytes);
+        }
         if let Some(state) = linux::text(&md.join("array_state"), 64) {
+            if matches!(
+                state.trim(),
+                "clean"
+                    | "active"
+                    | "active-idle"
+                    | "write-pending"
+                    | "inactive"
+                    | "clear"
+                    | "readonly"
+                    | "read-auto"
+                    | "suspended"
+            ) {
+                selected.details["condition"] = json!(state.trim());
+            }
             match state.trim() {
                 "inactive" | "clear" => selected.state = Some("offline"),
                 "clean" | "active" | "active-idle" | "write-pending" => (),
@@ -364,6 +393,9 @@ pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
             raid_block = io(ctx, &dir.join(name), now, boot, "raid", None, &mut data);
         }
         let state = array.state.unwrap_or("unknown");
+        if array.details.is_object() {
+            data["array"] = array.details.take();
+        }
         if let Some(p) = array.operation["percent"].as_f64() {
             data["raid.progress"] = json!(p);
         }
@@ -512,6 +544,8 @@ mod tests {
         seed(root, "md0");
         let md = root.join("md0/md");
         fs::write(md.join("raid_disks"), "6").unwrap();
+        fs::write(md.join("level"), "raid6").unwrap();
+        fs::write(root.join("md0/size"), "2048").unwrap();
         for (index, (member, disk, model)) in [
             ("sda", "sda", "Atlas   A12"),
             ("sdb1", "sdb", "Atlas A12"),
@@ -549,6 +583,12 @@ mod tests {
         let cached = ctx.cache_get("monitoring.live.volumes").unwrap();
         let disks = cached["disks"].as_array().unwrap();
         assert_eq!(disks.len(), 6);
+        assert_eq!(
+            cached["array"],
+            json!({"level":"raid6","members":6,"degraded":0,"action":"idle","condition":"clean","bytes":1048576})
+        );
+        assert_eq!(cached["raid"], "degraded", "un membre manque malgré clean");
+        assert!(frame.get("array").is_none());
         assert_eq!(disks[0]["display"], "Atlas A12 · n° 1");
         assert_eq!(disks[1]["display"], "Atlas A12 · n° 2");
         assert_eq!(disks[2]["display"], "Mini SSD 2 · n° 3");

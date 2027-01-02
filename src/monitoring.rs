@@ -126,6 +126,9 @@ pub(crate) fn smart_observation(
         entry["smartAt"] = json!(checked);
         entry["ok"] = json!(state == Health::Passed);
         entry["temp"] = json!(disk.celsius);
+        if let Some(power) = disk.power {
+            entry["power"] = json!(power);
+        }
         if let Some(bytes) = disk.bytes {
             entry["size"] = json!((bytes as f64 * 10. / 1073741824.).round() / 10.);
         }
@@ -134,9 +137,16 @@ pub(crate) fn smart_observation(
 
 // Réservé à la projection privée en mémoire. Aucun chemin, identifiant
 // de bloc, champ du fournisseur SMART ou nom de disque dans les séries.
-fn raid_disk(d: &Value) -> Value {
+fn raid_disk(d: &mut Value) -> Value {
     let mut row = json!({"slot":d["slot"],"state":d["state"],"ok":d["ok"],"temp":d["temp"],
         "size":d["size"],"smart":d["smart"],"smartAt":d["smartAt"]});
+    if let Some(power) = d.as_object_mut().and_then(|obj| obj.remove("power"))
+        && d["ok"].is_boolean()
+        && d["smartAt"].is_i64()
+        && let Ok(v) = serde_json::from_value::<crate::smart_wire::Power>(power)
+    {
+        row["power"] = json!(v);
+    }
     if let (Some(slot @ 1..=1024), Some(name)) = (d["slot"].as_u64(), d["label"].as_str())
         && matches!(d["state"].as_str(), Some("sync" | "fault" | "pending"))
         && (2..=64).contains(&name.len())
@@ -339,6 +349,7 @@ impl Recorder {
             .remove("volume_at")
             .and_then(|v| v.as_i64())
             .filter(|t| storage && *t > 0 && *t <= at && now - *t < crate::smart_wire::HOST_AGE);
+        let array = metrics.remove("array");
         let volume_status = metrics.remove("volume_status");
         let volume_raid = metrics
             .remove("volume_raid")
@@ -393,9 +404,13 @@ impl Recorder {
         }
         if source == "volumes" && ctx.owns("volumes", "raid") {
             current["raid"] = frame["raid"].clone();
+            if let Some(details) = array {
+                current["array"] = details;
+            }
             current["disks"] = Value::Array(
-                frame["disks"]
-                    .as_array()
+                frame
+                    .get_mut("disks")
+                    .and_then(Value::as_array_mut)
                     .into_iter()
                     .flatten()
                     .filter(|d| d["state"] != "other")
