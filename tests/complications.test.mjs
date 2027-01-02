@@ -105,7 +105,9 @@ test('Santé RAID et état SMART doivent concorder', () => {
 test('Dockhand sépare mises à jour et inventaire Docker, même si leurs périmètres diffèrent', () => {
   const data = {observed:{docker_updates:timestamp, maintenance:timestamp}, docker_updates:0,
     maintenance:{total:2, running:2, unhealthy:0}, status:{dockhand:fresh}};
-  assert.deepEqual(read('dockhand', data), healthy);
+  assert.deepEqual(read('dockhand', data), {text:'0 MAJ', tone:'good'});
+  assert.deepEqual(read('dockhand', {...data, maintenance:{total:2, running:2, unhealthy:1}}),
+    {text:'Problème', tone:'warning'});
   assert.deepEqual(read('dockhand', {...data, docker_updates:12}), {text:'12 MAJ', tone:'warning'});
   assert.deepEqual(read('dockhand', {...data, docker_updates:3, stale:{maintenance:timestamp},
     status:{dockhand:{state:'partial'}}}), {text:'3 MAJ', tone:'warning'});

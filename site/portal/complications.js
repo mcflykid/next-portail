@@ -93,7 +93,7 @@ function dockhand(data, now) {
   if (unavailable) return unavailable;
   const {running, total, unhealthy} = data.maintenance ?? {};
   if (![running,total,unhealthy].every(count) || total===0 || running>total || unhealthy>running) return unknown;
-  return running===total && unhealthy===0 ? healthy : problem;
+  return running===total && unhealthy===0 ? {text:'0 MAJ', tone:'good'} : problem;
 }
 
 function router({uptime} = {}) {

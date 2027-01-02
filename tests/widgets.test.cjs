@@ -30,6 +30,17 @@ test('F09 les mises à jour Dockhand restent indépendantes du total du relais',
   assert.ok(current.percent == null);
 });
 
+test('Dockhand distingue conteneurs lancés sans erreur signalée et santé vérifiée', async () => {
+  const widget = await import('../site/modules/dockhand/widget.js');
+  for (const [running, unhealthy, active] of [[10, 0, 10], [9, 1, 8], [0, 0, 0]]) {
+    const [containers] = dockhandRows(widget, {maintenance:{total:10, running, unhealthy}});
+    assert.equal(containers.title, active + ' sur 10 en cours sans erreur signalée');
+    assert.equal(containers.percent, active * 10);
+  }
+  const [old] = dockhandRows(widget, {maintenance, stale:{maintenance:100}});
+  assert.match(old.info, /Relevé ancien/);
+});
+
 test('Dockhand écarte les sources invalides ou anciennes indépendamment', async () => {
   const widget = await import('../site/modules/dockhand/widget.js');
   for (const x of [{...maintenance, running:null}, {...maintenance, running:'9'}, {...maintenance, running:11},

@@ -23,13 +23,13 @@ export function detailView({x,data,list,highlight}) {
   const {total,running,unhealthy}=x ?? {};
   const known=[total,running,unhealthy].every(Number.isSafeInteger) &&
     total>0 && running<=total && unhealthy>=0 && unhealthy<=running;
-  const healthy=known?running-unhealthy:null;
+  const active=known?running-unhealthy:null;
   const stale=data.stale?.maintenance!=null;
   const tone=(issues,critical)=>issues==null?'unknown':issues===0?'good':issues>=critical?'critical':'warning';
   const relay={
     label:'Relais Docker',detail:stale?'Relevé ancien':'',
-    value:known?healthy+' sur '+total+' opérationnels':'État indisponible',
-    percent:percentage(healthy,total),tone:tone(known && !stale?total-healthy:null,3)
+    value:known?active+' sur '+total+' en cours sans erreur signalée':'État indisponible',
+    percent:percentage(active,total),tone:tone(known && !stale?total-active:null,3)
   };
   // Le cumul Dockhand couvre plusieurs environnements, sans total de même périmètre.
   const count=updates(data);
@@ -42,7 +42,7 @@ export function detailView({x,data,list,highlight}) {
     return;
   }
   indicators(list,[
-    {label:'Opérationnels',value:healthy,total:known?total:null,tone:relay.tone},
+    {label:'Sans erreur signalée',value:active,total:known?total:null,tone:relay.tone},
     {label:count===1?'Mise à jour':'Mises à jour',value:count,tone:dock.tone}
   ]);
   const row=node(list,'article','task');
