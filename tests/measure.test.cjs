@@ -60,6 +60,21 @@ test('rejoue les mêmes données avec le nouveau site et refuse les autres origi
   assert.throws(() => prepare(current, path.join(tmp, 'falsifié'), report), /modifiées/);
 });
 
+test('Les mesures datent les trames natives et rejouent les anciennes références avec leur minuteur', t=>{
+  const {tmp,demo}=sandbox(t);
+  const root=demo('source',100),out=path.join(tmp,'initial');
+  const first=prepare(root,out,undefined,true);
+  assert.equal(first.nativeFrames,true);
+  const meta=provenance(first,'dismiss/7','1.65.1');
+  assert.equal(meta.nativeFrames,true);
+  const report=path.join(out,'report.json');
+  fs.writeFileSync(report,JSON.stringify({...meta,fixtures:first.fixtures}));
+  assert.equal(prepare(root,path.join(tmp,'même-horloge'),report,true).nativeFrames,true);
+  fs.writeFileSync(report,JSON.stringify({fixtures:first.fixtures}));
+  assert.equal(prepare(root,path.join(tmp,'archive'),report,true).nativeFrames,false);
+  assert.equal(prepare(root,path.join(tmp,'gestes')).nativeFrames,false);
+});
+
 test('les métriques manquantes ne deviennent ni zéro, ni une amélioration', () => {
   assert.equal(quantile([], .95), null);
   assert.equal(quantile([9, 0, 7, 5, null, 2], .5), 5);

@@ -341,7 +341,7 @@ async function main() {
   const {values,positionals}=parseOptions(process.argv.slice(2));
   const {suite,compatibility,actions}=values;
   const playwright = require('playwright');
-  const demo = prepare(...positionals,values.compare);
+  const demo = prepare(...positionals,values.compare,suite==='dismiss' && !actions);
   const protocol = suite === 'dismiss' ? 'dismiss/7' : 'updates/1';
   const profile=actions?{profile:'actions',performanceMeasured:false}:motionProfile(compatibility,demo.previous);
   const report = {...profile,...provenance(demo,protocol,require('playwright/package.json').version),

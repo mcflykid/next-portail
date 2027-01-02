@@ -300,10 +300,10 @@ function parseMotionArgs(args) {
 
 async function main() {
   const {values,positionals}=parseMotionArgs(process.argv.slice(2));
-  const demo = prepare(...positionals,values.compare);
+  const demo = prepare(...positionals,values.compare,!values.actions);
   const {compatibility,actions}=values;
   const profile=actions?{profile:'actions',performanceMeasured:false}:motionProfile(compatibility,demo.previous);
-  const report = {...profile,application:demo.application,fixtures:demo.fixtures,results:[],delayed:[],errors:[],
+  const report = {...profile,nativeFrames:demo.nativeFrames,application:demo.application,fixtures:demo.fixtures,results:[],delayed:[],errors:[],
     chromiumTouch:inputOptions('chromium').args?'SyntheticPointerActions':'Playwright tap',protocol:'motion/2'};
   for (const engine of ['chromium','webkit']) {
     const browser = await require('playwright')[engine].launch(inputOptions(engine));

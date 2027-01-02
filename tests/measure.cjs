@@ -62,7 +62,7 @@ function gridService(catalog,read=themeImage) {
   }};
 }
 
-function prepare(input, output, compare) {
+function prepare(input, output, compare, nativeFrames=false) {
   const root = fs.realpathSync(input);
   const destination = path.join(fs.realpathSync(path.dirname(path.resolve(output))), path.basename(path.resolve(output)));
   const previous = compare && JSON.parse(fs.readFileSync(compare, 'utf8'));
@@ -134,11 +134,14 @@ function prepare(input, output, compare) {
     if (grid && grid.files.has(target.pathname) && !grid.resolve(url)) return;
     if (target.origin === origin) return files.get(target.pathname === '/' ? '/index.html' : target.pathname);
   }
-  return {resolve, fixtures, application, destination, previous, grid};
+  // Les références antérieures n’indiquent pas d’horloge et utilisent
+  // le minuteur de Playwright. Ne pas mélanger deux bases de comparaison.
+  if(previous) nativeFrames=previous.nativeFrames===true;
+  return {resolve, fixtures, application, destination, previous, grid, nativeFrames};
 }
 
-function provenance({application, previous}, protocol, playwright) {
-  const metadata = {protocol, playwright, platform:process.platform + '-' + process.arch, viewports, application};
+function provenance({application, previous, nativeFrames}, protocol, playwright) {
+  const metadata = {protocol, playwright, platform:process.platform + '-' + process.arch, viewports, application, nativeFrames};
   if (!previous) return metadata;
   // Les premiers rapports ne consignaient pas le site mesuré. La sonde froide
   // d'origine omettait aussi les dimensions et la plateforme. Ne rien inférer.
@@ -853,7 +856,7 @@ async function main() {
     sizes.every(v => Object.hasOwn(viewports, v)),
   'node tests/measure.cjs DEMO SORTIE [--actions | --alerts [--compatibility] [--compare RAPPORT]] [--engine webkit|chromium] [--viewport desktop|portrait|landscape|compact]');
   const playwright = require('playwright');
-  const demo = prepare(...positionals, values.compare);
+  const demo = prepare(...positionals, values.compare, !values.actions);
   const mode = measurement(demo,require('playwright/package.json').version,values.alerts);
   mode.compatibility=values.compatibility;
   mode.actions=values.actions;
