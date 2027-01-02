@@ -718,6 +718,44 @@ mod tests {
     }
 
     #[test]
+    fn monitoring_frozen_raid_does_not_claim_an_operation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        seed(root, "md0");
+        let md = root.join("md0/md");
+        fs::write(md.join("sync_completed"), "1 / 4").unwrap();
+        let mut ctx = Context::mock(100, |_, _| panic!("accès externe"));
+        ctx.inputs = Some(std::sync::Arc::default());
+        ctx.blocks = Some(root.to_owned());
+        ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+        let mut portal = Context::network();
+        portal.appdata = Some(root.to_owned());
+        portal.active = ctx.active.clone();
+        let sample = |action: &str| {
+            fs::write(md.join("sync_action"), action).unwrap();
+            let mut frame = collect(&ctx, root, 100).unwrap();
+            frame["timestamp"] = json!(100);
+            frame["observed"] = json!({"raid":100});
+            crate::public::project(&portal, &frame)
+        };
+        let pause = sample("frozen");
+        assert_eq!(pause["raid"], "warning");
+        assert_eq!(pause["raidCount"], json!({"synced":1,"total":1}));
+        assert!(pause.get("operation").is_none());
+        assert_eq!(sample("inconnu")["raid"], "unknown");
+        assert_eq!(sample("idle")["raid"], "healthy");
+        for name in ["check", "repair", "resync", "recover", "reshape"] {
+            let active = sample(name);
+            assert_eq!(active["raid"], "busy");
+            assert_eq!(active["operation"], json!({"action":name,"percent":25.}));
+        }
+        fs::write(md.join("degraded"), "1").unwrap();
+        assert_eq!(sample("frozen")["raid"], "degraded");
+        fs::write(md.join("array_state"), "inactive").unwrap();
+        assert_eq!(sample("frozen")["raid"], "offline");
+    }
+
+    #[test]
     fn monitoring_ambiguous_slots_never_make_an_array_healthy() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

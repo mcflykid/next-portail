@@ -201,29 +201,29 @@ fn scan_array(md: &Path) -> Option<Array> {
     let degraded = read(&md.join("degraded"))?.parse::<u32>().ok()?;
     let action = read(&md.join("sync_action"))?;
     array.details = json!({"members":count, "degraded":degraded});
-    if matches!(
+    let running = matches!(
         action.as_str(),
-        "idle" | "check" | "repair" | "recover" | "resync" | "reshape" | "frozen"
-    ) {
+        "check" | "repair" | "recover" | "resync" | "reshape"
+    );
+    if running || matches!(action.as_str(), "idle" | "frozen") {
         array.details["action"] = json!(action);
     }
-    array.state = if degraded > 0 || !empty.is_empty() {
-        Some("degraded")
-    } else if action != "idle" {
-        Some("busy")
-    } else {
-        Some("healthy")
-    };
+    array.state = Some(match action.as_str() {
+        _ if degraded > 0 || !empty.is_empty() => "degraded",
+        _ if running => "busy",
+        "idle" => "healthy",
+        // md suspend la synchronisation et interdit de démarrer la suivante.
+        "frozen" => "warning",
+        _ => "unknown",
+    });
     for slot in empty {
         array.members.insert(
             format!("missing:{slot}"),
             json!({"state":"missing","slot":slot,"ok":null}),
         );
     }
-    if matches!(
-        action.as_str(),
-        "check" | "repair" | "recover" | "resync" | "reshape"
-    ) && let Some(s) = read(&md.join("sync_completed"))
+    if running
+        && let Some(s) = read(&md.join("sync_completed"))
         && let Some((a, b)) = s.split_once('/')
         && let (Ok(done), Ok(total)) = (a.trim().parse::<u64>(), b.trim().parse::<u64>())
         && done <= total
