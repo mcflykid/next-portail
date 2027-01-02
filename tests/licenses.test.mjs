@@ -131,6 +131,28 @@ test('la construction normalise les droits et n’embarque que les notices', () 
     extra.join(' ') + ' /usr/share/licenses/next-portail/']);
 });
 
+test('les versions indépendantes du Portail et de la Sonde suivent chacune leur verrou et leur archive', async () => {
+  const {checkDistribution} = await import('../scripts/licenses.mjs');
+  const {probeSource, releaseURL} = await import('../scripts/distribution.mjs');
+  const manifest = read('sonde/Cargo.toml');
+  const version = manifest.match(/^version = "([^"]+)"$/m)[1];
+  const next = '99.8.7';
+  const files = {
+    'sonde/Cargo.toml': manifest.replace('version = "' + version + '"', 'version = "' + next + '"'),
+    'sonde/Cargo.lock': read('sonde/Cargo.lock').replace(
+      'name = "next-portail-smart"\nversion = "' + version + '"',
+      'name = "next-portail-smart"\nversion = "' + next + '"'),
+    'THIRD_PARTY.md': read('THIRD_PARTY.md').replace(
+      releaseURL(version,probeSource.name), releaseURL(next,probeSource.name)),
+  };
+  const check = changes => checkDistribution(path => Object.hasOwn(changes,path) ?
+    Buffer.from(changes[path]) : readFileSync(path));
+  check(files);
+  for (const file of Object.keys(files)) {
+    assert.throws(() => check({...files,[file]:read(file)}),undefined,file);
+  }
+});
+
 test('les notices et les sources sont figées pour les deux socles de cette version', async () => {
   const {checkDistribution} = await import('../scripts/licenses.mjs');
   const {source,noticeDigests,releaseURL} = await import('../scripts/distribution.mjs');
@@ -147,6 +169,8 @@ test('les notices et les sources sont figées pour les deux socles de cette vers
     ...extra.map(path => [path,bytes => bytes.subarray(0,-1)]),
     ...['tools/sources/sonde/sources.lock.json','tools/sources/sonde/assemble.py','tools/sources/sonde/packages.tsv',
       'licenses/alpine-3.24.4-sonde-NOTICE.txt'].map(path=>[path,b=>b.subarray(0,-1)]),
+    ['sonde/Cargo.toml',b=>Buffer.from(b.toString().replace(/^version = ".+"$/m,'version = "99.8.7"'))],
+    ['sonde/Cargo.toml',b=>Buffer.from(b.toString().replace('name = "next-portail-smart"','name = "other"'))],
     ['sonde/Cargo.lock',b=>Buffer.from(b.toString().replace(/checksum = ".{64}"/,'checksum = "'+'a'.repeat(64)+'"'))],
     ['sonde/Dockerfile',b=>Buffer.from(b.toString().replace('smartmontools=7.5-r0','smartmontools=7.4-r1'))],
     ['THIRD_PARTY.md',b=>Buffer.from(b.toString().replace('alpine-3.24.4-sonde-sources.tar','inconnu.tar'))],
@@ -160,6 +184,7 @@ test('les notices et les sources sont figées pour les deux socles de cette vers
     ['THIRD_PARTY.md',b => Buffer.from(b.toString().replace('tools/sources/kit/USAGE.md','kit/absent.md'))],
     ['THIRD_PARTY.md',b => Buffer.from(b.toString().replace(releaseURL(version),'https://example.invalid/'))],
     ['Cargo.toml',b => Buffer.from(b.toString().replace(version,'9.0.0'))],
+    ['Cargo.toml',b => Buffer.from(b.toString().replace('name = "next-portal"','name = "other"'))],
     ['Cargo.lock',b => Buffer.from(b.toString().replace('name = "next-portal"','name = "other"'))],
   ]) {
     const original = readFileSync(file);
