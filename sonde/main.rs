@@ -9,7 +9,7 @@ mod physical;
 use hmac::Mac;
 use std::{
     env,
-    io::Write,
+    io::{self, Write},
     net::{TcpListener, TcpStream},
     process::ExitCode,
     sync::{Arc, RwLock},
@@ -46,6 +46,47 @@ fn serve(mut stream: TcpStream, key: &Key, cache: &RwLock<Vec<u8>>) -> Option<()
         .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
         .ok()?;
     stream.write_all(&bytes).ok()
+}
+
+fn next_client<T>(incoming: &mut impl Iterator<Item = io::Result<T>>) -> Option<T> {
+    // Une erreur de la connexion entrante ne ferme pas la socket d’écoute.
+    // Les erreurs locales (droits, descripteurs épuisés…) restent fatales.
+    use io::ErrorKind::*;
+    for result in incoming {
+        let err = match result {
+            Ok(client) => return Some(client),
+            Err(err) if err.kind() == Interrupted => continue,
+            Err(err) => err,
+        };
+        let retry = matches!(
+            err.kind(),
+            ConnectionAborted
+                | ConnectionReset
+                | WouldBlock
+                | TimedOut
+                | NetworkDown
+                | HostUnreachable
+                | NetworkUnreachable
+        );
+        // Autres erreurs réseau que Linux peut remonter par accept(2).
+        #[cfg(target_os = "linux")]
+        let retry = retry
+            || matches!(
+                err.raw_os_error(),
+                Some(
+                    libc::EPROTO
+                        | libc::ENOPROTOOPT
+                        | libc::EHOSTDOWN
+                        | libc::ENONET
+                        | libc::EOPNOTSUPP
+                )
+            );
+        if !retry {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    None
 }
 
 fn run() -> Option<()> {
@@ -117,8 +158,9 @@ fn run() -> Option<()> {
             }
         })
         .ok()?;
-    for stream in listener.incoming() {
-        let _ = serve(stream.ok()?, &key, &cache);
+    let mut incoming = listener.incoming();
+    while let Some(stream) = next_client(&mut incoming) {
+        let _ = serve(stream, &key, &cache);
     }
     None
 }

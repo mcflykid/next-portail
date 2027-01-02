@@ -264,6 +264,29 @@ fn raid_01_exit_bit_three_preserves_the_failure_without_identifiers() {
 }
 
 #[test]
+fn interrupted_client_does_not_stop_the_probe() {
+    let mut connections = [
+        Ok(1),
+        Err(io::Error::from_raw_os_error(libc::ECONNABORTED)),
+        Ok(2),
+        Err(io::ErrorKind::Interrupted.into()),
+        Err(io::Error::from_raw_os_error(libc::ENETUNREACH)),
+        #[cfg(target_os = "linux")]
+        Err(io::Error::from_raw_os_error(libc::EPROTO)),
+        Ok(3),
+        Err(io::ErrorKind::PermissionDenied.into()),
+        Ok(4),
+    ]
+    .into_iter();
+    let mut served = Vec::new();
+    while let Some(id) = next_client(&mut connections) {
+        served.push(id);
+    }
+    assert_eq!(served, [1, 2, 3]);
+    assert_eq!(connections.len(), 1);
+}
+
+#[test]
 fn host_only_profile_does_not_require_a_disk() {
     assert_eq!(wire::count("0"), Some(0));
     assert!(devices("", 0).is_some());
