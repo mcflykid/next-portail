@@ -50,6 +50,7 @@ pub struct Memory {
     pub available_bytes: u64,
     pub used_bytes: u64,
     pub cache_bytes: Option<u64>,
+    pub buffers_bytes: Option<u64>,
     pub swap_total_bytes: Option<u64>,
     pub swap_used_bytes: Option<u64>,
 }
@@ -80,6 +81,7 @@ pub fn host_memory(text: &str) -> Option<Memory> {
         available_bytes: available,
         used_bytes: total.checked_sub(available)?,
         cache_bytes: cache(),
+        buffers_bytes: bytes("Buffers"),
         swap_total_bytes: swap_total,
         swap_used_bytes: swap_total.and_then(|total| total.checked_sub(bytes("SwapFree")?)),
     })
@@ -264,6 +266,53 @@ fn traffic(
     }
 }
 
+// Linux compte les pages échangées, dont la taille dépend du noyau hôte.
+fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) {
+    use crate::monitoring_history::{Counter, rate};
+    let Some(raw) = text(&root.join("proc/vmstat"), 128 * 1024) else {
+        return;
+    };
+    // SAFETY: sysconf lit un paramètre scalaire, sans pointeur ni tampon.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page <= 0 {
+        return;
+    }
+    let prior = ctx.cache_get("monitoring.swap").unwrap_or_default();
+    let mut next = json!({"id":generation,"at":now});
+    let period = interval(ctx, "cpu", "ram", 5);
+    for (field, key) in [("pswpin ", "swap_in"), ("pswpout ", "swap_out")] {
+        let mut values = raw.lines().filter_map(|line| line.strip_prefix(field));
+        let Some(count) = values.next().and_then(|n| n.trim().parse::<u64>().ok()) else {
+            continue;
+        };
+        if values.next().is_some() {
+            continue;
+        }
+        next[key] = json!(count);
+        let before = prior["id"]
+            .as_str()
+            .zip(prior["at"].as_i64())
+            .zip(prior[key].as_u64())
+            .map(|((generation, at), count)| Counter {
+                generation,
+                at,
+                count,
+            });
+        if let Some(pages) = rate(
+            before,
+            Some(Counter {
+                generation,
+                at: now,
+                count,
+            }),
+            period,
+        ) {
+            data[format!("ram.{key}")] = json!(pages * page as f64);
+        }
+    }
+    ctx.cache_put("monitoring.swap", next, 3601);
+}
+
 fn probe_system(
     ctx: &Context,
     now: i64,
@@ -358,6 +407,7 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
         }
         for (key, value) in [
             ("cache", m.cache_bytes),
+            ("buffers", m.buffers_bytes),
             ("swap", m.swap_used_bytes),
             ("swap_total", m.swap_total_bytes),
         ] {
@@ -365,6 +415,11 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
                 data[format!("ram.{key}")] = json!(v);
             }
         }
+    }
+    if mounts.proc_files(&["/proc/vmstat"])
+        && let Some(id) = generation.as_deref()
+    {
+        swap_io(ctx, root, now, id, &mut data);
     }
     if mounts.proc_files(&["/proc/loadavg"])
         && let Some(loads) = text(&root.join("proc/loadavg"), 256)
@@ -423,6 +478,55 @@ mod tests {
         seed(root, "sys/class/hwmon/hwmon0/temp1_input", "42500");
         temp
     }
+    #[test]
+    fn host_cache_buffers_and_swap_need_independent_counters() {
+        let temp = host();
+        let root = temp.path();
+        let ctx = Context::mock(120, |_, _| panic!("hors réseau"));
+        let read = |now| system(&ctx, root, now).unwrap()["_monitoring"].clone();
+        assert!(read(100)["ram.buffers"].is_null());
+        seed(
+            root,
+            "proc/meminfo",
+            "MemTotal: 1024 kB\nMemAvailable: 256 kB\nSwapTotal: 512 kB\nSwapFree: 64 kB\nCached: 180 kB\nSReclaimable: 20 kB\nShmem: 10 kB\nBuffers: 12 kB\n",
+        );
+        let counters = |t, ins, outs| {
+            seed(
+                root,
+                "proc/vmstat",
+                &format!("pgfault 0\npswpin {ins}\npswpout {outs}\n"),
+            );
+            read(t)
+        };
+        let first = counters(105, 10, 20);
+        assert_eq!(first["ram.cache"], 190 * 1024);
+        assert_eq!(first["ram.buffers"], 12 * 1024);
+        assert!(first["ram.swap_in"].is_null());
+        let next = counters(110, 20, 20);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        assert_eq!(next["ram.swap_in"], 2. * page as f64);
+        assert_eq!(next["ram.swap_out"], 0.);
+        let reset = counters(115, 0, 25);
+        assert!(reset["ram.swap_in"].is_null());
+        assert_eq!(reset["ram.swap_out"], page as f64);
+        for id in ["buffers", "swap_in", "swap_out"] {
+            assert!(super::super::allowed("ram", id));
+        }
+        assert!(counters(126, 1, 26)["ram.swap_out"].is_null());
+        seed(
+            root,
+            "proc/sys/kernel/random/boot_id",
+            "00000000-1111-2222-3333-444444444444",
+        );
+        assert!(counters(131, 3, 28)["ram.swap_in"].is_null());
+        seed(
+            root,
+            "proc/self/mountinfo",
+            &format!("{MOUNT}18 2 0:27 / /proc/vmstat rw - tmpfs tmpfs rw\n"),
+        );
+        assert!(counters(136, 5, 30)["ram.swap_in"].is_null());
+    }
+
     #[test]
     fn sonde_system_uses_source_time_and_never_blends_a_local_fallback() {
         use std::sync::Arc;

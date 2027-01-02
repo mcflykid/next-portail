@@ -49,7 +49,11 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
             "uptime" | "busy" | "user" | "nice" | "system" | "idle" | "iowait" | "irq" | "softirq"
             | "steal" | "load1" | "load5" | "load15" | "temperature",
         )
-        | ("ram", "percent" | "used" | "free" | "total" | "cache" | "swap" | "swap_total")
+        | (
+            "ram",
+            "percent" | "used" | "free" | "total" | "cache" | "buffers" | "swap" | "swap_total"
+            | "swap_in" | "swap_out",
+        )
         | (
             "storage",
             "home" | "home_used" | "home_total" | "home_free" | "root" | "root_used" | "root_total"
