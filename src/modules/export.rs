@@ -1154,18 +1154,31 @@ fn cached_gallery_repairs_alteration() {
 
 #[test]
 fn plex_privacy_from_real_connector_to_both_indexes_and_sheets() {
+    use std::sync::{Arc, Mutex};
+
     let modules = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();
     let dir = modules.path().join("plex");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("module.json"), r#"{"sources":["plex"]}"#).unwrap();
-    let ctx = Context::mock(100, |service, path| {
-        assert_eq!((service, path), ("plex", "/status/sessions"));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let calls = requests.clone();
+    let ctx = Context::mock(100, move |service, path| {
+        assert_eq!(service, "plex");
+        calls.lock().unwrap().push(path.to_owned());
+        // Une piste incomplète permettrait de charger des détails et une jaquette.
+        if path == "/library/metadata/17" {
+            return Ok(br#"<MediaContainer><Track ratingKey="17" parentThumb="/library/metadata/99/thumb"/></MediaContainer>"#.to_vec());
+        }
+        if path.starts_with("/photo/:/transcode?") {
+            return Ok(vec![255, 216, 255, 1]);
+        }
+        assert_eq!(path, "/status/sessions");
         Ok(br#"<MediaContainer size="7">
             <Video type="movie" title="private-film" year="2026" viewOffset="12000" duration="60000">
               <Session id="private-id"/><User title="private-user"/><Player state="playing" address="private-ip"/>
             </Video>
-            <Track type="track" title="private-track" grandparentTitle="private-artist"><Player state="paused"/></Track>
+            <Track type="track" title="private-track" grandparentTitle="private-artist" ratingKey="17" parentRatingKey="99"><Player state="paused"/></Track>
             <Video type="episode" title="private-episode" grandparentTitle="private-series"><Player state="buffering"/></Video>
             <Video><Player state="stopped"/></Video>
             <Video/>
@@ -1199,6 +1212,7 @@ fn plex_privacy_from_real_connector_to_both_indexes_and_sheets() {
         crate::sheets::project(&ctx, "plex", &sheet).unwrap(),
         anonymous
     );
+    assert_eq!(requests.lock().unwrap().as_slice(), ["/status/sessions"]);
 }
 
 #[test]

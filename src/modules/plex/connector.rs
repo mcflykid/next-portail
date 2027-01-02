@@ -145,10 +145,19 @@ fn player_state<'a>(session: &roxmltree::Node<'a, '_>) -> Option<&'a str> {
     player.attribute("state")
 }
 
+// Règle de lecture partagée par le catalogue et les consommateurs directs.
+// Un état manquant ou non reconnu n'autorise aucun indicateur positif.
+fn playback_flags(state: Option<&str>) -> [(String, Value); 3] {
+    ["playing", "paused", "buffering"]
+        .map(|name| (name.to_owned(), Value::Bool(state == Some(name))))
+}
+
 pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     let bytes = ctx.bytes("plex", "/status/sessions")?;
     let observed_at = ctx.now();
-    let ctx = &ctx.budget(4);
+    // Le catalogue n'utilise que les états anonymes et le nombre de sessions.
+    // L'appel direct au connecteur conserve les détails de lecture.
+    let details = ctx.owners.is_none().then(|| ctx.budget(4));
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid XML")?;
     let doc = roxmltree::Document::parse(text).map_err(|_| "invalid XML")?;
     let root = doc.root_element();
@@ -180,8 +189,13 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     }) {
         return Err("invalid");
     }
-    let mut output = Vec::new();
+    let mut output = Vec::with_capacity(known);
     for session in root.children().filter(|n| n.is_element()) {
+        let flags = playback_flags(player_state(&session));
+        let Some(ctx) = details.as_ref() else {
+            output.push(Value::Object(Map::from_iter(flags)));
+            continue;
+        };
         let kind = attr(&session, "type");
         let stream = stream_ref(&session);
         let metadata = if kind == "track" {
@@ -246,7 +260,6 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
             "stream"
         };
         let media = selected_media(&session);
-        let state = player_state(&session);
         let mut detail = formats(media.as_ref(), conversion.as_ref());
         let basic = match kind {
             "movie" => "Film",
@@ -379,13 +392,13 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
             "title": title.chars().take(180).collect::<String>(), "cover": thumb, "art": background,
             "music": kind == "track", "movie": kind == "movie", "year": if attr(&session,"year").is_empty() { meta("year").chars().take(4).collect::<String>() } else { attr(&session,"year").chars().take(4).collect::<String>() },
             "bitrate": media.as_ref().and_then(|m| m.attribute("bitrate")).and_then(|s| s.parse::<u64>().ok()),
-            "mode": mode, "playing": state == Some("playing"),
-            "paused": state == Some("paused"), "buffering": state == Some("buffering"),
+            "mode": mode,
             "quality": quality.chars().take(12).collect::<String>(),
             "position": number(&session,"viewOffset").unwrap_or(0) / 1000,
             "duration": number(&session,"duration").unwrap_or(0) / 1000,
         });
         if let Some(map) = value.as_object_mut() {
+            map.extend(flags);
             if let Some(id) = stream {
                 map.insert("streamRef".into(), json!(id));
             }
@@ -393,7 +406,8 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
         }
         output.push(value);
     }
-    let mut result = json!({"plex": output, "_observed_at": observed_at});
+    let mut result = json!({"_observed_at": observed_at});
+    result["plex"] = Value::Array(output);
     if output_len(&result) == 1
         && let Some(duration) = result["plex"][0]["duration"].as_u64()
     {
@@ -409,6 +423,23 @@ fn output_len(value: &Value) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_is_exclusive_and_independent_of_the_transport() {
+        for state in [
+            None,
+            Some("playing"),
+            Some("paused"),
+            Some("buffering"),
+            Some("error"),
+        ] {
+            let flags = playback_flags(state);
+            for (key, value) in &flags {
+                assert_eq!(*value, state == Some(key.as_str()));
+            }
+            assert!(flags.iter().filter(|(_, v)| *v == true).count() <= 1);
+        }
+    }
 
     #[test]
     fn keeps_session_order_independent_of_titles() {

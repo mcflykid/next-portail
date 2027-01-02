@@ -18,6 +18,10 @@ Dans `.env`, `NEXT_PLEX_URL` et `PLEX_API` donnent accès à la lecture des sess
 
 Lecture toutes les 5 s par défaut et au minimum. En cas d’échec, vérifiez le droit de consulter `/status/sessions`. La variable initiale est `NEXT_REFRESH_PLEX`. Si la dernière lecture s’arrête, la fenêtre reste ouverte avec « Aucune lecture en cours ». Une perte de données affiche « Données indisponibles ».
 
+Pour mettre à jour le cadran, le catalogue lit uniquement `/status/sessions`. La réponse doit identifier les sessions sans ambiguïté. Un message d’erreur ne peut pas faire tomber le compteur à zéro. Un lecteur dont l’état n’est pas reconnu reste dans le compte et porte la mention « État inconnu ». Une panne conserve les mêmes règles de fraîcheur et de reprise que les autres collectes.
+
+Le test Rust `playback_is_exclusive_and_independent_of_the_transport` vérifie les états sans réseau. Le test `plex_privacy_from_real_connector_to_both_indexes_and_sheets` vérifie le nombre de lectures sur un service fictif, les deux index et la fiche publiée. Pour reproduire ces contrôles, exécutez `cargo test --locked --lib plex`. Les appels directs au connecteur Rust conservent leurs détails et les galeries gardent leur accès propre.
+
 Pour les sessions, le portail ne publie ni identité, ni titre de média, ni image, ni progression, ni détail du flux. Les galeries de Radarr, Sonarr et Deemix présentent les ajouts à la bibliothèque sans les associer aux lectures.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_PLEX` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `plex`.
