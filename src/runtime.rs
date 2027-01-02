@@ -666,6 +666,22 @@ fn report_input<'a>(
         let Some(state @ ("fresh" | "partial")) = public["status"][id]["state"].as_str() else {
             continue;
         };
+        // Si un état inédit interdit le ratio, conserver uniquement la preuve
+        // d'une anomalie certaine du même inventaire pour le bilan local.
+        if id == "dockhand"
+            && public["maintenance"]["running"].is_null()
+            && public["observed"][dial].is_i64()
+            && public["observed"][dial] == frame["observed"]["services"]
+            && public["stale"][dial].is_null()
+            && frame["stale"]["services"].is_null()
+            && let Some(n) = frame["maintenance"]["problems"].as_u64()
+            && n > 0
+            && public["maintenance"]["total"]
+                .as_u64()
+                .is_some_and(|total| n < total)
+        {
+            input.to_mut()["_dockerProblems"] = json!(n);
+        }
         let Some(plugin) = PLUGINS.iter().find(|p| p.id == id) else {
             continue;
         };
@@ -1010,6 +1026,41 @@ mod tests {
         assert_eq!(report["events"][0]["kind"], "open");
         assert_eq!(report["events"][0]["code"], format!("collect_{id}"));
         report
+    }
+
+    #[test]
+    fn stopped_container_survives_an_incomplete_inventory_without_public_details() {
+        let ctx = service_context("dockhand", &["services"]);
+        let frame = |at, problems| {
+            json!({"timestamp":at,
+            "observed":{"services":at,"maintenance":at},
+            "maintenance":{"total":3,"running":null,"unhealthy":0,"problems":problems,
+                           "containers":[{"name":"internal-only"}]}})
+        };
+        let first = frame(1000, Some(1));
+        let public = crate::public::project(&ctx, &first);
+        assert_eq!(
+            public["maintenance"],
+            json!({"total":3,"running":null,"unhealthy":0})
+        );
+        let start = service_report(&ctx, "dockhand", &first, "partial", &Value::Null);
+        let next = service_report(&ctx, "dockhand", &frame(1060, Some(1)), "partial", &start);
+        assert_eq!(next["report"]["level"], "warning");
+        assert_eq!(next["events"][0]["code"], "dockhand");
+        assert_eq!(next["events"][0]["kind"], "open");
+        assert!(!next.to_string().contains("internal-only"));
+        assert!(!next.to_string().contains("problems"));
+        for evidence in [None, Some(0), Some(3), Some(4)] {
+            let gap = service_report(&ctx, "dockhand", &frame(1090, evidence), "partial", &next);
+            assert_eq!(gap["report"]["level"], "unknown");
+            assert_eq!(gap["events"], json!([]));
+            assert_eq!(gap["report"]["recoveries"], json!([]));
+        }
+        let mut outdated = frame(1090, Some(1));
+        outdated["observed"]["services"] = json!(900);
+        let gap = service_report(&ctx, "dockhand", &outdated, "partial", &next);
+        assert_eq!(gap["report"]["level"], "unknown");
+        assert!(gap["events"].as_array().unwrap().is_empty());
     }
 
     #[test]

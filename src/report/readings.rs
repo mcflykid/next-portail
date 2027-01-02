@@ -225,6 +225,8 @@ fn service(id: &'static str, title: &'static str, p: &Value, at: i64) -> Option<
                 .detail(format!("Conteneurs en cours d’exécution, {n} sur {total}. Erreurs signalées, {unhealthy}."))
             } else if unhealthy > 0 {
                 item(Warning, "Au moins un conteneur signale une erreur. Le reste de l’inventaire est incomplet.")
+            } else if p["_dockerProblems"].as_u64().is_some_and(|n| n > 0 && n < total) {
+                item(Warning, "Au moins un conteneur n’est pas en cours d’exécution. Le reste de l’inventaire est incomplet.")
             } else {
                 return None;
             }
