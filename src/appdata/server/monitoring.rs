@@ -339,16 +339,18 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             {
                 return Err(503);
             }
-            let hours = match *period {
-                "1h" => 1,
-                "24h" => 24,
-                "7d" => 168,
-                "30d" => 720,
-                "60d" => 1440,
+            let seconds = match *period {
+                "1m" => 60,
+                "1h" => 3600,
+                "12h" => 12 * 3600,
+                "24h" => 86400,
+                "7d" => 7 * 86400,
+                "30d" => 30 * 86400,
+                "60d" => crate::monitoring_history::RETENTION,
                 _ => return Err(400),
             };
             let end = now + 1;
-            let start = (end - hours * 3600).max(0);
+            let start = (end - seconds).max(0);
             let prefix = if from_host { "host." } else { "" };
             let name = format!("{prefix}{section}.{metric}");
             let lower = if *section == "cpu" && metric.starts_with("sensor") {
@@ -1012,12 +1014,27 @@ mod tests {
             .unwrap();
         let mut get = request("GET", "/api/monitoring/cpu/busy/1h");
         get.headers.push(("Cookie".into(), cookie.clone()));
-        for period in ["1h", "24h", "7d", "30d", "60d"] {
+        get.path = "/api/monitoring/cpu/busy/1m".into();
+        let minute = serve(&state, &cache, &get, || {});
+        assert_eq!(minute.status, 200);
+        let fresh: Value = serde_json::from_slice(&minute.body).unwrap();
+        assert_eq!(fresh["points"], json!([]));
+        assert_eq!(
+            fresh["to"].as_i64().unwrap() - fresh["from"].as_i64().unwrap(),
+            60
+        );
+        for period in ["1h", "12h", "24h", "7d", "30d", "60d"] {
             get.path = format!("/api/monitoring/cpu/busy/{period}");
             let answer = serve(&state, &cache, &get, || {});
             assert_eq!(answer.status, 200);
             let result: Value = serde_json::from_slice(&answer.body).unwrap();
             assert_eq!(result["points"], json!([[now - 120, 0, 0., 0., 0., 1]]));
+            if period == "12h" {
+                assert_eq!(
+                    result["to"].as_i64().unwrap() - result["from"].as_i64().unwrap(),
+                    43200
+                );
+            }
         }
         get.method = "POST".into();
         assert_eq!(serve(&state, &cache, &get, || {}).status, 405);

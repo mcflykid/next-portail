@@ -2,7 +2,7 @@ use crate::{Context, Result, rows, string};
 use serde_json::{Value, json};
 
 // Colonnes affichables de l’inventaire existant, uniquement pour une
-// session privée. Aucun nom d’hôte, commande, adresse ou label du moteur.
+// session privée. Seul le nom de projet Compose validé est lu parmi les labels.
 fn summary(container: &Value) -> Value {
     let token = |s: &str| {
         !s.is_empty()
@@ -58,7 +58,20 @@ fn summary(container: &Value) -> Value {
             })
             .collect::<std::collections::BTreeSet<_>>()
     });
-    json!({"name":name,"image":image,"state":state,"health":health,"ports":ports})
+    let mut row = json!({"name":name,"image":image,"state":state,"health":health,"ports":ports});
+    if let Some(project) = container["Labels"]["com.docker.compose.project"]
+        .as_str()
+        .filter(|s| {
+            s.len() <= 96
+                && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && s.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')
+                })
+        })
+    {
+        row["stack"] = json!(project);
+    }
+    row
 }
 
 pub fn services(ctx: &Context) -> Result<Value> {
@@ -133,6 +146,21 @@ fn monitoring_filtered_inventory_never_copies_registry_or_connection_fields() {
         "Ports":[{"PrivatePort":8000,"Type":"tcp","IP":"private","PublicPort":42},
             {"PrivatePort":8000,"Type":"tcp"},{"PrivatePort":100000,"Type":"tcp"}]});
     let row = summary(&raw);
+    let mut group = raw.clone();
+    for (name, expected) in [
+        ("pile-media.1", None),
+        ("../service", None),
+        ("bad/path", None),
+        ("MotDePasse", None),
+        ("_abcd", None),
+        ("pile-media_1", Some("pile-media_1")),
+    ] {
+        group["Labels"]["com.docker.compose.project"] = json!(name);
+        group["Labels"]["com.docker.compose.project.working_dir"] = json!("/private");
+        let s = summary(&group);
+        assert_eq!(s["stack"].as_str(), expected);
+        assert!(!s.to_string().contains("private"));
+    }
     assert_eq!(
         row,
         json!({"name":"unit-1","state":"running","image":"tool:1","health":true,"ports":["8000/tcp"]})
