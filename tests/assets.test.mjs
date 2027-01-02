@@ -25,6 +25,18 @@ function inventory(t) {
   return {root, checkInventory};
 }
 
+test('la police privée de Monitoring a une empreinte et un chemin uniques',t=>{
+  const {root,checkInventory}=inventory(t);
+  const font=path.join(root,'src/appdata/server/monitoring/inter.woff2');
+  const bytes=fs.readFileSync(font);
+  fs.writeFileSync(font,bytes.subarray(0,-1));
+  assert.notEqual(checkInventory().status,0,'police altérée');
+  fs.writeFileSync(font,bytes);
+  fs.copyFileSync(font,path.join(root,'src/appdata/server/monitoring/autre.woff2'));
+  fs.appendFileSync(path.join(root,'.dockerignore'),'\n!src/appdata/server/monitoring/autre.woff2\n');
+  assert.notEqual(checkInventory().status,0,'autre police');
+});
+
 test('F10, le même nom avec une casse différente est refusé même sur macOS', t => {
   const {root,checkInventory} = inventory(t);
   const manifest = path.join(root,'site/modules/plex/module.json');
