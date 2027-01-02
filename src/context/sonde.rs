@@ -1,53 +1,98 @@
 //! Une lecture authentifiée du dernier relevé. Destination et opération fixes.
 use super::Context;
+use crate::Result;
 use crate::smart_wire::{self as wire, Feed, Key, PORT, Snapshot, containers::Frame};
 use hmac::Mac;
 use serde_json::Value;
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
+fn source(feed: Feed) -> &'static str {
+    match feed {
+        Feed::Host => "host_v2",
+        Feed::HostV1 => "host_v1",
+        Feed::Containers => "docker",
+    }
+}
+
+fn io_reason(stage: &'static str) -> impl Fn(io::Error) -> &'static str {
+    move |error| match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "timeout",
+        _ => stage,
+    }
+}
+
+// Une seule issue par échange, négociation comprise. La réponse doit aussi
+// passer les contrôles du schéma et de fraîcheur pour annoncer une reprise.
+fn receive<T>(
+    mut feed: Feed,
+    read: impl FnOnce(&mut Feed) -> Result<(Vec<u8>, u64)>,
+    validate: impl FnOnce(Feed, &[u8]) -> Option<T>,
+    report: impl FnOnce(&'static str, Duration, Option<&'static str>, Option<u64>),
+) -> Option<T> {
+    let start = Instant::now();
+    let mut frame_id = None;
+    let result = read(&mut feed).and_then(|(body, prefix)| {
+        frame_id = Some(prefix);
+        validate(feed, &body).ok_or("invalid")
+    });
+    report(
+        source(feed),
+        start.elapsed(),
+        result.as_ref().err().copied(),
+        frame_id,
+    );
+    result.ok()
+}
+
 fn fetch<R: Read>(
     key: &Key,
-    mut feed: Feed,
-    mut send: impl FnMut(&[u8; 64]) -> Option<R>,
-) -> Option<(Feed, Vec<u8>)> {
+    feed: &mut Feed,
+    mut send: impl FnMut(&[u8; 64]) -> Result<R>,
+) -> Result<(Vec<u8>, u64)> {
     loop {
         let mut nonce = [0; 32];
-        getrandom::fill(&mut nonce).ok()?;
+        getrandom::fill(&mut nonce).map_err(|_| "random")?;
         let mut request = [0; 64];
         request[..32].copy_from_slice(&nonce);
-        request[32..].copy_from_slice(&key.proof(feed, &nonce, None).finalize().into_bytes());
+        request[32..].copy_from_slice(&key.proof(*feed, &nonce, None).finalize().into_bytes());
         let mut stream = send(&request)?;
         let mut header = [0; 36];
         let start = match feed {
             Feed::Host | Feed::HostV1 => 2,
             Feed::Containers => 0,
         };
-        let n = stream.read(&mut header[start..]).ok()?;
+        let n = stream
+            .read(&mut header[start..])
+            .map_err(io_reason("read"))?;
         // La Sonde 0.5.0 ferme sans réponse devant un domaine inconnu. Un
         // seul nouvel essai, jamais après le premier octet ni sur erreur.
-        if n == 0 && feed == Feed::Host {
-            feed = Feed::HostV1;
+        if n == 0 && *feed == Feed::Host {
+            *feed = Feed::HostV1;
             continue;
         }
         if n == 0 {
-            return None;
+            return Err("empty");
         }
-        stream.read_exact(&mut header[start + n..]).ok()?;
-        let len = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
+        stream
+            .read_exact(&mut header[start + n..])
+            .map_err(io_reason("read"))?;
+        let len = u32::from_be_bytes(header[..4].try_into().map_err(|_| "size")?) as usize;
         if !(1..=feed.max()).contains(&len) {
-            return None;
+            return Err("size");
         }
         let mut body = vec![0; len];
-        stream.read_exact(&mut body).ok()?;
-        key.proof(feed, &nonce, Some(&body))
+        stream.read_exact(&mut body).map_err(io_reason("read"))?;
+        key.proof(*feed, &nonce, Some(&body))
             .verify_slice(&header[4..])
-            .ok()?;
-        return Some((feed, body));
+            .map_err(|_| "auth")?;
+        // Même préfixe que sonde/diagnostic.rs, jamais avant authentification.
+        let prefix = u64::from_be_bytes(nonce[..8].try_into().map_err(|_| "invalid")?);
+        return Ok((body, prefix));
     }
 }
 
@@ -62,6 +107,14 @@ fn decode(feed: Feed, bytes: &[u8], count: usize, now: i64) -> Option<Snapshot> 
         Feed::Containers => false,
     };
     (compatible && s.valid(count, now)).then_some(s)
+}
+
+fn decode_containers(data: &[u8], now: i64) -> Option<Frame> {
+    if data.len() > wire::containers::MAX_FRAME {
+        return None;
+    }
+    let f: Frame = serde_json::from_slice(data).ok()?;
+    f.valid(now).then_some(f)
 }
 
 impl Context {
@@ -88,16 +141,38 @@ impl Context {
         if !self.sonde_docker() {
             return None;
         }
-        let key = Key::parse(&self.env("PORTAL_PROBE_KEY").ok()?)?;
-        let (_, data) = self.sonde_read(&key, Feed::Containers)?;
-        if data.len() > wire::containers::MAX_FRAME {
-            return None;
-        }
-        let f: Frame = serde_json::from_slice(&data).ok()?;
-        f.valid(self.now()).then_some(f)
+        let key = self.sonde_key(Feed::Containers)?;
+        self.sonde_read(&key, Feed::Containers, |_, data| {
+            decode_containers(data, self.now())
+        })
     }
 
-    fn sonde_read(&self, key: &Key, feed: Feed) -> Option<(Feed, Vec<u8>)> {
+    fn sonde_ready(&self) -> bool {
+        self.monitoring()
+            && self
+                .alive
+                .as_ref()
+                .is_none_or(|alive| alive.load(Ordering::Acquire))
+    }
+
+    fn sonde_key(&self, feed: Feed) -> Option<Key> {
+        let start = Instant::now();
+        let key = self
+            .env("PORTAL_PROBE_KEY")
+            .ok()
+            .and_then(|v| Key::parse(&v));
+        if key.is_none() && self.sonde_ready() {
+            crate::journal::sonde_frame(source(feed), start.elapsed(), Some("key"), None);
+        }
+        key
+    }
+
+    fn sonde_read<T>(
+        &self,
+        key: &Key,
+        feed: Feed,
+        validate: impl FnOnce(Feed, &[u8]) -> Option<T>,
+    ) -> Option<T> {
         if let Some(handler) = &self.mock {
             let data = handler(
                 "sonde",
@@ -111,35 +186,44 @@ impl Context {
             let legacy = feed == Feed::Host
                 && data.len() <= Feed::HostV1.max()
                 && serde_json::from_slice::<Snapshot>(&data).is_ok_and(|s| s.version == 1);
-            return Some((if legacy { Feed::HostV1 } else { feed }, data));
+            return validate(if legacy { Feed::HostV1 } else { feed }, &data);
         }
-        if !self.monitoring()
-            || self
-                .alive
-                .as_ref()
-                .is_some_and(|alive| !alive.load(Ordering::Acquire))
-        {
+        if !self.sonde_ready() {
             return None;
         }
+        receive(
+            feed,
+            |actual| self.sonde_request(key, actual),
+            validate,
+            crate::journal::sonde_frame,
+        )
+    }
+
+    fn sonde_request(&self, key: &Key, feed: &mut Feed) -> Result<(Vec<u8>, u64)> {
         let limit = Instant::now() + Duration::from_secs(1);
         let until = self.until.map_or(limit, |end| end.min(limit));
+        let remaining = || {
+            until
+                .checked_duration_since(Instant::now())
+                .filter(|time| !time.is_zero())
+                .ok_or("timeout")
+        };
         let mut addrs = ("next-sonde", PORT)
             .to_socket_addrs()
-            .ok()?
+            .map_err(io_reason("dns"))?
             .filter(|addr| matches!(addr,SocketAddr::V4(v4) if v4.ip().is_private()));
-        let peer = addrs.next()?;
+        let peer = addrs.next().ok_or("peer")?;
         if addrs.next().is_some() {
-            return None;
+            return Err("peer");
         }
         fetch(key, feed, |request| {
             let mut stream =
-                TcpStream::connect_timeout(&peer, until.checked_duration_since(Instant::now())?)
-                    .ok()?;
+                TcpStream::connect_timeout(&peer, remaining()?).map_err(io_reason("connect"))?;
             stream
-                .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
-                .ok()?;
-            stream.write_all(request).ok()?;
-            Some(wire::Reader(stream, until))
+                .set_write_timeout(Some(remaining()?))
+                .map_err(io_reason("write"))?;
+            stream.write_all(request).map_err(io_reason("write"))?;
+            Ok(wire::Reader(stream, until))
         })
     }
 
@@ -204,7 +288,7 @@ impl Context {
 
     pub(crate) fn sonde(&self, now: i64) -> Option<Snapshot> {
         let n = wire::count(&self.env("PORTAL_SMART_COUNT").ok()?)?;
-        let key = Key::parse(&self.env("PORTAL_PROBE_KEY").ok()?)?;
+        let key = self.sonde_key(Feed::Host)?;
         let _guard = self.samples.lock().ok()?;
         let cache = "monitoring.sonde";
         let snapshot: Snapshot = if let Some(value) = self.cache_get(cache) {
@@ -212,8 +296,8 @@ impl Context {
         } else {
             // Mutualiser aussi l’échec sans prolonger le relevé précédent.
             self.cache_put(cache, Value::Null, 5);
-            let (feed, bytes) = self.sonde_read(&key, Feed::Host)?;
-            let mut s = decode(feed, &bytes, n, now)?;
+            let mut s =
+                self.sonde_read(&key, Feed::Host, |feed, bytes| decode(feed, bytes, n, now))?;
             self.order_readings(&mut s);
             // Un cache plus long que le cycle CPU sauterait des générations de compteurs.
             let ttl = if s.system.is_some() {
@@ -234,7 +318,8 @@ fn sonde_negotiates_the_published_probe_with_a_fresh_challenge() {
     let key = Key::parse(&secret).unwrap();
     let body = br#"{"version":1,"checked":101,"disks":[]}"#;
     let mut previous = None;
-    let (feed, data) = fetch(&key, Feed::Host, |request| {
+    let mut expected = None;
+    let send = |request: &[u8; 64]| {
         let nonce: [u8; 32] = request[..32].try_into().unwrap();
         let legacy = |domain: &[u8], data: &[u8]| {
             let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
@@ -246,6 +331,7 @@ fn sonde_negotiates_the_published_probe_with_a_fresh_challenge() {
         let proof = legacy(b"next-smart/v1/request", &[]);
         if let Some(first) = previous {
             assert_ne!(first, nonce);
+            expected = Some(u64::from_be_bytes(nonce[..8].try_into().unwrap()));
             proof.verify_slice(&request[32..]).unwrap();
             let mut out = (body.len() as u16).to_be_bytes().to_vec();
             out.extend(
@@ -254,18 +340,28 @@ fn sonde_negotiates_the_published_probe_with_a_fresh_challenge() {
                     .into_bytes(),
             );
             out.extend(body);
-            Some(std::io::Cursor::new(out))
+            Ok(std::io::Cursor::new(out))
         } else {
             previous = Some(nonce);
             assert!(proof.verify_slice(&request[32..]).is_err());
-            Some(std::io::Cursor::new(Vec::new()))
+            Ok(std::io::Cursor::new(Vec::new()))
         }
-    })
+    };
+    let mut events = Vec::new();
+    let sample = receive(
+        Feed::Host,
+        |feed| fetch(&key, feed, send),
+        |feed, data| {
+            assert!(feed == Feed::HostV1);
+            assert!(decode(Feed::Host, data, 0, 101).is_none());
+            decode(feed, data, 0, 101)
+        },
+        |source, _, error, prefix| events.push((source, error, prefix)),
+    )
     .unwrap();
-    assert!(feed == Feed::HostV1);
-    let sample = decode(feed, &data, 0, 101).unwrap();
+    assert!(expected.is_some());
+    assert_eq!(events, vec![("host_v1", None, expected)]);
     assert!(sample.system.is_none() && sample.storage.is_none() && sample.host.is_none());
-    assert!(decode(Feed::Host, &data, 0, 101).is_none());
 }
 
 #[test]
@@ -273,7 +369,8 @@ fn sonde_rejects_downgrade_and_version_confusion() {
     let key = Key::parse(&"1bf4".repeat(16)).unwrap();
     let current = br#"{"version":2,"checked":101,"disks":[],"system":{"at":101,"cores":[],"swap":[null,null]}}"#;
     let mut calls = 0;
-    let (feed, data) = fetch(&key, Feed::Host, |request| {
+    let mut feed = Feed::Host;
+    let (data, _) = fetch(&key, &mut feed, |request| {
         calls += 1;
         let nonce = request[..32].try_into().unwrap();
         key.proof(Feed::Host, nonce, None)
@@ -286,7 +383,7 @@ fn sonde_rejects_downgrade_and_version_confusion() {
                 .into_bytes(),
         );
         out.extend(current);
-        Some(std::io::Cursor::new(out))
+        Ok(std::io::Cursor::new(out))
     })
     .unwrap();
     assert_eq!(calls, 1);
@@ -305,23 +402,89 @@ fn sonde_rejects_downgrade_and_version_confusion() {
     );
     let mut forged = vec![0; 35];
     forged[1] = 1;
-    for (feed, reply, limit) in [
-        (Feed::Host, &[][..], 2),
-        (Feed::Containers, &[], 1),
-        (Feed::Host, &[0], 1),
-        (Feed::Host, &forged, 1),
-        (Feed::Host, &[255; 34], 1),
+    for (feed, reply, limit, source, error) in [
+        (Feed::Host, &[][..], 2, "host_v1", "empty"),
+        (Feed::Containers, &[], 1, "docker", "empty"),
+        (Feed::Host, &[0], 1, "host_v2", "read"),
+        (Feed::Host, &forged, 1, "host_v2", "auth"),
+        (Feed::Host, &[255; 34], 1, "host_v2", "size"),
     ] {
         let mut calls = 0;
-        assert!(
-            fetch(&key, feed, |_| {
-                calls += 1;
-                assert!(calls <= limit);
-                Some(reply)
-            })
-            .is_none()
+        let mut events = Vec::new();
+        let result = receive(
+            feed,
+            |actual| {
+                fetch(&key, actual, |_| {
+                    calls += 1;
+                    assert!(calls <= limit);
+                    Ok(reply)
+                })
+            },
+            |_, _| Some(()),
+            |s, _, reason, prefix| events.push((s, reason, prefix)),
         );
+        assert!(result.is_none());
         assert_eq!(calls, limit);
+        assert_eq!(events, vec![(source, Some(error), None)]);
+    }
+}
+
+#[test]
+fn sonde_only_reports_the_authenticated_prefix_and_validated_recovery() {
+    let secret = "1bf4".repeat(16);
+    let key = Key::parse(&secret).unwrap();
+    let valid = br#"{"version":1,"at":101,"revision":"ab123456789012345678901234567890","total":0,"running":0,"rows":[]}"#;
+    let mut events = Vec::new();
+    for (body, authentic, error) in [
+        (&valid[..], false, Some("auth")),
+        (br#"{"private":"secret-temoin"}"#, true, Some("invalid")),
+        (valid, true, None),
+    ] {
+        let mut expected = None;
+        let result = receive(
+            Feed::Containers,
+            |feed| {
+                fetch(&key, feed, |request| {
+                    let nonce: &[u8; 32] = request[..32].try_into().unwrap();
+                    let mut out = (body.len() as u32).to_be_bytes().to_vec();
+                    out.extend(
+                        key.proof(Feed::Containers, nonce, Some(body))
+                            .finalize()
+                            .into_bytes(),
+                    );
+                    if authentic {
+                        expected = Some(u64::from_be_bytes(nonce[..8].try_into().unwrap()));
+                    } else {
+                        out[4] ^= 1;
+                    }
+                    out.extend(body);
+                    Ok(std::io::Cursor::new(out))
+                })
+            },
+            |_, bytes| decode_containers(bytes, 101),
+            |source, _, reason, prefix| events.push((source, reason, prefix)),
+        );
+        assert_eq!(result.is_some(), error.is_none());
+        assert_eq!(events.last(), Some(&("docker", error, expected)));
+    }
+    assert_eq!(events.len(), 3);
+    let trace = format!("{events:?}");
+    for sensitive in [
+        secret.as_str(),
+        "secret-temoin",
+        "ab123456789012345678901234567890",
+    ] {
+        assert!(!trace.contains(sensitive));
+    }
+    for (kind, expected) in [
+        (io::ErrorKind::TimedOut, "timeout"),
+        (io::ErrorKind::WouldBlock, "timeout"),
+        (io::ErrorKind::ConnectionReset, "read"),
+    ] {
+        assert_eq!(
+            io_reason("read")(io::Error::new(kind, "secret-temoin")),
+            expected
+        );
     }
 }
 

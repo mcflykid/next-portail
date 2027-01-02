@@ -4,6 +4,7 @@ WORKDIR /build
 RUN apk add --no-cache musl-dev build-base
 COPY sonde/Cargo.toml sonde/Cargo.lock sonde/main.rs sonde/disks.rs sonde/host.rs sonde/system.rs sonde/storage.rs sonde/containers.rs sonde/pairing.rs sonde/diagnostic.rs sonde/
 COPY src/context/probe_key.rs src/context/
+COPY src/journal/limite.rs src/journal/
 COPY src/smart_wire.rs src/
 COPY src/smart_wire/storage.rs src/smart_wire/containers.rs src/smart_wire/
 COPY src/monitoring/physical.rs src/monitoring/

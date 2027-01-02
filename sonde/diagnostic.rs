@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../src/journal/limite.rs"]
+mod limite;
+
 type Label = (&'static str, &'static str);
 const MISSING: Label = ("missing", "source absente");
 const STALE: Label = ("stale", "relevé périmé ou non confirmé");
@@ -198,8 +201,7 @@ fn hint(source: &str, code: &str, frame: bool) -> &'static str {
 #[derive(Default)]
 struct Channel {
     incident: Option<(Label, u64)>,
-    recent: [Option<Instant>; 3],
-    repeats: u32,
+    cadence: limite::Cadence,
 }
 
 impl Channel {
@@ -218,18 +220,11 @@ impl Channel {
         if normal && !debug {
             return None;
         }
-        let since = |at| now.saturating_duration_since(at).as_secs();
-        if self.recent[0].is_some_and(|t| since(t) < 60)
-            || (cause == last.map(|v| v.0)
-                && self.recent[2].is_some_and(|t| since(t) < if normal { 60 } else { 900 }))
-        {
-            self.repeats = self.repeats.saturating_add(1);
-            return None;
-        }
+        let repeats = self
+            .cadence
+            .admit(now, cause == last.map(|v| v.0), normal)?;
         let id = last.map_or_else(sequence, |v| v.1);
         self.incident = cause.map(|c| (c, id));
-        self.recent.rotate_left(1);
-        self.recent[2] = Some(now);
         let frame = request.is_some();
         let ((code, reason), level, result, message) = match cause {
             Some(("standby", s)) => (
@@ -297,7 +292,7 @@ impl Channel {
         };
         let mut event = json!({
             "source": source, "level": level, "operation": operation, "result": result,
-            "reason": reason, "repetitions": std::mem::take(&mut self.repeats), "correlation": id,
+            "reason": reason, "repetitions": repeats, "correlation": id,
             "code": format!("sonde.{domain}.{code}"), "message": message,
             "hint": hint(source, code, frame),
         });

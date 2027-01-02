@@ -88,7 +88,7 @@ test('les champs du profil ne peuvent être omis',t=>{
 test('construction de la sonde sans configuration, secret ni code du portail web',()=>{
   const text=f=>readFileSync(new URL(f,root),'utf8');
   const files=text('sonde/Dockerfile.dockerignore').trim().split('\n');
-  assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!sonde/system.rs','!sonde/storage.rs','!sonde/containers.rs','!sonde/pairing.rs','!sonde/diagnostic.rs','!src/context/probe_key.rs','!src/monitoring/physical.rs',
+  assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!sonde/system.rs','!sonde/storage.rs','!sonde/containers.rs','!sonde/pairing.rs','!sonde/diagnostic.rs','!src/context/probe_key.rs','!src/journal/limite.rs','!src/monitoring/physical.rs',
     '!src/smart_wire.rs','!src/smart_wire/storage.rs','!src/smart_wire/containers.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt',
     '!licenses/alpine-3.24.4-NOTICE.txt','!licenses/alpine-3.24.4-sonde-NOTICE.txt']);
   const build=text('sonde/Dockerfile');

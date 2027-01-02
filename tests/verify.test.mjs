@@ -781,6 +781,7 @@ for (const [paths,rust,tests] of [
   ['src/smart_wire/storage.rs',true,'sonde/stack.test.mjs'],
   ['src/monitoring/physical.rs',true,'sonde/stack.test.mjs'],
   ['src/context/probe_key.rs',true,'sonde/stack.test.mjs'],
+  ['src/journal/limite.rs',true,'sonde/stack.test.mjs'],
   ['sonde/host.rs',true,'sonde/stack.test.mjs'],
   ['.githooks/pre-push\nscripts/verify.sh\ntests/verify.test.mjs',false,'tests/verify.test.mjs'],
   ['scripts/inventory.mjs',false,'tests/inventory.test.mjs'],

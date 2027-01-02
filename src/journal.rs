@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     io::{self, Write},
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn next_id() -> u64 {
@@ -69,6 +69,164 @@ fn emit(event: Value) {
     let line = format_line(&event);
     // Une sortie fermée ne doit pas faire échouer une collecte ni relancer une panique.
     let _ = io::stderr().lock().write_all(line.as_bytes());
+}
+
+mod limite;
+
+// Le canal suit le flux logique. Le passage v2 → v1 est une négociation,
+// la réception correcte dans l'autre version peut solder le même incident.
+#[derive(Default)]
+struct FrameChannel {
+    cadence: limite::Cadence,
+    last: Option<(&'static str, Option<&'static str>, u64)>,
+}
+
+impl FrameChannel {
+    fn event(
+        &mut self,
+        now: Instant,
+        debug: bool,
+        source: &'static str,
+        duration: Duration,
+        error: Option<&'static str>,
+        frame_id: Option<u64>,
+    ) -> Option<Value> {
+        if !matches!(source, "host_v1" | "host_v2" | "docker") {
+            return None;
+        }
+        let (reason, hint) = match error {
+            Some("key") => (
+                "key",
+                "Contrôlez la présence et les droits de la clé d’appairage.",
+            ),
+            Some("dns") => (
+                "dns",
+                "Vérifiez le nom du service next-sonde sur le réseau privé.",
+            ),
+            Some("peer") => (
+                "peer",
+                "Il faut une seule adresse IPv4 privée pour la Sonde.",
+            ),
+            Some("timeout") => (
+                "timeout",
+                "Vérifiez la charge et la disponibilité de la Sonde.",
+            ),
+            Some("connect") => (
+                "connect",
+                "Contrôlez l’état du service et son réseau interne.",
+            ),
+            Some("write") => ("write", "Vérifiez la liaison pendant l’envoi du défi."),
+            Some("random") => (
+                "random",
+                "La création du défi a échoué. Vérifiez le système.",
+            ),
+            Some("read") => (
+                "read",
+                "Vérifiez le flux de réponse et le redémarrage du service.",
+            ),
+            Some("empty") => (
+                "empty",
+                "Vérifiez l’appairage et les versions de protocole acceptées.",
+            ),
+            Some("size") => (
+                "size",
+                "Vérifiez le protocole et la limite de taille du flux.",
+            ),
+            Some("auth") => ("auth", "Vérifiez l’appairage et la version de la Sonde."),
+            Some("invalid") => (
+                "invalid",
+                "Vérifiez le contrat de réponse, les horloges et la fraîcheur des mesures.",
+            ),
+            None if frame_id.is_none() => (
+                "unverified",
+                "Aucune réponse authentifiée n’est disponible.",
+            ),
+            None if source == "host_v1" => (
+                "compatible",
+                "Protocole v1. Les champs supplémentaires restent indisponibles.",
+            ),
+            None => (
+                "ok",
+                "Consultez les états des collecteurs dans le journal de la Sonde.",
+            ),
+            Some(_) => ("unknown", "Contrôlez la disponibilité de la Sonde."),
+        };
+        let failure = error.is_some() || frame_id.is_none();
+        let cause = failure.then_some(reason);
+        let same = self
+            .last
+            .is_some_and(|(previous, known, _)| previous == source && known == cause);
+        if same && !failure && !debug {
+            return None;
+        }
+        let repetitions = self.cadence.admit(now, same, !failure)?;
+        let incident = self.last.filter(|(_, e, _)| e.is_some());
+        let id = incident.map_or_else(next_id, |(_, _, id)| id);
+        let (level, code, result, message) = if failure {
+            (
+                "warn",
+                "sonde.frame.unavailable",
+                "indisponible",
+                "La lecture de la trame a échoué.",
+            )
+        } else if incident.is_some() {
+            (
+                "info",
+                "sonde.frame.restored",
+                "rétablie",
+                "Une trame valide confirme la reprise.",
+            )
+        } else {
+            (
+                if same { "debug" } else { "info" },
+                "sonde.frame.received",
+                "reçue",
+                "Le Portail a vérifié la trame.",
+            )
+        };
+        self.last = Some((source, cause, id));
+        let mut event = entry(
+            level,
+            "sonde",
+            "réception",
+            duration,
+            result,
+            id,
+            (code, message, hint),
+        );
+        event["reason"] = json!(reason);
+        event["source"] = json!(source);
+        event["repetitions"] = json!(repetitions);
+        if let Some(prefix) = frame_id.filter(|_| !failure || reason == "invalid") {
+            event["frame_id"] = json!(format!("{prefix:016x}"));
+        }
+        Some(event)
+    }
+}
+
+pub(crate) fn sonde_frame(
+    source: &'static str,
+    duration: Duration,
+    error: Option<&'static str>,
+    frame_id: Option<u64>,
+) {
+    use std::sync::{LazyLock, Mutex};
+    static HOST: LazyLock<Mutex<FrameChannel>> = LazyLock::new(Default::default);
+    static DOCKER: LazyLock<Mutex<FrameChannel>> = LazyLock::new(Default::default);
+    static DEBUG: LazyLock<bool> =
+        LazyLock::new(|| std::env::var("PORTAL_LOG_LEVEL").as_deref() == Ok("debug"));
+    let channel = if source == "docker" { &DOCKER } else { &HOST };
+    let event = channel.lock().unwrap_or_else(|e| e.into_inner()).event(
+        Instant::now(),
+        *DEBUG,
+        source,
+        duration,
+        error,
+        frame_id,
+    );
+    if let Some(event) = event {
+        emit(event);
+    }
 }
 
 fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value {
@@ -461,6 +619,91 @@ mod tests {
     use super::*;
 
     const ELAPSED: Duration = Duration::from_millis(32);
+
+    #[test]
+    fn frame_events_confirm_compatibility_and_recovery_without_logging_payloads() {
+        let start = Instant::now();
+        let mut channel = FrameChannel::default();
+        let get = |slot: &mut FrameChannel, t, source, error, id| {
+            slot.event(
+                start + Duration::from_secs(t),
+                false,
+                source,
+                ELAPSED,
+                error,
+                id,
+            )
+        };
+        let request = 0x0011223344556677;
+        let first = get(&mut channel, 0, "host_v2", None, Some(request)).unwrap();
+        assert_eq!(first["code"], "sonde.frame.received");
+        assert_eq!(first["frame_id"], "0011223344556677");
+        assert_eq!(first["level"], "info");
+        assert!(get(&mut channel, 1, "host_v2", None, Some(request)).is_none());
+        let lost = get(&mut channel, 2, "host_v2", Some("auth"), Some(request)).unwrap();
+        assert!(lost.get("frame_id").is_none());
+        assert_eq!(lost["level"], "warn");
+        assert_eq!(lost["reason"], "auth");
+        for t in 3..103 {
+            assert!(get(&mut channel, t, "host_v2", Some("auth"), None).is_none());
+        }
+        let back = get(&mut channel, 103, "host_v1", None, Some(request)).unwrap();
+        assert_eq!(back["code"], "sonde.frame.restored");
+        assert_eq!(back["source"], "host_v1");
+        assert_eq!(back["correlation"], lost["correlation"]);
+        assert_eq!(back["repetitions"], 100);
+        assert!(back["hint"].as_str().unwrap().contains("v1"));
+        assert!(get(&mut channel, 104, "host_v1", None, Some(request)).is_none());
+        let upgraded = get(&mut channel, 105, "host_v2", None, Some(request)).unwrap();
+        assert_eq!(upgraded["source"], "host_v2");
+        assert!(get(&mut channel, 106, "host_v2", Some("peer"), None).is_some());
+        assert!(get(&mut channel, 107, "host_v2", None, Some(request)).is_none());
+        let restored = get(&mut channel, 163, "host_v2", None, Some(request)).unwrap();
+        assert_eq!(restored["code"], "sonde.frame.restored");
+        assert_eq!(restored["repetitions"], 1);
+    }
+
+    #[test]
+    fn only_closed_causes_and_authenticated_frames_leave_the_receiver() {
+        let start = Instant::now();
+        let mut slot = FrameChannel::default();
+        let id = Some(u64::MAX);
+        assert!(
+            slot.event(start, true, "sentinel-source", ELAPSED, None, id)
+                .is_none()
+        );
+        let log = slot
+            .event(start, true, "docker", ELAPSED, Some("sentinel\nsecret"), id)
+            .unwrap();
+        assert!(!format_line(&log).contains("sentinel"));
+        assert!(log.get("frame_id").is_none());
+        let invalid = slot
+            .event(start, true, "docker", ELAPSED, Some("invalid"), id)
+            .unwrap();
+        assert_eq!(invalid["frame_id"], "ffffffffffffffff");
+        assert_eq!(invalid["reason"], "invalid");
+        assert_eq!(invalid["duration_ms"], 32);
+        let back = slot
+            .event(start, true, "docker", ELAPSED, None, id)
+            .unwrap();
+        assert_eq!(back["level"], "info");
+        assert!(
+            slot.event(start, true, "docker", ELAPSED, None, id)
+                .is_none()
+        );
+        let tick = slot
+            .event(
+                start + Duration::from_secs(60),
+                true,
+                "docker",
+                ELAPSED,
+                None,
+                id,
+            )
+            .unwrap();
+        assert_eq!(tick["level"], "debug");
+        assert!(format_line(&tick).len() <= 1024);
+    }
 
     #[test]
     fn oversized_line_is_replaced_without_printing_a_fragment() {

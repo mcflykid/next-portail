@@ -10,6 +10,7 @@
 !sonde/pairing.rs
 !sonde/diagnostic.rs
 !src/context/probe_key.rs
+!src/journal/limite.rs
 !src/monitoring/physical.rs
 !src/smart_wire.rs
 !src/smart_wire/storage.rs

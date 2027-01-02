@@ -50,7 +50,7 @@ test('Un nouvel import direct, différé ou réexporté invalide le périmètre 
 test('Sonde, protocole, secrets, dépendances et changements transversaux élargissent les contrôles',()=>{
   for (const paths of [
     ['src/smart_wire.rs'], ['src/smart_wire/containers.rs'], ['src/monitoring/physical.rs'],
-    ['src/context/probe_key.rs'], ['sonde/main.rs'], ['src/context.rs'], ['src/appdata/session.rs'],
+    ['src/journal/limite.rs'], ['src/context/probe_key.rs'], ['sonde/main.rs'], ['src/context.rs'], ['src/appdata/session.rs'],
     ['src/origins.rs'], ['Cargo.lock'], ['package.json'], ['.github/workflows/test.yml'],
     ['site/portal/grille.js','site/portal/lumiere.js'], ['site/portal/grille.js','inconnu'],
     ['site/portal/grille.js','D\tsite/portal/natifs.js'], ['R100\tancien\tnouveau'],

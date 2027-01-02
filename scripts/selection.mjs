@@ -51,7 +51,7 @@ const groupes = [
   {
     motif:'Contrat commun au Portail et à la Sonde', large:true,
     fichiers:['src/smart_wire.rs','src/smart_wire/storage.rs','src/smart_wire/containers.rs',
-      'src/monitoring/physical.rs','src/context/probe_key.rs','src/context/sonde.rs',
+      'src/monitoring/physical.rs','src/journal/limite.rs','src/context/probe_key.rs','src/context/sonde.rs',
       'sonde/main.rs','sonde/tests.rs','sonde/containers.rs','sonde/disks.rs',
       'sonde/host.rs','sonde/storage.rs','sonde/system.rs','sonde/pairing.rs','sonde/diagnostic.rs'],
     rust:['cargo test --locked --lib sonde','cargo test --manifest-path sonde/Cargo.toml --locked'],

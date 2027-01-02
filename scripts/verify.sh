@@ -112,7 +112,7 @@ if [ "$push" = 1 ]; then
         .githooks/pre-push|scripts/verify.sh|tests/verify.test.mjs) process=1 ;;
         scripts/attest.sh|scripts/inventory.mjs|scripts/image-scan.mjs|scripts/evidence.mjs|scripts/sbom.mjs|\
         tests/inventory.test.mjs|tests/image-scan.test.mjs|tests/evidence.test.mjs|tests/sbom.test.mjs) images=1 ;;
-        src/smart_wire.rs|src/smart_wire/*|src/monitoring/physical.rs|src/context/probe_key.rs) rust=1; sonde=1 ;;
+        src/smart_wire.rs|src/smart_wire/*|src/monitoring/physical.rs|src/context/probe_key.rs|src/journal/limite.rs) rust=1; sonde=1 ;;
         src/*.rs|tests/*.rs) rust=1 ;;
         *) all=1 ;;
       esac

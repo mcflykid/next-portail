@@ -285,6 +285,7 @@
 !src/engine.rs
 !src/files.rs
 !src/journal.rs
+!src/journal/limite.rs
 !src/lib.rs
 !src/monitoring.rs
 !src/monitoring/containers.rs
