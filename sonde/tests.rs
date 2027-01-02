@@ -1116,7 +1116,22 @@ fn cached_smart_does_not_transfer_to_a_replacement_with_the_same_block() {
         sample.current(&dir, 117).unwrap().disks[0].state,
         Health::Failed
     );
+    let mut standby = SmartSample {
+        frame: sample.frame.clone(),
+        sequences: sample.sequences.clone(),
+    };
+    standby.frame.disks[0] = decode(
+        d,
+        [8, 0],
+        3,
+        br#"{"smartctl":{"exit_status":3},"power_mode":{"ata_value":0,"name":"STANDBY"}}"#,
+    );
+    assert_eq!(
+        standby.current(&dir, 118).unwrap().disks[0].state,
+        Health::Standby
+    );
     std::fs::write(sys.join("diskseq"), "1234568").unwrap();
+    let replacement = standby.current(&dir, 130).unwrap();
     let next = sample.current(&dir, 130).unwrap();
     assert_eq!(next.disks[0].state, Health::Unknown);
     assert!(
@@ -1133,7 +1148,13 @@ fn cached_smart_does_not_transfer_to_a_replacement_with_the_same_block() {
         sample.current(&dir, 145).unwrap().disks[0].state,
         Health::Unknown
     );
+    let missing = standby.current(&dir, 145).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+    for state in [replacement, missing] {
+        assert_eq!(state.disks[0].state, Health::Unknown);
+        assert!(state.disks[0].block.is_none());
+        assert_eq!(state.checked, 100);
+    }
 }
 #[test]
 fn suspended_host_and_identity_check_have_separate_deadlines() {

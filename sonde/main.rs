@@ -176,9 +176,11 @@ impl SmartSample {
         }
         let mut sample = self.frame.clone();
         for (disk, before) in sample.disks.iter_mut().zip(&self.sequences) {
-            if matches!(disk.state, wire::Health::Passed | wire::Health::Failed)
-                && (before.is_none()
-                    || disk.block.and_then(|id| disks::generation(root, id)) != *before)
+            if matches!(
+                disk.state,
+                wire::Health::Passed | wire::Health::Failed | wire::Health::Standby
+            ) && (before.is_none()
+                || disk.block.and_then(|id| disks::generation(root, id)) != *before)
             {
                 // Le nom de nœud comme le numéro bloc peuvent avoir été réattribués.
                 // L'identité de démarrage Linux ne quitte jamais la Sonde.
