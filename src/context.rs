@@ -53,6 +53,9 @@ fn docker_only_reads_the_container_summary() {
         "/events",
         "/containers/json",
         "/containers/json?all=1&size=1",
+        "/containers/test/stats?stream=0&one-shot=1",
+        "/containers/test/json",
+        "/containers/test/logs?stdout=1",
     ] {
         assert_eq!(ctx.api("docker", path), Err("invalid"));
     }

@@ -143,6 +143,9 @@ pub fn services(ctx: &Context) -> Result<Value> {
 fn monitoring_filtered_inventory_never_copies_registry_or_connection_fields() {
     let raw = json!({"Names":["/unit-1","/private"],"State":"running","Status":"Up (healthy)",
         "Image":"private/org/tool:1","Labels":{"private":"x"},"Command":"private",
+        "HostConfig":{"NetworkMode":"container:private"},
+        "NetworkSettings":{"Networks":{"private":{"IPAddress":"private"}}},
+        "cpu":0,"memory":0,"network":0,"read":0,"write":0,"series":{"cpu":"private"},
         "Ports":[{"PrivatePort":8000,"Type":"tcp","IP":"private","PublicPort":42},
             {"PrivatePort":8000,"Type":"tcp"},{"PrivatePort":100000,"Type":"tcp"}]});
     let row = summary(&raw);
