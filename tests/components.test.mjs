@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {toneAt,curveStops,domain,bar,colors,percentage,duration,hourMinute,indicators,facts} from '../site/portal/components.js';
+import {detailView as nasDetail} from '../site/modules/dsm/widget.js';
 import {detailView as raidDetail} from '../site/modules/raid/widget.js';
 import {megabits,missedCalls} from '../site/modules/freebox-delta/widget.js';
 
@@ -54,6 +55,23 @@ test('la barre 1 garde une unité et un nom accessibles, sans inventer de zéro'
     assert.equal(meter['aria-label'],'Disque 1');
     assert.equal(meter['aria-valuetext'],'55 °C');
   } finally {globalThis.document=old}
+});
+
+test('la durée du NAS distingue absence, démarrage récent, fonctionnement et perte de liaison',t=>{
+  const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)}});
+  globalThis.document={createElement};
+  t.after(()=>delete globalThis.document);
+  const reading=(uptime,stale=null)=>{
+    const list=createElement();
+    nasDetail({list,data:{stale:{dsm:stale}},x:{cpu:91,ram:23,latency:1,uptime}});
+    const row=list.children.find(el=>el.className==='fact');
+    return [row.children[1].textContent,row.children[1].dataset.tone];
+  };
+  for(const bad of [null,undefined,-1,NaN])assert.deepEqual(reading(bad),['Indisponible','unknown']);
+  assert.deepEqual(reading(0),['Depuis 0 s','good']);
+  assert.deepEqual(reading(360),['Depuis 6 min','good']);
+  assert.deepEqual(reading(867599),['Depuis 10 j 0 h','good']);
+  assert.deepEqual(reading(360,100),['Connexion à confirmer','unknown']);
 });
 
 test('la fenêtre RAID choisit les seuils de la Sonde ou ceux de l’ancien modèle',t=>{

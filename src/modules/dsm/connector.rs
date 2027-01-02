@@ -97,15 +97,13 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     let info = call(ctx, &apis, "SYNO.Core.System", "info", &[auth])?;
     let latency = start.elapsed().as_millis() as u64;
     let usage = call(ctx, &apis, "SYNO.Core.System.Utilization", "get", &[auth])?;
-    let parts = string(&info["up_time"])?
-        .split(':')
-        .map(str::parse::<u32>)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| "invalid")?;
-    let [h, m, s] = parts.as_slice() else {
-        return Err("invalid");
-    };
-    let uptime = u64::from(*h) * 3600 + u64::from(*m) * 60 + u64::from(*s);
+    let uptime = info["up_time"].as_str().and_then(|raw| {
+        let mut parts = raw.split(':');
+        let h = u64::from(parts.next()?.parse::<u32>().ok()?);
+        let m = u64::from(parts.next()?.parse::<u8>().ok()?);
+        let s = u64::from(parts.next()?.parse::<u8>().ok()?);
+        (m < 60 && s < 60 && parts.next().is_none()).then_some(h * 3600 + m * 60 + s)
+    });
     // Valider chaque charge avant arrondi. Une donnée invalide ne doit pas
     // devenir un zéro, ni masquer l'autre charge ou le volume du NAS.
     let percent = |v: f64| {
@@ -145,24 +143,54 @@ pub fn read(ctx: &Context, _: &str) -> Result<Value> {
     }
     Ok(json!({"dsm":result}))
 }
+#[cfg(test)]
+fn nas_frame(uptime: Value, cpu: Value, memory: Value) -> Value {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let i = AtomicUsize::new(0);
+    let ctx = Context::mock(100, move |_, _| {
+        let data = match i.fetch_add(1, Ordering::SeqCst) {
+            0 => json!({"up_time":uptime}),
+            1 => json!({"cpu":cpu,"memory":memory}),
+            2 => json!({"vol_info":[{"total_size":1000,"used_size":980}]}),
+            _ => panic!("lecture inattendue"),
+        };
+        Ok(json!({"success":true,"data":data}).to_string().into_bytes())
+    });
+    ctx.cache_put("dsm_info", json!({}), 3600);
+    ctx.cache_put("dsm_sid", json!("fixture"), 1800);
+    read(&ctx, "dsm").unwrap()["dsm"].clone()
+}
+
+#[test]
+fn nas_invalid_uptime_is_not_a_duration_or_a_missing_nas() {
+    let frame = |uptime| {
+        nas_frame(
+            uptime,
+            json!({"user_load":89,"system_load":2}),
+            json!({"real_usage":23}),
+        )
+    };
+    for bad in [
+        json!("240:61:01"),
+        json!("9:59:60"),
+        json!("5:06"),
+        json!("5:06:01:00"),
+        json!("bad"),
+        Value::Null,
+    ] {
+        let row = frame(bad);
+        assert!(row["uptime"].is_null(), "{row}");
+        assert_eq!(row["cpu"], 91);
+        assert_eq!(row["ram"], 23);
+        assert_eq!(row["volume"]["free"], 20);
+    }
+    assert_eq!(frame(json!("240:59:59"))["uptime"], 867599);
+    assert_eq!(frame(json!("00:00:00"))["uptime"], 0);
+}
+
 #[test]
 fn nas_inconsistent_load_preserves_the_other_readings() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let frame = |cpu: Value, memory: Value| {
-        let i = AtomicUsize::new(0);
-        let ctx = Context::mock(100, move |_, _| {
-            let data = match i.fetch_add(1, Ordering::SeqCst) {
-                0 => json!({"up_time":"240:00:00"}),
-                1 => json!({"cpu":cpu,"memory":memory}),
-                2 => json!({"vol_info":[{"total_size":1000,"used_size":980}]}),
-                _ => panic!("lecture inattendue"),
-            };
-            Ok(json!({"success":true,"data":data}).to_string().into_bytes())
-        });
-        ctx.cache_put("dsm_info", json!({}), 3600);
-        ctx.cache_put("dsm_sid", json!("fixture"), 1800);
-        read(&ctx, "dsm").unwrap()["dsm"].clone()
-    };
+    let frame = |cpu, memory| nas_frame(json!("240:00:00"), cpu, memory);
     let high = json!({"user_load":89,"system_load":2});
     for bad in [
         json!({"real_usage":-0.1}),

@@ -512,9 +512,10 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
         ("system", "cpu" | "ram") => frame["system"][id].is_number(),
         ("dsm", "dsm")
             if frame[id].is_object()
-                && !["cpu", "ram"]
-                    .iter()
-                    .all(|key| crate::public::valid_nas_load(&frame[id][*key])) =>
+                && (!frame[id]["uptime"].is_u64()
+                    || !["cpu", "ram"]
+                        .iter()
+                        .all(|key| crate::public::valid_nas_load(&frame[id][*key]))) =>
         {
             return Partial;
         }
@@ -1024,6 +1025,14 @@ mod tests {
         assert_eq!(report["events"][0]["kind"], "open");
         assert_eq!(report["events"][0]["code"], format!("collect_{id}"));
         report
+    }
+
+    #[test]
+    fn nas_uptime_missing_makes_the_reading_partial() {
+        let mut frame = json!({"dsm":{"cpu":51,"ram":13,"latency":1}});
+        assert!(coverage(&frame, "dsm", "dsm") == Coverage::Partial);
+        frame["dsm"]["uptime"] = json!(0);
+        assert!(coverage(&frame, "dsm", "dsm") == Coverage::Complete);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import {capacity,fact,indicators,legend,percentage} from '../../portal/components.js';
+import {capacity,duration,fact,indicators,legend,percentage} from '../../portal/components.js';
 
 export const openLabel='Ouvrir DSM';
 export const showReading=true;
@@ -11,10 +11,11 @@ export function detailView({list,x,format,data,compare}) {
     {label:'Processeur',value:x.cpu,unit:'%',thresholds:load},
     {label:'Mémoire',value:x.ram,unit:'%',thresholds:load}
   ],{stale});
+  const uptime=duration(x.uptime,{showSeconds:true});
   fact(list,{
-    label:stale?'Dernier état connu':'NAS en ligne',
-    value:stale?'Connexion à confirmer':'Depuis '+Math.floor(x.uptime/86400)+' j '+Math.floor(x.uptime/3600)%24+' h',
-    tone:stale?'unknown':'good'
+    label:stale?'Dernier état connu':uptime?'NAS en ligne':'Durée de fonctionnement',
+    value:stale?'Connexion à confirmer':uptime?'Depuis '+uptime:null,
+    tone:stale||!uptime?'unknown':'good'
   });
   const {free,total}=x.volume ?? {};
   const percent=Number.isFinite(free) && free>=0?percentage(total-free,total):null;
