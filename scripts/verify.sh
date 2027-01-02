@@ -66,7 +66,7 @@ fi
 
 for suite in tests/grid_contract.rs tests/grid_migration.rs tests/ressources-grille.test.mjs tests/raccourcis.test.mjs \
   tests/catalogue-placement.test.mjs tests/reglages-https.test.mjs tests/decor-cache.test.mjs tests/measure-grid.test.cjs tests/safari-grid.test.cjs \
-  scripts/test_portal_cache.mjs tests/verify.test.mjs tests/assets.test.mjs tests/browser-report.test.mjs \
+  scripts/test_portal_cache.mjs tests/verify.test.mjs tests/selection.test.mjs tests/assets.test.mjs tests/browser-report.test.mjs \
   tests/promotion.test.mjs tests/measure.test.cjs tests/motion.test.cjs tests/press.test.cjs tests/browser.cjs tests/early-close.cjs \
   tests/actions-cross.test.cjs tests/actions-dismiss.test.cjs tests/actions-t8.test.cjs \
   tests/safari.test.cjs tests/safari.cjs tests/interaction-reliability.cjs tests/widgets.test.cjs \
