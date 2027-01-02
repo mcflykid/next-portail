@@ -25,7 +25,9 @@ export function detailView({list,x,data,line,rate}) {
   const account=data.stale?.airvpn!=null ? null : data.airvpn;
   const [label,tone,text]=state(data);
   const ok=x==='healthy' && data.stale?.vpn==null;
-  const matched=ok && account?.matched===true;
+  const at=data.observed?.airvpn??data.timestamp;
+  const matched=ok && account?.matched===true && Number.isSafeInteger(account.since) &&
+    account.since>=0 && account.since<=at && account.since<=data.timestamp;
   const days=account?.days;
   const subscription=account?{
     label:'Abonnement',value:!Number.isSafeInteger(days)?'Indisponible':
@@ -43,7 +45,7 @@ export function detailView({list,x,data,line,rate}) {
     }
   };
   let session;
-  if(matched && Number.isSafeInteger(account.since) && account.since>=0 && account.since<=data.timestamp) {
+  if(matched) {
     const mins=Math.floor((data.timestamp-account.since)/60);
     session='Session depuis '+Math.floor(mins/60)+' h '+mins%60+' min';
   }

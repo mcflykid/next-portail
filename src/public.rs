@@ -326,7 +326,15 @@ fn services(ctx: &Context, frame: &Value, out: &mut Value) {
     let healthy = out["vpn"] == "healthy" && frame["stale"]["vpn"].is_null();
     let account = &frame["airvpn"];
     if ctx.owns("airvpn", "airvpn") && account.is_object() && frame["stale"]["airvpn"].is_null() {
-        out["airvpn"] = if healthy && account["matched"] == true {
+        // Un ancien relevé reste borné à l'instant de lecture du compte.
+        let current = account["since"]
+            .as_u64()
+            .zip(frame["timestamp"].as_u64())
+            .is_some_and(|(since, now)| {
+                let at = frame["observed"]["airvpn"].as_u64().unwrap_or(now);
+                since <= at.min(now)
+            });
+        out["airvpn"] = if healthy && account["matched"] == true && current {
             fields(
                 account,
                 &["days", "since", "sent", "received", "download", "upload"],
@@ -803,6 +811,20 @@ mod tests {
             json!({
             "timestamp":100,"versions":{},"observed":{},"stale":{},"failures":{}})
         );
+    }
+
+    #[test]
+    fn airvpn_traffic_requires_a_session_at_the_observed_time() {
+        let ctx = active(&["airvpn"]);
+        let mut frame = json!({"timestamp":150,"observed":{"airvpn":100},"vpn":"healthy",
+            "airvpn":{"days":30,"matched":true,"since":100,"sent":2,"received":3,"download":0,"upload":0}});
+        assert_eq!(project(&ctx, &frame)["airvpn"], frame["airvpn"]);
+        for since in [json!(101), json!(151), json!(-1), Value::Null] {
+            frame["airvpn"]["since"] = since;
+            let data = project(&ctx, &frame);
+            assert_eq!(data["airvpn"], json!({"days":30}));
+            assert_eq!(data["vpn"], "healthy");
+        }
     }
 
     #[test]

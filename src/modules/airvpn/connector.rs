@@ -34,6 +34,7 @@ pub fn read(ctx: &Context, source: &str) -> Result<Value> {
         return Err("unavailable");
     }
     let device = ctx.env("AIRVPN_DEVICE_API")?;
+    let now = ctx.now();
     let session = rows(&payload["sessions"])?
         .iter()
         .filter(|s| {
@@ -41,11 +42,15 @@ pub fn read(ctx: &Context, source: &str) -> Result<Value> {
                 .as_str()
                 .is_some_and(|d| d.eq_ignore_ascii_case(&device))
         })
-        .max_by_key(|s| int(&s["connected_since_unix"]).unwrap_or_default());
+        .filter_map(|s| {
+            let since = int(&s["connected_since_unix"]).ok()?;
+            (0..=now).contains(&since).then_some((since, s))
+        })
+        .max_by_key(|(since, _)| *since);
     let mut res =
         json!({"days":int(&payload["user"]["expiration_days"])?,"matched":session.is_some()});
-    if let Some(s) = session {
-        res["since"] = json!(int(&s["connected_since_unix"])?);
+    if let Some((since, s)) = session {
+        res["since"] = json!(since);
         res["received"] = json!(int(&s["bytes_write"])?);
         res["sent"] = json!(int(&s["bytes_read"])?);
         if let (Some(d), Some(u)) = (s["speed_write"].as_u64(), s["speed_read"].as_u64()) {
@@ -64,6 +69,29 @@ fn device_only() {
     assert_eq!(d["airvpn"]["download"], 60);
     assert!(d["vpn"].is_null());
     assert!(!d.to_string().contains("TEST"));
+}
+
+#[test]
+fn latest_session_cannot_begin_after_the_account_reading() {
+    let account = |sessions: Value| {
+        let ctx = Context::mock(120, move |_, _| {
+            Ok(
+                json!({"result":"ok","user":{"expiration_days":30},"sessions":sessions})
+                    .to_string()
+                    .into_bytes(),
+            )
+        });
+        read(&ctx, "airvpn").unwrap()["airvpn"].clone()
+    };
+    let valid =
+        json!({"device_name":"TEST","connected_since_unix":"112","bytes_read":7,"bytes_write":8});
+    for since in [json!(121), json!(-1), Value::Null, json!("bad")] {
+        let bad = json!({"device_name":"test","connected_since_unix":since,"bytes_read":99,"bytes_write":98});
+        assert_eq!(account(json!([bad])), json!({"days":30,"matched":false}));
+        let row = account(json!([valid, bad]));
+        assert_eq!(row["since"], 112);
+        assert_eq!(row["received"], 8);
+    }
 }
 
 #[test]
