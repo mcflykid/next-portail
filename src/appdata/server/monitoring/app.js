@@ -252,19 +252,25 @@ function memoryAreas(used,cache,buffers,total){
 // un changement de pente. Chaque segment démarre après un trou ou un reset.
 function trace(points){
   const n=points.length;
-  const xy=([x,y])=>x.toFixed(2)+','+y.toFixed(2);
-  if(n<=2)return points.map(xy).join('L');
-  const slopes=points.slice(1).map(([x,y],i)=>(y-points[i][1])/(x-points[i][0]));
-  const tangent=[slopes[0]];
-  for(let i=1;i<n-1;i++){
-    const a=slopes[i-1],b=slopes[i];
-    tangent.push(a*b<=0?0:Math.sign(a)*Math.min(Math.abs(a+b)/2,2*Math.abs(a),2*Math.abs(b)));
-  }
-  tangent.push(slopes.at(-1));
-  let d=xy(points[0]);
+  const xy=(x,y)=>x.toFixed(2)+','+y.toFixed(2);
+  if(n<=2)return points.map(([x,y])=>xy(x,y)).join('L');
+  // Trois points suffisent pour la tangente courante. Garder la précédente
+  // au lieu de créer un jeu de pentes et un jeu de tangentes par segment.
+  let [x,y]=points[0];
+  let slope=(points[1][1]-y)/(points[1][0]-x),previous=slope;
+  let d=xy(x,y);
   for(let i=1;i<n;i++){
-    const [x,y]=points[i-1],[u,v]=points[i],w=(u-x)/3;
-    d+='C'+xy([x+w,y+w*tangent[i-1]])+' '+xy([u-w,v-w*tangent[i]])+' '+xy(points[i]);
+    const [u,v]=points[i],w=(u-x)/3;
+    let tangent=slope;
+    if(i+1<n){
+      const next=points[i+1];
+      const b=(next[1]-v)/(next[0]-u);
+      tangent=slope*b<=0?0:Math.sign(slope)*Math.min(Math.abs(slope+b)/2,2*Math.abs(slope),2*Math.abs(b));
+      slope=b;
+    }
+    d+='C'+xy(x+w,y+w*previous)+' '+xy(u-w,v-w*tangent)+' '+xy(u,v);
+    previous=tangent;
+    x=u;y=v;
   }
   return d;
 }

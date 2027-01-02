@@ -288,6 +288,15 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.drives.children[0].children[3].textContent,'Échec');
   assert.equal(dom.drives.children[0].children[1].textContent,'Atlas A12');
   assert.notEqual(dom.drives.children[0].children[8].textContent,'—');
+  // Le débit passe par un maximum puis par zéro. À chaque inversion,
+  // les deux points de contrôle de la tangente restent à la hauteur du relevé.
+  const path=chart(card('read')).children.find(n=>n.class==='line').d;
+  const cubics=path.split('C').slice(1).map(part=>part.split(' ').map(p=>Number(p.split(',')[1])));
+  assert.equal(cubics.length,3);
+  for(let i=0;i<2;i++){
+    assert.equal(cubics[i][1],cubics[i][2]);
+    assert.equal(cubics[i][2],cubics[i+1][0]);
+  }
   for(const [section,trigger,keys] of [
     ['storage','read',['read','read_bytes','write_bytes']],['ram',null,['used']],['network','rx',['rx_bytes','tx_bytes']]
   ]){
