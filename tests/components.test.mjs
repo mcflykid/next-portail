@@ -74,6 +74,23 @@ test('la durée du NAS distingue absence, démarrage récent, fonctionnement et 
   assert.deepEqual(reading(360,100),['Connexion à confirmer','unknown']);
 });
 
+test('l’espace libre du NAS ne s’arrondit pas à zéro quand il reste des octets',t=>{
+  const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)},setAttribute(k,v){this[k]=v}});
+  globalThis.document={createElement};
+  t.after(()=>delete globalThis.document);
+  const reading=(free,total)=>{
+    const list=createElement();
+    nasDetail({list,data:{},x:{uptime:1,latency:1,volume:{free,total}},compare(){},
+      format:n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})});
+    const row=list.children.find(el=>el.className==='capacity');
+    return row.children.find(el=>el.className==='keys').children[1].textContent;
+  };
+  assert.equal(reading(20,1000),'20 o sur 1 ko');
+  assert.equal(reading(4096,2e12),'4,1 ko sur 2 To');
+  assert.equal(reading(0,1e9),'0 Mo sur 1 Go');
+  assert.equal(reading(12.5e6,50e9),'12,5 Mo sur 50 Go');
+});
+
 test('la fenêtre RAID choisit les seuils de la Sonde ou ceux de l’ancien modèle',t=>{
   const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)},setAttribute(k,v){this[k]=v}});
   globalThis.document={createElement};

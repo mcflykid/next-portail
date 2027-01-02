@@ -101,6 +101,14 @@ test('AirVPN ne déduit jamais la santé du tunnel de la seule session du compte
   }
 });
 
+test('AirVPN conserve les petits compteurs de trafic dans leurs unités décimales', async () => {
+  const widget = await import('../site/modules/airvpn/widget.js');
+  const data = {vpn:'healthy', timestamp:120, airvpn:{matched:true, since:60, received:1, sent:1024}};
+  assert.ok(tunnelRows(widget,data).includes('↓ 1 o · ↑ 1,02 ko'));
+  Object.assign(data.airvpn,{received:0,sent:2e9});
+  assert.ok(tunnelRows(widget,data).includes('↓ 0 Mo · ↑ 2 Go'));
+});
+
 test('AirVPN ne fabrique ni trafic, ni débit, ni échéance en cas de compte incomplet', async () => {
   const widget = await import('../site/modules/airvpn/widget.js');
   const data = {vpn:'healthy', timestamp:120, airvpn:{matched:true, since:60, download:-1, upload:0}};

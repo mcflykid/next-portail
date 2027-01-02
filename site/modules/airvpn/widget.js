@@ -1,4 +1,4 @@
-import {facts,indicators} from '../../portal/components.js';
+import {decimalBytes,facts,indicators} from '../../portal/components.js';
 
 export const openLabel='Ouvrir AirVPN';
 export const readingSource='vpn';
@@ -21,7 +21,7 @@ export function iconView({link,data}) {
   link.setAttribute('aria-label','AirVPN · Gluetun · '+label);
 }
 
-export function detailView({list,x,data,line,format,rate}) {
+export function detailView({list,x,data,line,rate}) {
   const account=data.stale?.airvpn!=null ? null : data.airvpn;
   const [label,tone,text]=state(data);
   const ok=x==='healthy' && data.stale?.vpn==null;
@@ -58,8 +58,7 @@ export function detailView({list,x,data,line,format,rate}) {
   const current=matched && measured(account.download) && measured(account.upload);
   const rows=[{label:'Débit actuel',value:current?'↓ '+rate(account.download)+' · ↑ '+rate(account.upload):'Indisponible'}];
   if(matched && measured(account.received) && measured(account.sent)) {
-    const size=n=>n>=1e9?format(n/1e9)+' Go':format(n/1e6)+' Mo';
-    rows.push({label:'Trafic de la session',value:'↓ '+size(account.received)+' · ↑ '+size(account.sent)});
+    rows.push({label:'Trafic de la session',value:'↓ '+decimalBytes(account.received)+' · ↑ '+decimalBytes(account.sent)});
   }
   show(rows);
 }

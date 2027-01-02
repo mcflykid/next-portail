@@ -73,6 +73,14 @@ export function pager(parent,{index,count,label,select}) {
 }
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
+export function decimalBytes(bytes) {
+  if(!Number.isFinite(bytes) || bytes<0) return 'Indisponible';
+  if(bytes>=1e9) return decimal.format(bytes/1e9)+' Go';
+  if(bytes>=1e6 || !bytes) return decimal.format(bytes/1e6)+' Mo';
+  if(bytes>=1000) return decimal.format(bytes/1000)+' ko';
+  return decimal.format(bytes)+' o';
+}
+
 // Seulement pour une partie et un total de même périmètre et de même unité.
 export function percentage(part,total) {
   return Number.isFinite(part) && Number.isFinite(total) && total>0 && part>=0 && part<=total
