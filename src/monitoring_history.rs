@@ -189,8 +189,42 @@ impl History {
         if advanced == 0 {
             return Err(Error::Invalid);
         }
-        tx.execute("DELETE FROM points WHERE ts < ?1", [cutoff])?;
-        tx.execute("DELETE FROM hours WHERE ts < ?1", [cutoff])?;
+        // Avant le nouveau lot, un long arrêt peut avoir fermé toutes les
+        // heures brutes. Tester les bornes par index dans la transaction.
+        let (compact, keep_raw, expire_all): (bool, bool, bool) = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM points WHERE ts < ?1),
+                    EXISTS(SELECT 1 FROM points WHERE ts >= ?1),
+                    COALESCE((SELECT max(ts) FROM hours) < ?2, 0)",
+            [closed, cutoff],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        if expire_all {
+            tx.execute("DELETE FROM hours", [])?;
+        } else {
+            tx.execute("DELETE FROM hours WHERE ts < ?1", [cutoff])?;
+        }
+        if compact {
+            // Le parcours par série suit la clé (series, ts). Les points trop
+            // anciens sont exclus de la consolidation puis purgés avec le lot.
+            tx.execute(
+                "INSERT INTO hours
+                 SELECT s.id, p.ts / 3600 * 3600, min(p.value), max(p.value), sum(p.value), count(*)
+                 FROM (SELECT DISTINCT series AS id FROM points WHERE ts >= ?1 AND ts < ?2) s
+                 CROSS JOIN points p ON p.series = s.id
+                 WHERE p.ts >= ?1 AND p.ts < ?2 GROUP BY s.id, p.ts / 3600
+                 ON CONFLICT(series, ts) DO UPDATE SET
+                     minimum = min(minimum, excluded.minimum),
+                     maximum = max(maximum, excluded.maximum),
+                     total = total + excluded.total,
+                     samples = samples + excluded.samples",
+                [first_full_hour, closed],
+            )?;
+            if keep_raw {
+                tx.execute("DELETE FROM points WHERE ts < ?1", [closed])?;
+            } else {
+                tx.execute("DELETE FROM points", [])?;
+            }
+        }
         tx.execute("DELETE FROM series WHERE last < ?1", [first_full_hour])?;
         let mut accepted = 0;
         if !batch.is_empty() {
@@ -233,18 +267,6 @@ impl History {
                 accepted += 1;
             }
         }
-        tx.execute(
-            "INSERT INTO hours
-             SELECT series, ts / 3600 * 3600, min(value), max(value), sum(value), count(*)
-             FROM points WHERE ts >= ?1 AND ts < ?2 GROUP BY series, ts / 3600
-             ON CONFLICT(series, ts) DO UPDATE SET
-                 minimum = min(minimum, excluded.minimum),
-                 maximum = max(maximum, excluded.maximum),
-                 total = total + excluded.total,
-                 samples = samples + excluded.samples",
-            params![first_full_hour, closed],
-        )?;
-        tx.execute("DELETE FROM points WHERE ts < ?1", [closed])?;
         tx.commit()?;
         Ok(accepted)
     }
@@ -455,6 +477,27 @@ mod tests {
             0
         );
         assert!(matches!(history.record(next, &[]), Err(Error::Invalid)));
+    }
+
+    #[test]
+    fn maintenance_keeps_all_unexpired_samples_and_the_restarting_batch() {
+        let mut history = History::open(Path::new(":memory:")).unwrap();
+        let now = BASE + RAW_WINDOW + HOUR;
+        // La mesure reste une source d'historique même si sa dernière date
+        // d'écriture n'est plus disponible dans le catalogue.
+        history
+            .0
+            .execute("INSERT INTO points VALUES ('cpu.busy', ?1, 5)", [BASE])
+            .unwrap();
+        let batch = [point("cpu.busy", now, 0.)];
+        assert_eq!(history.record(now, &batch).unwrap(), 1);
+        let rows = history.read("cpu.busy", now, BASE, now + 1).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].at, rows[0].width, rows[0].mean()),
+            (BASE, HOUR, 5.)
+        );
+        assert_eq!((rows[1].at, rows[1].width, rows[1].mean()), (now, 0, 0.));
     }
 
     #[test]
