@@ -10,7 +10,8 @@ export function gauges(data,now) {
   const x=data.system??{};
   const last=x.temperatures?.at(-1);
   const at=Math.floor(now/1000);
-  const measuredTemp=Number.isSafeInteger(last?.[0]) && last[0]<=at && at-last[0]<=180 && last[1]===x.temp;
+  const measuredTemp=Number.isSafeInteger(last?.[0]) && last[0]<=at && at-last[0]<=180 && last[1]===x.temp &&
+    (!Object.hasOwn(x,'tempUntil') || (Number.isSafeInteger(x.tempUntil) && at<x.tempUntil));
   function gauge(key,ok,limit,unit) {
     const n=ok && measured(x[key],limit)?x[key]:null;
     return {text:n===null?'—':Math.round(n)+' '+unit,tone:toneOf(n,x.tones?.[key])};

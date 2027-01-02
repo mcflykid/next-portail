@@ -378,7 +378,13 @@ fn system(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Settings, at
     if cpu && let Some(temp) = number(&system["temp"], 130.) {
         let measured = crate::comparisons::temperature_stamp(system, temp).unwrap_or_default();
         let now = p["timestamp"].as_i64().unwrap_or(at);
-        if measured <= 0 || measured > now || now - measured > 180 {
+        let probe = system["tempUntil"].is_i64();
+        let age = if probe {
+            crate::smart_wire::HOST_AGE
+        } else {
+            181
+        };
+        if measured <= 0 || measured > now || now - measured >= age {
             let last = (measured > 0 && measured <= now).then_some(measured);
             rows.push(
                 Reading::new(
@@ -401,6 +407,7 @@ fn system(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Settings, at
         let mut r = Reading::new(id, "Température", Some(measured), level, fact)
             .code("temperature")
             .detail(format!("Température mesurée de {} °C.", decimal(temp)));
+        r.probe = probe;
         r.resource = true;
         rows.push(r);
     }

@@ -38,13 +38,11 @@ struct Reading {
 }
 impl Reading {
     fn lifetime(&self, settings: &Settings) -> i64 {
-        // Beszel horodate la température indépendamment de la charge CPU.
-        if self.probe {
-            crate::smart_wire::MAX_AGE
-        } else if self.code == "temperature" {
-            181
-        } else {
-            readings::lifetime(settings, self.module)
+        match (self.code, self.probe) {
+            ("temperature", true) => crate::smart_wire::HOST_AGE,
+            ("temperature", false) => 181,
+            ("smart", true) => crate::smart_wire::MAX_AGE,
+            _ => readings::lifetime(settings, self.module),
         }
     }
 

@@ -123,6 +123,21 @@ fn system(ctx: &Context, frame: &Value, out: &mut Value) {
     let times = window(frame, "system", 14_400);
     if cpu {
         chart(source, &mut measures, "temperatures", &[true, true], &times);
+        if ctx.monitoring()
+            && ctx.sonde_configured()
+            && let Some(n) = measures["temp"].as_f64()
+        {
+            // Le renouvellement des compteurs CPU ne date pas le capteur.
+            let now = frame["timestamp"].as_i64().unwrap_or_default();
+            if let Some(at) = crate::comparisons::temperature_stamp(&measures, n)
+                && (1..=now).contains(&at)
+                && now - at < crate::smart_wire::HOST_AGE
+            {
+                measures["tempUntil"] = json!(at.saturating_add(crate::smart_wire::HOST_AGE));
+            } else if let Some(fields) = measures.as_object_mut() {
+                fields.remove("temp");
+            }
+        }
     }
     if source["history"].is_array() {
         measures["history"] = Value::Array(system_history(ctx, &source["history"], times));

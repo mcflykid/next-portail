@@ -472,6 +472,27 @@ test('La page privée suit la section, filtre en mémoire et efface les données
 
 import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes} from '../site/portal/synthese.js';
 
+test('La température de la Sonde cesse de qualifier le CPU dès son échéance propre',t=>{
+  t.after(()=>delete globalThis.document);
+  globalThis.document={body:{hasAttribute:()=>false},createElement:()=>({setAttribute(){}})};
+  const button={
+    dataset:{},getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v},
+    firstElementChild:{querySelector(){return {getAttribute:()=> 'M0 0'}},prepend(n){this.art=n}}
+  };
+  const data={timestamp:1089,observed:{system:1089},
+    system:{cpu:12,temp:95,temperatures:[[1000,95]],tempUntil:1090,tones:{cpu:'good',temp:'critical'}}};
+  assert.equal(gauges(data,1089999).temp.text,'95 °C');
+  assert.deepEqual(gauges(data,1090000).temp,{text:'—',tone:'unknown'});
+  assert.equal(gauges(data,1090000).cpu.text,'12 %');
+  metric(button,'cpu',data,{now:()=>1089999});
+  assert.match(button['aria-label'],/95 °C/);
+  metric(button,'cpu',data,{now:()=>1090000});
+  assert.match(button['aria-label'],/CPU 12 %.*Température CPU —/);
+  assert.doesNotMatch(button.firstElementChild.art.innerHTML,/95 °C/);
+  delete data.system.tempUntil;
+  assert.equal(gauges(data,1090000).temp.text,'95 °C','Source ancienne sans délai de sonde');
+});
+
 test('La synthèse joint CPU et RAM et préserve le zéro et les mesures indépendantes',()=>{
   const data={timestamp:100,observed:{system:98,raid:98},status:{raid:{state:'partial'}},
     system:{cpu:0,ram:76,temp:48,temperatures:[[90,48]],tones:{cpu:'good',ram:'warning',temp:'good'}},
@@ -601,7 +622,7 @@ test('Le dialogue révoque les détails privés en cas de refus, masquage et fer
   assert.equal(privateSnapshot({...opts,id:'dockhand'}),null);
 });
 
-import {energyWeek} from '../site/portal/cadrans.js';
+import {energyWeek,metric} from '../site/portal/cadrans.js';
 
 test('Électricité • la veille locale fixe les sept jours, même au changement d’heure',()=>{
   const now=Date.parse('2026-03-29T22:04:00Z'),at=now/1000;

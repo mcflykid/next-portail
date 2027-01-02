@@ -391,6 +391,38 @@ fn measured_network_and_energy_are_distinct_from_estimated_transfer_duration() {
 }
 
 #[test]
+fn probe_temperature_expires_independently_of_the_cpu_reading() {
+    let mut ctx = crate::Context::network();
+    ctx.appdata = Some(Default::default());
+    ctx.active = Some(std::sync::Arc::new(["cpu".to_owned()].into()));
+    ctx.inputs = Some(std::sync::Arc::new(
+        [("PORTAL_SMART_COUNT", Ok("0".to_owned()))].into(),
+    ));
+    let s = config(&["cpu"]);
+    ctx.settings = Some(s.clone().into());
+    let observe = |now| {
+        let mut frame = fresh("cpu", "system", now);
+        frame["system"] = json!({"cpu":12,"temp":95,"_tempAt":1000,"temperatures":[[1000,95]]});
+        let mut public = crate::public::project(&ctx, &frame);
+        public["status"] = frame["status"].clone();
+        public
+    };
+    let measured = observe(1089);
+    assert_eq!(measured["system"]["temp"], 95);
+    let expired = observe(1090);
+    assert!(expired["system"]["temp"].is_null());
+    assert!(expired["system"]["tones"]["temp"].is_null());
+    assert_eq!(expired["system"]["cpu"], 12);
+    assert_eq!(expired["system"]["temperatures"], json!([[1000, 95]]));
+    assert_eq!(measured["system"]["tempUntil"], 1090);
+    let first = build(&measured, &s, &Value::Null);
+    assert_eq!(first["report"]["validUntil"], 1090);
+    let second = build(&expired, &s, &first);
+    assert_eq!(second["events"], json!([]));
+    assert!(!second["report"].to_string().contains("95 °C"));
+}
+
+#[test]
 fn a_old_thermal_sample_must_not_generate_a_current_alarm() {
     let s = config(&["cpu"]);
     let mut f = fresh("cpu", "system", 10_000);
