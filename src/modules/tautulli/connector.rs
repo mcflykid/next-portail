@@ -16,13 +16,21 @@ fn daily_counts(data: &Value) -> Result<Map<String, Value>> {
     if dates.is_empty() || dates.len() > 366 {
         return Err("invalid Tautulli dates");
     }
+    // Les versions récentes ajoutent la somme des catégories à ces mêmes catégories.
+    let mut declared = None;
     let mut rows = Vec::with_capacity(series.len());
     for item in series {
         let row = item["data"].as_array().ok_or("invalid Tautulli values")?;
         if row.len() != dates.len() {
             return Err("invalid Tautulli values");
         }
-        rows.push(row);
+        if item["name"] == "Total" {
+            if declared.replace(row).is_some() {
+                return Err("duplicate Tautulli total");
+            }
+        } else {
+            rows.push(row);
+        }
     }
     let mut totals = Map::new();
     for (index, date) in dates.iter().enumerate() {
@@ -32,6 +40,13 @@ fn daily_counts(data: &Value) -> Result<Map<String, Value>> {
         for row in &rows {
             let count = row[index].as_u64().ok_or("invalid Tautulli count")?;
             total = total.checked_add(count).ok_or("Tautulli count overflow")?;
+        }
+        if let Some(row) = declared {
+            let count = row[index].as_u64().ok_or("invalid Tautulli count")?;
+            if !rows.is_empty() && count != total {
+                return Err("inconsistent Tautulli total");
+            }
+            total = count;
         }
         if totals.insert(parsed.to_string(), json!(total)).is_some() {
             return Err("duplicate Tautulli date");
@@ -54,6 +69,45 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_plays_once_with_or_without_the_total_series() {
+        for series in [
+            json!([{"name":"TV","data":[2,0]}, {"name":"Movies","data":[3,0]},
+                   {"name":"Total","data":[5,0]}]),
+            json!([{"name":"Movies","data":[3,0]}, {"name":"TV","data":[2,0]}]),
+            json!([{"name":"Total","data":[5,0]}]),
+        ] {
+            let ctx = Context::mock(1, move |service, path| {
+                assert_eq!(service, "tautulli");
+                assert_eq!(
+                    path,
+                    "/api/v2?cmd=get_plays_by_date&time_range=366&y_axis=plays"
+                );
+                Ok(json!({"response":{"result":"success","data":{
+                    "categories":["2026-12-30","2026-12-31"],"series":series
+                }}})
+                .to_string()
+                .into_bytes())
+            });
+            assert_eq!(
+                read(&ctx, "tautulli").unwrap(),
+                json!({"tautulli":{"2026-12-30":5,"2026-12-31":0}})
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_inconsistent_and_repeated_totals() {
+        for series in [
+            json!([{"name":"Total","data":[5]}, {"name":"Movies","data":[3]}]),
+            json!([{"name":"Total","data":[0]}, {"name":"Total","data":[0]}]),
+            json!([{"name":"Total","data":[-1]}]),
+            json!([{"name":"Total","data":[4]}, {"name":"TV","data":[-3]}]),
+        ] {
+            assert!(daily_counts(&json!({"categories":["2026-12-30"],"series":series})).is_err());
+        }
+    }
 
     #[test]
     fn sums_series_per_day_and_normalizes_dates() {
