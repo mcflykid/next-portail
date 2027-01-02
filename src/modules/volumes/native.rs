@@ -1,7 +1,7 @@
 //! Mesures locales à partir du montage exact et de la seule grappe identifiable.
 use super::*;
 use crate::monitoring::linux::{self, Mounts};
-use crate::monitoring::{io_delta, io_key};
+use crate::monitoring::{IO_SECTIONS, io_delta, io_key};
 
 fn single(root: &Path) -> Option<Array> {
     let mut found = None;
@@ -377,7 +377,6 @@ pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
             if raid_block.is_none() {
                 // Une grappe arrêtée ne devient pas un autre disque sous son rôle de volume.
                 raid_block = linux::text(&path.join("dev"), 64).map(|id| id.trim().to_owned());
-                ctx.cache_put("monitoring.io.raid", Value::Null, 0);
             }
         }
         if array.details.is_object() {
@@ -424,6 +423,13 @@ pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
                 Some(&dev),
                 &mut data,
             );
+        }
+    }
+    // Un bloc absent ou non vérifié interrompt sa propre série, même s’il
+    // revient sous le même numéro dès le cycle suivant.
+    for section in IO_SECTIONS {
+        if data.get(io_key(section, "write_bytes")).is_none() {
+            ctx.cache_put(&format!("monitoring.io.{section}"), Value::Null, 0);
         }
     }
     values["_monitoring"] = data;
@@ -916,8 +922,17 @@ mod tests {
         fs::write(part.join("dev"), "8:3").unwrap();
         assert!(read(210, 200)["storage.root_read_bytes"].is_null());
         fs::write(part.join("dev"), "8:1").unwrap();
+        fs::write(part.join("stat"), "8 0 75 12 3 0 4 4 0 9 10").unwrap();
+        let recovered = read(220, 215);
+        assert_eq!(recovered["storage.root_read_bytes"], 75 * 512);
+        assert!(recovered["storage.root_read"].is_null(), "lien interrompu");
+        assert_eq!(recovered["raid.read"], 0.);
+        assert_eq!(read(230, 225)["storage.root_read"], 0.);
         assert!(read(240, 150)["storage.root_read_bytes"].is_null());
-        assert!(read(270, 260)["storage.root_read"].is_null());
+        let fresh = read(270, 260);
+        assert!(fresh["storage.root_read"].is_null(), "témoin périmé");
+        assert_eq!(fresh["storage.root_read_bytes"], 75 * 512);
+        assert_eq!(fresh["raid.read"], 0.);
         let md = blocks.join("md0/md");
         fs::write(md.join("array_state"), "inactive").unwrap();
         for now in [300, 330] {
@@ -935,6 +950,13 @@ mod tests {
         assert_eq!(resumed["raid.read_bytes"], 7168);
         assert!(resumed["raid.read"].is_null());
         assert_eq!(read(390, 380)["raid.read"], 0.);
+        fs::remove_file(md.join("raid_disks")).unwrap();
+        assert!(read(420, 410)["raid.read_bytes"].is_null());
+        seed(&blocks, "md0");
+        let recovered = read(450, 440);
+        assert_eq!(recovered["raid.read_bytes"], 7168);
+        assert!(recovered["raid.read"].is_null(), "topologie interrompue");
+        assert_eq!(read(480, 470)["raid.read"], 0.);
     }
 
     #[test]

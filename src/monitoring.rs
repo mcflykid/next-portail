@@ -23,6 +23,14 @@ pub(crate) fn volume_io(name: &str) -> bool {
     })
 }
 
+pub(crate) const IO_SECTIONS: [&str; 5] = [
+    "raid",
+    "storage",
+    "storage.root",
+    "storage.home",
+    "storage.data",
+];
+
 const IO_RATES: [&str; 11] = [
     "read",
     "write",
@@ -452,13 +460,7 @@ impl Recorder {
     // Conserver l'identité et les huit compteurs d'un seul bloc par rôle.
     // Les latences se calculent sur les opérations, jamais sur une moyenne de moyennes.
     fn disk_rates(&mut self, ctx: &Context, fields: &mut Value, at: i64, due: bool) {
-        for section in [
-            "raid",
-            "storage",
-            "storage.root",
-            "storage.home",
-            "storage.data",
-        ] {
+        for section in IO_SECTIONS {
             if fields.get(io_key(section, "read")).is_none() {
                 self.disk_starts.remove(section);
             }
