@@ -55,7 +55,7 @@ fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
             if found.len() == CHANNEL_LIMIT {
                 return Err(Issue::Unsupported);
             }
-            let value = read(&entry.path(), 64).and_then(|value| {
+            let value = crate::physical::sensor_input(&path, sensor).and_then(|value| {
                 let n = value.trim().parse::<i32>().map_err(|_| Issue::Unknown)?;
                 match kind {
                     Kind::Fan if (0..=100_000).contains(&n) => Ok(n),

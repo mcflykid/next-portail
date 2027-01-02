@@ -468,6 +468,24 @@ fn sensors_boot_link_and_failures_on_an_isolated_tree() {
     for field in ["eth0", "veth1", "private", "coretemp", "hwmon"] {
         assert!(!json!(h).to_string().contains(field));
     }
+    // Une alarme thermique ne doit pas dissimuler la valeur qui la déclenche.
+    seed("sys/class/hwmon/hwmon1/temp1_alarm", "1");
+    seed("sys/class/hwmon/hwmon1/fan1_fault", "1");
+    seed("sys/class/hwmon/hwmon2/temp1_enable", "0");
+    let values = host::collect(&root, 1801).sensors.unwrap();
+    assert_eq!(values[0].value, Ok(42000));
+    assert_eq!(values[1].value, Err(Issue::Unavailable));
+    assert_eq!(values[3].value, Err(Issue::Unavailable));
+    seed("sys/class/hwmon/hwmon1/temp1_fault", "1");
+    seed("sys/class/hwmon/hwmon1/fan1_fault", "0");
+    seed("sys/class/hwmon/hwmon2/temp1_enable", "1");
+    let values = host::collect(&root, 1802).sensors.unwrap();
+    assert_eq!(values[0].value, Err(Issue::Unavailable));
+    assert_eq!(values[1].value, Ok(0));
+    assert_eq!(values[3].value, Ok(-1000));
+    seed("sys/class/hwmon/hwmon1/temp1_fault", "?");
+    let values = host::collect(&root, 1803).sensors.unwrap();
+    assert_eq!(values[0].value, Err(Issue::Unknown));
     seed("sys/class/net/veth1/device/marker", "private");
     assert_eq!(host::collect(&root, 1810).network, Err(Issue::Unknown));
     seed(

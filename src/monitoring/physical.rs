@@ -27,6 +27,23 @@ pub fn read(path: &Path, max: u64) -> Result<String, Issue> {
     }
     Ok(value)
 }
+// Attributs hwmon facultatifs, pour les canaux tempN et fanN sélectionnés.
+// Une alarme indique un seuil franchi et n'invalide pas la mesure.
+pub fn sensor_input(chip: &Path, channel: &str) -> Result<String, Issue> {
+    for (flag, valid) in [("enable", "1"), ("fault", "0")] {
+        match read(&chip.join(format!("{channel}_{flag}")), 16) {
+            Err(Issue::Missing) => continue,
+            Err(reason) => return Err(reason),
+            Ok(value) => match value.trim() {
+                x if x == valid => (),
+                "0" | "1" => return Err(Issue::Unavailable),
+                _ => return Err(Issue::Unknown),
+            },
+        }
+    }
+    read(&chip.join(format!("{channel}_input")), 64)
+}
+
 /// A sensor selected by the source, e.g. hwmon tempN_input.
 pub fn temperature_celsius(millidegrees: &str) -> Option<f64> {
     let degrees = millidegrees.trim().parse::<i64>().ok()? as f64 / 1000.0;

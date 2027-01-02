@@ -126,7 +126,9 @@ fn temperature(root: &Path) -> Option<f64> {
         if found.is_some() {
             return None;
         }
-        found = Some(temperature_celsius(&text(&p.join("temp1_input"), 64)?)?);
+        found = Some(temperature_celsius(
+            &physical::sensor_input(&p, "temp1").ok()?,
+        )?);
     }
     found
 }
@@ -861,6 +863,35 @@ mod tests {
         let stable = read(135, "cpu 220 0 0 180 0 0 0 0", "pswpin 9\npswpout 3");
         assert_eq!(stable["system"]["cpu"], 25);
         assert_eq!(stable["_monitoring"]["ram.swap_out"], 0.);
+    }
+
+    #[test]
+    fn host_sensor_fault_makes_a_gap_until_the_input_is_valid_again() {
+        let temp = host();
+        let root = temp.path();
+        let mut recorder = super::super::Recorder::start(root);
+        for (at, flag, value, temp) in [
+            (120, "alarm", "1", Some(42.5)),
+            (180, "fault", "1", None),
+            (240, "fault", "bad", None),
+            (300, "fault", "0", Some(42.5)),
+            (360, "enable", "0", None),
+            (420, "enable", "1", Some(42.5)),
+        ] {
+            let ctx = Context::mock(at, |_, _| panic!("accès externe"));
+            seed(root, &format!("sys/class/hwmon/hwmon0/temp1_{flag}"), value);
+            let mut frame = system(&ctx, root, at).unwrap();
+            assert_eq!(frame["system"]["temp"].as_f64(), temp, "à {at}");
+            assert_eq!(frame["system"]["ram"], 75);
+            recorder.observe(&ctx, "system", &mut frame, at, 60);
+        }
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        let readings = db.read("cpu.temperature", 420, 100, 421).unwrap();
+        assert_eq!(
+            readings.iter().map(|p| p.at).collect::<Vec<_>>(),
+            [120, 300, 420]
+        );
     }
 
     #[test]
