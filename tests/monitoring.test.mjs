@@ -144,6 +144,16 @@ test('La grille authentifiée suit la référence, les détails ne sont pas dupl
   assert(only.some(c=>c.id==='home_used'));
 });
 
+test('Le dernier relevé des capteurs distingue un millidegré de zéro',()=>{
+  const values={};
+  const sensors={Ok:[-1,0,1,42375].map((n,i)=>({kind:'temperature',value:{Ok:n},chip:1,channel:i+1}))};
+  const all=charts({cpu:{values,host:{at:3600,sensors}},ram:{values},storage:{values},network:{values}});
+  assert.deepEqual(all.find(c=>c.id==='temperature').info.split('\n').slice(1),[
+    'Capteur 1 · 1 · -0,001 °C','Capteur 1 · 2 · 0 °C',
+    'Capteur 1 · 3 · 0,001 °C','Capteur 1 · 4 · 42,375 °C'
+  ]);
+});
+
 test('Docker classe chaque carte par cumul décroissant, sans modifier l’inventaire',()=>{
   const series=(a,b)=>({from:0,to:120,points:[raw(0,a),raw(60,b)]});
   const containers=[

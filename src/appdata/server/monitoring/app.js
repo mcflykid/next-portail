@@ -137,7 +137,7 @@ function cpuGraphs(data){
   const channels=host?.sensors?.Ok||[];
   const name=ch=>ch.kind==='package'?'Processeur':(ch.kind==='fan'?'Ventilateur ':'Capteur ')+ch.chip+' · '+ch.channel;
   const descriptions=channels.map(ch=>name(ch)+' · '+(Number.isInteger(ch.value?.Ok)?
-    format(ch.value.Ok/(ch.kind==='fan'?1:1000),ch.kind==='fan'?'tr/min':'°C'):issue(ch.value?.Err)));
+    format(ch.value.Ok/(ch.kind==='fan'?1:1000),ch.kind==='fan'?'tr/min':'°C',true):issue(ch.value?.Err)));
   const temps=[curve('temperature','Processeur')];
   for(const s of channels)if(s.kind==='temperature')temps.push(curve('sensor'+s.chip+'_'+s.channel,name(s)));
   for(const [i,t] of temps.entries())t.color=hue(i,temps.length);
