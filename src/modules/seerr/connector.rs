@@ -19,7 +19,7 @@ fn media_state(row: &Value) -> Option<i64> {
     media.get(key).and_then(Value::as_i64)
 }
 
-fn details(ctx: &Context, row: &Value, cover_budget: &mut usize) -> Value {
+fn details(ctx: &Context, row: &Value, cover_budget: &mut usize, cycle: u64) -> Value {
     let media = &row["media"];
     let series = media["mediaType"].as_str() == Some("tv");
     let fallback = if series { "Série" } else { "Film" };
@@ -106,10 +106,17 @@ fn details(ctx: &Context, row: &Value, cover_budget: &mut usize) -> Value {
                 let previous = ctx.cache_get(&key);
                 let since = previous
                     .as_ref()
-                    .filter(|v| v["signature"] == signature)
+                    .filter(|v| {
+                        v["cycle"].as_u64().and_then(|n| n.checked_add(1)) == Some(cycle)
+                            && v["signature"] == signature
+                    })
                     .and_then(|v| v["since"].as_i64())
                     .unwrap_or_else(|| ctx.now());
-                ctx.cache_put(&key, json!({"signature":signature,"since":since}), 86_400);
+                ctx.cache_put(
+                    &key,
+                    json!({"signature":signature,"since":since,"cycle":cycle}),
+                    86_400,
+                );
                 ctx.now().saturating_sub(since) >= 3600
             })
             .unwrap_or(false)
@@ -191,10 +198,18 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     );
     let ctx = &ctx.budget(6);
     let mut budget = 0usize;
+    // Seul le catalogue complet précédent atteste la continuité d'un
+    // transfert. Une demande peut revenir au même pourcentage après une reprise.
+    const CYCLE: &str = "seerr_progress:cycle";
+    let cycle = ctx
+        .cache_get(CYCLE)
+        .and_then(|v| v.as_u64()?.checked_add(1))
+        .unwrap_or(0);
     let details = shown
         .into_iter()
-        .map(|row| details(ctx, row, &mut budget))
+        .map(|row| details(ctx, row, &mut budget, cycle))
         .collect::<Vec<_>>();
+    ctx.cache_put(CYCLE, json!(cycle), 86_400);
     Ok(json!({"requests":[pending.len(),details]}))
 }
 
@@ -213,8 +228,8 @@ mod tests {
         let mut budget = 0;
         let movie = json!({"media":{"externalServiceId":7}});
         let show = json!({"media":{"externalServiceId":8,"mediaType":"tv"}});
-        assert!(details(&ctx, &movie, &mut budget)["cover"].is_null());
-        assert_eq!(details(&ctx, &show, &mut budget)["cover"], "current");
+        assert!(details(&ctx, &movie, &mut budget, 0)["cover"].is_null());
+        assert_eq!(details(&ctx, &show, &mut budget, 0)["cover"], "current");
     }
     #[test]
     fn rejects_short_page_without_total_before_tail() {
@@ -258,9 +273,9 @@ mod tests {
         let ctx = Context::mock(1, |_, _| Ok(br#"{"title":"Test"}"#.to_vec()));
         let row = json!({"media":{"tmdbId":1}});
         let key = "seerr_title:movie:1";
-        assert_eq!(details(&ctx, &row, &mut 0)["title"], "Test");
+        assert_eq!(details(&ctx, &row, &mut 0, 0)["title"], "Test");
         let expiry = ctx.cache.expiry(key).unwrap();
-        assert_eq!(details(&ctx, &row, &mut 0)["title"], "Test");
+        assert_eq!(details(&ctx, &row, &mut 0, 0)["title"], "Test");
         assert_eq!(ctx.cache.expiry(key), Some(expiry));
     }
 
@@ -284,11 +299,11 @@ mod tests {
         let row = json!({
             "media": {"status": 4, "downloadStatus": [{"size": 200, "sizeleft": 1}]}
         });
-        assert_eq!(details(&ctx, &row, &mut budget)["percent"], 99);
+        assert_eq!(details(&ctx, &row, &mut budget, 0)["percent"], 99);
         let complete = json!({
             "media": {"status": 4, "downloadStatus": [{"size": 200, "sizeleft": 0}]}
         });
-        assert_eq!(details(&ctx, &complete, &mut budget)["percent"], 100);
+        assert_eq!(details(&ctx, &complete, &mut budget, 0)["percent"], 100);
     }
 }
 
@@ -342,17 +357,56 @@ fn rejects_stalled_page_without_declared_total() {
 }
 
 #[test]
+fn unchanged_transfers_have_to_remain_under_observation() {
+    let transfer = |id| json!({"id":id,"status":2,"media":{"status":3,"downloadStatus":[{"size":100,"sizeleft":40}]}});
+    let active = transfer(8);
+    let mut finished = active.clone();
+    finished["media"]["downloadStatus"][0]["sizeleft"] = json!(0);
+    for transition in [
+        Some(finished),
+        Some(json!({"id":8,"status":2,"media":{"status":3}})),
+        None,
+    ] {
+        let base = Context::mock(1, |_, _| panic!("hors banc"));
+        let capture = |now, row: Option<Value>| {
+            let entries: Vec<_> = row.into_iter().chain([transfer(80)]).collect();
+            let mut ctx = Context::mock(now, move |service, path| {
+                assert_eq!(service, "seerr");
+                assert!(path.starts_with("/api/v1/request?"));
+                Ok(
+                    json!({"results":entries,"pageInfo":{"pages":1,"results":entries.len()}})
+                        .to_string()
+                        .into_bytes(),
+                )
+            });
+            ctx.cache = base.cache.clone();
+            read(&ctx, "requests").unwrap()["requests"][1].clone()
+        };
+        assert_eq!(capture(10, Some(active.clone()))[0]["stalled"], false);
+        capture(3500, transition);
+        let resumed = capture(3650, Some(active.clone()));
+        assert_eq!(resumed[0]["percent"], 60);
+        assert_eq!(
+            resumed[0]["stalled"], false,
+            "la reprise démarre sa propre observation"
+        );
+        assert_eq!(resumed[1]["stalled"], true, "la demande 80 reste bloquée");
+        assert_eq!(capture(7250, Some(active.clone()))[0]["stalled"], true);
+    }
+}
+
+#[test]
 fn stalled_progress_recovers_with_cached_cover() {
     let first = Context::mock(10, |_, _| Ok(vec![255, 216, 255, 1]));
     let mut row = json!({"id":8,"media":{"status":3,"externalServiceId":9,"downloadStatus":[{"size":100,"sizeleft":40}]}});
-    let d = details(&first, &row, &mut 0);
+    let d = details(&first, &row, &mut 0, 0);
     assert!(d["cover"].is_string());
     assert_eq!(d["stalled"], false);
     let mut next = Context::mock(3610, |_, _| Err("offline"));
     next.cache = first.cache.clone();
-    let stalled = details(&next, &row, &mut 0);
+    let stalled = details(&next, &row, &mut 0, 1);
     assert_eq!(stalled["cover"], d["cover"]);
     assert_eq!(stalled["stalled"], true);
     row["media"]["downloadStatus"][0]["sizeleft"] = json!(39);
-    assert_eq!(details(&next, &row, &mut 0)["stalled"], false);
+    assert_eq!(details(&next, &row, &mut 0, 2)["stalled"], false);
 }
