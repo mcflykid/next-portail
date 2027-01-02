@@ -46,7 +46,7 @@ function only(object,keys) {
 
 // Les noms seuls sont compilés dans Rust. Refuser les affectations du modèle
 // public, sans consulter de fichier de réglages. PORTAL_APPDATA est fixe dans l’image.
-const setting = /(?:_API|NEXT_[A-Z0-9_]{1,48}|PORTAL_(?:SETTINGS_(?:USER|PASSWORD|ORIGIN)|AI_[A-Z0-9_]{1,48}|APPDATA_DIR|VERSION|BIND|PORT|MODE|MODULES|MD)|BESZEL_[A-Z0-9_]{1,32}|GLUETUN_CONTAINER|METEO_URL|WEATHER_DAYS)["']?\s*(?:=(?!=)|:(?!:))/i;
+const setting = /(?:_API|NEXT_[A-Z0-9_]{1,48}|PORTAL_(?:SETTINGS_(?:USER|PASSWORD|ORIGIN)|(?:AI|PROBE|SMART|SONDE)_[A-Z0-9_]{1,48}|APPDATA_DIR|VERSION|BIND|PORT|MODE|MODULES|MD)|BESZEL_[A-Z0-9_]{1,32}|GLUETUN_CONTAINER|METEO_URL|WEATHER_DAYS)["']?\s*(?:=(?!=)|:(?!:))/i;
 const timezone = /\bTZ["']?\s*(?:=(?!=)|:(?!:))/;
 
 // Complément aux contrôles Gitleaks du contexte et de l’historique Git.
