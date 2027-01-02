@@ -14,7 +14,7 @@ pub const RETENTION: i64 = 60 * 24 * HOUR;
 pub const MAX_SERIES: usize = 192;
 const MAX_SENSOR_SERIES: usize = MAX_SERIES - 163;
 pub const MAX_ROWS: usize = 4096;
-const MIN_INTERVAL: i64 = 60;
+pub(crate) const MIN_INTERVAL: i64 = 60;
 
 #[derive(Debug)]
 pub enum Error {

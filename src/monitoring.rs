@@ -6,7 +6,7 @@ mod physical;
 use crate::{
     Context,
     journal::Collection,
-    monitoring_history::{FILE, History, Sample},
+    monitoring_history::{FILE, History, MIN_INTERVAL, Sample},
 };
 use serde_json::{Value, json};
 use std::{
@@ -256,6 +256,41 @@ fn persist(
     Ok(())
 }
 
+// Le minimum entre deux points s’applique à l’heure de la source. Une
+// lecture trop rapprochée ne doit pas consommer des octets ou des erreurs
+// que SQLite ne retiendra pas. Chaque sens peut redémarrer séparément.
+#[derive(Clone, Copy, Default)]
+struct CounterWindow {
+    start: Option<(i64, u64)>,
+    next: i64,
+}
+
+impl CounterWindow {
+    fn delta(
+        &mut self,
+        time: i64,
+        count: Option<u64>,
+        continuous: bool,
+        due: bool,
+    ) -> Option<(u64, i64)> {
+        if !continuous || count.is_none() {
+            self.start = None;
+        }
+        if !due || time < self.next {
+            return None;
+        }
+        let count = count?;
+        let (before, previous) = self.start.replace((time, count))?;
+        let elapsed = time.checked_sub(before)?;
+        if elapsed <= 0 {
+            return None;
+        }
+        let delta = count.checked_sub(previous)?;
+        self.next = time.saturating_add(MIN_INTERVAL);
+        Some((delta, elapsed))
+    }
+}
+
 // Une file bornée empêche le compactage de retarder la publication. La perte
 // d’un lot entraîne un trou. Aucun rejeu des instantanés au redémarrage.
 pub(crate) struct Recorder {
@@ -264,8 +299,8 @@ pub(crate) struct Recorder {
     next: BTreeMap<&'static str, i64>,
     cpu_start: Value,
     disk_starts: BTreeMap<&'static str, Value>,
-    byte_starts: [Option<(i64, u64)>; 4],
-    packet_starts: [Option<u64>; 4],
+    byte_starts: [CounterWindow; 4],
+    packet_starts: [CounterWindow; 4],
     maintenance: i64,
     journal: Collection,
 }
@@ -309,8 +344,8 @@ impl Recorder {
             next: BTreeMap::new(),
             cpu_start: Value::Null,
             disk_starts: BTreeMap::new(),
-            byte_starts: [None; 4],
-            packet_starts: [None; 4],
+            byte_starts: [CounterWindow::default(); 4],
+            packet_starts: [CounterWindow::default(); 4],
             maintenance: 0,
             journal: Collection::default(),
         }
@@ -368,28 +403,14 @@ impl Recorder {
             ("ram.swap_in", at, swap["swap_in"].as_u64()),
             ("ram.swap_out", at, swap["swap_out"].as_u64()),
         ];
-        for (start, (key, time, count)) in self.byte_starts.iter_mut().zip(counters) {
-            let end = count.map(|n| (time, n));
-            // La lecture instantanée a déjà contrôlé l'identité et la
-            // progression du compteur pour chaque cycle intermédiaire.
-            if fields.get(key).is_none()
-                && !(repeated && key.starts_with("network.") && *start == end)
-            {
-                *start = None;
-            }
-            if due {
-                let first = std::mem::replace(start, end);
-                if let Some(value) = fields.get_mut(key) {
-                    let rate = first.zip(end).and_then(|((before, a), (after, b))| {
-                        let seconds = after.checked_sub(before)?;
-                        let bytes = b.checked_sub(a)?;
-                        if seconds <= 0 {
-                            return None;
-                        }
-                        Some(bytes as f64 / seconds as f64)
-                    });
-                    *value = json!(rate);
-                }
+        for (window, (key, time, count)) in self.byte_starts.iter_mut().zip(counters) {
+            let continuous = fields.get(key).is_some()
+                || (repeated
+                    && key.starts_with("network.")
+                    && window.start == count.map(|n| (time, n)));
+            let delta = window.delta(time, count, continuous, due);
+            if due && let Some(value) = fields.get_mut(key) {
+                *value = json!(delta.map(|(bytes, seconds)| bytes as f64 / seconds as f64));
             }
         }
     }
@@ -455,6 +476,13 @@ impl Recorder {
             return;
         };
         let due = self.next.get(source).is_none_or(|t| at >= *t);
+        let host = metrics
+            .remove("host")
+            .filter(|_| source == "system" && ctx.owns("system", "cpu"));
+        let host_at = host
+            .as_ref()
+            .and_then(|v| v["at"].as_i64())
+            .filter(|stamp| (1..=at).contains(stamp));
         if source == "system" && ctx.owns("system", "cpu") {
             // Les relevés intermédiaires détectent aussi un compteur reparti de
             // zéro puis revenu au-dessus de la valeur du point historique.
@@ -464,17 +492,13 @@ impl Recorder {
                 .into_iter()
                 .enumerate()
             {
-                if valid[i] != true {
-                    self.packet_starts[i] = None;
-                }
-                if due {
-                    let end = counts[i].as_u64();
-                    if let Some((start, last)) = self.packet_starts[i].zip(end)
-                        && let Some(n) = last.checked_sub(start)
-                    {
-                        metrics.insert(format!("network.{name}"), json!(n));
-                    }
-                    self.packet_starts[i] = end;
+                if let Some((n, _)) = self.packet_starts[i].delta(
+                    host_at.unwrap_or(at),
+                    counts[i].as_u64(),
+                    valid[i] == true,
+                    due,
+                ) {
+                    metrics.insert(format!("network.{name}"), json!(n));
                 }
             }
         }
@@ -487,9 +511,6 @@ impl Recorder {
                 && ctx.owns("volumes", "storage")
                 && !ctx.owns("volumes", "raid")
         });
-        let host = metrics
-            .remove("host")
-            .filter(|_| source == "system" && ctx.owns("system", "cpu"));
         let storage = source == "volumes"
             && ctx.owns("volumes", "storage")
             && ctx.settings.as_ref().is_some_and(|s| !s.volumes.is_empty());
@@ -502,11 +523,7 @@ impl Recorder {
         let volume_raid = metrics
             .remove("volume_raid")
             .filter(|_| ctx.owns("volumes", "raid"));
-        let host_at = host
-            .as_ref()
-            .and_then(|v| v["at"].as_i64())
-            .filter(|stamp| (1..=at).contains(stamp))
-            .or(volume_at);
+        let host_at = host_at.or(volume_at);
         metrics.retain(|id, v| {
             let Some((section, name)) = id.split_once('.') else {
                 return false;
@@ -585,7 +602,7 @@ impl Recorder {
         if !due {
             return;
         }
-        self.next.insert(source, at.saturating_add(60));
+        self.next.insert(source, at.saturating_add(MIN_INTERVAL));
         if storage && let Some(map) = fields.as_object_mut() {
             // Les anciens relevés locaux ne décrivent pas les montages de l'hôte.
             *map = std::mem::take(map)
@@ -673,6 +690,39 @@ mod tests {
         let points = db.read("network.rx", 200, 100, 201).unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!((points[0].at, points[0].mean()), (191, 10.));
+    }
+
+    #[test]
+    fn short_probe_interval_does_not_consume_unrecorded_bytes_or_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::mock(320, |_, _| panic!("aucun accès distant"));
+        let mut recorder = Recorder::start(dir.path());
+        for (at, time, rx, drops, speed, continuous) in [
+            (140, 134, 100, 10, None, false),
+            (200, 194, 700, 12, Some(10.), true),
+            (260, 253, 1890, 15, Some(1190. / 59.), true),
+            (320, 313, 1890, 16, Some(0.), true),
+        ] {
+            let mut frame = json!({"_monitoring":{"network.rx_bytes":rx,
+                "network.rx":speed,"host":{"at":time},
+                "packet_totals":[drops,0,drops,0],
+                "packet_continuous":[continuous && time != 253,false,continuous,false]}});
+            recorder.observe(&ctx, "system", &mut frame, at, 120);
+        }
+        let live = ctx.cache_get("monitoring.live.system").unwrap();
+        assert_eq!(live["values"]["network.rx"], 0.);
+        drop(recorder);
+        let db = History::reader(dir.path()).unwrap();
+        let points = |name| {
+            db.read(name, 320, 100, 321)
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.at, p.mean()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(points("network.rx"), [(194, 10.), (313, 10.)]);
+        assert_eq!(points("network.rx_dropped"), [(194, 2.), (313, 4.)]);
+        assert_eq!(points("network.rx_errors"), [(194, 2.)], "rupture à 253");
     }
 
     #[test]
