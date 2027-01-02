@@ -19,8 +19,27 @@ export function format(value,unit,precise=false) {
   return n+(unit?' '+unit:'');
 }
 
+// Deux mots de 30 bits couvrent les 60 minutes sans arrondi JS.
+// Une ancienne réponse ne prouve que les heures pleines et les points bruts.
+const minutes=new WeakMap();
+function bits(n){
+  let count=0;
+  for(;n;n&=n-1)count++;
+  return count;
+}
+function containsMinutes(word,begin,end){
+  // La première et la dernière heure peuvent être tronquées par la période.
+  const range=2**Math.max(0,Math.min(30,end))-2**Math.max(0,Math.min(30,begin));
+  return (word&range)===word;
+}
+function aligned(a,b){
+  if(!a||!b||a[0]!==b[0]||a[1]!==b[1]||a[5]!==b[5])return false;
+  if(!a[1]||a[5]===60)return true;
+  const u=minutes.get(a),v=minutes.get(b);
+  return !!u&&!!v&&u[1]===v[1]&&u[2]===v[2];
+}
 // [début UTC, largeur de l’agrégat, moyenne, minimum, maximum, nombre].
-export function seriesData({from,to,points},thermal=false) {
+export function seriesData({from,to,points,coverage=[]},thermal=false) {
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||to-from>60*86400||
     !Array.isArray(points)||points.length>4096)throw Error();
   let end=from;
@@ -30,8 +49,22 @@ export function seriesData({from,to,points},thermal=false) {
     if(!Number.isInteger(at)||at<end||at>=to||!Number.isInteger(width)||width<0||width>3600||at+width>to||
       ![value,min,max].every(x=>Number.isFinite(x)&&(thermal?x>=-40&&x<=150:x>=0))||min>max||
       value<min-1e-12*Math.max(1,Math.abs(min))||value>max+1e-12*Math.max(1,Math.abs(max))||!Number.isInteger(n)||n<1||n>60||
-      (width===0 && (n!==1||value!==min||value!==max)))throw Error();
+      (width===0?n!==1||value!==min||value!==max:n>Math.ceil(width/60)))throw Error();
     end=at+Math.max(width,1);
+  }
+  if(!Array.isArray(coverage)||coverage.length>points.length)throw Error();
+  let last=-1;
+  for(const entry of coverage){
+    if(!Array.isArray(entry)||entry.length!==3)throw Error();
+    const [i,low,high]=entry;
+    if(!Number.isInteger(i)||i<=last||i>=points.length||
+      !Number.isInteger(low)||low<0||low>=2**30||!Number.isInteger(high)||high<0||high>=2**30)throw Error();
+    const [at,width,,,,n]=points[i],start=at%3600;
+    const begin=Math.floor(start/60),end=Math.ceil((start+width)/60);
+    if(!width||start+width>3600||n===60||bits(low)+bits(high)!==n||
+       !containsMinutes(low,begin,end)||!containsMinutes(high,begin-30,end-30))throw Error();
+    minutes.set(points[i],entry);
+    last=i;
   }
   return {from,to,points};
 }
@@ -259,7 +292,7 @@ export function stacked(collection,reverse=false){
   const result=collection.map(()=>[]);
   for(const [at] of collection[0]){
     const rows=collection.map(c=>c.get(at));
-    if(!rows.every(row=>row && row[1]===rows[0][1] && row[5]===rows[0][5]))continue;
+    if(!rows[0]||!rows.every((row,i)=>!i||aligned(rows[0],row)))continue;
     let base=0;
     rows.forEach(([t,w,value,,,n],i)=>{
       const top=base+value;
@@ -277,15 +310,17 @@ function memoryAreas(used,cache,buffers,total){
   const combined=[];
   for(const p of cache.points){
     const b=indexed.get(p[0]);
-    if(!b||p[1]!==b[1]||p[5]!==b[5])continue;
+    if(!aligned(p,b))continue;
     const value=p[2]+b[2];
     // Les extrêmes des deux séries ne sont pas nécessairement simultanés.
-    combined.push([p[0],p[1],value,value,value,p[5],true]);
+    const combinedPoint=[p[0],p[1],value,value,value,p[5],true];
+    if(minutes.has(p))minutes.set(combinedPoint,minutes.get(p));
+    combined.push(combinedPoint);
   }
   const u=new Map(used.points.map(p=>[p[0],p]));
   const stacked=Number.isFinite(total)&&combined.every(p=>{
     const v=u.get(p[0]);
-    return !v||p[2]+v[2]<=total;
+    return aligned(p,v)&&p[2]+v[2]<=total;
   });
   return {series:[used,{...cache,points:combined}],stacked};
 }
@@ -391,7 +426,7 @@ function renderPlot(plot,spec,series,position,legend){
       el('strong',tip,values[0]);
       const rows=dense?el('div',tip):tip;
       if(dense)rows.className='series-rows';
-      let sum=0,all=true;
+      let sum=0,all=true,first;
       const order=Array.from(lines.keys());
       if(docker)order.sort((a,b)=>map[b].get(at)[2]-map[a].get(at)[2]);
       for(const i of order){
@@ -399,7 +434,8 @@ function renderPlot(plot,spec,series,position,legend){
         if(dim)continue;
         const p=map[i].get(at);
         const description=p?describe(p,unit):'Indisponible';
-        if(!p)all=false;else sum+=p[2];
+        if(!p || (first&&!aligned(first,p)))all=false;
+        else {first??=p;sum+=p[2]}
         values.push(label+'  '+description);
         const row=el('div',rows);
         badge(row,label,color);

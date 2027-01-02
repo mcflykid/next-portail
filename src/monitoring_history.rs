@@ -45,6 +45,7 @@ pub struct Point {
     pub maximum: f64,
     pub total: f64,
     pub samples: i64,
+    pub(crate) minutes: Option<i64>,
 }
 
 impl Point {
@@ -71,6 +72,17 @@ fn valid_series(series: &str) -> bool {
         && series
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_.".contains(&c))
+}
+
+// Seules ces séries sont additionnées ou empilées par le client privé.
+fn composable(series: &str) -> bool {
+    match series.strip_prefix("host.").unwrap_or(series) {
+        "ram.used" | "ram.cache" | "ram.buffers" | "ram.swap_in" | "ram.swap_out"
+        | "cpu.system" | "cpu.user" | "cpu.iowait" | "cpu.steal" | "cpu.idle" | "cpu.irq"
+        | "cpu.softirq" | "cpu.nice" | "network.rx" | "network.tx" => true,
+        name => matches!(name.split_once('.'), Some(("storage"|"raid",field)) if
+            ["read","write","read_time","write_time"].iter().any(|metric|field.ends_with(metric))),
+    }
 }
 
 impl History {
@@ -151,6 +163,10 @@ impl History {
                 maximum REAL NOT NULL, total REAL NOT NULL, samples INTEGER NOT NULL,
                 PRIMARY KEY (series, ts)
              ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS hour_minutes (
+                ts INTEGER NOT NULL, series TEXT NOT NULL, bits INTEGER NOT NULL,
+                PRIMARY KEY (ts, series)
+             ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS points_by_time ON points(ts);
              CREATE INDEX IF NOT EXISTS hours_by_time ON hours(ts); COMMIT;",
         )?;
@@ -198,6 +214,7 @@ impl History {
             [closed, cutoff],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        tx.execute("DELETE FROM hour_minutes WHERE ts < ?1", [cutoff])?;
         if expire_all {
             tx.execute("DELETE FROM hours", [])?;
         } else {
@@ -219,6 +236,21 @@ impl History {
                      samples = samples + excluded.samples",
                 [first_full_hour, closed],
             )?;
+            // Deux échantillons d’une même série sont espacés d’au moins
+            // 60 s. Une addition des bits des minutes est donc exacte.
+            let mut keys = tx.prepare("SELECT id FROM series WHERE last >= ?1")?;
+            let mut minutes = tx.prepare(
+                "INSERT INTO hour_minutes
+                 SELECT ts/3600*3600, series, sum(1 << ((ts % 3600) / 60)) FROM points
+                 WHERE series=?1 AND ts>=?2 AND ts<?3
+                 GROUP BY ts/3600 HAVING count(*) < 60",
+            )?;
+            for key in keys.query_map([first_full_hour], |row| row.get::<_, String>(0))? {
+                let key = key?;
+                if composable(&key) {
+                    minutes.execute(params![key, first_full_hour, closed])?;
+                }
+            }
             if keep_raw {
                 tx.execute("DELETE FROM points WHERE ts < ?1", [closed])?;
             } else {
@@ -330,31 +362,52 @@ impl History {
         end: i64,
         hourly: bool,
     ) -> Result<Vec<Point>, Error> {
+        // Une ancienne base reste lisible par le serveur privé avant même
+        // le premier cycle d’écriture. Aucune couverture n’est extrapolée.
+        let grouped = composable(series);
+        let (join, mask) =
+            if grouped && end - start >= HOUR && self.0.table_exists(None, "hour_minutes")? {
+                (
+                    " LEFT JOIN hour_minutes m ON m.ts=h.ts AND m.series=h.series",
+                    "m.bits",
+                )
+            } else {
+                ("", "NULL")
+            };
         let raw = if hourly {
             "SELECT max(bucket, ?2), min(3600 - (max(bucket, ?2) - bucket), ?3 - max(bucket, ?2)),
-                    min(value), max(value), sum(value), count(*)
-             FROM (SELECT ts / 3600 * 3600 AS bucket, value FROM points
+                    min(value), max(value), sum(value), count(*), sum(1 << ((ts % 3600) / 60))
+             FROM (SELECT ts / 3600 * 3600 AS bucket, ts, value FROM points
                    WHERE series = ?1 AND ts >= ?2 AND ts < ?3)
              GROUP BY bucket"
         } else {
-            "SELECT ts, 0, value, value, value, 1 FROM points
+            "SELECT ts, 0, value, value, value, 1, NULL FROM points
              WHERE series = ?1 AND ts >= ?2 AND ts < ?3"
         };
         let mut stmt = self.0.prepare(&format!(
             "{raw} UNION ALL
-             SELECT ts, 3600, minimum, maximum, total, samples FROM hours
-             WHERE series = ?1 AND ts >= ?2 AND ts <= ?3 - 3600
+             SELECT h.ts, 3600, h.minimum, h.maximum, h.total, h.samples, {mask} FROM hours h{join}
+             WHERE h.series = ?1 AND h.ts >= ?2 AND h.ts <= ?3 - 3600
              ORDER BY 1 LIMIT ?4"
         ))?;
         let points = stmt
             .query_map(params![series, start, end, MAX_ROWS as i64 + 1], |row| {
+                let samples = row.get::<_, i64>(5)?;
+                let minutes = row.get::<_, Option<i64>>(6)?.filter(|m| {
+                    grouped
+                        && samples < 60
+                        && *m > 0
+                        && *m < 1 << 60
+                        && i64::from(m.count_ones()) == samples
+                });
                 Ok(Point {
                     at: row.get(0)?,
                     width: row.get(1)?,
                     minimum: row.get(2)?,
                     maximum: row.get(3)?,
                     total: row.get(4)?,
-                    samples: row.get(5)?,
+                    samples,
+                    minutes,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -469,7 +522,8 @@ mod tests {
                     minimum: 2.,
                     maximum: 6.,
                     total: 8.,
-                    samples: 2
+                    samples: 2,
+                    minutes: None,
                 },]
             );
         }
@@ -652,6 +706,64 @@ mod tests {
                 .unwrap();
             assert_eq!(count, 0);
         }
+    }
+
+    #[test]
+    fn coverage_respects_partial_hours_raw_edges_and_absolute_purge() {
+        let mut history = History::open(Path::new(":memory:")).unwrap();
+        let mut batch = Vec::new();
+        let keys = [
+            "ram.cache",
+            "ram.buffers",
+            "network.rx",
+            "cpu.idle",
+            "host.storage.root_read",
+            "raid.write_time",
+            "cpu.busy",
+        ];
+        for key in keys {
+            for minute in [0, 29, 30, 59] {
+                batch.push(point(key, BASE + minute * 60, minute as f64));
+            }
+        }
+        // Une seule entrée par série et minute, même quand les secondes diffèrent.
+        batch.push(point("network.rx", BASE + 3599, 1.));
+        assert_eq!(history.record(BASE + 3599, &batch).unwrap(), 28);
+        let edge = history
+            .query_points("ram.cache", BASE + 60, BASE + 1801, true)
+            .unwrap();
+        assert_eq!(
+            (edge[0].at, edge[0].width, edge[0].samples),
+            (BASE + 60, 1741, 2)
+        );
+        assert_eq!(edge[0].minutes, Some((1 << 29) | (1 << 30)));
+        let next = BASE + RAW_WINDOW + HOUR;
+        history.record(next, &[]).unwrap();
+        let mask = Some(1 | (1 << 29) | (1 << 30) | (1 << 59));
+        for key in keys {
+            let points = history.read(key, next, BASE, BASE + 3600).unwrap();
+            assert_eq!(points[0].samples, 4);
+            assert_eq!(
+                points[0].minutes,
+                if key == "cpu.busy" { None } else { mask }
+            );
+        }
+        assert!(
+            history
+                .read("ram.cache", next, BASE + 1, BASE + 3600)
+                .unwrap()
+                .is_empty()
+        );
+        let count = |h: &History| {
+            h.0.query_row("SELECT count(*) FROM hour_minutes", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        history.record(BASE + RETENTION, &[]).unwrap();
+        assert_eq!(count(&history), 6);
+        history.record(BASE + RETENTION + 1, &[]).unwrap();
+        assert_eq!(count(&history), 0);
     }
 
     #[test]

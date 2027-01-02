@@ -281,7 +281,7 @@ Une donnée courante en retard de plus d’une période et 60 s devient ancienne
 
 ## Historique
 
-Monitoring démarre avec sa propre base `monitoring.sqlite3` dans AppData, sans importer d’historique Beszel. La rétention maximale est de 60 jours pour les relevés et les agrégats. Les heures complètes de plus de 48 heures sont compactées. Les comparaisons quotidiennes des mesures natives utilisent les points disponibles à 7 et 30 jours. Les autres modules gardent leur historique quotidien jusqu’à 366 jours. Sans point suffisamment proche, l’écart reste absent.
+Monitoring démarre avec sa propre base `monitoring.sqlite3` dans AppData, sans importer d’historique Beszel. La rétention maximale est de 60 jours pour les relevés et les agrégats. Les heures complètes de plus de 48 heures sont compactées. Monitoring additionne deux moyennes horaires uniquement si les relevés couvrent les mêmes minutes. Pour les anciennes heures partielles dont les minutes sont inconnues, les mesures individuelles restent consultables et le total est absent. Les comparaisons quotidiennes des mesures natives utilisent les points disponibles à 7 et 30 jours. Les autres modules gardent leur historique quotidien jusqu’à 366 jours. Sans point suffisamment proche, l’écart reste absent.
 
 ## Relais Docker
 

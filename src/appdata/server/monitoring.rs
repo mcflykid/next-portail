@@ -360,11 +360,24 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             };
             let history = History::reader(&scope.root).map_err(|_| 503u16)?;
             let points = history.read(&name, now, lower, end).map_err(|_| 503u16)?;
+            // La réponse conserve ses six colonnes. Les deux mots de
+            // 30 bits restent exacts en JavaScript et uniquement en privé.
+            let mut coverage = Vec::new();
             let points = points
                 .iter()
-                .map(|p| json!([p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples]))
+                .enumerate()
+                .map(|(i, p)| {
+                    if let Some(bits) = p.minutes {
+                        coverage.push([i as i64, bits & ((1 << 30) - 1), bits >> 30]);
+                    }
+                    json!([p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples])
+                })
                 .collect::<Vec<_>>();
-            Ok(json!({"from":start,"to":end,"points":points}))
+            let mut result = json!({"from":start,"to":end,"points":points});
+            if !coverage.is_empty() {
+                result["coverage"] = json!(coverage);
+            }
+            Ok(result)
         }
         _ => Err(404),
     }
@@ -1032,6 +1045,59 @@ mod tests {
         }
         frame(now - 100);
         assert!(query("sensor8_3").status != 200);
+    }
+
+    #[test]
+    fn private_monitoring_coverage_survives_compaction_without_reviving_old_rows() {
+        let (root, state, cookie, _) = fixture();
+        let cache = Cache::default();
+        let now = jiff::Timestamp::now().as_second();
+        let base = (now / 3600 - 51) * 3600;
+        let mut writer = History::open(&root.path().join(FILE)).unwrap();
+        let point = |series, minute: i64| Sample {
+            series,
+            at: base + minute * 60,
+            value: 4.,
+        };
+        writer
+            .record(
+                base + 3540,
+                &[
+                    point("network.rx", 0),
+                    point("network.tx", 1),
+                    point("network.rx", 59),
+                    point("network.tx", 59),
+                ],
+            )
+            .unwrap();
+        writer.record(now, &[]).unwrap();
+        let read = |metric| {
+            let mut r = request("GET", &format!("/api/monitoring/network/{metric}/60d"));
+            assert_eq!(serve(&state, &cache, &r, || {}).status, 401);
+            r.headers.push(("Cookie".into(), cookie.clone()));
+            let response = serve(&state, &cache, &r, || {});
+            assert_eq!(response.status, 200);
+            serde_json::from_slice::<Value>(&response.body).unwrap()
+        };
+        let rx = read("rx");
+        let tx = read("tx");
+        assert_eq!(rx["points"], json!([[base, 3600, 4., 4., 4., 2]]));
+        assert_eq!(rx["points"], tx["points"]);
+        assert_eq!(rx["coverage"], json!([[0, 1, 536870912]]));
+        assert_eq!(tx["coverage"], json!([[0, 2, 536870912]]));
+        drop(writer);
+        // Une base antérieure reste lisible sans migration ni couverture inventée.
+        let db = rusqlite::Connection::open(root.path().join(FILE)).unwrap();
+        db.execute_batch("DROP TABLE hour_minutes").unwrap();
+        drop(db);
+        let old = read("rx");
+        assert_eq!(old["points"], rx["points"]);
+        assert!(old.get("coverage").is_none());
+        let mut writer = History::open(&root.path().join(FILE)).unwrap();
+        writer.record(now, &[]).unwrap();
+        let upgraded = read("rx");
+        assert_eq!(upgraded["points"], old["points"]);
+        assert!(upgraded.get("coverage").is_none());
     }
 
     #[test]

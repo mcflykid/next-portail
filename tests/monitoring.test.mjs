@@ -165,6 +165,25 @@ test('Docker classe chaque carte par cumul décroissant, sans modifier l’inven
   assert.deepEqual(containers.map(c=>c.name),['a','b','c','vide','inventaire']);
 });
 
+test('Les cumuls horaires exigent les mêmes minutes, même quand les effectifs coïncident',()=>{
+  const read=(coverage,width=3600)=>seriesData({from:0,to:3600,points:[[0,width,2,1,3,2]],coverage}).points[0];
+  const a=read([[0,1,1]]),same=read([[0,1,1]]),other=read([[0,2,1]]),older=read();
+  const sum=(...rows)=>stacked(rows.map(p=>new Map([[p[0],p]])));
+  assert.deepEqual(sum(a,other),[[],[]]);
+  assert.deepEqual(sum(a,older),[[],[]]);
+  assert.deepEqual(sum(older,older),[[],[]]);
+  assert.deepEqual(sum(a,same).at(-1),[[0,3600,4,2,4,2]]);
+  assert.deepEqual(sum(older),[[[0,3600,2,0,2,2]]]);
+  for(const bad of [null,{},[[0,1,0]],[[0,-1,1]],[[0,1,2**30]],[[0,1,1],[0,1,1]],[[1,1,1]],[[0,1,1,0]]]){
+    assert.throws(()=>read(bad));
+  }
+  assert.throws(()=>read([[0,1,1]],1800));
+  assert.throws(()=>read(undefined,60));
+  assert.doesNotThrow(()=>seriesData({from:60,to:1801,points:[[60,1741,1,1,1,2]],coverage:[[0,2**29,1]]}));
+  const full=[0,3600,2,1,3,60];
+  assert.equal(sum(full,full)[1][0][2],4,'les heures entières restent lisibles sur une ancienne base');
+});
+
 test('Les piles n’inventent pas les états absents',()=>{
   const series=[new Map([[0,raw(0,20)],[60,raw(60,40)]]),new Map([[0,raw(0,80)]])];
   assert.deepEqual(stacked(series),[[[0,0,20,0,20,1]],[[0,0,100,20,100,1]]]);
@@ -225,6 +244,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
       // Deux séries lues de part et d’autre d’une seconde.
       const from=metric==='load5'?1:0;
       return {status:200,json:async()=>({from,to:86400+from,points:[raw(7200,10)]})};
+    }
+    if(url.endsWith('/7d')&&['rx','tx','used','cache','buffers'].includes(metric)){
+      const late=metric==='tx'||metric==='buffers';
+      return {status:200,json:async()=>({from:0,to:604800,
+        points:[[0,3600,4,2,6,2],[3600,3600,4,2,6,2]],coverage:[[0,late?2:1,1],[1,1,1]]})};
     }
     if(url.endsWith('cpu/busy/7d'))return {status:200,json:async()=>({from:0,to:604800,points:[
       [0,3600,15,10,20,60],[3600,3600,40,30,50,60],raw(10800,75)
@@ -350,6 +374,15 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   keydown(grouped,'End');
   assert.match(grouped['aria-valuetext'],/75 %/);
   assert(Math.abs(firstX('guide')-firstX('point'))<.01,'Relevé brut à son instant exact');
+  const network=elPlot(card('rx')),memory=elPlot(card('used'));
+  for(const plot of [network,memory])keydown(plot,'Home');
+  assert.match(network['aria-valuetext'],/Reçu.*4/);
+  assert.match(network['aria-valuetext'],/Envoyé.*4/);
+  assert.doesNotMatch(network['aria-valuetext'],/Total/);
+  assert.match(memory['aria-valuetext'],/Cache \/ Tampons.*Indisponible/);
+  for(const plot of [network,memory])keydown(plot,'End');
+  assert.match(network['aria-valuetext'],/Total.*8/);
+  assert.match(memory['aria-valuetext'],/Cache \/ Tampons.*8/);
   dom.period.value='60d';
   await dom.period.onchange();
   await tick();
