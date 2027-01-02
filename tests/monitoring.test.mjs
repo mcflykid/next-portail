@@ -274,7 +274,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
-       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
+       raid:deadlines.md?'healthy':'unknown',raidUntil:deadlines.md,disks:[{slot:1,state:'sync',display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
          series:deadlines.docker?{cpu:{from:0,to:120,points:[raw(0,0),raw(60,19)]}}:undefined},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
@@ -488,6 +488,19 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   }
   // Une grappe partiellement mesurée dispose d'une date d'observation.
   assert.notEqual(dom.drives.children[0].children.at(-1).textContent,'—');
+  deadlines.md=202;
+  await dom.refresh.onclick();await tick();
+  assert.equal(dom.drives.children[0].children[3].textContent,'Fonctionnel');
+  dom.drives.children[1].onclick();
+  const memberState=()=>dom['detail-charts'].children[0].children[1].children.at(-1).textContent;
+  assert.equal(memberState(),'Synchronisé');
+  t.mock.timers.tick(2000);
+  assert.equal(dom.drives.children[0].children[3].textContent,'Inconnu');
+  assert.equal(dom.drives.children[1].children[3].textContent,'Échec');
+  assert.equal(dom.drives.children[1].children[1].textContent,'—');
+  assert.equal(memberState(),'Inconnu');
+  dom.close.onclick();
+  delete deadlines.md;
   // Si md est illisible, la seule date de section vient du disque en panne.
   live.raid={};
   await dom.refresh.onclick();await tick();
@@ -767,6 +780,22 @@ test('La page privée suit la section, filtre en mémoire et efface les données
 });
 
 import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes,watchHost} from '../site/portal/synthese.js';
+
+test('La fin du relevé md ne masque ni ne prolonge une panne SMART',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:144000});
+  const data={timestamp:144,observed:{raid:141},raid:'busy',raidCount:{total:2,synced:1},
+    raidUntil:145,raidSmart:false,raidSmartUntil:149};
+  const calls=[];
+  const cancel=watchHost(data,Date.now,ids=>calls.push([...ids]));
+  assert.equal(arrayStatus(data,Date.now()).count,'1 / 2 disques');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(arrayStatus(data,Date.now()),{text:'SMART !',bad:true,count:'Indisponible'});
+  assert.deepEqual(calls,[['raid']]);
+  t.mock.timers.tick(4000);
+  assert.deepEqual(calls,[['raid'],['raid']]);
+  assert.deepEqual(arrayStatus(data,Date.now()),{text:'Inconnu',bad:false,count:'Indisponible'});
+  cancel();
+});
 
 test('Une seule échéance rafraîchit les capteurs déjà affichés et respecte le prochain index',t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:1_000_500});

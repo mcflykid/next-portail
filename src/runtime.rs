@@ -519,6 +519,14 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
         {
             return Partial;
         }
+        ("volumes", "raid")
+            if frame.get("raidAt").is_some()
+                && frame["timestamp"].as_i64().is_some_and(|now| {
+                    crate::monitoring::block_time(&frame["raidAt"], now).is_none()
+                }) =>
+        {
+            return Partial;
+        }
         ("volumes", "raid") => match frame["raid"].as_str() {
             Some("unknown") => return Partial,
             Some("healthy" | "busy" | "warning" | "offline" | "degraded") => true,
@@ -590,6 +598,8 @@ fn scoped_attempts(ctx: &Context, frame: &Value, attempts: &[Attempt]) -> Vec<At
                         .and_then(|at| {
                             if id == "storage" && frame["storage"]["_count"].is_u64() {
                                 crate::public::host_volume_time(frame)
+                            } else if id == "raid" && frame.get("raidAt").is_some() {
+                                frame["raidAt"].as_i64()
                             } else {
                                 Some(at)
                             }
@@ -632,6 +642,9 @@ fn report_input<'a>(
         && public["stale"]["raid"].is_null()
         && let Some(disks) = frame["disks"].as_array()
     {
+        if public["raidUntil"].is_i64() {
+            input.to_mut()["_mdAt"] = frame["raidAt"].clone();
+        }
         let mut summary = crate::monitoring::SmartSummary::default();
         input.to_mut()["disks"] = Value::Array(
             disks
@@ -848,6 +861,8 @@ fn statuses(ctx: &Context, frame: &Value, dates: &Dates, now: i64) -> Value {
             let coverage = coverage(frame, source, id);
             let stamp = if id == "storage" && frame["storage"]["_count"].is_u64() {
                 crate::public::host_volume_time(frame)
+            } else if id == "raid" && frame.get("raidAt").is_some() {
+                frame["raidAt"].as_i64()
             } else {
                 frame["observed"][source]
                     .as_i64()
@@ -1393,6 +1408,51 @@ mod tests {
             } else {
                 assert_eq!(second["events"], json!([]));
             }
+        }
+    }
+
+    #[test]
+    fn md_expires_independently_of_smart_and_space() {
+        let mut ctx = Context::network();
+        ctx.appdata = Some(Default::default());
+        ctx.active = Some(Arc::new(["raid".to_owned()].into()));
+        let mut frame = json!({"timestamp":144,"raidAt":100,"observed":{"volumes":141,"raid":141},"raid":"busy",
+            "operation":{"action":"recover","percent":31},"disks":[{"slot":1,"state":"sync","ok":false,"smartAt":141}]});
+        let success = |v: &Value| {
+            scoped_attempts(
+                &ctx,
+                v,
+                &[Attempt {
+                    source: "volumes",
+                    at: 144,
+                    success: Some(141),
+                }],
+            )
+            .into_iter()
+            .find(|a| a.source == "volumes.raid")
+            .unwrap()
+            .success
+        };
+        let v = crate::public::project(&ctx, &frame);
+        assert_eq!(v["raid"], "busy");
+        assert_eq!(success(&frame), Some(100));
+        assert_eq!(v["raidUntil"], 145);
+        assert!(v.get("raidAt").is_none());
+        for stamp in [json!(100), json!(146), Value::Null] {
+            frame["timestamp"] = json!(145);
+            frame["raidAt"] = stamp;
+            let v = crate::public::project(&ctx, &frame);
+            assert_eq!(v["raid"], "unknown");
+            assert!(v.get("operation").is_none() && v.get("raidCount").is_none());
+            assert_eq!(v["raidSmart"], false);
+            assert!(matches!(
+                coverage(&frame, "volumes", "raid"),
+                Coverage::Partial
+            ));
+            assert_eq!(success(&frame), None);
+            let input = report_input(&ctx, &frame, &v, Value::Null);
+            assert_eq!(input["_smartAt"], 141);
+            assert_eq!(input["disks"][0]["ok"], false);
         }
     }
 

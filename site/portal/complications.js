@@ -16,6 +16,7 @@ function quantity(n, name, empty) {
   return normal(n+' '+name+(n>1?'s':''));
 }
 const stamp = t => Number.isSafeInteger(t) && t > 0 && t <= 8640000000000;
+export const beforeExpiry=(until,now)=>until===undefined || (stamp(until) && now<until*1000);
 
 // Le statut appartient au cadran. L’âge et les échecs concernent le relevé
 // utilisé, qui peut servir à plusieurs cadrans ou à une partie d’un seul.
@@ -26,7 +27,7 @@ function freshness(data, id, key, now, at = data.observed?.[key], partial=false)
   if (data.offline || now-data.timestamp >= 90 || data.stale?.[key] != null ||
       (data.expiredSamples instanceof Set && data.expiredSamples.has(key)) || data.failures?.[key] ||
       state === 'stale' || state === 'unavailable') return check;
-  const smartFailure = id === 'raid' && data.raidSmart === false;
+  const smartFailure = id === 'raid' && data.raidSmart === false && beforeExpiry(data.raidSmartUntil,now*1000);
   if (state === 'partial' && key !== 'docker_updates' && !smartFailure && !partial) return check;
   if (state && state !== 'fresh' && state !== 'partial') return unknown;
   if (!stamp(at) || at > data.timestamp) return unknown;
@@ -75,7 +76,9 @@ function storage(volumes) {
   return label ? normal(label+' '+Math.round(highest)+' %') : unknown;
 }
 
-function raid({raid, disks, raidSmart}) {
+function raid({raid, disks, raidSmart, raidUntil, raidSmartUntil},now) {
+  if(!beforeExpiry(raidSmartUntil,now))raidSmart=null;
+  if(!beforeExpiry(raidUntil,now))return raidSmart===false ? error : unknown;
   if (raid === 'degraded' || raid === 'offline' || raidSmart === false) return error;
   if (Array.isArray(disks) && disks.some(d => d?.ok === false || ['fault','missing'].includes(d?.state))) return error;
   if (raid === 'busy' || raid === 'warning') return check;
@@ -179,7 +182,7 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', 
     case 'cpu': return processor(data.system);
     case 'ram': return memory(data.system);
     case 'storage': return storage(data.storage);
-    case 'raid': return raid(data);
+    case 'raid': return raid(data,now);
     case 'dockhand': return dockhand(data, seconds);
     case 'freebox-delta': return router(data.freebox ?? {});
     case 'seerr': return quantity(data.requests?.count, 'demande');

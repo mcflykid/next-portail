@@ -269,9 +269,15 @@ fn data(
             let Some(frame) = primary.as_ref().or(standalone.as_ref()) else {
                 return encode_value(&view);
             };
+            // La dernière lecture d’espace ou de SMART ne redonne pas vie à md ni aux E/S.
+            let block_at = crate::monitoring::block_time(&frame["storage_at"], now);
+            let block_expired = frame.get("storage_at").is_some() && block_at.is_none();
             for (id, v) in frame["values"].as_object().into_iter().flatten() {
                 if let Some((group, key)) = id.split_once('.')
                     && group == *section
+                    && !(block_expired
+                        && (group == "raid"
+                            || (group == "storage" && crate::monitoring::volume_io(key))))
                     && allowed(group, key)
                     && permitted(key)
                     && v.is_number()
@@ -299,6 +305,7 @@ fn data(
                     if let Some(at) = volume_at {
                         expires = expires.min(at.saturating_add(HOST_AGE));
                         if scope.raid
+                            && !block_expired
                             && let Some(role) = frame["volume_raid"].as_str()
                             && scope.volumes.contains_key(role)
                         {
@@ -339,8 +346,15 @@ fn data(
                 view["containers"] = frame["containers"].clone();
             }
             if *section == "raid" {
-                view["raid"] = frame["raid"].clone();
-                if let Some(info) = frame.get("array") {
+                view["raid"] = if block_expired {
+                    json!("unknown")
+                } else {
+                    frame["raid"].clone()
+                };
+                if let Some(at) = block_at {
+                    view["raidUntil"] = json!(at.saturating_add(crate::monitoring::BLOCK_AGE));
+                }
+                if !block_expired && let Some(info) = frame.get("array") {
                     view["array"] = info.clone();
                 }
                 view["disks"] = frame["disks"].clone();
@@ -353,6 +367,15 @@ fn data(
                 // Sans grappe, la sonde suit le cycle système, indépendant des volumes.
                 let disk_at = standalone.as_ref().unwrap_or(frame)["at"].as_i64();
                 for disk in disks {
+                    if *section == "raid" && block_expired {
+                        disk["state"] = json!("unknown");
+                        if let Some(row) = disk.as_object_mut() {
+                            row.remove("display");
+                            if row.get("smartAt").is_none_or(|t| !t.is_i64()) {
+                                row.remove("size");
+                            }
+                        }
+                    }
                     let has_verdict = disk["ok"].is_boolean()
                         || matches!(disk["smart"].as_str(), Some("passed" | "failed"));
                     if disk["smartAt"].as_i64().map_or(has_verdict, |t| {
@@ -379,6 +402,10 @@ fn data(
             {
                 view["at"] = if let Some(stamp) = volume_at {
                     json!(stamp)
+                } else if *section == "raid"
+                    && let Some(at) = block_at
+                {
+                    json!(at)
                 } else if *section == "network" && view["host"]["at"].is_i64() {
                     view["host"]["at"].clone()
                 } else {
@@ -930,6 +957,63 @@ mod tests {
         let result: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(result["values"], json!({}));
         assert!(result["at"].is_null());
+    }
+
+    #[test]
+    fn private_monitoring_md_expires_before_smart_and_space() {
+        let (root, state, cookie, _) = fixture();
+        let mut get = request("GET", "/api/monitoring/raid");
+        get.headers.push(("Cookie".into(), cookie));
+        state
+            .lock()
+            .unwrap()
+            .published
+            .as_mut()
+            .unwrap()
+            .catalog
+            .active
+            .insert("raid".into());
+        let (mut scope, _) = access(&state, &get).unwrap();
+        scope.volumes.insert("home".to_owned(), "Home".to_owned());
+        let mut ctx = crate::Context::mock(141, |_, _| panic!("accès extérieur"));
+        ctx.active = Some(Arc::new(["raid".to_owned(), "storage".to_owned()].into()));
+        ctx.appdata = Some(Default::default());
+        let s = crate::settings::EXAMPLE
+            .replace("collectes: {}", "volumes: {home: Home}\ncollectes: {}");
+        ctx.settings = Some(crate::appdata::validate(s.as_bytes()).unwrap().into());
+        let mut frame = json!({"raid":"healthy","disks":[{"state":"sync","slot":1,"label":"Atlas A12","ok":false,"smartAt":141}],
+          "_monitoring":{"storage_at":100,"volume_at":141,"raid.synced":1,"storage.home":32,"storage.home_read":2,
+          "array":{"members":1,"condition":"clean"}}});
+        let mut recorder = crate::monitoring::Recorder::start(root.path());
+        recorder.observe(&ctx, "volumes", &mut frame, 141, 300);
+        let read = |id: &str, now| -> Value {
+            serde_json::from_slice(
+                &data(
+                    &scope,
+                    &ctx.cache,
+                    &format!("/api/monitoring/{id}"),
+                    now,
+                    30000,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let v = read("raid", 144);
+        assert_eq!(v["at"], 100);
+        assert_eq!(v["raidUntil"], 145);
+        assert_eq!(v["raid"], "healthy");
+        assert_eq!(v["values"]["synced"], 1);
+        assert_eq!(read("storage", 144)["values"]["home_read"], 2);
+        let v = read("raid", 145);
+        assert_eq!(v["raid"], "unknown");
+        assert_eq!(v["at"], 141);
+        assert_eq!(v["values"], json!({}));
+        assert!(v.get("array").is_none());
+        assert_eq!(v["disks"][0]["ok"], false);
+        assert_eq!(v["disks"][0]["state"], "unknown");
+        assert!(v["disks"][0].get("display").is_none());
+        assert_eq!(read("storage", 145)["values"], json!({"home":32}));
     }
 
     #[test]

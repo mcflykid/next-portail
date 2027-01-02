@@ -100,6 +100,10 @@ test('Santé RAID et état SMART doivent concorder', () => {
   for (const raid of ['offline', 'degraded']) assert.deepEqual(read('raid', {...data, raid}), error);
   for (const raid of ['warning', 'busy']) assert.deepEqual(read('raid', {...data, raid}), check);
   assert.deepEqual(read('raid', {...data, raid:'unknown'}), unknown);
+  const probe={observed:data.observed,raid:'healthy',raidUntil:timestamp,raidSmart:true};
+  assert.deepEqual(read('raid',probe),unknown);
+  assert.deepEqual(read('raid',{...probe,raidSmart:false}),error);
+  assert.deepEqual(read('raid',{...probe,raidSmart:false,raidSmartUntil:timestamp}),unknown);
 });
 
 test('Dockhand sépare mises à jour et inventaire Docker, même si leurs périmètres diffèrent', () => {

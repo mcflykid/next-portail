@@ -201,8 +201,18 @@ fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
     if out.get("raid").is_none() {
         return;
     }
+    if let Some(t) = frame.get("raidAt") {
+        if let Some(at) = frame["timestamp"]
+            .as_i64()
+            .and_then(|now| crate::monitoring::block_time(t, now))
+        {
+            out["raidUntil"] = json!(at.saturating_add(crate::monitoring::BLOCK_AGE));
+        } else {
+            out["raid"] = json!("unknown");
+        }
+    }
     let op = &frame["operation"];
-    if op["percent"].is_number() {
+    if out["raid"] != "unknown" && op["percent"].is_number() {
         let mut operation = fields(op, &["percent"], &[]);
         choice(
             op,

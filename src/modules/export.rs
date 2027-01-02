@@ -538,7 +538,7 @@ impl Assets {
             _ => {
                 let fields: &[&str] = match key {
                     "services" => &["vpn", "maintenance"],
-                    "volumes" => &["raid", "storage", "operation", "disks"],
+                    "volumes" => &["raid", "raidAt", "storage", "operation", "disks"],
                     _ => &[key],
                 };
                 for &field in fields {
@@ -906,7 +906,7 @@ pub fn finish(
         hide(data, &["maintenance"])
     }
     if !ctx.owns("volumes", "raid") {
-        hide(data, &["disks", "raid", "operation"])
+        hide(data, &["disks", "raid", "raidAt", "operation"])
     }
     if !ctx.owns("volumes", "storage") {
         hide(data, &["storage"])

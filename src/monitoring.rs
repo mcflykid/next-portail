@@ -27,6 +27,14 @@ use std::{
     time::Instant,
 };
 
+pub(crate) const BLOCK_AGE: i64 = crate::smart_wire::storage::PERIOD * 3;
+
+pub(crate) fn block_time(value: &Value, now: i64) -> Option<i64> {
+    value
+        .as_i64()
+        .filter(|t| *t > 0 && *t <= now && now - *t < BLOCK_AGE)
+}
+
 pub(crate) fn volume_io(name: &str) -> bool {
     name.split_once('_').is_some_and(|(role, metric)| {
         crate::smart_wire::VOLUMES.contains(&role) && io_metric(metric)
@@ -533,13 +541,8 @@ impl Recorder {
         };
         let storage_at = metrics
             .remove("storage_at")
-            .and_then(|v| v.as_i64())
-            .filter(|t| {
-                source == "volumes"
-                    && *t > 0
-                    && *t <= at
-                    && at - *t < crate::smart_wire::storage::PERIOD * 3
-            });
+            .filter(|_| source == "volumes")
+            .and_then(|v| block_time(&v, at));
         // Une réponse SMART plus récente ne rajeunit pas les compteurs bloc.
         let recorded_at = storage_at.unwrap_or(at);
         let due = self.next.get(source).is_none_or(|t| recorded_at >= *t);

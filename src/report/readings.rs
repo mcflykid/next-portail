@@ -315,7 +315,7 @@ fn raid(rows: &mut Vec<Reading>, p: &Value, at: i64) {
         Some("unknown") => (Unknown, "L’état du RAID reste inconnu."),
         _ => return,
     };
-    let mut r = Reading::new("raid", title, Some(at), level, text);
+    let mut r = Reading::new("raid", title, p["_mdAt"].as_i64().or(Some(at)), level, text);
     if let Some(name) = match p["operation"]["action"].as_str() {
         Some("check") => Some("la vérification"),
         Some("recover") => Some("la reconstruction"),

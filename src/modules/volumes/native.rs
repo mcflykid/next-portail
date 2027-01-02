@@ -4,7 +4,7 @@ use crate::{
     monitoring::{IO_SECTIONS, io_delta, io_key, linux},
     smart_wire::{
         Host, Snapshot, VOLUMES,
-        storage::{Block, Io, PERIOD, Raid},
+        storage::{Block, Io, Raid},
     },
 };
 
@@ -165,7 +165,7 @@ fn project(ctx: &Context, snapshot: Option<&Snapshot>, now: i64) -> Result<Value
     let mut blocks = [None; VOLUMES.len()];
     let storage = snapshot
         .and_then(|s| s.storage.as_ref())
-        .filter(|s| (0..PERIOD * 3).contains(&(now - s.at)));
+        .filter(|s| (0..crate::monitoring::BLOCK_AGE).contains(&(now - s.at)));
     let epoch = snapshot.and_then(|s| s.system.as_ref()?.epoch);
     if let Some(s) = storage {
         data["storage_at"] = json!(s.at);
@@ -199,6 +199,9 @@ fn project(ctx: &Context, snapshot: Option<&Snapshot>, now: i64) -> Result<Value
         .max();
     if ctx.owns("volumes", "raid") {
         let raid = storage.and_then(|v| v.array.as_ref());
+        if let Some(s) = storage {
+            values["raidAt"] = json!(s.at);
+        }
         let state = raid.map_or("unknown", |r| r.state.as_str());
         let mut array = members(raid);
         raid_block = raid.and_then(|v| v.block);
@@ -744,6 +747,7 @@ mod tests {
         };
         let pause = sample("frozen");
         assert_eq!(pause["raid"], "warning");
+        assert_eq!(pause["raidUntil"],145);
         assert_eq!(pause["raidCount"], json!({"synced":1,"total":1}));
         assert!(pause.get("operation").is_none());
         assert_eq!(sample("inconnu")["raid"], "unknown");

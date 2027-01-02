@@ -731,7 +731,7 @@ function table(docker,data,open){
     };
     return th;
   });
-  function show(){
+  function show(selected){
     const term=filter.value.trim().toLocaleLowerCase('fr');
     const items=list.filter(row=>!term||row.cells.some(c=>c.text.toLocaleLowerCase('fr').includes(term)));
     heads.forEach((head,i)=>head.setAttribute('aria-sort',i!==sort?'none':direction===1?'ascending':'descending'));
@@ -751,6 +751,7 @@ function table(docker,data,open){
       opener.type='button';
       opener.setAttribute('aria-haspopup','dialog');
       row.onclick=()=>open(opener,item,cols);
+      if(selected?.item===item)selected.opener=opener;
       for(const field of item.cells.slice(1)){
         const cell=el('td',row,field.text);
         if(field.tone)cell.className=field.tone;
@@ -776,6 +777,11 @@ function table(docker,data,open){
   filter.oninput=()=>{page=0;show();};
   if(docker)pageSize.onchange=filter.oninput;
   show();
+  if(!docker)return selected=>{
+    const rows=driveRows(data,data.raid_declare);
+    list.forEach((item,i)=>Object.assign(item,rows[i]));
+    show(selected);
+  };
 }
 
 // Les quatre graphiques Docker partagent la sélection et leur inventaire.
@@ -970,7 +976,7 @@ function install(){
     dialog.scrollTop=0;
   }
   function showRow(opener,item,columns){
-    drawer={opener,docker:item.kind==='container'};
+    drawer={opener,item,columns,docker:item.kind==='container'};
     period2.hidden=true;
     title.hidden=false;
     title.textContent=(item.kind==='container'?'':'Détails S.M.A.R.T. · ')+item.name;
@@ -1137,26 +1143,47 @@ function install(){
       // Les capteurs, le RAID et Docker ne suivent pas la même cadence.
       // Seule l’expiration de la session efface toute la vue privée.
       const diskView=views.raid||views.storage;
-      for(const [section,view] of Object.entries(views)){
-        if(!Number.isFinite(view.expires)||!Number.isFinite(view.now))continue;
-        const limit=(view.expires-view.now)*1000;
+      function deadline(view,until,action){
+        if(!Number.isFinite(until)||!Number.isFinite(view.now))return;
+        const limit=(until-view.now)*1000;
         const expire=()=>{
           if(reader!==current||!expiries.has(expire))return;
           clearTimeout(expiries.get(expire).timer);
           expiries.delete(expire);
-          if(view===diskView)clearTable(false);
-          if(section==='docker')clearTable(true);
-          for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
+          action();
           status.textContent='Relevé périmé. Actualisez pour vérifier la disponibilité.';
           refresh.hidden=false;
         };
         expiries.set(expire,{limit,timer:setTimeout(expire,Math.max(0,limit-age()))});
       }
+      for(const [section,view] of Object.entries(views))deadline(view,view.expires,()=>{
+        if(view===diskView)clearTable(false);
+        if(section==='docker')clearTable(true);
+        for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
+      });
       monitor.hidden=period.hidden=false;
       selectors=filters(views.docker);
       for(const spec of charts(views))card(spec,main);
       if(!anchors.has('storage'))anchors.set('storage',anchors.get('raid')||main);
-      if(views.raid||diskView.disks?.length)table(false,diskView,showRow);
+      if(views.raid||diskView.disks?.length){
+        const redrawDrives=table(false,diskView,showRow);
+        if(diskView.raidUntil<diskView.expires)deadline(diskView,diskView.raidUntil,()=>{
+          if(byId('inventory').hidden)return;
+          diskView.raid='unknown';
+          diskView.values={};
+          delete diskView.array;
+          for(const disk of diskView.disks||[]){
+            disk.state='unknown';
+            delete disk.display;
+            if(!disk.smartAt)delete disk.size;
+          }
+          redrawDrives(drawer);
+          if(drawer?.docker===false){
+            side.replaceChildren();
+            rowDetail(drawer.item,drawer.columns,side);
+          }
+        });
+      }
       if(views.docker){
         table(true,views.docker,showRow);
         anchors.set('docker',byId('containers'));

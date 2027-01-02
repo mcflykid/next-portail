@@ -393,7 +393,6 @@ installMenu(refresh,()=>data);
 function render(d) {
   cancelExpiry?.();
   cancelExpiry=watchHost(d,serverNow,expired=>{
-    if(expired.has('raid'))data={...data,raidSmart:null};
     renderDials(data,dials,selected,expired);
     // La synthèse Monitoring réunit température, volumes et état RAID.
     const id=selected?.dataset.key;

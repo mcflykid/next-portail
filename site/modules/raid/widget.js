@@ -1,6 +1,6 @@
 import {indicators,node,bar,toneAt} from '../../portal/components.js';
 import {privateSnapshot} from '../../portal/synthese.js';
-import {current} from '../../portal/complications.js';
+import {beforeExpiry,current} from '../../portal/complications.js';
 export const slot=3;
 export const allowEmpty=true;
 export const showReading = true;
@@ -9,10 +9,11 @@ export function detailView(options) {
   const {data,list,now,source}=options;
   const native=source?.monitoring===true;
   const live=!native || current(data,'raid',now);
-  const x=live?options.x:null;
+  const array=live && beforeExpiry(data.raidUntil,now);
+  const x=array?options.x:null;
   const privateData=native?privateSnapshot(options):null;
   const disks=native?(Array.isArray(privateData?.disks)?privateData.disks:[]):data.disks||[];
-  const smart=live?data.raidSmart:null;
+  const smart=live && beforeExpiry(data.raidSmartUntil,now)?data.raidSmart:null;
   const members=disks.filter(d=>d.slot);
   const synced=members.filter(d=>d.state==='sync').length;
   const title={healthy:'Fonctionnel',warning:'À vérifier',busy:'Opération en cours',degraded:'Dégradé',offline:'Hors ligne'};
@@ -26,7 +27,7 @@ export function detailView(options) {
     {label:members.length?'Disques synchronisés':'Emplacements indisponibles',
       value:members.length?synced:null,total:members.length||null,tone:members.length?'neutral':'unknown'}
   ],{variant:'compact',stale});
-  const op=live?data.operation:null;
+  const op=array?data.operation:null;
   if(op) {
     const name={check:'Vérification',recover:'Reconstruction',repair:'Réparation',resync:'Resynchronisation',reshape:'Réorganisation'};
     const label=name[op.action]||'Opération en cours';
@@ -38,13 +39,15 @@ export function detailView(options) {
   }
   if(native && !disks.length)node(list,'p','note',privateData?'Aucun relevé disque disponible.':
     'Détails privés indisponibles. Vérifiez votre connexion dans Réglages.');
-  drives(list,disks.filter(d=>d.state!=='other'),stale);
+  const md=!native || (array && beforeExpiry(privateData?.raidUntil,now));
+  drives(list,disks.filter(d=>d.state!=='other'),stale,md);
 }
 
-export const related=['disks','operation','raidSmart'];
-function drives(list,disks,stale) {
+export const related=['disks','operation','raidSmart','raidUntil','raidSmartUntil'];
+function drives(list,disks,stale,md) {
   let external=0;
-  for(const disk of disks) {
+  for(const row of disks) {
+    const disk=md?row:{...row,state:'unknown',display:null,size:row.smartAt?row.size:null};
     const role={missing:'Absent',fault:'En défaut',pending:'Synchronisation en attente',
       sync:'Synchronisé',spare:'Réserve'}[disk.state]||'Appartenance inconnue';
     const smart=disk.ok===true?'SMART OK':disk.ok===false?'Erreur SMART':

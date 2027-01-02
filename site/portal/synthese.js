@@ -1,7 +1,7 @@
 // Les cadrans et les fenêtres lisent la même projection. Un détail privé ne
 // survit ni au dialogue ni à sa session et n'est jamais recopié dans l'index.
 import {bar,colors,duration,node} from './components.js';
-import {current,hostAge} from './complications.js';
+import {beforeExpiry,current,hostAge} from './complications.js';
 import {aLaReprise,debutPrive,restePrive,surDeconnexion} from './cache.js';
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
@@ -15,22 +15,24 @@ export function watchHost(data,now,update) {
   function add(id,seconds){
     const until=seconds*1000;
     if(!Number.isSafeInteger(seconds) || until<=start || until-start>hostAge*1000)return false;
-    deadlines.set(id,until);
+    if(!deadlines.has(until))deadlines.set(until,new Set());
+    deadlines.get(until).add(id);
     return true;
   }
   add('cpu',data.system?.tempUntil);
+  add('raid',data.raidUntil);
   if(data.storage?.names)add('storage',data.observed?.storage+hostAge);
   if(typeof data.raidSmart==='boolean' && Object.hasOwn(data,'raidSmartUntil') &&
      !add('raid',data.raidSmartUntil))data.raidSmart=null;
   let timer;
   function refresh(at=now()){
     const expired=new Set();
-    for(const [id,until] of deadlines){
+    for(const [until,ids] of deadlines){
       if(until>at)continue;
-      expired.add(id);
-      deadlines.delete(id);
+      for(const id of ids)expired.add(id);
+      deadlines.delete(until);
     }
-    if(deadlines.size)timer=setTimeout(refresh,Math.ceil(Math.min(...deadlines.values())-at));
+    if(deadlines.size)timer=setTimeout(refresh,Math.ceil(Math.min(...deadlines.keys())-at));
     if(expired.size)update(expired);
   }
   if(deadlines.size)refresh(start);
@@ -87,11 +89,12 @@ export function rotation(rows) {
 }
 export function arrayStatus(data,now) {
   const visible=current(data,'raid',now);
-  const state=visible?data.raid:'unknown';
-  const failed=visible && data.raidSmart===false;
+  const state=visible && beforeExpiry(data.raidUntil,now)?data.raid:'unknown';
+  const smart=visible && beforeExpiry(data.raidSmartUntil,now)?data.raidSmart:null;
+  const failed=smart===false;
   const bad=state==='degraded'||state==='offline';
   const text=bad?(state==='offline'?'Hors ligne':'Dégradé'):failed?'SMART !':
-    state==='healthy' && data.raidSmart===true?'Sain':
+    state==='healthy' && smart===true?'Sain':
     state==='healthy'||state==='warning'?'À vérifier':state==='busy'?'En cours':'Inconnu';
   const {synced,total}=data.raidCount??{};
   const count=visible && state!=='unknown' && Number.isInteger(synced) && Number.isInteger(total) &&
