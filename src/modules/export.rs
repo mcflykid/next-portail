@@ -227,6 +227,7 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
             map.retain(|name, _| match name.as_str() {
                 "cpu" | "temp" | "_tempAt" | "temperatures" | "hours" => ctx.owns("system", "cpu"),
                 "ram" | "total" | "used" | "free" => ctx.owns("system", "ram"),
+                "_sampleAt" => ctx.owns("system", "cpu") || ctx.owns("system", "ram"),
                 _ => false,
             });
             fields[key]["cpu"].is_number() || fields[key]["ram"].is_number()

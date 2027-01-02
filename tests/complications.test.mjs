@@ -91,6 +91,11 @@ test('Un instantané ancien ou incomplet ne suffit jamais à annoncer une panne'
   }
 });
 
+test('L’échéance de la Sonde vaut aussi pour les deux cadrans de charge',()=>{
+  const data={observed:{system:timestamp-15},system:{cpu:20,ram:45,until:timestamp}};
+  for(const id of ['cpu','ram'])assert.deepEqual(read(id,data),unknown);
+});
+
 test('Santé RAID et état SMART doivent concorder', () => {
   const data = {observed:{raid:timestamp}, raid:'healthy', disks:[{state:'sync', ok:true}]};
   assert.deepEqual(read('raid', data), healthy);

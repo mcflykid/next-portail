@@ -179,8 +179,8 @@ export function complication(id, data, now = Date.now(), zone = 'Europe/Paris', 
   const unavailable = freshness(data, id, key, seconds, id === 'alerts' ? data.alerts?.updatedAt : data.observed?.[key]);
   if (unavailable) return id === 'plex' ? null : unavailable;
   switch (id) {
-    case 'cpu': return processor(data.system);
-    case 'ram': return memory(data.system);
+    case 'cpu': return beforeExpiry(data.system?.until,now)?processor(data.system):unknown;
+    case 'ram': return beforeExpiry(data.system?.until,now)?memory(data.system):unknown;
     case 'storage': return storage(data.storage);
     case 'raid': return raid(data,now);
     case 'dockhand': return dockhand(data, seconds);

@@ -793,6 +793,23 @@ test('La page privée suit la section, filtre en mémoire et efface les données
 
 import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes,watchHost} from '../site/portal/synthese.js';
 
+test('Expiration des compteurs CPU et RAM avant la sonde thermique',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:114000});
+  const data={timestamp:114,observed:{system:100},system:{cpu:0,ram:72,temp:48,
+    temperatures:[[95,48]],until:115,tempUntil:185}};
+  const calls=[];
+  const cancel=watchHost(data,Date.now,ids=>calls.push([...ids].sort()));
+  const values=()=>Object.values(gauges(data,Date.now())).map(x=>x.text);
+  assert.deepEqual(values(),['0 %','72 %','48 °C']);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(values(),['—','—','48 °C']);
+  assert.deepEqual(calls,[['cpu','ram']]);
+  t.mock.timers.tick(70000);
+  assert.deepEqual(values(),['—','—','—']);
+  assert.deepEqual(calls,[['cpu','ram'],['cpu']]);
+  cancel();
+});
+
 test('La fin du relevé md ne masque ni ne prolonge une panne SMART',t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:144000});
   const data={timestamp:144,observed:{raid:141},raid:'busy',raidCount:{total:2,synced:1},

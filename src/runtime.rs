@@ -509,7 +509,26 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
                 _ => return Partial,
             }
         }
-        ("system", "cpu" | "ram") => frame["system"][id].is_number(),
+        ("system", "cpu" | "ram") => {
+            let sys = &frame["system"];
+            if let Some(now) = frame["timestamp"].as_i64()
+                && sys.get("_sampleAt").is_some()
+                && crate::monitoring::counters_until(&sys["_sampleAt"], now).is_none()
+            {
+                if id == "cpu"
+                    && sys["temp"]
+                        .as_f64()
+                        .and_then(|v| crate::comparisons::temperature_stamp(sys, v))
+                        .is_some_and(|at| {
+                            at > 0 && at <= now && now - at < crate::smart_wire::HOST_AGE
+                        })
+                {
+                    return Partial;
+                }
+                return Missing;
+            }
+            sys[id].is_number()
+        }
         ("dsm", "dsm")
             if frame[id].is_object()
                 && (!frame[id]["uptime"].is_u64()
@@ -1409,6 +1428,48 @@ mod tests {
                 assert_eq!(second["events"], json!([]));
             }
         }
+    }
+
+    #[test]
+    fn native_counters_expire_without_hiding_temperature() {
+        let mut ctx = Context::network();
+        ctx.appdata = Some(Default::default());
+        ctx.active = Some(Arc::new(["cpu".to_owned(), "ram".to_owned()].into()));
+        ctx.settings = Some(
+            crate::appdata::validate(crate::settings::EXAMPLE.as_bytes())
+                .unwrap()
+                .into(),
+        );
+        ctx.inputs = Some(Arc::new(
+            [("PORTAL_SMART_COUNT", Ok("0".to_owned()))].into(),
+        ));
+        let mut frame = json!({"timestamp":114,"observed":{"system":100},
+            "system":{"_sampleAt":100,"cpu":90,"ram":97,"total":10,"used":9.7,"free":0.3,
+            "temp":44,"temperatures":[[95,44]],"history":[[100,90,97]]}});
+        let active = crate::public::project(&ctx, &frame);
+        assert_eq!(active["system"]["cpu"], 90);
+        for at in [json!(100), json!(116), Value::Null] {
+            frame["timestamp"] = json!(115);
+            frame["system"]["_sampleAt"] = at;
+            let v = crate::public::project(&ctx, &frame);
+            let sys = &v["system"];
+            for key in ["cpu", "ram", "total", "free", "used", "_sampleAt"] {
+                assert!(sys.get(key).is_none(), "{key}");
+                assert!(sys["tones"].get(key).is_none());
+            }
+            assert_eq!(sys["history"], json!([[100, 90, 97]]));
+            assert_eq!(sys["temp"], 44);
+            assert_eq!(sys["tempUntil"], 185);
+            assert!(matches!(
+                coverage(&frame, "system", "cpu"),
+                Coverage::Partial
+            ));
+            assert!(matches!(
+                coverage(&frame, "system", "ram"),
+                Coverage::Missing
+            ));
+        }
+        assert_eq!(active["system"]["until"], 115);
     }
 
     #[test]

@@ -120,6 +120,17 @@ fn system(ctx: &Context, frame: &Value, out: &mut Value) {
         (false, false) => return,
     };
     let mut measures = fields(source, names, &[]);
+    if let Some(t) = source.get("_sampleAt") {
+        if let Some(end) =
+            crate::monitoring::counters_until(t, frame["timestamp"].as_i64().unwrap_or_default())
+        {
+            measures["until"] = json!(end);
+        } else if let Some(map) = measures.as_object_mut() {
+            for field in ["cpu", "ram", "total", "used", "free"] {
+                map.remove(field);
+            }
+        }
+    }
     let times = window(frame, "system", 14_400);
     if cpu {
         chart(source, &mut measures, "temperatures", &[true, true], &times);

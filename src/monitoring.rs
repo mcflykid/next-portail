@@ -27,6 +27,12 @@ use std::{
     time::Instant,
 };
 
+pub(crate) fn counters_until(stamp: &Value, now: i64) -> Option<i64> {
+    let at = stamp.as_i64()?;
+    let end = at.saturating_add(crate::smart_wire::SYSTEM_PERIOD * 3);
+    (at > 0 && at <= now && now < end).then_some(end)
+}
+
 pub(crate) const BLOCK_AGE: i64 = crate::smart_wire::storage::PERIOD * 3;
 
 pub(crate) fn block_time(value: &Value, now: i64) -> Option<i64> {
@@ -628,6 +634,11 @@ impl Recorder {
         let mut current = json!({"at":at,"expires":at.saturating_add(ttl as i64),"values":fields});
         if let Some(stamp) = storage_at {
             current["storage_at"] = json!(stamp);
+        }
+        if source == "system"
+            && let Some(t) = frame["system"].get("_sampleAt")
+        {
+            current["system_at"] = t.clone();
         }
         if storage {
             current["volume_at"] = json!(volume_at);

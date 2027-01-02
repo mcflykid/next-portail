@@ -19,6 +19,8 @@ export function watchHost(data,now,update) {
     deadlines.get(until).add(id);
     return true;
   }
+  add('cpu',data.system?.until);
+  add('ram',data.system?.until);
   add('cpu',data.system?.tempUntil);
   add('raid',data.raidUntil);
   if(data.storage?.names)add('storage',data.observed?.storage+hostAge);
@@ -50,8 +52,8 @@ export function gauges(data,now) {
     return {text:n===null?'—':Math.round(n)+' '+unit,tone:toneOf(n,x.tones?.[key])};
   }
   return {
-    cpu:gauge('cpu',current(data,'cpu',now),100,'%'),
-    ram:gauge('ram',current(data,'ram',now),100,'%'),
+    cpu:gauge('cpu',beforeExpiry(x.until,now) && current(data,'cpu',now),100,'%'),
+    ram:gauge('ram',beforeExpiry(x.until,now) && current(data,'ram',now),100,'%'),
     temp:gauge('temp',measuredTemp && current(data,'cpu',now),130,'°C')
   };
 }

@@ -352,6 +352,9 @@ fn project(ctx: &Context, snapshot: Option<&Snapshot>, now: i64) -> Result<Value
         );
     }
     let observed = system.filter(|s| counters(ctx, s, &mut data));
+    if let Some(sample) = observed {
+        summary["_sampleAt"] = json!(sample.at);
+    }
     if let Some(value) = data["cpu.busy"].as_f64() {
         summary["cpu"] = json!(value.round_ties_even() as i64);
     }
@@ -489,6 +492,7 @@ mod tests {
         };
         let first = send(105, 107, 1, 100, 0);
         assert_eq!(first["_observed_at"], 105);
+        assert_eq!(first["system"]["_sampleAt"], 105);
         assert_eq!(first["system"]["ram"], 25);
         assert!(first["system"]["cpu"].is_null());
         let next = send(110, 112, 1, 150, 5120);

@@ -272,9 +272,16 @@ fn data(
             // La dernière lecture d’espace ou de SMART ne redonne pas vie à md ni aux E/S.
             let block_at = crate::monitoring::block_time(&frame["storage_at"], now);
             let block_expired = frame.get("storage_at").is_some() && block_at.is_none();
+            let counters = matches!(*section, "cpu" | "ram") && frame.get("system_at").is_some();
+            let until = crate::monitoring::counters_until(&frame["system_at"], now);
+            let expired = counters && until.is_none();
             for (id, v) in frame["values"].as_object().into_iter().flatten() {
                 if let Some((group, key)) = id.split_once('.')
                     && group == *section
+                    && (!expired
+                        || (group == "cpu"
+                            && (matches!(key, "uptime" | "temperature")
+                                || key.starts_with("sensor"))))
                     && !(block_expired
                         && (group == "raid"
                             || (group == "storage" && crate::monitoring::volume_io(key))))
@@ -286,6 +293,9 @@ fn data(
                 }
             }
             let mut expires = frame["expires"].as_i64().unwrap_or(now);
+            if counters && let Some(end) = until {
+                expires = expires.min(end);
+            }
             let mut volume_at = None;
             if *section == "storage" {
                 if from_host {
@@ -410,7 +420,7 @@ fn data(
                     && let Some(at) = block_at
                 {
                     json!(at)
-                } else if *section == "network" && view["host"]["at"].is_i64() {
+                } else if (*section == "network" || expired) && view["host"]["at"].is_i64() {
                     view["host"]["at"].clone()
                 } else {
                     frame["at"].clone()
@@ -961,6 +971,47 @@ mod tests {
         let result: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(result["values"], json!({}));
         assert!(result["at"].is_null());
+    }
+
+    #[test]
+    fn private_monitoring_counters_expire_before_host_sensors() {
+        let (root, state, cookie, _) = fixture();
+        let mut get = request("GET", "/api/monitoring/cpu");
+        get.headers.push(("Cookie".into(), cookie));
+        let (scope, _) = access(&state, &get).unwrap();
+        let mut ctx = crate::Context::mock(102, |_, _| panic!("accès extérieur"));
+        ctx.active = Some(Arc::new(["cpu".to_owned(), "ram".to_owned()].into()));
+        let mut frame = json!({"system":{"_sampleAt":100,"cpu":100,"ram":25},
+          "_monitoring":{"cpu.busy":100,"cpu.load5":1,"cpu.core1":50,"cpu.uptime":38,"cpu.temperature":42,
+          "ram.percent":25,"ram.swap_out":0,"network.rx":0,
+          "host":{"state":"current","at":95,"uptime":{"Ok":38}}}});
+        let mut recorder = crate::monitoring::Recorder::start(root.path());
+        recorder.observe(&ctx, "system", &mut frame, 100, 300);
+        let read = |id: &str, now| -> Value {
+            serde_json::from_slice(
+                &data(
+                    &scope,
+                    &ctx.cache,
+                    &format!("/api/monitoring/{id}"),
+                    now,
+                    30000,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(read("cpu", 114)["values"]["busy"], 100);
+        assert_eq!(read("ram", 114)["values"]["swap_out"], 0);
+        let cpu = read("cpu", 115);
+        assert_eq!(cpu["values"], json!({"uptime":38,"temperature":42}));
+        assert_eq!(cpu["at"], 95);
+        assert_eq!(read("network", 115)["values"]["rx"], 0);
+        let ram = read("ram", 115);
+        assert!(ram["at"].is_null());
+        assert_eq!(ram["values"], json!({}));
+        assert_eq!(read("ram", 114)["expires"], 115);
+        assert_eq!(read("cpu", 114)["expires"], 115);
+        assert_eq!(read("cpu", 185)["values"], json!({}));
     }
 
     #[test]
