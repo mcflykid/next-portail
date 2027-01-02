@@ -1,10 +1,37 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {compatibilityMotion,controlledMotion,motionProfile,counts}=require('./input-timing.cjs');
+const {checkTravel,checkReflection,compatibilityMotion,controlledMotion,motionProfile,counts}=require('./input-timing.cjs');
 const {controlledHit,compatibilityHit}=require('./moving-close.cjs');
 const {dismissErrors}=require('./measure-interactions.cjs');
 const {defects}=require('./measure.cjs');
+
+test('Le reflet garde sa phase à moins de 0,5 px même si la cadence reste en diagnostic',()=>{
+  const pose=(t,offset=0)=>{
+    const a=2*Math.PI*t/2800+offset/52;
+    return [t,52*Math.cos(a),52*Math.sin(a)];
+  };
+  const path=[163,562,1100,1970,2963].map(t=>pose(t));
+  assert.doesNotThrow(()=>checkReflection(path,2800,true));
+  assert.throws(()=>checkReflection(path,2800,false),/Plusieurs positions/);
+  assert.throws(()=>checkReflection(path.with(2,pose(1100,.51)),2800,true),/Rotation continue/);
+  assert.throws(()=>checkReflection(path.with(2,pose(1100,-90)),2800,true),/Rotation inversée/);
+  assert.throws(()=>checkReflection(path.with(2,[1100,0,53]),2800,true),/Rayon constant/);
+});
+
+test('Le trajet réel du panneau est contrôlé séparément des instants d’appui',()=>{
+  const pose=alpha=>({alpha,width:284,x:90*(1-alpha),y:-131*(1-alpha),
+    scale:.16+.84*alpha});
+  const reply={origin:[90,-131],opening:[0,.975,.98,.994,1].map(pose),
+    closing:[1,.62,.22,.06,0].map(pose)};
+  assert.doesNotThrow(()=>checkTravel(reply,'deemix'));
+  for(const [leg,i,patch] of [
+    ['opening',3,{...reply.opening[2]}],['closing',3,{scale:1}],
+    ['closing',2,{x:999}],['closing',4,{alpha:.3}],['opening',1,{scale:NaN}],
+    ['opening',4,{y:1}],['opening',0,{width:0}]
+  ]) assert.throws(()=>checkTravel({...reply,[leg]:reply[leg].with(i,{...reply[leg][i],...patch})},'deemix'),/deemix/);
+  assert.throws(()=>checkTravel({...reply,closing:[]},'deemix'),/deemix/);
+});
 
 const pose={duration:240,running:true,time:133,rate:.5};
 const trace={controlled:true,compatibility:true,id:'deemix',trusted:true,visible:true,

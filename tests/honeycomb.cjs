@@ -6,6 +6,7 @@ const path = require('node:path');
 const {createHash}=require('node:crypto');
 const playwright = require('playwright');
 const {localPage,origin,clockAlignment} = require('./measure.cjs');
+const {windowTravel,checkReflection}=require('./input-timing.cjs');
 
 const reflection=process.argv[3]==='--reflection';
 const compatibility=process.argv[3]==='--compatibility';
@@ -22,7 +23,7 @@ for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})) {
   files.set('/'+path.relative(root,file),file);
 }
 const {timestamp}=JSON.parse(read('cadrans.json'));
-const demo={fixtures:{timestamp},nativeFrames:reflection,resolve(url) {
+const demo={fixtures:{timestamp},resolve(url) {
   const target=new URL(url);
   if(target.origin===origin) return files.get(target.pathname==='/'?'/index.html':target.pathname);
 }};
@@ -401,29 +402,6 @@ function signatureMotion() {
   flight.currentTime=start;
 }
 
-function checkReflection(samples,period,functional) {
-  assert.ok(samples.every(([,x,y])=>Math.abs(Math.hypot(x,y)-52)<.01),'Rayon constant du reflet');
-  // Une rotation doit être visible, dans le bon sens, sans cadence imposée.
-  let advances=0;
-  for(let i=1;i<samples.length;i++) {
-    const [before,a,b]=samples[i-1],[now,x,y]=samples[i];
-    // Au-delà d’un demi-tour, deux points ne suffisent plus à établir le sens.
-    if(now-before>=period/2 || (a===x && b===y)) continue;
-    assert.ok(a*y-b*x>0,'Rotation inversée du reflet');
-    advances++;
-  }
-  assert.ok(advances>=2,'Reflet immobile ou rotation non observable');
-  if(functional) return;
-  assert.ok(samples.length>=9,'Plusieurs positions du reflet sur un tour complet');
-  const [[start,x,y]]=samples;
-  for(const [time,cx,cy] of samples) {
-    const angle=(time-start)*2*Math.PI/period;
-    const dx=cx-(x*Math.cos(angle)-y*Math.sin(angle));
-    const dy=cy-(x*Math.sin(angle)+y*Math.cos(angle));
-    assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
-  }
-}
-
 async function proximity(page,settled) {
   const snapshot=async()=>{
     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -567,7 +545,10 @@ async function proximity(page,settled) {
 
 async function exercise(browser,width,height) {
   const errors=[];
-  const {page,context}=await localPage(browser,demo,width>=1344?'desktop':'portrait',errors,()=>{});
+  // Le reflet et le relevé doivent partager l’horodatage natif du navigateur.
+  // clockCenter installe ensuite l’horloge simulée pour changer l’heure affichée.
+  const scene=width===1344 ? {...demo,nativeFrames:true} : demo;
+  const {page,context}=await localPage(browser,scene,width>=1344?'desktop':'portrait',errors,()=>{});
   const settled=()=>page.waitForFunction(()=>!document.querySelector('nav').getAnimations({subtree:true})
     .some(a=>Number.isFinite(a.effect.getComputedTiming().endTime) && (a.pending || a.playState==='running')));
   try {
@@ -576,8 +557,8 @@ async function exercise(browser,width,height) {
     await page.locator('nav.ready').waitFor();
     await settled();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+    if(width===1344) await proximity(page,settled);
     if(reflection) {
-      await proximity(page,settled);
       assert.deepEqual(errors,[]);
       return;
     }
@@ -587,7 +568,6 @@ async function exercise(browser,width,height) {
     assert.equal(await page.evaluate(signature),'ok');
     await page.evaluate(signatureMotion);
     if(width===1344) {
-      await proximity(page,settled);
       const electricity=page.locator('nav [data-key=myelectricaldata]');
       // Même si WebKit restaure le focus, le pointeur ne doit pas laisser
       // d'encadrement. Une fermeture au clavier reste repérable.
@@ -664,6 +644,10 @@ async function exercise(browser,width,height) {
     await page.locator('dialog[open]').waitFor({state:'hidden'});
     assert.equal(await page.evaluate(signature),'ok');
     assert(await book.evaluate(n=>document.activeElement===n),'Retour du focus BookOrbit');
+    // Série géométrique séparée des vrais gestes mesurés dans les autres groupes.
+    if([1440,390,844,320].includes(width)) {
+      for(const id of ['cpu','bookorbit','weather','deemix']) await windowTravel(page,id);
+    }
     assert.deepEqual(errors,[]);
   } finally {await context.close()}
 }

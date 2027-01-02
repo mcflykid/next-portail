@@ -245,5 +245,89 @@ function directGestures(events,id,input,engine,control='fermer') {
   });
 }
 
-module.exports={directGestures,inputTiming,controlledMotion,transportGap,pairTrials,panelScale,growth,motionProfile,counts,
+// Preuve géométrique indépendante des gestes et des mesures de cadence.
+// Chaque pose vient du style calculé sur la fenêtre, pas des clés déclarées.
+function checkTravel({origin,opening,closing},id) {
+  const [x,y]=origin;
+  for(const [leg,poses] of [['aller',opening],['retour',closing]]) {
+    const label=id+' · '+leg,forward=leg==='aller';
+    assert.equal(poses?.length,5,label);
+    const first=poses[0],last=poses.at(-1),sign=forward?1:-1;
+    assert.equal(last.alpha,forward?1:0,label);
+    assert.ok(forward ? first.alpha===0 || first.alpha===.975 : first.alpha===1,label);
+    assert.ok(sign*(last.scale-first.scale)*first.width>1,label+' sans déplacement visible');
+    for(const [i,p] of poses.entries()) {
+      const t=p.alpha,previous=poses[i-1];
+      assert.ok(t>=0 && t<=1 && p.width>0 && p.width===first.width &&
+        Math.abs(p.scale-(.16+.84*t))*p.width<.5 &&
+        Math.hypot(p.x-x*(1-t),p.y-y*(1-t))<.5,label+' · géométrie '+i);
+      // Le cœur peut rattraper le premier tiers sur une page lente.
+      if(i && !(forward && i===1 && first.alpha===.975)) {
+        assert.ok(sign*(p.scale-previous.scale)>0 && sign*(t-previous.alpha)>0,label+' · inversion ou arrêt '+i);
+      }
+    }
+  }
+}
+
+async function windowTravel(page,id) {
+  const tile=page.locator('nav [aria-haspopup="dialog"][data-key="'+id+'"]');
+  await tile.focus();
+  await tile.evaluate(node=>{
+    const panel=document.querySelector('dialog'),result=window.travel={};
+    const observer=new MutationObserver(()=>{
+      const back=panel.classList.contains('closing'),key=back?'closing':'opening';
+      if(result[key] || !panel.open || !panel.classList.contains('moving')) return;
+      const flight=panel.getAnimations().find(a=>a.effect.target===panel &&
+        a.effect.getTiming().duration===(back?200:240));
+      if(!flight)return;
+      if(back) observer.disconnect();
+      const rect=node.firstElementChild.getBoundingClientRect();
+      result.origin??=[rect.x+rect.width/2-innerWidth/2,rect.y+rect.height/2-innerHeight/2];
+      const time=flight.currentTime;
+      flight.pause();
+      try {
+        result[key]=(back?[0,50,100,150,200]:[0,80,100,150,240]).map(ms=>{
+          flight.currentTime=ms;
+          const style=getComputedStyle(panel),matrix=new DOMMatrixReadOnly(style.transform);
+          return {alpha:Number(style.opacity),width:panel.offsetWidth,x:matrix.e,y:matrix.f,
+            scale:matrix.a===matrix.d && !matrix.b && !matrix.c ? matrix.a : NaN};
+        });
+      } finally {
+        flight.currentTime=time;
+        flight.play();
+      }
+    });
+    observer.observe(panel,{attributes:true,attributeFilter:['class']});
+  });
+  await page.keyboard.press('Enter');
+  await page.locator('dialog[open]:not(.moving)[data-module="'+id+'"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  assert.ok(await tile.evaluate(n=>document.activeElement===n),id+' · retour clavier');
+  checkTravel(await page.evaluate(()=>window.travel),id);
+}
+
+function checkReflection(samples,period,functional) {
+  assert.ok(samples.every(([,x,y])=>Math.abs(Math.hypot(x,y)-52)<.01),'Rayon constant du reflet');
+  // Une rotation doit être visible, dans le bon sens, sans cadence imposée.
+  let advances=0;
+  for(let i=1;i<samples.length;i++) {
+    const [before,a,b]=samples[i-1],[now,x,y]=samples[i];
+    // Au-delà d’un demi-tour, deux points ne suffisent plus à établir le sens.
+    if(now-before>=period/2 || (a===x && b===y)) continue;
+    assert.ok(a*y-b*x>0,'Rotation inversée du reflet');
+    advances++;
+  }
+  assert.ok(advances>=2,'Reflet immobile ou rotation non observable');
+  if(!functional) assert.ok(samples.length>=9,'Plusieurs positions du reflet sur un tour complet');
+  const [[start,x,y]]=samples;
+  for(const [time,cx,cy] of samples) {
+    const angle=(time-start)*2*Math.PI/period;
+    const dx=cx-(x*Math.cos(angle)-y*Math.sin(angle));
+    const dy=cy-(x*Math.sin(angle)+y*Math.cos(angle));
+    assert.ok(Math.hypot(dx,dy)<.5,'Rotation continue du reflet en 2,8 s');
+  }
+}
+
+module.exports={checkTravel,windowTravel,checkReflection,directGestures,inputTiming,controlledMotion,transportGap,pairTrials,panelScale,growth,motionProfile,counts,
   compatibilityMotion,compatibilityCross};

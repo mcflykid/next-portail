@@ -70,6 +70,14 @@ Une mesure de cadence basse isolée se consigne. Si un geste se perd, si une com
 
 La cible Ubuntu conserve les gestes et données obligatoires sur WebKit et Chromium. Le diagnostic provisoire de rendu et de cadence doit avoir un verdict séparé par moteur. Documenter les conditions de retour au contrôle obligatoire dans le [ticket de réactivation nº 7](https://github.com/mcflykid/next-portail/issues/7). Une mesure absente reste inconnue. Maintenir les seuils sur les bancs représentatifs Mac et Linux. Vérifier la répartition sur la révision examinée et conserver toutes les protections existantes. Voir la [procédure](docs/procedure-04.md).
 
+### Contrôles de rendu et de cadence, ticket 7
+
+- Le travail obligatoire `animations` lance `sh scripts/browser.sh compatibility`. En plus des gestes, du focus et de la fermeture effective, `honeycomb.cjs` examine les dimensions de la plaque, la surface unique Canvas, le repos en mode fixe et le mouvement réduit. Aucune exception de console liée à un pilote graphique.
+- Le reflet suit un rayon de 52 px à 0,01 px près. Sur un tour de 2,8 s, chaque point doit être à moins de 0,5 px de la position attendue à son instant natif, avec au moins deux avancées dans le bon sens. Faire ce contrôle avant la simulation des dates du cadran.
+- En démo, vérifier séparément CPU, BookOrbit, Météo et Deemix, au bureau, en portrait, en paysage et en format compact. `windowTravel` relève cinq poses calculées dans chaque sens sur le vrai panneau, y compris à 100 et 150 ms pendant l’aller. Vérifier la progression de l’échelle et du fondu, la liaison à la tuile, le seuil de 1 px et le retour clavier. Ces lectures à des temps imposés ne comptent jamais comme images produites en temps réel.
+- Le travail `diagnostics` conserve le minimum de neuf positions du reflet et les observations chronométrées de `moving`, `moving-alerts`, `dismiss` et T8. Il garde ses codes de refus et ses traces. Sur Ubuntu, conserver les paramètres de rendu CPU WebKit de la tâche GitHub et documenter la disponibilité du réseau vue du navigateur. Une démo entièrement hors ligne déclenche légitimement l’état interrompu d’Alertes.
+- Le profil strict local conserve les deux familles de vérifications. Aucune conclusion de fluidité ne découle du seul succès des gestes ou des poses contrôlées.
+
 ### Procédure du candidat
 
 À chaque envoi, le crochet vérifie que toutes les références visent HEAD, y compris derrière un tag annoté. Il refuse les suppressions. Il passe les anciennes révisions distantes à `sh scripts/verify.sh --push`. Exiger un arbre propre et la même révision avant et après les contrôles. Une erreur de lecture Git bloque l’envoi.

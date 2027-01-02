@@ -114,7 +114,8 @@ test('Les deux bancs partagent les mêmes routes en lecture seule et les vrais v
   page.emit('console',{type:()=>'warning',args:()=>['grille'],text:()=>'grille'});
   assert.equal(errors.length,4);
   assert.equal(errors.at(-1),'warning grille');
-  assert.equal(page.listenerCount('close'),1);
+  // Les avertissements remontent immédiatement, sans compteur différé.
+  assert.equal(page.listenerCount('close'),0);
   await context.close();
   assert.equal(page.listenerCount('close'),0);
 });
