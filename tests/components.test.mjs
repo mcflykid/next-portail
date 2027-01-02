@@ -115,6 +115,44 @@ test('la fenêtre RAID choisit les seuils de la Sonde ou ceux de l’ancien mod�
   assert.equal(reading(nvme,null),null);
 });
 
+test('La fenêtre RAID conserve la panne SMART quand la grappe expire',async t=>{
+  const createElement=()=>({dataset:{},children:[],append(el){this.children.push(el)},setAttribute(k,v){this[k]=v}});
+  const controller=new AbortController();
+  const original=globalThis.fetch;
+  globalThis.document=Object.assign(new EventTarget(),{createElement});
+  globalThis.window=new EventTarget();
+  t.after(()=>{
+    controller.abort();
+    globalThis.fetch=original;
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  const calls=[];
+  globalThis.fetch=async route=>{
+    calls.push(route);
+    return {status:200,json:async()=>({now:100,expires:150,reste_ms:30000,raidUntil:114,disks:[
+      {slot:1,display:'Modèle du banc',state:'sync',smartAt:99,smartUntil:130,ok:false}
+    ]})};
+  };
+  const options={id:'raid',source:{monitoring:true},signal:controller.signal,detail(){},
+    data:{timestamp:100,observed:{raid:100},raidUntil:114,raidSmart:false,raidSmartUntil:130},x:'healthy'};
+  const render=now=>{
+    const list=createElement();
+    raidDetail({...options,list,now});
+    return list.children.find(item=>item.className==='drive')?.children[0].children;
+  };
+  assert.equal(render(100000),undefined);
+  await new Promise(resolve=>setImmediate(resolve));
+  const [name,info]=render(100000);
+  assert.equal(name.textContent,'Modèle du banc');
+  assert.match(info.textContent,/Synchronisé · Erreur SMART/);
+  const [unknown,failure]=render(114000);
+  assert.equal(unknown.textContent,'Emplacement 1');
+  assert.equal(unknown.dataset.tone,'critical');
+  assert.match(failure.textContent,/Appartenance inconnue · Erreur SMART/);
+  assert.deepEqual(calls,['/api/monitoring/raid']);
+});
+
 test('Freebox convertit les octets par seconde et conserve les bits par seconde',()=>{
   for(const [raw,unit,result] of [[0,'B/s','0'],[1,'B/s','0,000008'],[600,'B/s','0,0048'],
     [80000,'B/s','0,64'],[125000000,'B/s','1\u202f000'],[1,'bit/s','0,000001'],

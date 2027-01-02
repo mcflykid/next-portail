@@ -46,8 +46,8 @@ export function detailView(options) {
 export const related=['disks','operation','raidSmart','raidUntil','raidSmartUntil'];
 function drives(list,disks,stale,md) {
   let external=0;
-  for(const row of disks) {
-    const disk=md?row:{...row,state:'unknown',display:null,size:row.smartAt?row.size:null};
+  for(const reading of disks) {
+    const disk=md?reading:{...reading,state:'unknown',display:null,size:reading.smartAt?reading.size:null};
     const role={missing:'Absent',fault:'En défaut',pending:'Synchronisation en attente',
       sync:'Synchronisé',spare:'Réserve'}[disk.state]||'Appartenance inconnue';
     const smart=disk.ok===true?'SMART OK':disk.ok===false?'Erreur SMART':
