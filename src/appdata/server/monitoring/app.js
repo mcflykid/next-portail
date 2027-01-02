@@ -317,12 +317,14 @@ function memoryAreas(used,cache,buffers,total){
     if(minutes.has(p))minutes.set(combinedPoint,minutes.get(p));
     combined.push(combinedPoint);
   }
+  const series=[used,{...cache,points:combined}];
+  if(!used||!Number.isFinite(total))return {series,stacked:false};
   const u=new Map(used.points.map(p=>[p[0],p]));
-  const stacked=Number.isFinite(total)&&combined.every(p=>{
+  const stacked=combined.every(p=>{
     const v=u.get(p[0]);
     return aligned(p,v)&&p[2]+v[2]<=total;
   });
-  return {series:[used,{...cache,points:combined}],stacked};
+  return {series,stacked};
 }
 
 // Cubiques monotones entre échantillons adjacents. La tangente s’annule à
@@ -1059,7 +1061,7 @@ function install(){
         if(spec.memory)tasks.push(get({key:'buffers'}));
         const values=await Promise.all(tasks);
         if(!valid()||!recheck?.())return;
-        if(spec.memory&&values[0]){
+        if(spec.memory){
           if(values[1]&&values[2]){
             const result=memoryAreas(...values,spec.limit);
             spec.layer=result.stacked;

@@ -236,6 +236,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
+    if(url.endsWith('ram/used/12h')||url.endsWith('ram/buffers/24h'))return {status:503};
+    if(url.endsWith('/12h')&&section==='ram'&&['cache','buffers'].includes(metric)){
+      return {status:200,json:async()=>({from:0,to:43200,points:[raw(7200,metric==='cache'?4:6)]})};
+    }
     if(url.endsWith('cpu/busy/12h')){
       const first=Date.UTC(2026,9,25,0,30)/1000;
       return {status:200,json:async()=>({from:first-21600,to:first+21600,points:[raw(first,20),raw(first+3600,20)]})};
@@ -350,6 +354,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const labels=()=>chart(card('busy')).children.filter(c=>c.tag==='text').slice(5).map(c=>c.textContent);
   dom.period.value='12h';
   await dom.period.onchange();await tick();
+  assert.deepEqual(legend(card('used')),['Cache / Tampons']);
+  keydown(elPlot(card('used')),'End');
+  assert.match(elPlot(card('used'))['aria-valuetext'],/Cache \/ Tampons.*10 o/,
+    'Sans relevé utilisé, le cache seul ne remplace jamais la somme du cache et des tampons');
   const hours=elPlot(card('busy'));
   keydown(hours,'Home');
   const atFirst=hours['aria-valuetext'];
@@ -358,6 +366,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(new Set(labels()).size,labels().length,'Repères uniques au passage à l’heure d’hiver');
   dom.period.value='24h';
   await dom.period.onchange();await tick();
+  assert.deepEqual(legend(card('used')),['Utilisé'],'Sans tampons, garder la mémoire utilisée seule');
   assert.equal(new Set(labels()).size,labels().length,'La journée ne répète pas son heure de départ');
   const times=chart(card('load1')).children.filter(c=>c.tag==='text').slice(5);
   assert(times.length>2 && times.every(c=>c.textContent.includes(':')),'Une seconde de décalage garde les graduations horaires');
