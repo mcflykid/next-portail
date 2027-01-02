@@ -327,27 +327,30 @@ function memoryAreas(used,cache,buffers,total){
 
 // Cubiques monotones entre échantillons adjacents. La tangente s’annule à
 // un changement de pente. Chaque segment démarre après un trou ou un reset.
-function trace(points){
-  const n=points.length;
+function trace(points,X,Y,base=false){
+  const n=points.length,column=base?3:2;
   const xy=(x,y)=>x.toFixed(2)+','+y.toFixed(2);
-  if(n<=2)return points.map(([x,y])=>xy(x,y)).join('L');
-  // Trois points suffisent pour la tangente courante. Garder la précédente
-  // au lieu de créer un jeu de pentes et un jeu de tangentes par segment.
-  let [x,y]=points[0];
-  let slope=(points[1][1]-y)/(points[1][0]-x),previous=slope;
+  // Les fragments isolés sont déjà tracés comme des points. Parcourir le
+  // bord inférieur en sens inverse, sans copier ni retourner les mesures.
+  const first=points[base?n-1:0],second=points[base?n-2:1];
+  let x=X(first),y=Y(first[column]),u=X(second),v=Y(second[column]);
   let d=xy(x,y);
+  if(n===2)return d+'L'+xy(u,v);
+  let slope=(v-y)/(u-x),previous=slope;
   for(let i=1;i<n;i++){
-    const [u,v]=points[i],w=(u-x)/3;
-    let tangent=slope;
+    const w=(u-x)/3;
+    let tangent=slope,nextX,nextY;
     if(i+1<n){
-      const next=points[i+1];
-      const b=(next[1]-v)/(next[0]-u);
+      const next=points[base?n-i-2:i+1];
+      nextX=X(next);
+      nextY=Y(next[column]);
+      const b=(nextY-v)/(nextX-u);
       tangent=slope*b<=0?0:Math.sign(slope)*Math.min(Math.abs(slope+b)/2,2*Math.abs(slope),2*Math.abs(b));
       slope=b;
     }
     d+='C'+xy(x+w,y+w*previous)+' '+xy(u-w,v-w*tangent)+' '+xy(u,v);
     previous=tangent;
-    x=u;y=v;
+    x=u;y=v;u=nextX;v=nextY;
   }
   return d;
 }
@@ -390,7 +393,11 @@ function renderPlot(plot,spec,series,position,legend){
   // Le tracé, son guide et la sélection partagent le centre de l’intervalle.
   // Le libellé conserve le début réel de l’agrégat fourni par le serveur.
   const center=p=>p[0]+p[1]/2;
-  const map=series.map(s=>new Map(s.points.map(p=>[center(p),p])));
+  const map=series.map(({points})=>{
+    const values=new Map();
+    for(const p of points)values.set(center(p),p);
+    return values;
+  });
   const docker=spec.filter==='docker';
   const groups=spec.stack?stacked(map,docker):series.map(s=>s.points);
   if(spec.memory&&spec.layer){
@@ -398,7 +405,16 @@ function renderPlot(plot,spec,series,position,legend){
     const summed=stacked(map);
     groups[1]=summed[1];
   }
-  const times=[...new Set(groups.flatMap(g=>g.map(center)))].sort((a,b)=>a-b);
+  // Les points validés sont ordonnés. Toutes les aires d’une pile
+  // partagent les mêmes instants. Ailleurs, conserver l’union des courbes.
+  const union=groups.length>1&&!spec.stack?new Set():null;
+  let minimum=Infinity,maximum=-Infinity;
+  for(const rows of groups)for(const p of rows){
+    union?.add(center(p));
+    minimum=Math.min(minimum,p[2]);
+    maximum=Math.max(maximum,p[2]);
+  }
+  const times=union?[...union].sort((a,b)=>a-b):groups[0].map(center);
   if(!times.length)return;
   const geometry=el('div',plot);
   const tip=el('output',plot);tip.hidden=true;tip.setAttribute('aria-hidden','true');
@@ -490,11 +506,6 @@ function renderPlot(plot,spec,series,position,legend){
     plot.setAttribute('role','img');
     plot.setAttribute('aria-label',spec.title+' · Aucun résultat.');
   }
-  let minimum=Infinity,maximum=-Infinity;
-  for(const rows of groups)for(const p of rows){
-    minimum=Math.min(minimum,p[2]);
-    maximum=Math.max(maximum,p[2]);
-  }
   const [min,upper]=scale(minimum,maximum,spec.limit,unit);
   const max=spec.id==='tcp'?Math.ceil(upper/4)*4:upper;
   let previous;
@@ -534,11 +545,11 @@ function renderPlot(plot,spec,series,position,legend){
           const p=rows[0];isolated.push('M'+x(p).toFixed(2)+','+Y(p[2]).toFixed(2)+'h.01');
           continue;
         }
-        const path='M'+trace(rows.map(p=>[x(p),Y(p[2])]));
+        const path='M'+trace(rows,x,Y);
         line.push(path);
         if(!spec.line){
           const base=spec.stack||spec.memory&&spec.layer&&i===1?
-            trace(rows.slice().reverse().map(p=>[x(p),Y(p[3])])):
+            trace(rows,x,Y,true):
             x(rows.at(-1))+','+height+'L'+x(rows[0])+','+height;
           areas.push(path+'L'+base+'Z');
         }
