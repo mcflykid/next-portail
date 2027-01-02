@@ -150,6 +150,7 @@ test('Les piles n’inventent pas les états absents',()=>{
 
 test('La page privée suit la section, filtre en mémoire et efface les données à la révocation',async t=>{
   // Contrat DOM réduit, sans prétendre tester le rendu d’un navigateur.
+  let plotWidth=320;
   function element(tag){
     return {tag,children:[],dataset:{},style:{setProperty(){}},showModal(){this.open=true;},close(){this.open=false;},
       get firstElementChild(){return this.children[0];},
@@ -159,7 +160,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
       querySelectorAll(tag){return this.children.filter(n=>n.tag===tag);},
       get value(){return this.choice||this.children[0]?.value||'';},set value(v){this.choice=v;},
       get selectedOptions(){return [this.children.find(n=>n.value===this.value)||this.children[0]];},
-      getBoundingClientRect(){return {width:320,left:0};}};
+      getBoundingClientRect(){return {width:plotWidth,left:0};}};
   }
   const html=readFileSync(new URL('../src/appdata/server/monitoring/index.html',import.meta.url),'utf8');
   const dom=Object.fromEntries([...html.matchAll(/<(\w+)\b[^>]*\bid="([\w-]+)"/g)].map(([,tag,id])=>[id,element(tag)]));
@@ -186,7 +187,16 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
-    if(url.endsWith('cpu/busy/7d'))return {status:200,json:async()=>({from:0,to:14400,points:[
+    if(url.endsWith('cpu/busy/12h')){
+      const first=Date.UTC(2026,9,25,0,30)/1000;
+      return {status:200,json:async()=>({from:first-21600,to:first+21600,points:[raw(first,20),raw(first+3600,20)]})};
+    }
+    if(url.endsWith('/24h')){
+      // Deux séries lues de part et d’autre d’une seconde.
+      const from=metric==='load5'?1:0;
+      return {status:200,json:async()=>({from,to:86400+from,points:[raw(7200,10)]})};
+    }
+    if(url.endsWith('cpu/busy/7d'))return {status:200,json:async()=>({from:0,to:604800,points:[
       [0,3600,15,10,20,60],[3600,3600,40,30,50,60],raw(10800,75)
     ]})};
     const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
@@ -259,8 +269,26 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.detail.open,false);
   assert.equal(plot['aria-valuenow'],'1');
   assert.equal(plot['aria-valuetext'],chosen);
+  plotWidth=760;
+  const labels=()=>chart(card('busy')).children.filter(c=>c.tag==='text').slice(5).map(c=>c.textContent);
+  dom.period.value='12h';
+  await dom.period.onchange();await tick();
+  const hours=elPlot(card('busy'));
+  keydown(hours,'Home');
+  const atFirst=hours['aria-valuetext'];
+  keydown(hours,'End');
+  assert.notEqual(hours['aria-valuetext'],atFirst,'Deux heures civiles identiques gardent deux lectures distinctes');
+  assert.equal(new Set(labels()).size,labels().length,'Repères uniques au passage à l’heure d’hiver');
+  dom.period.value='24h';
+  await dom.period.onchange();await tick();
+  assert.equal(new Set(labels()).size,labels().length,'La journée ne répète pas son heure de départ');
+  const times=chart(card('load1')).children.filter(c=>c.tag==='text').slice(5);
+  assert(times.length>2 && times.every(c=>c.textContent.includes(':')),'Une seconde de décalage garde les graduations horaires');
   dom.period.value='7d';
   await dom.period.onchange();await tick();
+  assert.equal(new Set(labels()).size,7);
+  assert.equal(labels().length,7,'Un repère par date à largeur suffisante');
+  plotWidth=320;
   const grouped=elPlot(card('busy'));
   const firstX=type=>parseFloat(chart(card('busy')).children.find(n=>n.class===type).d.slice(1));
   assert.equal(tracks(card('busy')),2);

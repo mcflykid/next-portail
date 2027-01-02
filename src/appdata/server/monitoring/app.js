@@ -204,6 +204,35 @@ const second=new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit',se
 const clock=new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit'});
 const day=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short'});
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+const offsetLabel=new Intl.DateTimeFormat('fr-FR',{timeZoneName:'shortOffset'});
+
+// Marquer les heures et jours civils. Une fin exclusive ne répète pas
+// l’heure de départ sur 24 h. Un jour local peut durer 23 ou 25 h.
+function timeMarks(from,to,width){
+  const span=to-from,dates=span>86400,seconds=span<=90;
+  const budget=Math.max(2,Math.floor(width/(dates?82:seconds?96:55)));
+  const marks=[];
+  if(dates){
+    const stride=Math.ceil(span/(86400*budget));
+    const at=new Date(from*1000);
+    at.setHours(0,0,0,0);
+    if(at.getTime()<from*1000)at.setDate(at.getDate()+1);
+    for(;at.getTime()<to*1000;at.setDate(at.getDate()+stride))
+      marks.push([at.getTime()/1000,day.format(at)]);
+  }else{
+    const step=[15,30,300,600,900,1200,1800,3600,7200,10800,14400,21600,43200]
+      .find(s=>s*budget>=span&&s>=(seconds?15:300));
+    const formatter=seconds?second:clock;
+    const offset=new Date(from*1000).getTimezoneOffset()*60;
+    const first=Math.ceil((from-offset)/step)*step+offset;
+    for(let t=first;t<to;t+=step){
+      const label=formatter.format(t*1000);
+      if(label!==marks.at(-1)?.[1])marks.push([t,label]);
+    }
+  }
+  return marks;
+}
+
 function describe([at,width,mean,min,max,count,composite],unit){
   if(composite&&width)return 'moy. '+format(mean,unit,true)+' · '+count+' relevés';
   return (width?'moy. ':'')+format(mean,unit,true)+(width?' · min. '+format(min,unit,true)+
@@ -309,6 +338,7 @@ function drawLegend(legend,lines,width){
 function renderPlot(plot,spec,series,position,legend){
   const {unit,lines}=spec;
   const from=Math.min(...series.map(s=>s.from)),to=Math.max(...series.map(s=>s.to));
+  const shift=new Date(from*1000).getTimezoneOffset()!==new Date(to*1000).getTimezoneOffset();
   // Le tracé, son guide et la sélection partagent le centre de l’intervalle.
   // Le libellé conserve le début réel de l’agrégat fourni par le serveur.
   const center=p=>p[0]+p[1]/2;
@@ -334,7 +364,9 @@ function renderPlot(plot,spec,series,position,legend){
     if(next!==position.index||!tip.children.length){
       position.index=index=next;
       const at=times[index],start=map.find(m=>m.has(at)).get(at)[0];
-      const values=[stamp(start)+' · '+zone];
+      // L’heure locale peut se répéter. Conserver les deux instants au curseur.
+      const offset=shift&&offsetLabel.formatToParts(start*1000).find(p=>p.type==='timeZoneName');
+      const values=[stamp(start)+' · '+(offset?.value||zone)];
       tip.replaceChildren();
       el('strong',tip,values[0]);
       let sum=0,all=true;
@@ -413,12 +445,12 @@ function renderPlot(plot,spec,series,position,legend){
       svg(chart,'path',{class:'axis',d:'M'+left+','+Y(n)+'H'+right});
       svg(chart,'text',{x:left-7,y:Y(n)+3,'text-anchor':'end'},labels[i]);
     }
-    const seconds=to-from;
-    const tick=seconds<=90?second:seconds<=86400?clock:day;
-    const count=Math.max(2,Math.min(12,Math.floor((right-left)/(seconds<=90?86:72))));
-    for(let i=0;i<=count;i++){
-      const t=from+seconds*i/count;
-      svg(chart,'text',{x:X(t),y:height+20,'text-anchor':i===0?'start':i===count?'end':'middle'},tick.format(t*1000));
+    // Une seconde d’écart entre deux requêtes ne transforme pas 24 h
+    // en jours. Le tracé, lui, couvre toujours l’union des mesures.
+    for(const [t,label] of timeMarks(series[0].from,series[0].to,right-left)){
+      const at=X(t),margin=label.length*3.5;
+      const align=at<left+margin?'start':at>right-margin?'end':'middle';
+      svg(chart,'text',{x:at,y:height+20,'text-anchor':align},label);
     }
     groups.forEach((points,i)=>{
       const {key,color,opacity,dim}=lines[i];
