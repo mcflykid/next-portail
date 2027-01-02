@@ -306,11 +306,27 @@ fn traffic(
         && old["rx"] == nic.rx
         && old["tx"] == nic.tx
         && old["faults"] == json!(nic.faults);
+    if !repeated
+        && old["id"] == id
+        && let Some(last) = old["at"].as_i64().filter(|at| *at >= now)
+    {
+        // Ne pas faire d'un compteur revenu en arrière dans le temps une base
+        // au prochain passage. Conserver la date seule, sans prolonger sa durée.
+        if old.get("rx").is_some() {
+            ctx.cache_put(
+                "monitoring.nic",
+                json!({"id":id,"at":last}),
+                crate::smart_wire::HOST_AGE as u64,
+            );
+        }
+        data["network.rx_bytes"] = Value::Null;
+        return;
+    }
     let mut previous = json!({"id":id,"at":now,"rx":nic.rx,"tx":nic.tx});
     if let Some(counts) = nic.faults {
         previous["faults"] = json!(counts);
         data["packet_totals"] = json!(counts);
-        if old["id"] == id && (repeated || recent(&old, now, period)) {
+        if old["id"] == id && old["faults"].is_array() && (repeated || recent(&old, now, period)) {
             let valid: [bool; 4] =
                 std::array::from_fn(|i| old["faults"][i].as_u64().is_some_and(|v| v <= counts[i]));
             data["packet_continuous"] = json!(valid);
@@ -544,8 +560,9 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
     } else {
         temperature(root).map(|t| (now, t))
     };
-    if !data["network.rx_bytes"].is_u64() {
-        // Ne pas calculer un débit à travers une interruption constatée.
+    if data.get("network.rx_bytes").is_none() {
+        // Une absence interrompt le débit. Un null explicite de traffic a
+        // déjà écarté les compteurs et garde la borne de temps à respecter.
         ctx.cache_put("monitoring.nic", Value::Null, 0);
     }
     if let Some((at, t)) = measured {
@@ -723,6 +740,64 @@ mod tests {
         probe_system(&ctx, 120 + crate::smart_wire::HOST_AGE, None, &mut expired);
         assert!(expired["network.tcp_established"].is_null());
         assert!(expired["network.tcp_time_wait"].is_null());
+    }
+
+    #[test]
+    fn probe_network_reordered_or_conflicting_readings_cannot_be_a_baseline() {
+        for late in [149, 150] {
+            let temp = host();
+            let root = temp.path();
+            let mut recorder = super::super::Recorder::start(root);
+            let mut ctx = Context::mock(242, |_, _| panic!("accès extérieur"));
+            ctx.inputs = Some(std::sync::Arc::new(
+                [
+                    ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                    ("PORTAL_SMART_COUNT", Ok("0".to_owned())),
+                ]
+                .into(),
+            ));
+            let mut inspect = |now, at, rx| {
+                ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
+                    "host":{"at":at,"uptime":{"Ok":at-5},"network":{"Ok":{"index":2,"link":{"Ok":"up"},"rx":rx,"tx":0,
+                    "faults":[rx,0,0,0]}},"sensors":{"Err":"missing"}}}),60);
+                let mut frame = system(&ctx, root, now).unwrap();
+                let result = frame["_monitoring"].clone();
+                recorder.observe(&ctx, "system", &mut frame, now, 120);
+                result
+            };
+            assert!(inspect(121, 120, 10)["network.rx"].is_null());
+            assert_eq!(inspect(151, 150, 310)["network.rx"], 10.);
+            assert_eq!(inspect(156, 150, 310)["network.rx"], 10.);
+            for now in [161, 166] {
+                let v = inspect(now, late, 5);
+                assert!(v["network.rx_bytes"].is_null(), "{now} : {v}");
+                assert!(v["packet_totals"].is_null());
+                assert_eq!(v["ram.percent"], 75.);
+            }
+            let first = inspect(181, 180, 610);
+            assert_eq!(first["network.rx_bytes"], 610);
+            assert!(first["network.rx"].is_null());
+            assert!(first["packet_continuous"].is_null());
+            let next = inspect(211, 210, 910);
+            assert_eq!(next["network.rx"], 10.);
+            assert_eq!(next["network.tx"], 0.);
+            assert_eq!(next["packet_continuous"][0], true);
+            inspect(241, 240, 1210);
+            drop(recorder);
+            let db = crate::monitoring_history::History::reader(root).unwrap();
+            for (key, n) in [
+                ("network.rx", 10.),
+                ("network.tx", 0.),
+                ("network.rx_errors", 600.),
+            ] {
+                let rows = db.read(key, 242, 100, 243).unwrap();
+                assert_eq!(
+                    rows.iter().map(|p| (p.at, p.mean())).collect::<Vec<_>>(),
+                    [(240, n)],
+                    "{key}"
+                );
+            }
+        }
     }
 
     #[test]
