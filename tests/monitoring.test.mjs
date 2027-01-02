@@ -228,6 +228,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
       assert.equal(dom.overview.children.at(-1).children[0].textContent,'Accès refusé');
       assert(!dom.series.children.some(n=>n.value.startsWith('root')));
       assert.equal(dom.series.children.find(n=>n.value==='data_free').textContent,'Images · libre');
+      assert.equal(dom.series.children.find(n=>n.value==='home_read')?.textContent,'Home · Lecture');
+      dom.series.value='home_read';
+      await dom.series.onchange();
+      assert.equal(calls.at(-1)[0],'/api/monitoring/storage/home_read/60d');
       dom.series.value='data_free';
       await dom.series.onchange();
       const last=calls.length;

@@ -380,6 +380,8 @@ function install(){
         options[key]=[name,'%'];
         for(const [suffix,unit] of [['free','libre'],['used','utilisé'],['total','capacité']])
           options[key+'_'+suffix]=[name+' · '+unit,'Gio'];
+        if(key!==data.volume_raid)for(const [suffix,[label,unit]] of Object.entries(io))
+          options[key+'_'+suffix]=[name+' · '+label,unit];
       }
       if(section==='cpu')for(let i=0;i<32;i++){
         const key='core'+i;
@@ -393,7 +395,8 @@ function install(){
       }
       if(old&&Object.hasOwn(options,old))series.value=old;
       else if(!Number.isFinite(data.values[series.value]))series.value=Object.keys(options).find(key=>Number.isFinite(data.values[key]))||series.value;
-      byId('source').textContent=host?'Montages déclarés sur l’hôte. Mesures de Next Sonde en lecture seule.':origins[section];
+      byId('source').textContent=host?'Capacités mesurées par Next Sonde. E/S du bloc vérifié uniquement.'+
+        (Object.hasOwn(host,data.volume_raid)?' E/S de '+host[data.volume_raid]+' dans RAID.':''):origins[section];
       status.textContent=data.at?'Relevé du '+stamp(data.at)+' · '+zone:'Mesures actuelles indisponibles.';
       if(Number.isFinite(data.expires))expiry=setTimeout(()=>{
         cards({values:{}},options);

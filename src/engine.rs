@@ -252,6 +252,7 @@ impl Engine {
                 if revoked.iter().any(|key| key.starts_with("volumes")) {
                     self.ctx.cache.invalidate("monitoring.live.volumes");
                     self.ctx.cache.invalidate("monitoring.io.raid");
+                    self.ctx.cache.invalidate("monitoring.io.storage");
                 }
                 if revoked.iter().any(|key| key.starts_with("system")) {
                     self.ctx.cache.invalidate("monitoring.live.system");

@@ -17,6 +17,27 @@ use std::{
     time::Instant,
 };
 
+pub(crate) fn volume_io(name: &str) -> bool {
+    name.split_once('_').is_some_and(|(role, metric)| {
+        crate::smart_wire::VOLUMES.contains(&role) && io_metric(metric)
+    })
+}
+
+fn io_metric(name: &str) -> bool {
+    matches!(
+        name,
+        "read"
+            | "write"
+            | "iops"
+            | "queue"
+            | "io_ms"
+            | "busy"
+            | "latency"
+            | "read_bytes"
+            | "write_bytes"
+    )
+}
+
 pub(crate) fn allowed(section: &str, name: &str) -> bool {
     match (section, name) {
         (
@@ -30,14 +51,11 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
             "home" | "home_used" | "home_total" | "home_free" | "root" | "root_used" | "root_total"
             | "root_free" | "data" | "data_free" | "data_used" | "data_total",
         )
-        | (
-            "storage" | "raid",
-            "read" | "write" | "iops" | "queue" | "io_ms" | "busy" | "latency" | "read_bytes"
-            | "write_bytes",
-        )
         | ("docker", "running" | "total")
         | ("raid", "progress" | "synced")
         | ("network", "rx" | "tx" | "rx_bytes" | "tx_bytes") => true,
+        ("storage", n) => io_metric(n) || volume_io(n),
+        ("raid", n) => io_metric(n),
         ("cpu", core) => core
             .strip_prefix("core")
             .and_then(|n| n.parse::<u8>().ok())
@@ -135,7 +153,9 @@ fn persist(
             Some(Sample {
                 at: if matches!(id.as_str(), "cpu.temperature" | "cpu.uptime")
                     || id.starts_with("network.")
-                    || id.starts_with("host.storage.")
+                    || id
+                        .strip_prefix("host.storage.")
+                        .is_some_and(|name| !volume_io(name))
                 {
                     batch.host_at.unwrap_or(batch.at)
                 } else {
@@ -265,6 +285,9 @@ impl Recorder {
             .and_then(|v| v.as_i64())
             .filter(|t| storage && *t > 0 && *t <= at && now - *t < crate::smart_wire::HOST_AGE);
         let volume_status = metrics.remove("volume_status");
+        let volume_raid = metrics
+            .remove("volume_raid")
+            .filter(|_| ctx.owns("volumes", "raid"));
         let host_at = host
             .as_ref()
             .and_then(|v| v["at"].as_i64())
@@ -282,7 +305,7 @@ impl Recorder {
                 ("services", "docker") => ctx.owns("services", "dockhand"),
                 ("volumes", "storage") => {
                     ctx.owns("volumes", "storage")
-                        && (!storage
+                        && ((!storage && !volume_io(name))
                             || (volume_at.is_some()
                                 && ctx.settings.as_ref().is_some_and(|s| {
                                     s.volumes
@@ -297,6 +320,7 @@ impl Recorder {
         if storage {
             current["volume_at"] = json!(volume_at);
             current["volume_status"] = json!(volume_status);
+            current["volume_raid"] = json!(volume_raid);
         }
         if let Some(host) = host {
             current["host"] = host;
@@ -363,7 +387,7 @@ mod tests {
         ctx.settings = Some(s.into());
         let mut recorder = Recorder::start(dir.path());
         for at in [150, 210] {
-            let mut v = json!({"_monitoring":{"storage.home":80,"storage.data":12,"volume_at":128,"raid.synced":3}});
+            let mut v = json!({"_monitoring":{"storage.home":80,"storage.data":12,"storage.data_read":4,"storage.home_write":3,"volume_at":128,"raid.synced":3}});
             recorder.observe(&ctx, "volumes", &mut v, at, 30);
         }
         drop(recorder);
@@ -380,6 +404,13 @@ mod tests {
         let series = db.read("host.storage.data", 210, 100, 211).unwrap();
         assert_eq!(series.len(), 1);
         assert_eq!(series[0].at, 128);
+        assert!(
+            db.read("host.storage.home_write", 210, 100, 211)
+                .unwrap()
+                .is_empty()
+        );
+        let io = db.read("host.storage.data_read", 210, 100, 211).unwrap();
+        assert_eq!(io.iter().map(|p| p.at).collect::<Vec<_>>(), [150, 210]);
         assert_eq!(db.read("raid.synced", 210, 100, 211).unwrap().len(), 2);
     }
 

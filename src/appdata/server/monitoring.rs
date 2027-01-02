@@ -167,7 +167,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
         if from_host {
             scope.volumes.contains_key(role)
         } else {
-            role != "data"
+            role != "data" && !crate::monitoring::volume_io(key)
         }
     };
     match q.as_slice() {
@@ -215,6 +215,12 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                     }
                     if let Some(at) = volume_at {
                         expires = expires.min(at.saturating_add(HOST_AGE));
+                        if scope.raid
+                            && let Some(role) = frame["volume_raid"].as_str()
+                            && scope.volumes.contains_key(role)
+                        {
+                            view["volume_raid"] = json!(role);
+                        }
                     } else {
                         view["values"] = json!({});
                     }
@@ -528,13 +534,15 @@ mod tests {
             "monitoring.live.volumes",
             json!({"at":150,"expires":400,"volume_at":120,
             "volume_status":{"data":"denied","root":"missing","home":"/private/path"},
-            "values":{"storage.root":70,"storage.home":0,"storage.secret":4,"raid.synced":3}}),
+            "values":{"storage.root":70,"storage.home":0,"storage.home_read":2,"storage.root_read":8,"storage.home_bad":9,"storage.secret":4,"raid.synced":3}}),
             120,
             None,
         );
         let get = |q, now| data(&scope, &cache, q, now, 120);
         let view = get("/api/monitoring/storage", 160).unwrap();
-        assert_eq!(view["values"], json!({"home":0}));
+        assert_eq!(view["values"], json!({"home":0,"home_read":2}));
+        assert_eq!(get("/api/monitoring/storage/root_read/1h", 160), Err(404));
+        assert_eq!(get("/api/monitoring/storage/home_bad/1h", 160), Err(404));
         assert_eq!(view["volumes"]["data"], "Images");
         assert_eq!(view["issues"], json!({"data":"denied"}));
         assert_eq!(view["at"], 120);
