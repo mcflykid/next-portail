@@ -747,7 +747,7 @@ mod tests {
         };
         let pause = sample("frozen");
         assert_eq!(pause["raid"], "warning");
-        assert_eq!(pause["raidUntil"],145);
+        assert_eq!(pause["raidUntil"], 145);
         assert_eq!(pause["raidCount"], json!({"synced":1,"total":1}));
         assert!(pause.get("operation").is_none());
         assert_eq!(sample("inconnu")["raid"], "unknown");
