@@ -169,6 +169,8 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     createElement:element,createElementNS:(_,tag)=>element(tag)});
   globalThis.window=new EventTarget();
   globalThis.location={hash:'#cpu'};
+  let scroll=0;
+  window.scrollTo=(_x,y)=>{scroll=y;};
   t.after(()=>{
     window.dispatchEvent(new Event('pagehide'));
     for(const key of ['window','location','document'])delete globalThis[key];
@@ -258,6 +260,12 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   await tick();
   assert.equal(callsTo('cpu/busy/60d'),1);
   assert.equal(elPlot(card('busy'))['aria-valuenow'],'2');
+  await route('storage');
+  scroll=1112;
+  const beforeReturn=calls.length;
+  await route('cpu');
+  assert.equal(scroll,0,'Retour au titre et à la carte CPU');
+  assert.equal(calls.length,beforeReturn,'Retour sans nouvelle lecture');
   await route('storage');
   assert.equal(dom.inventory.hidden,false);
   assert.equal(dom.drives.children[0].children[3].textContent,'Échec');

@@ -899,7 +899,8 @@ function install(){
 
   function position(){
     const anchor=location.hash.slice(1);
-    if(!anchor||anchor==='cpu')return;
+    if(!anchor)return;
+    if(anchor==='cpu')return window.scrollTo(0,0);
     if((anchor==='raid'||anchor==='docker')&&!anchors.has(anchor))return failed(404);
     anchors.get(anchor)?.scrollIntoView?.({block:'start'});
   }
