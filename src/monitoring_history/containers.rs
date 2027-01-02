@@ -135,6 +135,20 @@ pub(super) fn maintain(
 }
 
 impl History {
+    // La file d'écriture est asynchrone. Toutes les pages d'un même
+    // inventaire s'arrêtent au dernier lot déjà enregistré lors de l'ouverture.
+    pub(crate) fn container_end(&self, at: i64) -> Result<i64, Error> {
+        if let Some(id) = &self.1 {
+            id.check()?;
+        }
+        Ok(self.0.query_row(
+            "SELECT coalesce((SELECT max(ts)+1 FROM docker_minutes WHERE ts<=?1),
+              (SELECT max(ts)+3600 FROM docker_hours WHERE ts<=?1-3599),0)",
+            [at],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Une page de la cohorte autorisée, dans l’ordre de la copie privée.
     /// None exclut cette ligne de la métrique. Les clés et bornes viennent du serveur.
     pub(crate) fn read_containers(

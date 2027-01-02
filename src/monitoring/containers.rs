@@ -74,6 +74,45 @@ fn private(frame: &Frame, secret: &str, revision: [u8; 32]) -> (Value, Vec<Readi
     )
 }
 
+// Une mesure plus récente ne doit pas couper une lecture déjà commencée.
+// L'ordre, la génération et les bornes réseau et bloc doivent rester identiques.
+// Les seuls champs mobiles sont les mesures et la limite glissante des 60 jours.
+fn same_series(old: &Value, new: &Value) -> bool {
+    let Some((a, b)) = old["_scope"].as_array().zip(new["_scope"].as_array()) else {
+        return false;
+    };
+    if a.len() != b.len()
+        || a.iter().zip(b).any(|(x, y)| {
+            let changed = |i: usize| {
+                // Une portée de plus de 60 jours avance avec la rétention.
+                let capped = y[i] == y[1]
+                    && x[i]
+                        .as_i64()
+                        .zip(y[1].as_i64())
+                        .is_some_and(|(a, b)| a <= b);
+                x[i] != y[i] && !capped
+            };
+            x.is_null() != y.is_null() || x[0] != y[0] || changed(2) || changed(3)
+        })
+    {
+        return false;
+    }
+    let Some((a, b)) = old["containers"]
+        .as_array()
+        .zip(new["containers"].as_array())
+    else {
+        return false;
+    };
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            [
+                "name", "state", "stack", "image", "health", "ports", "group", "members",
+            ]
+            .iter()
+            .all(|&id| x[id] == y[id])
+        })
+}
+
 #[derive(Default)]
 pub(super) struct Sampling {
     last: Option<(i64, [u8; 32])>,
@@ -149,7 +188,14 @@ impl Recorder {
             }
             return;
         }
-        let (view, rows) = private(&f, &secret, revision);
+        let (mut view, rows) = private(&f, &secret, revision);
+        view["_line"] = ctx
+            .cache_get(CACHE)
+            .filter(|old| {
+                old["expires"].as_i64().is_some_and(|end| now < end) && same_series(old, &view)
+            })
+            .and_then(|old| old.get("_line").cloned())
+            .unwrap_or_else(|| view["cohort"].clone());
         self.docker.last = Some((f.at, revision));
         ctx.cache_put(CACHE, view, (FRESH + 1 - (now - f.at)) as u64);
         if self.next.get("services").is_some_and(|t| f.at < *t) {
@@ -185,6 +231,31 @@ pub(crate) mod tests {
                  "io_age":120,"age":200,"read":100.,"write":20.}]));
         }
         serde_json::from_value(json!({"version":1,"at":at,"revision":format!("{at:032x}"),"running":2,"total":2,"rows":rows})).unwrap()
+    }
+
+    #[test]
+    fn containers_only_reuse_pages_across_compatible_series() {
+        let f = sample(1000);
+        let original = private(&f, "clé de banc", [4; 32]).0;
+        let mut rolling = original.clone();
+        rolling["_scope"][0][1] = json!(825);
+        rolling["_scope"][0][2] = json!(825);
+        assert!(same_series(&original, &rolling));
+        rolling["_scope"][0][2] = json!(826);
+        assert!(!same_series(&original, &rolling));
+        let valid = |alter: &dyn Fn(&mut Frame)| {
+            let mut updated = f.clone();
+            alter(&mut updated);
+            same_series(&original, &private(&updated, "clé de banc", [5; 32]).0)
+        };
+        assert!(valid(&|f| f.rows[0].1.as_mut().unwrap().memory = Some(0)));
+        assert!(!valid(&|f| f.rows.swap(0, 1)));
+        assert!(!valid(
+            &|f| f.rows[0].1.as_mut().unwrap().network_age = Some(0)
+        ));
+        assert!(!valid(&|f| f.rows[0].1.as_mut().unwrap().io_age = Some(0)));
+        assert!(!valid(&|f| f.rows[1].1.as_mut().unwrap().owner = 2));
+        assert!(!valid(&|f| f.rows[1].0.stack = Some("nouvelle".into())));
     }
 
     #[test]

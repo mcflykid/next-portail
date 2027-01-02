@@ -1232,8 +1232,14 @@ function install(){
       const sections=['ram','storage','network'];
       if(cpu.raid_declare)sections.push('raid');
       if(cpu.docker)sections.push('docker');
+      let rotated=false;
       await Promise.all(sections.map(async key=>{
-        views[key]=await reader.view(key);
+        try{views[key]=await reader.view(key);}
+        catch(error){
+          if(key!=='docker'||error.status!==412)throw error;
+          rotated=true;
+          views.docker={raid_declare:cpu.raid_declare,docker:cpu.docker};
+        }
       }));
       if(reader!==current||!recheck())return;
       const all=Object.values(views);
@@ -1245,8 +1251,9 @@ function install(){
         else if(snapshot.count)views.docker.snapshot=snapshot;
       }
       const available=Object.values(views).some(v=>v.at);
-      status.textContent=available?'':'Mesures actuelles indisponibles.';
-      refresh.hidden=available;
+      status.textContent=rotated?'Relevé périmé. Actualisez pour vérifier la disponibilité.':
+        available?'':'Mesures actuelles indisponibles.';
+      refresh.hidden=available&&!rotated;
       // Les capteurs, le RAID et Docker ne suivent pas la même cadence.
       // Seule l’expiration de la session efface toute la vue privée.
       const diskView=views.raid||views.storage;

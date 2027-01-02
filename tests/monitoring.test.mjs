@@ -734,6 +734,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const batches=[];
   let scenario='',late,held;
   globalThis.fetch=async (url,options)=>{
+    if(url.endsWith('/docker')&&scenario==='inventaire')return {status:412};
     if(url.endsWith('/docker'))return {status:200,json:async()=>({
       at:200,now:200,expires:scenario==='expire'?undefined:231,docker:true,raid_declare:true,cohort,
       values:{total:scenario==='partiel'?4:3},containers:roster.map((item,i)=>({
@@ -812,6 +813,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(selectedCpu(),undefined);
   assert.equal(traffic(),undefined);
   assert.ok(elPlot(card('used')).children.length);
+  await measure('inventaire');
+  assert.equal(dom.monitor.hidden,false,'La rotation Docker préserve les mesures indépendantes');
+  assert.ok(elPlot(card('used')).children.length);
+  assert.equal(batches.length,0);
+  assert.equal(dom.refresh.hidden,false);
   await measure('session');
   assert.equal(dom.monitor.hidden,true);
   globalThis.fetch=direct;
