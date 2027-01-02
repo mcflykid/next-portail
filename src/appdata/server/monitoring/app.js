@@ -736,7 +736,14 @@ function filters(data){
     };
     const field=search(strip,'Filtrer par conteneur');
     field.oninput=()=>{query=field.value;update();};
-    bindings.push(()=>{
+    bindings.push(expired=>{
+      if(expired){
+        button.disabled=field.disabled=true;
+        button.onclick=field.oninput=null;
+        panel.replaceChildren();
+        checks.length=0;
+        spec.items=[];
+      }
       if(field.value!==query)field.value=query;
       for(const {box,name} of checks)box.checked=selected.has(name);
       button.textContent=selected.size===1?[...selected][0]:selected.size?selected.size+' piles':'Toutes les piles';
@@ -755,7 +762,15 @@ function filters(data){
       button.focus({preventScroll:true});
     }else if(!group.contains(event.target))toggle(false);
   }
-  return {bind,dismiss};
+  // Les noms des piles viennent du même inventaire privé que les lignes.
+  function expire(){
+    opened?.toggle(false);
+    stacks.length=0;
+    selected.clear();
+    query='';
+    for(const refresh of bindings.splice(0))refresh(true);
+  }
+  return {bind,dismiss,expire};
 }
 function install(){
   const monitor=byId('monitor'),status=byId('status'),period=byId('period'),refresh=byId('refresh');
@@ -804,6 +819,7 @@ function install(){
     const ids=docker?['container-columns','inventory-rows','coverage','page']:['drive-columns','drives'];
     for(const id of ids)byId(id).replaceChildren();
     if(docker){
+      selectors?.expire();
       byId('pagination').hidden=true;
       byId('size').onchange=byId('first').onclick=byId('previous').onclick=byId('next').onclick=byId('last').onclick=null;
     }

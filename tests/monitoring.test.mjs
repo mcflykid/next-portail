@@ -205,7 +205,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
-       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',health:null},{name:'autre',health:false}]}};
+       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
   await tick();
@@ -414,6 +414,17 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   // ni le panneau d’un disque qui a été contrôlé indépendamment.
   Object.assign(deadlines,{cpu:204,docker:212,raid:218});
   await dom.refresh.onclick();await tick();
+  const dockerControls=()=>['docker_cpu','docker_memory','docker_disk','docker_network'].map(id=>{
+    const strip=card(id).firstElementChild.children[1];
+    const [button,panel]=strip.firstElementChild.children;
+    return {button,panel,field:strip.children[1]};
+  });
+  const first=dockerControls()[0];
+  const check=first.panel.querySelectorAll('label')[0].firstElementChild;
+  check.checked=true;
+  check.onchange();
+  first.field.value='unité';
+  first.field.oninput();
   dom.drives.children[1].onclick();
   const prior=calls.length;
   t.mock.timers.tick(5000);
@@ -421,10 +432,21 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.refresh.hidden,false);
   assert.equal(rows.children.length,2,'Inventaire plus récent que les capteurs');
   assert.equal(dom.detail.open,true,'Échéance SMART indépendante des capteurs');
+  for(const {button,field} of dockerControls()){
+    assert.equal(button.textContent,'pile-locale');
+    assert.equal(field.value,'unité');
+  }
   t.mock.timers.tick(8000);
   assert.equal(dom.containers.hidden,true);
   assert.equal(rows.children.length,0);
   assert.equal(dom.detail.open,true,'Échéance SMART indépendante de Docker');
+  for(const {button,panel,field} of dockerControls()){
+    assert.equal(button.textContent,'Toutes les piles');
+    assert.equal(panel.querySelectorAll('label').length,0);
+    assert.equal(button['aria-expanded'],'false');
+    assert.equal(field.value,'');
+    assert.ok(button.disabled&&field.disabled);
+  }
   t.mock.timers.tick(6000);
   assert.equal(dom.inventory.hidden,true);
   assert.equal(dom.drives.children.length,0);
@@ -432,6 +454,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(calls.length,prior,'Aucune relecture automatique');
   Object.assign(deadlines,{raid:204,docker:210});
   await dom.refresh.onclick();await tick();
+  for(const {button,panel,field} of dockerControls()){
+    assert.ok(!button.disabled&&!field.disabled);
+    assert.equal(panel.querySelectorAll('label').length,1);
+  }
   rows.children[0].onclick();
   t.mock.timers.tick(5000);
   assert.equal(dom.drives.children.length,0);
