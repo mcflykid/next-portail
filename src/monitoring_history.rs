@@ -264,6 +264,24 @@ impl History {
         if let Some(id) = &self.1 {
             id.check()?;
         }
+        // Les minutes couvrent au plus 48 h plus l’heure courante. Sur les
+        // longues périodes, vérifier la 4 097e ligne dans les index avant de
+        // construire un vecteur détaillé qui serait aussitôt écarté.
+        const MAX_RAW: i64 = (RAW_WINDOW + HOUR) / MIN_INTERVAL;
+        if end - start > (MAX_ROWS as i64 - MAX_RAW) * HOUR
+            && self.0.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM points WHERE series = ?1 AND ts >= ?2 AND ts < ?3
+                    UNION ALL
+                    SELECT 1 FROM hours WHERE series = ?1 AND ts >= ?2 AND ts <= ?3 - 3600
+                    LIMIT 1 OFFSET ?4)",
+                params![series, start, end, MAX_ROWS as i64],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return self.query_points(series, start, end, true);
+        }
+        // Un autre cycle a pu écrire depuis le test, ou l’entretien être retardé.
         let points = self.query_points(series, start, end, false)?;
         if points.len() <= MAX_ROWS {
             return Ok(points);
@@ -550,6 +568,13 @@ mod tests {
             history.query_points("cpu", BASE, end, false).unwrap().len(),
             MAX_ROWS + 1
         );
+        let boundary = BASE + 116 * HOUR;
+        let exact = history.read("cpu", now, boundary, end).unwrap();
+        assert_eq!(exact.len(), MAX_ROWS);
+        assert_eq!(exact.last().unwrap().width, 0);
+        let overflow = history.read("cpu", now, boundary - HOUR, end).unwrap();
+        assert_eq!(overflow.len(), 1439 - 115);
+        assert!(overflow.iter().all(|p| p.width > 0));
         let points = history.read("cpu", now, BASE - 16, end).unwrap();
         assert_eq!(points.len(), 1439);
         let last = points.last().unwrap();
