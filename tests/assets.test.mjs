@@ -90,18 +90,20 @@ test('seuls les quatre boîtiers du carrousel sont admis, intacts et sans métad
   assert.notEqual(checkInventory().status,0);
 });
 
-test('les trois matières en image sont prêtes et ne permettent aucun autre PNG du fond',t=>{
+test('les trois matières et les quatre reliefs sont les seuls PNG du fond',t=>{
   const {root,checkInventory}=inventory(t);
   const dir=path.join(root,'site/portal');
   const list=path.join(root,'.dockerignore');
   const manifest=fs.readFileSync(list,'utf8');
-  for(const name of ['metal-brosse.png','metal-texture.png','carbone.png']) {
+  for(const name of ['metal-brosse.png','metal-texture.png','carbone.png',
+    'relief-bleu.png','relief-jaune.png','relief-rouge.png','relief-vert.png']) {
     const file=path.join(dir,name);
     const bytes=fs.readFileSync(file);
     assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     assert(bytes.length<=65536);
-    assert.equal(bytes.readUInt32BE(16),352,'largeur des quatre échantillons');
-    assert.equal(bytes.readUInt32BE(20),352,'hauteur des quatre échantillons');
+    const relief=name.startsWith('relief-');
+    assert.equal(bytes.readUInt32BE(16),relief?256:352,'largeur '+name);
+    assert.equal(bytes.readUInt32BE(20),relief?792:352,'hauteur '+name);
     fs.writeFileSync(file,'invalide');
     assert.notEqual(checkInventory().status,0,'texture altérée');
     fs.writeFileSync(file,bytes);

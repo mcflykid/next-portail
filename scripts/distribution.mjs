@@ -16,9 +16,13 @@ export const probeNotice = Object.freeze({
   sha256:'817ba7894f359af1c807f61928ef921ae4cfe19feef0a80110dc8a665bb362b3',
 });
 export const probePackages = '615d0a0eb8f7cb9fb6c44ce197a4f8581d2bbef6cc9e276030adff31c8986c44';
-// Liste fermée des quatre boîtiers et des deux collections intégrées.
+// Liste fermée des reliefs, des boîtiers et des deux collections intégrées.
 // Aucun fichier des thèmes privés ou du dossier de données n’est distribuable.
 export const artworkDigests = Object.freeze({
+  'site/portal/relief-bleu.png':'459c740b51e28a581d3e418c9b0995ff7074c9a2f558e71ab8c2b51a14fbb269',
+  'site/portal/relief-jaune.png':'89f4e95248c06d120b5fd1da286b90ddde22bced0cdf4c2ce64755f181286827',
+  'site/portal/relief-rouge.png':'b417409a23185d7af7a030654aec87c60708ea51affdabe5c4027cc89c674b17',
+  'site/portal/relief-vert.png':'ab5acab28cd10744ca0042bc0ba1c0ab62af2083df32e42d54d4cb28def5836d',
   'site/portal/boitier-bluray.webp':'bb05d1e35e85df8acdbfc42557a5781f72b69ec51d304278a7000caac9036e0f',
   'site/portal/boitier-cd.webp':'a48685785038bcf746985e8f773c37c3c316e5c1d2d0ce81bf39a6e6fc697963',
   'site/portal/boitier-dvd.webp':'abc1077a85ce7c95d22b452d42dd512de8db72cd63ab7133a01c9592bd0a5469',

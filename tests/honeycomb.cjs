@@ -908,28 +908,28 @@ async function appearance(browser) {
     assert.equal(await page.evaluate(signature),'ok');
     await visit('fixe');
     await native('fixe','plastique');
-    const surface=layer.locator('canvas[data-renderer]:not([hidden])');
+    const surface=layer.locator('canvas[data-renderer=texture2d]:not([hidden])');
     await surface.waitFor();
-    // Les animations WebGL ne figurent pas dans Element.getAnimations().
+    assert.equal(await layer.locator('canvas').count(),1);
     // Attendre la fin de l'entrée avant de compter les dessins à géométrie fixe.
     await page.evaluate(async()=>{
       await Promise.allSettled(document.querySelector('nav').getAnimations()
         .filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
     });
-    if(await surface.getAttribute('data-renderer')==='webgl') {
-      const idle=await surface.evaluate(async canvas=>{
-        const gl=canvas.getContext('webgl2'),draw=gl.drawArraysInstanced;
-        let calls=0;
-        gl.drawArraysInstanced=function(...args){calls++;return draw.apply(this,args)};
-        try {await new Promise(r=>setTimeout(r,200));return calls}
-        finally {delete gl.drawArraysInstanced}
-      });
-      assert.equal(idle,0,'Le mode Fixe reste au repos sans survol');
-    }
+    const idle=await surface.evaluate(async canvas=>{
+      const view=canvas.getContext('2d'),draw=view.drawImage;
+      let calls=0;
+      view.drawImage=function(...args){calls++;return draw.apply(this,args)};
+      try {await new Promise(r=>setTimeout(r,200));return calls}
+      finally {delete view.drawImage}
+    });
+    assert.equal(idle,0,'Le mode Fixe reste au repos sans survol');
     await page.emulateMedia({reducedMotion:'reduce'});
     await layer.locator('canvas[data-renderer=canvas]:not([hidden])').waitFor();
     await badge();
     await page.emulateMedia({reducedMotion:'no-preference'});
+    await surface.waitFor();
+    assert.equal(await layer.locator('canvas').count(),1);
     await badge('running');
     await page.evaluate(signatureMotion);
     const inks=await page.locator('#proprietaire').evaluate(group=>[

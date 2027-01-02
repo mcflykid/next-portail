@@ -350,7 +350,7 @@ Pour la 0.5.0, lancer `node --test tests/identite-lumiere.test.mjs tests/ressour
 
 Sur Chromium et WebKit, vérifier depuis l’accueil les 37 positions, les deux cadrans pointillés à un pixel physique du centre au plus et les quatre décors de la démo complète, l’absence de collision sur téléphone, la lisibilité et l’alignement sur le motif, y compris derrière une photo. Couvrir les variantes neutre, personnalisée, PNG introuvable et signature activée. Échantillonner les 90 secondes de vol dans la découpe. Vérifier que la petite abeille passe derrière l’emblème et les lettres. Contrôler les pauses, le retour du focus, le mouvement réduit et le réglage sans animation.
 
-Comparer à réglages constants avant et après sauvegarde. Contrôler les appels de dessin WebGL au repos en mode Fixe, au survol puis en mode animé. Vérifier le repli Canvas si le contexte est absent ou perdu, la navigation et la signature en l’absence du module lumineux. Distinguer les avertissements de capture du coût graphique. La cadence réelle et le matériel mobile relèvent du diagnostic sur banc.
+Comparer à réglages constants avant et après sauvegarde. Contrôler les appels de dessin Canvas 2D au repos en mode Fixe, au survol puis en mode animé. Vérifier qu’une seule surface reste alignée sur la grille et redevient statique en mouvement réduit ou sans texture valide. En cas de perte du contexte ou d’absence du module lumineux, vérifier le fond natif, la navigation et la signature. La cadence réelle et le matériel mobile relèvent du diagnostic sur banc.
 
 ## Survol, prévisions et historique
 

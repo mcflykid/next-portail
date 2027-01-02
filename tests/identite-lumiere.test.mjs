@@ -16,21 +16,27 @@ test('matières et quatre lueurs existantes, intensités fixes sans entrée de r
     apparence('espace',{glow:'jaune',material:'plastique'}));
   const code=readFileSync('site/portal/lumiere.js','utf8');
   assert.doesNotMatch(code,/shaft\(|\.volume\b|\.metal\b|\.clock\b|location\.|localStorage/);
-  assert.match(code,/drawArraysInstanced/);
+  assert.match(code,/getContext\('2d'\)/);
 });
 
 test('la plaque éclairée et le logo suivent la géométrie dans la même image, même en pause',t=>{
   const events=new EventTarget(), frames=new Map(),layers=[];
   let next=0,panel=false;
-  const host={dataset:{mode:'circuit'},append:n=>layers.push(n)};
+  let reduced=true;
+  const contexts=new Set(), sources=[];
+  class Texture {
+    set src(url){sources.push(url);this.complete=true;this.naturalWidth=256;this.naturalHeight=792}
+  }
+  const host={dataset:{mode:'fixe',glow:'rouge'},append:n=>layers.push(n)};
   const surfaces={},logo={style:{},toggleAttribute(){}};
   const paint={setTransform(){},clearRect(){},translate(){},scale(){},stroke(){},drawImage(){},
+    createImageData(w,h){return {data:new Uint8ClampedArray(4*w*h)}},putImageData(){},
     createRadialGradient(){return {addColorStop(){}}},fillRect(){surfaces.width=globalThis.innerWidth}};
   const mesh={getCTM:()=>({a:1,d:1,e:0,f:0}),childElementCount:1,
     children:[{getAttribute:()=>'#plate-grain-0',x:{baseVal:{value:100}},y:{baseVal:{value:100}}}]};
   const dom=Object.assign(new EventTarget(),{
     hidden:false,body:{hasAttribute:()=>false},documentElement:{dataset:{}},
-    getElementById:()=>host,createElement:()=>({dataset:{},style:{},setAttribute(){},getContext:()=>paint}),
+    getElementById:()=>host,createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},getContext:kind=>{contexts.add(kind);return paint}}),
     querySelectorAll:()=>[],
     querySelector:selector=>{
       if(selector==='#signature')return logo;
@@ -42,9 +48,9 @@ test('la plaque éclairée et le logo suivent la géométrie dans la même image
       return {getBoundingClientRect:()=>({x:0,y:0,width:80,height:80})};
     }
   });
-  const globals={document:dom,innerWidth:700,innerHeight:500,Path2D:class{},
+  const globals={document:dom,Image:Texture,innerWidth:700,innerHeight:500,Path2D:class{},
     MutationObserver:class{observe(){}},addEventListener:events.addEventListener.bind(events),
-    matchMedia:query=>({matches:query.includes('reduce'),addEventListener(){}}),
+    matchMedia:query=>({get matches(){return reduced&&query.includes('reduce')},addEventListener(){}}),
     requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)};
   const saved=Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis,globals);
@@ -67,6 +73,16 @@ test('la plaque éclairée et le logo suivent la géométrie dans la même image
     assert.equal(layers.length,1);
     assert.equal(frames.size,0);
   }
+  assert.deepEqual(sources,[], 'aucun chargement en mouvement réduit');
+  reduced=false;
+  for(const name of ['rouge','rouge','constructor']){
+    host.dataset.glow=name;
+    events.dispatchEvent(new Event('portal-geometry'));
+    assert.equal(frames.size,0, 'Fixe au repos');
+  }
+  assert.deepEqual(sources,['/portal/relief-rouge.png','/portal/relief-jaune.png']);
+  assert.deepEqual([...contexts],['2d']);
+  assert.equal(layers.length,1, 'une surface pour tous les modes');
 });
 
 test('aucune source arbitraire et aucune animation implicite pour une image personnelle',async()=>{

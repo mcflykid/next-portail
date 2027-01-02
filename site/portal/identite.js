@@ -96,7 +96,7 @@ export function identite(brand){
     document.head.append(style);
     show('maison','NEXT PORTAIL');
   }
-  // Le placement ne dépend ni du chargement des effets ni du lecteur WebGL.
+  // Le placement reste indépendant du chargement des effets.
   function align(){
     if(!document.hidden)position(logo);
   }

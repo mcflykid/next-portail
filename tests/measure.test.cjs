@@ -4,21 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
 const {createHash} = require('node:crypto');
-const {prepare, quantile, cls, differences, summarize, provenance, measurement, phases, defects, driverReadback} = require('./measure.cjs');
+const {prepare, quantile, cls, differences, summarize, provenance, measurement, phases, defects} = require('./measure.cjs');
 const {assessHold, clickTarget, coldSummary} = require('./early-close.cjs');
-
-test('seul le message natif ReadPixels de Chromium passe en diagnostic de rendu',()=>{
-  const text='[.WebGL-0x1234abc]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels';
-  const warning={type:()=>'warning',text:()=>text,args:()=>[],location:()=>({lineNumber:0})};
-  assert.equal(driverReadback('chromium',warning),true);
-  assert.equal(driverReadback('chromium',{...warning,text:()=>text+' (this message will no longer repeat)'}),true);
-  assert.equal(driverReadback('webkit',warning),false);
-  for(const other of [{type:()=>'error'},{args:()=>[text]},{location:()=>({lineNumber:1})},
-    {text:()=>text+' autre alerte'},{text:()=>text.replace('ReadPixels','WebGL context lost')},
-    {text:()=>text.replace('Performance','Security')},{text:()=>text.replace('0x1234abc','identifiant')}]) {
-    assert.equal(driverReadback('chromium',{...warning,...other}),false);
-  }
-});
 
 function sandbox(t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'next-portal-measure-'));

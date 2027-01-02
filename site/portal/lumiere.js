@@ -62,192 +62,132 @@ function drawCanvas(canvas,s) {
   }
   c.globalAlpha=1;c.globalCompositeOperation='source-over';
 }
-const common=`#version 300 es
-precision highp float;
-uniform vec2 size,center;
-uniform vec3 light,shade;
-uniform float span,stepPx,gain;
-`;
-const quad=`vec2 corner(){return vec2((gl_VertexID&1)==0?-1.:1.,gl_VertexID<2?-1.:1.);}`;
-function webgl(canvas){
-  const g=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:false,stencil:false,powerPreference:'low-power',premultipliedAlpha:true});
-  if(!g)return null;
-  function program(vertex,fragment){
-    const p=g.createProgram();
-    function attach(type,src){
-      const o=g.createShader(type);g.shaderSource(o,common+src);g.compileShader(o);
-      if(!g.getShaderParameter(o,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(o));
-      g.attachShader(p,o);g.deleteShader(o);
+// Une texture locale par couleur, avec rainures, biseaux, masque du survol
+// et particule. Conserver une plaque statique pour les seuls pixels à rétablir.
+function surface2D(canvas) {
+  const view=canvas.getContext('2d');
+  if(!view)throw Error('Contexte Canvas 2D indisponible');
+  const layer=document.createElement('canvas'),wash=document.createElement('canvas');
+  const still=layer.getContext('2d'), tint=wash.getContext('2d');
+  let sheet, dust=[], oldHalo, dirty=[], cacheKey, hover, moved;
+  const clip=x=>Math.min(1,Math.max(0,x));
+  const ease=x=>x*x*(3-2*x);
+  function field(s) {
+    // Carte basse fréquence. Aucun accès aux pixels des widgets.
+    const {w,h,cx,cy,radius:R,light:L,shade:S,gain}=s;
+    const W=wash.width=Math.ceil(w/12),H=wash.height=Math.ceil(h/12);
+    const image=tint.createImageData(W,H),v=image.data;
+    const edge=[.008*255,.015*255,.029*255];
+    for(let j=0;j<H;j++)for(let i=0;i<W;i++){
+      const x=(i+.5)*w/W-cx,y=(j+.5)*h/H-cy;
+      const r=Math.sqrt(x*x+y*y)/R;
+      const darkness=gain*.58*ease(clip((Math.sqrt(x*x/(w*w)+y*y/(h*h))*1.46-.22)/.78));
+      const vignetting=ease(clip((r-.62)/.72)), glow=gain*.044*Math.exp(-3.2*r*r);
+      const alpha=darkness+glow*(1-darkness),k=(j*W+i)*4;
+      for(let d=0;d<3;d++)v[k+d]=((S[d]+(edge[d]-S[d])*vignetting)*darkness+L[d]*glow)/alpha;
+      v[k+3]=255*alpha;
     }
-    attach(g.VERTEX_SHADER,quad+vertex);attach(g.FRAGMENT_SHADER,'out vec4 color;\n'+fragment);
-    g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));
-    const loc=Object.fromEntries(['size','center','light','shade','span','stepPx','gain'].map(n=>[n,g.getUniformLocation(p,n)]));
-    return s=>{
-      g.useProgram(p);
-      g.uniform2f(loc.size,s.w,s.h);g.uniform2f(loc.center,s.cx,s.cy);
-      for(const name of ['light','shade'])g.uniform3fv(loc[name],s[name].map(v=>v/255));
-      for(const [k,v] of Object.entries({span:s.radius,stepPx:s.step,gain:s.gain}))g.uniform1f(loc[k],v);
-    };
+    tint.putImageData(image,0,0);
+    still.drawImage(wash,0,0,layer.width,layer.height);
   }
-  const field=program(`out vec2 pos;
-  void main(){vec2 q=corner();pos=(q+1.)*.5*size;gl_Position=vec4(q.x,-q.y,0.,1.);}`,
-  `in vec2 pos;
-  void main(){
-    vec2 p=(pos-center)/span;
-    float r=length(p);
-    float dark=gain*.58*smoothstep(.22,1.,length((pos-center)/size)*1.46);
-    vec3 tint=mix(shade,vec3(.008,.015,.029),smoothstep(.62,1.34,r));
-    float glow=gain*.044*exp(-3.2*r*r);
-    color=vec4(tint*dark+light*glow,dark+glow*(1.-dark));
-  }`);
-  const grooves=program(`layout(location=0) in vec3 cell;
-  out vec2 local;out float power;
-  void main(){local=corner()*.78;power=cell.z;
-    vec2 q=(cell.xy+local*stepPx)/size*2.-1.;gl_Position=vec4(q.x,-q.y,0.,1.);}`,
-  `in vec2 local;in float power;
-  void main(){
-    vec2 a=abs(local);
-    float dist=abs(max(a.x,dot(a,vec2(.5,.8660254)))-.478);
-    float d=dist*dist;
-    float value=(.145*exp(-d*690.)+.083*exp(-d*125.)+.019*exp(-d*32.))*power*gain;
-    color=vec4(light*value,value);
-  }`);
-  const buffer=g.createBuffer();
-  g.bindBuffer(g.ARRAY_BUFFER,buffer);g.vertexAttribPointer(0,3,g.FLOAT,false,0,0);
-  g.disable(g.DEPTH_TEST);g.disable(g.DITHER);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA);
-  function paint(s){
-    if(g.isContextLost())throw Error('Contexte perdu');
-    g.viewport(0,0,canvas.width,canvas.height);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);
-    g.disableVertexAttribArray(0);g.vertexAttribDivisor(0,0);
-    field(s);g.drawArrays(g.TRIANGLE_STRIP,0,4);
-    grooves(s);
-    g.bindBuffer(g.ARRAY_BUFFER,buffer);g.bufferData(g.ARRAY_BUFFER,s.cells,g.DYNAMIC_DRAW);
-    g.enableVertexAttribArray(0);g.vertexAttribDivisor(0,1);
-    g.drawArraysInstanced(g.TRIANGLE_STRIP,0,4,s.cells.length/3);
-  }
-  return {paint,g};
-}
-
-// La première passe est mise en cache. Seule la surface est animée.
-function surface(base){
-  const gl=base.g;
-  const program=gl.createProgram();
-  function shader(kind,source){
-    const sh=gl.createShader(kind);
-    gl.shaderSource(sh,'#version 300 es\nprecision highp float;\n'+source);
-    gl.compileShader(sh);
-    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
-    gl.attachShader(program,sh);gl.deleteShader(sh);
-  }
-  shader(gl.VERTEX_SHADER,`
-  layout(location=0) in vec3 cell;
-  uniform vec2 size;
-  uniform float pitch,time;
-  out vec2 local,world;
-  flat out vec2 point;
-  flat out float flicker;
-  void main(){
-    vec2 quad=vec2((gl_VertexID&1)==0?-1.:1.,gl_VertexID<2?-1.:1.);
-    local=quad*.67;
-    world=cell.xy+local*pitch;
-    vec2 q=world/size*2.-1.;
-    gl_Position=vec4(q.x,-q.y,0.,1.);
-    float seed=fract(float(gl_InstanceID+1)*.61803399);
-    float t=time*(.17+.18*seed)+seed*48.1;
-    // Un seul côté par cellule pour éviter les doublons sur une rainure commune.
-    point=vec2(.489,.197*sin(t));
-    flicker=seed>.78?(.28+.72*pow(.5+.5*cos(t*2.7),3.)):0.;
-  }`);
-  shader(gl.FRAGMENT_SHADER,`
-  in vec2 local,world;
-  flat in vec2 point;
-  flat in float flicker;
-  uniform float pitch,hover;
-  uniform vec3 light,mouse;
-  uniform vec2 levels;
-  out vec4 color;
-  float hex(vec2 v){
-    // Même apothème et même congé que la plaque SVG, en fractions de pas.
-    vec2 p=abs(v.yx);
-    const vec2 k=vec2(-.8660254,.5);
-    p-=2.*min(dot(p,k),0.)*k;
-    p-=vec2(clamp(p.x,-.2052,.2052),.35545);
-    return length(p)*sign(p.y)-.1;
-  }
-  float bell(float v){return exp(-v*v);}
-  void main(){
-    float d=hex(local);
-
-    float inside=1.-smoothstep(-.032,-.002,d);
-    vec3 pearl=mix(vec3(.77,.87,1.),light,.16);
-    float white=0.,shadow=0.,gold=0.;
-    if(levels.x>0.&&abs(d)<.09){
-      vec2 n=normalize(vec2(hex(local+vec2(.002,0))-d,hex(local+vec2(0,.002))-d)+vec2(1e-6));
-      float side=dot(n,vec2(-.478,-.878));
-      // Lèvre biseautée, revers sombre et occlusion du joint.
-      white+=levels.x*(.045+.32*max(0.,side))*bell((d+.013)/.010);
-      shadow+=levels.x*((.14+.43*max(0.,-side))*bell((d+.012)/.018)+.19*bell((d-.004)/.009));
-      gold+=levels.x*.062*bell((d+.036)/.028);
-    }
-    if(mouse.z>0.&&hover>0.){
-      vec2 q=(world-mouse.xy)/pitch;
-      float halo=hover*mouse.z*exp(-dot(q,q)*1.8);
-      gold+=halo*(.48*bell((d-.022)/.043)+.087*inside);
-      white+=halo*.12*inside*bell((local.y+.19*local.x+.17)*6.);
-    }
-    if(flicker>0.&&levels.y>0.&&local.x>.38&&abs(local.y)<.31){
-      float px=length(local-point)*pitch;
-      float alpha=flicker*levels.y;
-      white+=alpha*.99*bell(px/1.26);
-      gold+=alpha*(.54*bell(px/2.5)+.19*bell(px/5.6));
-    }
-    float alpha=min(.92,shadow+white+gold);
-    color=vec4(min(vec3(alpha),pearl*white+light*gold),alpha);
-  }`);
-  gl.linkProgram(program);
-  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
-  const names=['size','pitch','time','levels','hover','mouse','light'];
-  const u=Object.fromEntries(names.map(k=>[k,gl.getUniformLocation(program,k)]));
-  const vao=gl.createVertexArray(),instances=gl.createBuffer();
-  gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,instances);
-  gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(0,1);gl.enableVertexAttribArray(0);
-  gl.bindVertexArray(null);
-  const buffer=gl.createFramebuffer(),color=gl.createRenderbuffer();
-  let width=0,height=0,count=0;
-  function prepare(s){
-    const c=gl.canvas;
-    gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
-    try{
-      if(width!==c.width||height!==c.height){
-        width=c.width;height=c.height;
-        gl.bindRenderbuffer(gl.RENDERBUFFER,color);
-        gl.renderbufferStorage(gl.RENDERBUFFER,gl.RGBA8,width,height);
-        gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,color);
-        if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Mémoire de plaque insuffisante');
+  function prepare(s,source){
+    const {cells,step,scale}=s;
+    const W=canvas.width,H=canvas.height,P=step*scale,n=P*1.56;
+    const signature=[W,H,s.w,s.h,s.cx,s.cy,step,cells.length,cells[0],cells[1],s.light,s.shade,s.gain,s.bevel].join();
+    if(cacheKey!==signature || sheet!==source){
+      sheet=source;
+      if(layer.width!==W||layer.height!==H){layer.width=W;layer.height=H}
+      else still.clearRect(0,0,W,H);
+      still.globalAlpha=1;
+      field(s);
+      dust=[];
+      for(let i=0;i<cells.length;i+=3){
+        const x=cells[i]*scale,y=cells[i+1]*scale;
+        still.globalAlpha=s.gain*cells[i+2];
+        still.drawImage(sheet,0,0,256,256,x-n/2,y-n/2,n,n);
+        const seed=((i/3+1)*.61803399)%1;
+        if(seed>.78)dust.push([x+.489*P,y,seed]);
       }
-      base.paint(s);
-    }finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null)}
-    gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,instances);
-    gl.bufferData(gl.ARRAY_BUFFER,s.cells,gl.STATIC_DRAW);count=s.cells.length/3;gl.bindVertexArray(null);
-    gl.useProgram(program);
-    gl.uniform2f(u.size,s.w,s.h);gl.uniform1f(u.pitch,s.step);
-    gl.uniform3fv(u.light,s.light.map(v=>v/255));
+      still.globalAlpha=s.bevel;
+      for(let i=0;i<cells.length;i+=3)still.drawImage(sheet,0,256,256,256,cells[i]*scale-n/2,cells[i+1]*scale-n/2,n,n);
+      cacheKey=signature;
+    }
+    view.setTransform(1,0,0,1,0,0);
+    view.globalAlpha=1;
+    view.clearRect(0,0,W,H);
+    view.drawImage(layer,0,0);
+    dirty=[];oldHalo=undefined;moved=undefined;
+  }
+  function halo(s,point){
+    const {scale,step,cells}=s, P=step*scale;
+    const x=point[0]*scale,y=point[1]*scale;
+    if(moved?.[0]===x&&moved[1]===y)return;
+    const n=P*1.56,r=Math.ceil(P*2),size=r*2;
+    hover??=document.createElement('canvas');
+    const g=hover.getContext('2d');
+    if(hover.width!==size)hover.width=hover.height=size;
+    g.clearRect(0,0,size,size);
+    for(let i=0;i<cells.length;i+=3){
+      const dx=cells[i]*scale-x,dy=cells[i+1]*scale-y;
+      if(Math.abs(dx)>r+n/2||Math.abs(dy)>r+n/2)continue;
+      g.drawImage(sheet,0,512,256,256,r+dx-n/2,r+dy-n/2,n,n);
+    }
+    const mask=g.createRadialGradient(r,r,0,r,r,r);
+    for(let i=0;i<=12;i++)mask.addColorStop(i/12,'rgba(0,0,0,'+Math.exp(-1.8*(i/6)**2)+')');
+    g.globalCompositeOperation='destination-in';
+    g.fillStyle=mask;g.fillRect(0,0,size,size);
+    g.globalCompositeOperation='source-over';
+    moved=[x,y];
   }
   function draw(s,seconds,mouse){
-    if(gl.isContextLost())return;
-    // Commencer explicitement la nouvelle image avant la copie. Le navigateur
-    // peut effacer le tampon de présentation après la composition précédente.
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,buffer);
-    gl.blitFramebuffer(0,0,width,height,0,0,width,height,gl.COLOR_BUFFER_BIT,gl.NEAREST);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
-    gl.useProgram(program);gl.bindVertexArray(vao);
-    gl.uniform1f(u.time,seconds);
-    gl.uniform2f(u.levels,s.bevel,s.dust);
-    gl.uniform3fv(u.mouse,mouse);gl.uniform1f(u.hover,s.hover);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);gl.bindVertexArray(null);
+    const {scale,step}=s;
+    view.globalAlpha=1;
+    // Copier seulement les rectangles mobiles depuis le fond non animé.
+    if(oldHalo)dirty.push(oldHalo);
+    // Le mode copy efface également ce qui est hors de la source sur certains moteurs.
+    // Employer un découpage commun, puis rétablir le mode normal.
+    if(dirty.length){
+      view.save();view.beginPath();
+      for(const [x,y,size] of dirty)view.rect(x,y,size,size);
+      view.clip();
+      view.globalCompositeOperation='copy';
+      view.drawImage(layer,0,0);
+      view.restore();
+      dirty.length=0;
+    }
+    oldHalo=undefined;
+    if(mouse[2]>0 && s.hover){
+      halo(s,mouse);
+      const wh=hover.width,x=moved[0]-wh/2,y=moved[1]-wh/2;
+      view.globalAlpha=mouse[2]*s.hover;
+      view.drawImage(hover,x,y);
+      oldHalo=[Math.floor(x)-1,Math.floor(y)-1,wh+3];
+    }
+    const pitch=step*scale,r=12*scale,size=Math.ceil(r*2)+4;
+    for(const [cx,cy,seed] of dust){
+      const t=seconds*(.17+.18*seed)+seed*48.1;
+      const f=.28+.72*(.5+.5*Math.cos(t*2.7))**3;
+      const x=cx-r,y=cy+.197*pitch*Math.sin(t)-r;
+      view.globalAlpha=clip(f*s.dust);
+      view.drawImage(sheet,0,768,24,24,x,y,2*r,2*r);
+      dirty.push([Math.floor(x)-2,Math.floor(y)-2,size]);
+    }
+    view.globalAlpha=1;
   }
   return {prepare,draw};
+}
+function activeSheets() {
+  let key,image;
+  return (name,queue)=>{
+    if(!Object.hasOwn(palettes,name))name='jaune';
+    if(name!==key){
+      if(image)image.onload=null;
+      key=name;image=new Image();
+      image.onload=queue;
+      image.src='/portal/relief-'+name+'.png';
+    }
+    return image.complete && image.naturalWidth===256 && image.naturalHeight===792 ? image : null;
+  };
 }
 
 function attach(){
@@ -258,7 +198,8 @@ function attach(){
 }
 
 export function installer(getTheme){
-  let gpu,glCanvas,canvas,pass,scene,frame=0,timer=0,previous=0,seconds=0;
+  const sheet=activeSheets();
+  let canvas,pass,scene,frame=0,timer=0,previous=0,seconds=0;
   const point=new Float32Array(3),target=new Float32Array(3);
   const root=document.documentElement;
   const layer=document.getElementById('portal-backdrop');
@@ -295,36 +236,36 @@ export function installer(getTheme){
     if(document.hidden)return;
     const s=layout(apparence(getTheme(),layer.dataset));
     if(!s||contrast.matches||layer.dataset.mode==='image'){
-      if(glCanvas)glCanvas.hidden=true;
       if(canvas)canvas.hidden=true;
-      scene=null;
+      scene=pass=null;
       return;
     }
     scene=s;
-    if(!light()){
-      if(!glCanvas){
-        glCanvas=attach();glCanvas.dataset.renderer='webgl';
-        glCanvas.addEventListener('webglcontextlost',e=>{e.preventDefault();gpu=null;pass=null;queue()});
-        glCanvas.addEventListener('webglcontextrestored',()=>{gpu=undefined;pass=null;queue()});
-      }
-      try{
-        if(gpu===undefined)gpu=webgl(glCanvas);
-        if(gpu){
-          glCanvas.hidden=false;raster(glCanvas,s);
-          pass??=surface(gpu);pass.prepare(s);
-          if(canvas)canvas.hidden=true;
-          // Un dialogue ou l’édition suspend le mouvement, pas l’alignement.
-          if(blocked())pass.draw(s,layer.dataset.mode==='fixe'?0:seconds,point);
-          else tick(performance.now());
-          return;
-        }
-      }catch{gpu=null;pass=null}
+    if(!canvas){
+      canvas=attach();
+      canvas.addEventListener('contextlost',()=>{
+        stop();pass=null;canvas.hidden=true;
+      });
+      canvas.addEventListener('contextrestored',render);
     }
-    if(glCanvas)glCanvas.hidden=true;
-    try{
-      canvas??=attach();canvas.dataset.renderer='canvas';canvas.hidden=false;
-      raster(canvas,s);drawCanvas(canvas,s);
-    }catch{if(canvas)canvas.hidden=true}
+    canvas.hidden=false;
+    raster(canvas,s);
+    const texture=!light()&&sheet(layer.dataset.glow,render);
+    if(texture){
+      try{
+        pass??=surface2D(canvas);
+        pass.prepare(s,texture);
+        canvas.dataset.renderer='texture2d';
+        // Un dialogue ou l’édition suspend le mouvement, pas l’alignement.
+        if(blocked())pass.draw(s,layer.dataset.mode==='fixe'?0:seconds,point);
+        else tick(performance.now());
+        return;
+      }catch{pass=null}
+    }
+    // Même surface statique en mouvement réduit ou sans texture exploitable.
+    pass=null;
+    canvas.dataset.renderer='canvas';
+    try{drawCanvas(canvas,s)}catch{canvas.hidden=true}
   }
   function queue(){
     stop();
@@ -334,7 +275,7 @@ export function installer(getTheme){
     point.fill(0);target.fill(0);queue();
   }
   function wake(){
-    if(!timer&&!frame&&pass&&scene&&!glCanvas.hidden&&!blocked()&&!light()){
+    if(!timer&&!frame&&pass&&scene&&!canvas.hidden&&!blocked()&&!light()){
       frame=requestAnimationFrame(tick);
     }
   }
@@ -344,7 +285,7 @@ export function installer(getTheme){
     wake();
   }
   addEventListener('pointermove',event=>{
-    if(event.pointerType!=='mouse'||!pass||!scene||glCanvas.hidden||light()||blocked())return;
+    if(event.pointerType!=='mouse'||!pass||!scene||canvas.hidden||light()||blocked())return;
     if(!event.target.closest?.('nav [data-key]')){leave();return}
     if(!point[2]){point[0]=event.clientX;point[1]=event.clientY}
     target.set([event.clientX,event.clientY,1]);

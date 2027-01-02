@@ -13,6 +13,7 @@ const grid = [
   'accueil.js', 'backdrop.css', 'backdrop.js', 'cadrans.js', 'circuit.js', 'core.js',
   'grid.css', 'grid.js', 'grille.js', 'identite.js', 'lumiere.js', 'modules.js', 'natifs.js', 'onde.js',
   'placement.js', 'preferences.js', 'radial.js', 'reglages.css', 'reglages.js',
+  'relief-bleu.png', 'relief-jaune.png', 'relief-rouge.png', 'relief-vert.png',
   'roue.svg', 'synthese.js', 'verticale.js',
 ].map(name => 'portal/' + name);
 grid.push('index.html');
@@ -29,7 +30,7 @@ test('la ruche est distribuée une seule fois par le moteur, le contexte et la r
 
 test('la liste statique reste fermée aux chemins privés et aux ressources étrangères', () => {
   for (const name of [
-    '.env', 'config.yaml', 'appdata/config.yaml', 'appdata/logo.webp', 'logo.png', 'logo.next', 'portal/lumiere.js.map', 'portal/reglages.yaml', 'portal/aide.svg',
+    '.env', 'config.yaml', 'appdata/config.yaml', 'appdata/logo.webp', 'logo.png', 'logo.next', 'portal/lumiere.js.map', 'portal/relief-noir.png', 'portal/relief-vert.jpg', 'portal/reglages.yaml', 'portal/aide.svg',
     'portal/roue.svg.bak', 'portal/reglages.js.map', 'themes/prive/theme.yaml',
     'monitoring','monitoring/app.js','monitoring/app.css','monitoring/inter.woff2','api/monitoring/cpu/busy/1h',
     'api/positions', 'api/reglages', 'api/reglages/login', 'api/reglages/logout', 'decors/espace/01.webp',
