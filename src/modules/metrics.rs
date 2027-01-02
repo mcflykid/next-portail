@@ -163,13 +163,8 @@ fn fetch_current(ctx: &Context, owners: [bool; 2]) -> Result<Value> {
 }
 
 pub(super) fn system(ctx: &Context) -> Result<Value> {
-    if ctx.monitoring() {
-        // Hors Linux, pas de source procfs. Le moteur marque les deux cadrans
-        // indisponibles, sans simuler une panne HTTP ni produire de mesure.
-        if !cfg!(target_os = "linux") {
-            return Ok(json!({"system":{}}));
-        }
-        return crate::monitoring::linux::system(ctx, std::path::Path::new("/"), ctx.now());
+    if !ctx.simulated() {
+        return crate::monitoring::linux::system(ctx, ctx.now());
     }
     Ok(json!({"system":sample(ctx)?["system"]}))
 }

@@ -6,6 +6,8 @@ use smart_wire as wire;
 mod host;
 #[path = "../src/monitoring/physical.rs"]
 mod physical;
+mod storage;
+mod system;
 use hmac::Mac;
 use std::{
     env,
@@ -110,6 +112,8 @@ fn run() -> Option<()> {
                         version: 1,
                         checked,
                         disks: list.iter().map(disks::collect).collect(),
+                        system: None,
+                        storage: None,
                         host: None,
                     };
                     if let Ok(mut last) = measures.write() {
@@ -121,19 +125,54 @@ fn run() -> Option<()> {
             })
             .ok()?;
     }
-    let output = Arc::clone(&cache);
+    let slow = Arc::new(RwLock::new(None));
+    let sensors = Arc::clone(&slow);
+    let md = env::var("PORTAL_MD").as_deref() == Ok("1");
     thread::Builder::new()
         .name("host".into())
         .spawn(move || {
+            let root = std::path::Path::new("/");
+            let blocks = md.then(|| root.join("sys/block"));
+            let mut host = None;
             loop {
+                let start = Instant::now();
                 let at = now();
-                let host = host::collect(std::path::Path::new("/"), at);
+                if host
+                    .as_ref()
+                    .is_none_or(|h: &wire::Host| h.at > at || at - h.at >= wire::HOST_PERIOD)
+                {
+                    host = Some(host::collect(root, at));
+                }
+                let storage = storage::collect(root, blocks.as_deref(), host.as_ref(), at);
+                if let Ok(mut frame) = sensors.write() {
+                    *frame = Some((host.clone(), storage));
+                }
+                let wait = Duration::from_secs(wire::storage::PERIOD as u64)
+                    .saturating_sub(start.elapsed());
+                thread::sleep(wait.max(Duration::from_millis(100)));
+            }
+        })
+        .ok()?;
+    // Les lectures lentes (capteurs, SMART) ne bloquent pas les compteurs du noyau.
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let output = Arc::clone(&cache);
+    thread::Builder::new()
+        .name("system".into())
+        .spawn(move || {
+            loop {
+                let begin = Instant::now();
+                let at = now();
+                let sample = system::collect(std::path::Path::new("/"), at, started);
                 let mut data = smart
                     .read()
                     .ok()
                     .and_then(|v| v.clone())
+                    .filter(|s| s.checked <= at)
                     .unwrap_or_else(|| Snapshot {
-                        version: 1,
+                        version: 2,
                         checked: at,
                         disks: (1..=count)
                             .map(|i| wire::Disk {
@@ -146,15 +185,28 @@ fn run() -> Option<()> {
                             })
                             .collect(),
                         host: None,
+                        system: None,
+                        storage: None,
                     });
-                if host.current(now()) {
-                    data.host = Some(host);
+                data.version = 2;
+                data.system = Some(sample);
+                if let Some((host, storage)) = slow.read().ok().and_then(|v| v.clone()) {
+                    data.host = host.filter(|h| h.current(at));
+                    data.storage = (storage.valid(at)
+                        && at - storage.at < wire::storage::PERIOD * 3)
+                        .then_some(storage);
                 }
-                let bytes = serde_json::to_vec(&data).unwrap_or_default();
+                let bytes = if data.valid(count, at) {
+                    serde_json::to_vec(&data).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 if let Ok(mut cache) = output.write() {
                     *cache = bytes;
                 }
-                thread::sleep(Duration::from_secs(wire::HOST_PERIOD as u64));
+                let wait =
+                    Duration::from_secs(wire::SYSTEM_PERIOD as u64).saturating_sub(begin.elapsed());
+                thread::sleep(wait.max(Duration::from_millis(100)));
             }
         })
         .ok()?;

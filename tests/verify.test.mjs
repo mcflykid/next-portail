@@ -778,6 +778,7 @@ test('pré-envoi · les vrais exemples des guides passent par le binaire',t=>{
 for (const [paths,rust,tests] of [
   ['CONTRIBUTING.md',false,'tests/examples.test.mjs'],
   ['src/smart_wire.rs',true,'sonde/stack.test.mjs'],
+  ['src/smart_wire/storage.rs',true,'sonde/stack.test.mjs'],
   ['src/monitoring/physical.rs',true,'sonde/stack.test.mjs'],
   ['sonde/host.rs',true,'sonde/stack.test.mjs'],
   ['.githooks/pre-push\nscripts/verify.sh\ntests/verify.test.mjs',false,'tests/verify.test.mjs'],

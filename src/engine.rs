@@ -255,11 +255,16 @@ impl Engine {
                 }
                 if revoked.iter().any(|key| key.starts_with("volumes")) {
                     self.ctx.cache.invalidate("monitoring.live.volumes");
-                    self.ctx.cache.invalidate("monitoring.io.raid");
-                    self.ctx.cache.invalidate("monitoring.io.storage");
+                    self.ctx.cache.invalidate("monitoring.io.");
+                    if let Some(recorder) = &mut self.monitoring {
+                        recorder.reset_source("volumes");
+                    }
                 }
                 if revoked.iter().any(|key| key.starts_with("system")) {
                     self.ctx.cache.invalidate("monitoring.live.system");
+                    if let Some(recorder) = &mut self.monitoring {
+                        recorder.reset_source("system");
+                    }
                 }
                 for &key in &revoked {
                     if let Some(job) = self.jobs.remove(key) {
@@ -464,7 +469,17 @@ impl Engine {
                         .as_object_mut()
                         .and_then(|fields| fields.remove("_observed_at"))
                         .and_then(|at| at.as_i64())
-                        .filter(|at| (w.started_at..=stamp).contains(at))
+                        .filter(|at| {
+                            // Le cache authentifié de la Sonde précède normalement le lecteur.
+                            let floor = if self.monitoring.is_some()
+                                && matches!(key, "system" | "volumes")
+                            {
+                                stamp.saturating_sub(crate::smart_wire::HOST_AGE - 1).max(1)
+                            } else {
+                                w.started_at
+                            };
+                            (floor..=stamp).contains(at)
+                        })
                         .unwrap_or(stamp);
                     if let Some(recorder) = &mut self.monitoring
                         && matches!(key, "system" | "volumes" | "services")
@@ -832,6 +847,73 @@ impl Engine {
             completed = self.finished.recv_timeout(Duration::from_millis(200)).ok();
         }
     }
+}
+
+#[test]
+fn managed_probe_retains_sample_time_in_the_grid_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("appdata");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("config.yaml"), crate::settings::EXAMPLE).unwrap();
+    let mut engine = Engine::managed(Context::network(), &dir.path().join("out"), &data).unwrap();
+    engine.install(Path::new("site")).unwrap();
+    let inputs = |key: &str| {
+        [
+            ("PORTAL_PROBE_KEY", Ok(key.repeat(16))),
+            ("PORTAL_SMART_COUNT", Ok("0".to_string())),
+        ]
+        .into()
+    };
+    engine
+        .scan_with(Path::new("site/modules"), |_| inputs("85fe"))
+        .unwrap();
+    engine.jobs.retain(|&id, _| id == "system");
+    let at = engine.ctx.now() - 4;
+    engine.ctx.cache_put(
+        "monitoring.sonde",
+        json!({
+        "version":2,"checked":at,"disks":[],
+        "system":{"at":at,"epoch":[81,65],"cpu":[30,0,0,30,0,0,0,0],"cores":[],
+        "memory":{"total_bytes":4096,"available_bytes":3072,"used_bytes":1024},
+        "load":[0.0,0.2,0.3],"swap":[0,0]}}),
+        60,
+    );
+    let cutoff = Instant::now();
+    engine.tick(cutoff, None).unwrap();
+    let key = engine
+        .finished
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(key, "system");
+    engine.tick(cutoff, Some(key)).unwrap();
+    assert_eq!(engine.jobs["system"].good.as_ref().unwrap().0, at);
+    let frame = engine.publish().unwrap();
+    assert_eq!(frame["system"]["ram"], 25);
+    assert_eq!(frame["observed"]["system"], at);
+    assert!(frame["system"].get("epoch").is_none());
+    assert_eq!(
+        engine.ctx.cache_get("monitoring.live.system").unwrap()["at"],
+        at
+    );
+    let previous = Arc::clone(&engine.jobs["system"].generation);
+    engine
+        .scan_with(Path::new("site/modules"), |_| inputs("6d10"))
+        .unwrap();
+    assert!(!previous.load(Ordering::Acquire));
+    for name in [
+        "monitoring.sonde",
+        "monitoring.ticks",
+        "monitoring.live.system",
+    ] {
+        assert!(engine.ctx.cache_get(name).is_none(), "{name}");
+    }
+    drop(engine);
+    let db = crate::monitoring_history::History::reader(&data).unwrap();
+    let rows = db.read("ram.percent", at + 6, at - 1, at + 7).unwrap();
+    assert_eq!(
+        rows.iter().map(|p| (p.at, p.mean())).collect::<Vec<_>>(),
+        [(at, 25.)]
+    );
 }
 
 #[test]

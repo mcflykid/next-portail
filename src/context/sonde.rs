@@ -91,10 +91,16 @@ impl Context {
                 return None;
             }
             let s: Snapshot = serde_json::from_slice(&bytes).ok()?;
-            if !s.valid(n, now) {
+            if (s.version == 1 && bytes.len() > 8192) || !s.valid(n, now) {
                 return None;
             }
-            self.cache_put(cache, serde_json::to_value(&s).ok()?, 15);
+            // Un cache plus long que le cycle CPU sauterait des générations de compteurs.
+            let ttl = if s.system.is_some() {
+                (wire::SYSTEM_PERIOD - 1) as u64
+            } else {
+                15
+            };
+            self.cache_put(cache, serde_json::to_value(&s).ok()?, ttl);
             s
         };
         snapshot.valid(n, now).then_some(snapshot)

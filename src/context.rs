@@ -85,6 +85,7 @@ pub struct Context {
     pub(crate) decor: Option<String>,
     pub(crate) settings: Option<Arc<crate::settings::Settings>>,
     fixture_books: Option<crate::settings::BookOrbit>,
+    #[cfg(test)]
     pub(crate) blocks: Option<PathBuf>,
     pub(crate) cache: Arc<Cache>,
     pub(crate) alert_display: crate::appdata::alertes::Shared,
@@ -125,6 +126,7 @@ impl Context {
             decor: None,
             settings: None,
             fixture_books: None,
+            #[cfg(test)]
             blocks: None,
             cache: Arc::default(),
             alert_display: Arc::default(),
@@ -145,9 +147,6 @@ impl Context {
     pub fn network() -> Self {
         let mut ctx = Self::offline();
         ctx.mock = None;
-        if std::env::var("PORTAL_MD").as_deref() == Ok("1") {
-            ctx.blocks = Some("/sys/block".into());
-        }
         ctx
     }
     pub(crate) fn monitoring(&self) -> bool {

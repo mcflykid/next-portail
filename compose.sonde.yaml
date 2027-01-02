@@ -24,6 +24,7 @@ services:
     environment:
       PORTAL_PROBE_KEY: "${PORTAL_PROBE_KEY:?Clé privée de la sonde requise}"
       PORTAL_SMART_COUNT: "0"
+      PORTAL_MD: "${PORTAL_MD:-0}"
 networks:
   sonde:
     internal: true

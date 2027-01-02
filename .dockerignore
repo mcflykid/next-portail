@@ -318,6 +318,7 @@
 !src/settings/grid.rs
 !src/sheets.rs
 !src/smart_wire.rs
+!src/smart_wire/storage.rs
 !src/state.rs
 !src/modules/additions/connector.rs
 !src/modules/additions/finish.rs

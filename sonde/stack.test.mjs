@@ -31,7 +31,8 @@ test('profil explicite, aucun droit matériel du portail ni voie d’administrat
   assert.equal(optional['next-portail'].environment.PORTAL_SMART_COUNT,'0');
   assert.equal(optional['next-sonde'].environment.PORTAL_SMART_COUNT,'0');
   assert(!optional['next-sonde'].environment.PORTAL_SMART_DEVICES);
-  const c=config(t,['compose.sonde.yaml','compose.smart.example.yaml'],fixture);
+  assert.equal(optional['next-sonde'].environment.PORTAL_MD,'0');
+  const c=config(t,['compose.sonde.yaml','compose.smart.example.yaml'],{...fixture,PORTAL_MD:'1'});
   assert.equal(c.status,0);
   const {services,networks}=JSON.parse(c.stdout);
   assert.deepEqual(Object.keys(services).sort(),['next-portail','next-sonde']);
@@ -49,8 +50,10 @@ test('profil explicite, aucun droit matériel du portail ni voie d’administrat
     assert(!JSON.stringify(s).includes('docker.sock'));
   }
   assert(!web.devices && !web.environment.PORTAL_SMART_DEVICES);
+  assert(!('PORTAL_MD' in web.environment));
+  assert.equal(probe.environment.PORTAL_MD,'1');
   assert(!probe.ports && !probe.volumes && !probe.expose);
-  assert.deepEqual(Object.keys(probe.environment).sort(),['PORTAL_PROBE_KEY','PORTAL_SMART_COUNT','PORTAL_SMART_DEVICES']);
+  assert.deepEqual(Object.keys(probe.environment).sort(),['PORTAL_MD','PORTAL_PROBE_KEY','PORTAL_SMART_COUNT','PORTAL_SMART_DEVICES']);
   assert.equal(probe.devices.length,Number(web.environment.PORTAL_SMART_COUNT));
   for(const [i,d] of probe.devices.entries()){
     assert.match(d.source,/^\/dev\/disk\/by-id\/[^/]+$/);
@@ -68,8 +71,8 @@ test('les champs du profil ne peuvent être omis',t=>{
 test('construction de la sonde sans configuration, secret ni code du portail web',()=>{
   const text=f=>readFileSync(new URL(f,root),'utf8');
   const files=text('sonde/Dockerfile.dockerignore').trim().split('\n');
-  assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!src/monitoring/physical.rs',
-    '!src/smart_wire.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt',
+  assert.deepEqual(files,['**','!sonde/Cargo.toml','!sonde/Cargo.lock','!sonde/main.rs','!sonde/disks.rs','!sonde/host.rs','!sonde/system.rs','!sonde/storage.rs','!src/monitoring/physical.rs',
+    '!src/smart_wire.rs','!src/smart_wire/storage.rs','!LICENSE','!licenses/cargo.txt','!licenses/rust/rust-runtime.txt',
     '!licenses/alpine-3.24.4-NOTICE.txt','!licenses/alpine-3.24.4-sonde-NOTICE.txt']);
   const build=text('sonde/Dockerfile');
   assert(!/curl|wget|socket|privileged|sys_admin|rawio|\/dev\/|EXPOSE|--mount|--network=host/i.test(build));

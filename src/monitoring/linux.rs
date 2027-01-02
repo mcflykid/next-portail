@@ -1,138 +1,7 @@
-//! Mesures du noyau visible. Aucune commande externe ni lecture libre de chemin.
-use super::physical::{self, temperature_celsius};
-pub(crate) use super::physical::{Mounts, capacity, filesystem_stats, inodes, text};
-use crate::smart_wire::Interface;
+//! Projection des seuls relevés authentifiés de la Sonde. Aucune lecture système du Portail.
+use crate::smart_wire::{CpuTicks, Interface, SYSTEM_PERIOD, Snapshot, System};
 use crate::{Context, Result};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
-
-fn fields(text: &str, delimiter: char) -> Option<BTreeMap<&str, &str>> {
-    let mut values = BTreeMap::new();
-    for line in text.lines() {
-        let (key, value) = line.split_once(delimiter)?;
-        if values.insert(key.trim(), value.trim()).is_some() {
-            return None;
-        }
-    }
-    Some(values)
-}
-
-pub type CpuTicks = [u64; 8];
-
-/// proc/stat. user and nice already include guest and guest_nice respectively.
-pub fn cpu_ticks(text: &str) -> Option<BTreeMap<&str, CpuTicks>> {
-    let mut cpus = BTreeMap::new();
-    for line in text.lines() {
-        let mut columns = line.split_ascii_whitespace();
-        let Some(label) = columns.next() else {
-            continue;
-        };
-        let Some(core) = label.strip_prefix("cpu") else {
-            continue;
-        };
-        if !core.bytes().all(|n| n.is_ascii_digit()) {
-            continue;
-        }
-        let mut ticks = [0; 8];
-        for tick in &mut ticks {
-            *tick = columns.next()?.parse().ok()?;
-        }
-        if cpus.insert(label, ticks).is_some() {
-            return None;
-        }
-    }
-    cpus.contains_key("cpu").then_some(cpus)
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Memory {
-    pub total_bytes: u64,
-    pub available_bytes: u64,
-    pub used_bytes: u64,
-    pub cache_bytes: Option<u64>,
-    pub buffers_bytes: Option<u64>,
-    pub swap_total_bytes: Option<u64>,
-    pub swap_used_bytes: Option<u64>,
-}
-
-pub fn host_memory(text: &str) -> Option<Memory> {
-    let map = fields(text, ':')?;
-    let bytes = |key| {
-        let mut values = map.get(key)?.split_ascii_whitespace();
-        let number = values.next()?.parse::<u64>().ok()?;
-        if values.next()? != "kB" || values.next().is_some() {
-            return None;
-        }
-        number.checked_mul(1024)
-    };
-    let total = bytes("MemTotal")?;
-    let available = bytes("MemAvailable")?;
-    let cache = || {
-        bytes("Cached")?
-            .checked_add(bytes("SReclaimable")?)?
-            .checked_sub(bytes("Shmem")?)
-    };
-    let swap_total = bytes("SwapTotal");
-    if total == 0 {
-        return None;
-    }
-    Some(Memory {
-        total_bytes: total,
-        available_bytes: available,
-        used_bytes: total.checked_sub(available)?,
-        cache_bytes: cache(),
-        buffers_bytes: bytes("Buffers"),
-        swap_total_bytes: swap_total,
-        swap_used_bytes: swap_total.and_then(|total| total.checked_sub(bytes("SwapFree")?)),
-    })
-}
-
-pub fn load(text: &str) -> Option<[f64; 3]> {
-    let mut values = text.split_ascii_whitespace();
-    let mut average = [0.0; 3];
-    for entry in &mut average {
-        let n: f64 = values.next()?.parse().ok()?;
-        if !n.is_finite() || n < 0.0 {
-            return None;
-        }
-        *entry = n;
-    }
-    Some(average)
-}
-
-pub(crate) fn boot(root: &Path) -> Option<String> {
-    let value = text(&root.join("proc/sys/kernel/random/boot_id"), 64)?;
-    let id = value.trim();
-    (id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        }))
-    .then(|| id.to_owned())
-}
-
-fn temperature(root: &Path) -> Option<f64> {
-    let mut found = None;
-    for entry in fs::read_dir(root.join("sys/class/hwmon")).ok()?.take(64) {
-        let p = entry.ok()?.path();
-        if text(&p.join("name"), 64).as_deref().map(str::trim) != Some("coretemp")
-            || text(&p.join("temp1_label"), 96).as_deref().map(str::trim) != Some("Package id 0")
-        {
-            continue;
-        }
-        if found.is_some() {
-            return None;
-        }
-        found = Some(temperature_celsius(
-            &physical::sensor_input(&p, "temp1").ok()?,
-        )?);
-    }
-    found
-}
-
 fn usage(current: CpuTicks, previous: CpuTicks) -> Option<[f64; 9]> {
     let mut delta = [0.; 9];
     for i in 0..8 {
@@ -158,45 +27,82 @@ const CPU_LABELS: [&str; 9] = [
     "cpu.busy",
 ];
 
-fn processor(
-    ctx: &Context,
-    root: &Path,
-    now: i64,
-    generation: &str,
-    data: &mut Value,
-) -> Option<()> {
-    let raw = text(&root.join("proc/stat"), 1024 * 1024)?;
-    let ticks = cpu_ticks(&raw)?;
+fn counters(ctx: &Context, system: &System, data: &mut Value) -> bool {
+    let now = system.at;
     let prior = ctx.cache_get("monitoring.ticks").unwrap_or_default();
-    ctx.cache_put(
-        "monitoring.ticks",
-        json!({"boot":generation,"at":now,"ticks":ticks}),
-        3601,
-    );
-    let period = interval(ctx, "cpu", "ram", 5);
-    if prior["boot"] != generation || !recent(&prior, now, period) {
-        return Some(());
-    }
-    for (name, current) in ticks {
-        let Ok(before) = serde_json::from_value::<CpuTicks>(prior["ticks"][name].clone()) else {
-            continue;
-        };
-        let Some(values) = usage(current, before) else {
-            continue;
-        };
-        if name == "cpu" {
-            for (key, value) in CPU_LABELS.into_iter().zip(values) {
-                data[key] = json!(value);
-            }
-        } else if let Some(core) = name
-            .strip_prefix("cpu")
-            .and_then(|n| n.parse::<u8>().ok())
-            .filter(|n| *n < 32)
-        {
-            data[format!("cpu.core{core}")] = json!(values[8]);
+    let mut ticks = json!({});
+    if let Some(cpu) = system.cpu {
+        ticks["cpu"] = json!(cpu);
+        for (index, values) in &system.cores {
+            ticks[format!("cpu{index}")] = json!(values);
         }
     }
-    Some(())
+    let mut next = json!({"at":now,"boot":system.epoch,"ticks":ticks,"swap":system.swap,
+    "memory":system.memory,"load":system.load});
+    if let Some(last) = prior["at"].as_i64().filter(|t| *t >= now) {
+        if next
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| prior.get(k) == Some(v))
+        {
+            *data = prior["rates"].clone();
+            return true;
+        }
+        // Un doublon contradictoire ou hors ordre ne peut pas servir de référence.
+        if prior.get("ticks").is_some() {
+            ctx.cache_put(
+                "monitoring.ticks",
+                json!({"at":last}),
+                (SYSTEM_PERIOD * 3) as u64,
+            );
+        }
+        return false;
+    }
+    if system.epoch.is_some()
+        && prior["boot"] == next["boot"]
+        && recent(&prior, now, interval(ctx, "cpu", "ram", 5))
+    {
+        let mut add = |name: &str, current| {
+            let Ok(before) = serde_json::from_value::<CpuTicks>(prior["ticks"][name].clone())
+            else {
+                return;
+            };
+            let Some(values) = usage(current, before) else {
+                return;
+            };
+            if name == "cpu" {
+                for (key, value) in CPU_LABELS.into_iter().zip(values) {
+                    data[key] = json!(value);
+                }
+            } else {
+                data[format!("cpu.core{}", &name[3..])] = json!(values[8]);
+            }
+        };
+        if let Some(cpu) = system.cpu {
+            add("cpu", cpu)
+        }
+        for &(index, values) in &system.cores {
+            add(&format!("cpu{index}"), values)
+        }
+        let dt = (now - prior["at"].as_i64().unwrap()) as f64;
+        for (i, key) in ["swap_in", "swap_out"].into_iter().enumerate() {
+            if let Some(bytes) = system.swap[i]
+                && let Some(previous) = prior["swap"][i].as_u64()
+                && let Some(delta) = bytes.checked_sub(previous)
+            {
+                data[format!("ram.{key}")] = json!(delta as f64 / dt);
+            }
+        }
+    }
+    for (key, bytes) in ["swap_in", "swap_out"].into_iter().zip(system.swap) {
+        if let Some(n) = bytes {
+            data["swap_totals"][key] = json!(n)
+        }
+    }
+    next["rates"] = data.clone();
+    ctx.cache_put("monitoring.ticks", next, 3601);
+    true
 }
 
 // Le relevé instantané porte sur un seul cycle. L'historique doit compter
@@ -208,6 +114,10 @@ pub(super) fn cpu_history(
     at: i64,
     due: bool,
 ) {
+    // Une relecture du premier instantané, encore sans taux, garde l'amorce.
+    if !due && start["at"] == at && ctx.cache_get("monitoring.ticks").as_ref() == Some(start) {
+        return;
+    }
     // Une réinitialisation intermédiaire invalide uniquement le compteur
     // correspondant, même s'il a rattrapé son ancienne valeur entre-temps.
     if let Some(ticks) = start.get_mut("ticks").and_then(Value::as_object_mut) {
@@ -276,20 +186,6 @@ pub(crate) fn recent(prior: &Value, now: i64, interval: i64) -> bool {
         .is_some_and(|at| (1..=interval * 2).contains(&(now - at)))
 }
 
-// Une interface virtuelle ou une paire veth n'établit pas le trafic de l'hôte.
-// Sans interface matérielle unique dans ce namespace, laisser la série absente.
-fn network(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) -> Option<()> {
-    let nic = physical::interface(root).ok()?;
-    traffic(
-        ctx,
-        now,
-        generation,
-        nic,
-        interval(ctx, "cpu", "ram", 5),
-        data,
-    );
-    Some(())
-}
 fn traffic(
     ctx: &Context,
     now: i64,
@@ -365,61 +261,14 @@ fn traffic(
     }
 }
 
-// Linux compte les pages échangées, dont la taille dépend du noyau hôte.
-fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) -> Option<()> {
-    use crate::monitoring_history::{Counter, rate};
-    let raw = text(&root.join("proc/vmstat"), 128 * 1024)?;
-    // SAFETY: sysconf lit un paramètre scalaire, sans pointeur ni tampon.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if page <= 0 {
-        return None;
-    }
-    let prior = ctx.cache_get("monitoring.swap").unwrap_or_default();
-    let mut next = json!({"id":generation,"at":now});
-    let period = interval(ctx, "cpu", "ram", 5);
-    for (field, key) in [("pswpin ", "swap_in"), ("pswpout ", "swap_out")] {
-        let mut values = raw.lines().filter_map(|line| line.strip_prefix(field));
-        let Some(count) = values.next().and_then(|n| n.trim().parse::<u64>().ok()) else {
-            continue;
-        };
-        if values.next().is_some() {
-            continue;
-        }
-        next[key] = json!(count);
-        data["swap_totals"][key] = json!(count.checked_mul(page as u64));
-        let before = prior["id"]
-            .as_str()
-            .zip(prior["at"].as_i64())
-            .zip(prior[key].as_u64())
-            .map(|((generation, at), count)| Counter {
-                generation,
-                at,
-                count,
-            });
-        if let Some(pages) = rate(
-            before,
-            Some(Counter {
-                generation,
-                at: now,
-                count,
-            }),
-            period,
-        ) {
-            data[format!("ram.{key}")] = json!(pages * page as f64);
-        }
-    }
-    ctx.cache_put("monitoring.swap", next, 3601);
-    Some(())
-}
-
 fn probe_system(
     ctx: &Context,
+    snapshot: Option<&Snapshot>,
     now: i64,
     generation: Option<&str>,
     data: &mut Value,
 ) -> Option<(i64, f64)> {
     use crate::smart_wire::{HOST_PERIOD, Kind};
-    let snapshot = ctx.sonde(now);
     // Sans grappe, exposer les seuls emplacements déclarés dans Stockage.
     // Réutiliser la lecture système, sans solliciter la source RAID ni Beszel.
     if ctx.sonde_smart()
@@ -442,7 +291,7 @@ fn probe_system(
                 .collect(),
         );
     }
-    let Some(h) = snapshot.and_then(|s| s.host) else {
+    let Some(h) = snapshot.and_then(|s| s.host.as_ref()) else {
         data["host"] = json!({"state":"unavailable"});
         return None;
     };
@@ -477,45 +326,36 @@ fn probe_system(
     if packages.next().is_some() {
         return None;
     }
-    Some((h.at, temperature_celsius(&point.value.ok()?.to_string())?))
+    let t = f64::from(point.value.ok()?) / 1000.;
+    (0.0..=130.0).contains(&t).then_some((h.at, t))
 }
 
-pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
-    let Some(mounts) = Mounts::read(root) else {
-        for key in ["monitoring.ticks", "monitoring.swap", "monitoring.nic"] {
-            ctx.cache_put(key, Value::Null, 0);
-        }
-        return Err("unavailable");
-    };
+pub(crate) fn system(ctx: &Context, now: i64) -> Result<Value> {
+    let snapshot = ctx.sonde(now);
+    project(ctx, snapshot.as_ref(), now)
+}
+
+fn project(ctx: &Context, snapshot: Option<&Snapshot>, now: i64) -> Result<Value> {
     let mut summary = json!({});
     let mut data = json!({});
-    let generation = boot(root);
-    let sonde = ctx.sonde_configured();
-    // Une lecture manquée rompt la continuité, même si la lecture suivante
-    // arrive avant la limite de temps. Les autres familles restent autonomes.
-    let cpu = generation
-        .as_deref()
-        .filter(|_| mounts.proc_files(&["/proc/stat"]));
-    if cpu
-        .and_then(|id| processor(ctx, root, now, id, &mut data))
-        .is_none()
+    let system = snapshot
+        .and_then(|s| s.system.as_ref())
+        .filter(|s| (0..SYSTEM_PERIOD * 3).contains(&(now - s.at)));
+    if system.is_none()
+        && let Some(previous) = ctx.cache_get("monitoring.ticks")
+        && previous.get("ticks").is_some()
     {
-        ctx.cache_put("monitoring.ticks", Value::Null, 0);
+        ctx.cache_put(
+            "monitoring.ticks",
+            json!({"at":previous["at"]}),
+            (SYSTEM_PERIOD * 3) as u64,
+        );
     }
+    let observed = system.filter(|s| counters(ctx, s, &mut data));
     if let Some(value) = data["cpu.busy"].as_f64() {
         summary["cpu"] = json!(value.round_ties_even() as i64);
     }
-    if !sonde
-        && let Some(id) = cpu
-        && mounts.proc_files(&["/proc/net", "/proc/net/dev", "/proc/self/net/dev"])
-    {
-        network(ctx, root, now, id, &mut data);
-    }
-    if mounts.proc_files(&["/proc/meminfo"])
-        && let Some(m) = text(&root.join("proc/meminfo"), 128 * 1024)
-            .as_deref()
-            .and_then(host_memory)
-    {
+    if let Some(m) = observed.and_then(|s| s.memory) {
         let used = 100. * m.used_bytes as f64 / m.total_bytes as f64;
         summary["ram"] = json!(used.round_ties_even() as i64);
         data["ram.percent"] = json!(used);
@@ -538,28 +378,15 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
             }
         }
     }
-    if !mounts.proc_files(&["/proc/vmstat"])
-        || generation
-            .as_deref()
-            .and_then(|id| swap_io(ctx, root, now, id, &mut data))
-            .is_none()
-    {
-        ctx.cache_put("monitoring.swap", Value::Null, 0);
-    }
-    if mounts.proc_files(&["/proc/loadavg"])
-        && let Some(loads) = text(&root.join("proc/loadavg"), 256)
-            .as_deref()
-            .and_then(load)
-    {
+    if let Some(loads) = observed.and_then(|s| s.load) {
         for (suffix, load) in [1, 5, 15].into_iter().zip(loads) {
             data[format!("cpu.load{suffix}")] = json!(load);
         }
     }
-    let measured = if sonde {
-        probe_system(ctx, now, generation.as_deref(), &mut data)
-    } else {
-        temperature(root).map(|t| (now, t))
-    };
+    let generation = observed
+        .and_then(|s| s.epoch)
+        .map(|[a, b]| format!("{a:016x}{b:016x}"));
+    let measured = probe_system(ctx, snapshot, now, generation.as_deref(), &mut data);
     if data.get("network.rx_bytes").is_none() {
         // Une absence interrompt le débit. Un null explicite de traffic a
         // déjà écarté les compteurs et garde la borne de temps à respecter.
@@ -571,15 +398,39 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
         summary["_tempAt"] = json!(at);
         summary["temperatures"] = json!([[at, t]]);
     }
-    if data.as_object().is_none_or(|o| o.is_empty()) {
-        return Err("unavailable");
-    }
-    Ok(json!({"system":summary,"_monitoring":data,"_observed_at":now}))
+    let at = observed
+        .map(|s| s.at)
+        .or_else(|| data["host"]["at"].as_i64())
+        .unwrap_or(now);
+    Ok(json!({"system":summary,"_monitoring":data,"_observed_at":at}))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        probe_host,
+        sampler::{self, host_memory},
+    };
     use super::*;
+    use std::{fs, path::Path};
+
+    // Sur les arbres synthétiques, exécuter le vrai collecteur Sonde puis sa projection.
+    fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
+        if ctx.sonde_configured() {
+            return super::system(ctx, now);
+        }
+        let s = Snapshot {
+            version: 2,
+            checked: now,
+            disks: vec![],
+            host: Some(probe_host::collect(root, now)),
+            storage: None,
+            system: Some(sampler::collect(root, now, 17)),
+        };
+        assert!(s.valid(0, now));
+        project(ctx, Some(&s), now)
+    }
+
     fn seed(root: &Path, file: &str, content: &str) {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -608,6 +459,94 @@ mod tests {
         seed(root, "sys/class/hwmon/hwmon0/temp1_input", "42500");
         temp
     }
+    #[test]
+    fn only_a_probe_can_supply_cpu_memory_and_swap() {
+        let temp = host();
+        let root = temp.path();
+        let mut ctx = Context::mock(200, |service, path| {
+            assert_eq!((service, path), ("sonde", "/snapshot"));
+            Err("unavailable")
+        });
+        ctx.inputs = Some(std::sync::Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("0".to_owned())),
+            ]
+            .into(),
+        ));
+        let read = |now| system(&ctx, root, now).unwrap();
+        // L'arbre du Portail contient volontairement une RAM à 75 %.
+        let missing = read(100);
+        assert!(missing["system"]["ram"].is_null());
+        assert!(missing["_monitoring"]["cpu.load5"].is_null());
+        let send = |at, now, epoch, ticks, pages| {
+            ctx.cache_put("monitoring.sonde",json!({
+                "version":2,"checked":95,"disks":[],
+                "system":{"at":at,"epoch":[epoch,1],"cpu":[ticks,0,0,ticks,0,0,0,0],"cores":[[0,[ticks,0,0,ticks,0,0,0,0]]],
+                "memory":{"total_bytes":4096,"available_bytes":3072,"used_bytes":1024},
+                "load":[0.0,0.2,0.3],"swap":[pages,0]}}),60);
+            read(now)
+        };
+        let first = send(105, 107, 1, 100, 0);
+        assert_eq!(first["_observed_at"], 105);
+        assert_eq!(first["system"]["ram"], 25);
+        assert!(first["system"]["cpu"].is_null());
+        let next = send(110, 112, 1, 150, 5120);
+        assert_eq!(next["system"]["cpu"], 50);
+        assert_eq!(next["_monitoring"]["cpu.core0"], 50.);
+        assert_eq!(next["_monitoring"]["ram.swap_in"], 1024.);
+        assert_eq!(next["_monitoring"]["ram.swap_out"], 0.);
+        assert_eq!(next, read(113), "un second accès ne rajeunit pas le relevé");
+        let bad = send(110, 114, 1, 160, 5800);
+        assert!(bad["system"]["cpu"].is_null() && bad["_monitoring"]["ram.swap_in"].is_null());
+        assert!(send(109, 115, 1, 120, 3500)["system"]["cpu"].is_null());
+        assert!(send(115, 116, 1, 180, 6200)["system"]["cpu"].is_null());
+        assert_eq!(send(120, 121, 1, 200, 7200)["system"]["cpu"], 50);
+        assert!(send(125, 126, 2, 220, 7700)["system"]["cpu"].is_null());
+        ctx.cache_put("monitoring.sonde", Value::Null, 1);
+        assert!(read(127)["system"]["ram"].is_null());
+        for stamp in [124, 125] {
+            assert!(send(stamp, 128, 2, 200, 7000)["system"]["ram"].is_null());
+        }
+        let expired = read(141);
+        assert!(expired["system"]["ram"].is_null() && expired["system"]["cpu"].is_null());
+        let old_format = json!({"version":1,"checked":120,"disks":[]});
+        ctx.cache_put("monitoring.sonde", old_format, 60);
+        assert!(read(142)["system"]["ram"].is_null());
+    }
+
+    #[test]
+    fn repeated_first_probe_does_not_consume_cpu_or_swap_baselines() {
+        let temp = host();
+        let root = temp.path();
+        let ctx = Context::mock(200, |_, _| panic!("hors réseau"));
+        let mut recorder = super::super::Recorder::start(root);
+        for at in std::iter::once(120).chain((120..=180).step_by(5)) {
+            seed(root, "proc/stat", &format!("cpu {at} 0 0 {at} 0 0 0 0"));
+            seed(root, "proc/vmstat", &format!("pswpin {at}\npswpout 2"));
+            let mut frame = system(&ctx, root, at).unwrap();
+            recorder.observe(&ctx, "system", &mut frame, at, 60);
+        }
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as f64;
+        for (series, value) in [
+            ("cpu.busy", 50.),
+            ("ram.swap_in", page),
+            ("ram.swap_out", 0.),
+        ] {
+            let points = db.read(series, 200, 100, 201).unwrap();
+            assert_eq!(
+                points
+                    .into_iter()
+                    .map(|p| (p.at, p.mean()))
+                    .collect::<Vec<_>>(),
+                [(180, value)],
+                "{series}"
+            );
+        }
+    }
+
     #[test]
     fn host_cache_buffers_and_swap_need_independent_counters() {
         let temp = host();
@@ -678,7 +617,7 @@ mod tests {
         assert!(unreachable["system"]["temp"].is_null());
         assert_eq!(unreachable["_monitoring"]["host"]["state"], "unavailable");
         let inject = |at, uptime, rx| {
-            ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
+            ctx.cache_put("monitoring.sonde",json!({"version":2,"checked":20,"disks":[],"system":sampler::collect(root,at,17),
             "host":{"at":at,"uptime":{"Ok":uptime},"network":{"Ok":{"index":2,"link":{"Ok":"up"},"rx":rx,"tx":0}},
               "sensors":{"Ok":[{"chip":0,"channel":1,"kind":"package","value":{"Ok":36500}},
               {"chip":8,"channel":3,"kind":"temperature","value":{"Ok":-1250}},
@@ -732,12 +671,18 @@ mod tests {
             60,
         );
         let mut current = json!({});
-        probe_system(&ctx, 121, None, &mut current);
+        probe_system(&ctx, ctx.sonde(121).as_ref(), 121, None, &mut current);
         assert_eq!(current["network.tcp_established"], 15);
         assert_eq!(current["network.tcp_time_wait"], 0);
         assert!(current["network.rx"].is_null());
         let mut expired = json!({});
-        probe_system(&ctx, 120 + crate::smart_wire::HOST_AGE, None, &mut expired);
+        probe_system(
+            &ctx,
+            ctx.sonde(121).as_ref(),
+            120 + crate::smart_wire::HOST_AGE,
+            None,
+            &mut expired,
+        );
         assert!(expired["network.tcp_established"].is_null());
         assert!(expired["network.tcp_time_wait"].is_null());
     }
@@ -757,7 +702,7 @@ mod tests {
                 .into(),
             ));
             let mut inspect = |now, at, rx| {
-                ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
+                ctx.cache_put("monitoring.sonde",json!({"version":2,"checked":20,"disks":[],"system":sampler::collect(root,now,17),
                     "host":{"at":at,"uptime":{"Ok":at-5},"network":{"Ok":{"index":2,"link":{"Ok":"up"},"rx":rx,"tx":0,
                     "faults":[rx,0,0,0]}},"sensors":{"Err":"missing"}}}),60);
                 let mut frame = system(&ctx, root, now).unwrap();
@@ -829,7 +774,7 @@ mod tests {
             };
             ctx.cache_put(
                 "monitoring.sonde",
-                json!({"version":1,"checked":20,"disks":[],
+                json!({"version":2,"checked":20,"disks":[],"system":sampler::collect(root,at,17),
                     "host":{"at":at,"uptime":{"Ok":at-5},"network":nic,"sensors":{"Err":"missing"}}}),
                 60,
             );
@@ -929,7 +874,12 @@ mod tests {
         assert!(again["_monitoring"]["ram.swap_out"].is_null());
         ctx.cache_put("monitoring.nic", json!({"at":120}), 60);
         fs::remove_file(root.join("proc/self/mountinfo")).unwrap();
-        assert!(system(&ctx, root, 125).is_err());
+        let no_mount = system(&ctx, root, 125).unwrap();
+        assert!(no_mount["system"]["cpu"].is_null() && no_mount["system"]["ram"].is_null());
+        assert_eq!(
+            no_mount["system"]["temp"], 42.5,
+            "le capteur reste indépendant"
+        );
         assert!(ctx.cache_get("monitoring.nic").is_none());
         seed(root, "proc/self/mountinfo", MOUNT);
         let back = read(130, "cpu 210 0 0 150 0 0 0 0", "pswpin 9\npswpout 3");
@@ -944,23 +894,27 @@ mod tests {
     fn host_sensor_fault_makes_a_gap_until_the_input_is_valid_again() {
         let temp = host();
         let root = temp.path();
-        let mut recorder = super::super::Recorder::start(root);
-        for (at, flag, value, temp) in [
+        // Six minutes simulées en moins d'une écriture SQLite. Terminer le
+        // premier groupe avant le second, sans changer la file du produit.
+        let cases = [
             (120, "alarm", "1", Some(42.5)),
             (180, "fault", "1", None),
             (240, "fault", "bad", None),
             (300, "fault", "0", Some(42.5)),
             (360, "enable", "0", None),
             (420, "enable", "1", Some(42.5)),
-        ] {
-            let ctx = Context::mock(at, |_, _| panic!("accès externe"));
-            seed(root, &format!("sys/class/hwmon/hwmon0/temp1_{flag}"), value);
-            let mut frame = system(&ctx, root, at).unwrap();
-            assert_eq!(frame["system"]["temp"].as_f64(), temp, "à {at}");
-            assert_eq!(frame["system"]["ram"], 75);
-            recorder.observe(&ctx, "system", &mut frame, at, 60);
+        ];
+        for group in cases.chunks(3) {
+            let mut recorder = super::super::Recorder::start(root);
+            for &(at, flag, value, temp) in group {
+                let ctx = Context::mock(at, |_, _| panic!("accès externe"));
+                seed(root, &format!("sys/class/hwmon/hwmon0/temp1_{flag}"), value);
+                let mut frame = system(&ctx, root, at).unwrap();
+                assert_eq!(frame["system"]["temp"].as_f64(), temp, "à {at}");
+                assert_eq!(frame["system"]["ram"], 75);
+                recorder.observe(&ctx, "system", &mut frame, at, 60);
+            }
         }
-        drop(recorder);
         let db = crate::monitoring_history::History::reader(root).unwrap();
         let readings = db.read("cpu.temperature", 420, 100, 421).unwrap();
         assert_eq!(

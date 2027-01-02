@@ -1,7 +1,17 @@
 //! Un seul relevé par tâche du moteur. Seules les séries autorisées vont dans
 //! SQLite. Les données instantanées privées expirent avec la collecte.
 pub(crate) mod linux;
-mod physical;
+#[cfg(test)]
+pub(crate) mod physical;
+#[cfg(test)]
+#[path = "../sonde/host.rs"]
+mod probe_host;
+#[cfg(test)]
+#[path = "../sonde/storage.rs"]
+pub(crate) mod probe_storage;
+#[cfg(test)]
+#[path = "../sonde/system.rs"]
+pub(crate) mod sampler;
 
 use crate::{
     Context,
@@ -238,18 +248,7 @@ fn raid_disk(d: &mut Value) -> Value {
     }
     if let (Some(slot @ 1..=1024), Some(name)) = (d["slot"].as_u64(), d["label"].as_str())
         && matches!(d["state"].as_str(), Some("sync" | "fault" | "pending"))
-        && (2..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" _.()+-".contains(&c))
-        && name.bytes().any(|c| c.is_ascii_alphabetic())
-        && !name.split_ascii_whitespace().any(|part| {
-            let token = part.to_ascii_lowercase();
-            ["serial", "wwn", "eui.", "sn-", "0x", "unknown", "inconnu"]
-                .iter()
-                .any(|prefix| token.starts_with(prefix))
-                || (token.len() >= 12 && token.bytes().all(|c| c.is_ascii_hexdigit()))
-        })
+        && crate::smart_wire::storage::safe_model(name)
     {
         row["display"] = json!(format!("{name} · n° {slot}"));
     }
@@ -408,6 +407,20 @@ impl Recorder {
         );
     }
 
+    // Une révocation doit rompre aussi les fenêtres en mémoire du moteur.
+    pub(crate) fn reset_source(&mut self, source: &str) {
+        self.next.remove(source);
+        match source {
+            "system" => {
+                self.cpu_start = Value::Null;
+                self.packet_starts.fill(CounterWindow::default());
+                self.byte_starts.fill(CounterWindow::default());
+            }
+            "volumes" => self.disk_starts.clear(),
+            _ => (),
+        }
+    }
+
     pub fn maintain(&mut self, now: i64) {
         if now >= self.maintenance {
             self.send(Batch {
@@ -447,8 +460,7 @@ impl Recorder {
         ];
         for (window, (key, time, count)) in self.byte_starts.iter_mut().zip(counters) {
             let continuous = fields.get(key).is_some()
-                || (repeated
-                    && key.starts_with("network.")
+                || ((repeated || key.starts_with("ram."))
                     && window.start == count.map(|n| (time, n)));
             let delta = window.delta(time, count, continuous, due);
             if due && let Some(value) = fields.get_mut(key) {
@@ -462,6 +474,14 @@ impl Recorder {
     fn disk_rates(&mut self, ctx: &Context, fields: &mut Value, at: i64, due: bool) {
         for section in IO_SECTIONS {
             if fields.get(io_key(section, "read")).is_none() {
+                if !due
+                    && fields.get(io_key(section, "read_bytes")).is_some()
+                    && let Some(first) = self.disk_starts.get(section)
+                    && first["at"] == at
+                    && ctx.cache_get(&format!("monitoring.io.{section}")).as_ref() == Some(first)
+                {
+                    continue;
+                }
                 self.disk_starts.remove(section);
             }
             if !due || fields.get(io_key(section, "read_bytes")).is_none() {
@@ -511,7 +531,18 @@ impl Recorder {
         let Some(metrics) = fields.as_object_mut() else {
             return;
         };
-        let due = self.next.get(source).is_none_or(|t| at >= *t);
+        let storage_at = metrics
+            .remove("storage_at")
+            .and_then(|v| v.as_i64())
+            .filter(|t| {
+                source == "volumes"
+                    && *t > 0
+                    && *t <= at
+                    && at - *t < crate::smart_wire::storage::PERIOD * 3
+            });
+        // Une réponse SMART plus récente ne rajeunit pas les compteurs bloc.
+        let recorded_at = storage_at.unwrap_or(at);
+        let due = self.next.get(source).is_none_or(|t| recorded_at >= *t);
         let host = metrics
             .remove("host")
             .filter(|_| source == "system" && ctx.owns("system", "cpu"));
@@ -592,6 +623,9 @@ impl Recorder {
                 })
         });
         let mut current = json!({"at":at,"expires":at.saturating_add(ttl as i64),"values":fields});
+        if let Some(stamp) = storage_at {
+            current["storage_at"] = json!(stamp);
+        }
         if storage {
             current["volume_at"] = json!(volume_at);
             current["volume_status"] = json!(volume_status);
@@ -633,12 +667,13 @@ impl Recorder {
             }
             self.byte_rates(&mut fields, swap, at, host_at.unwrap_or(at), repeated, due);
         } else if source == "volumes" {
-            self.disk_rates(ctx, &mut fields, at, due);
+            self.disk_rates(ctx, &mut fields, recorded_at, due);
         }
         if !due {
             return;
         }
-        self.next.insert(source, at.saturating_add(MIN_INTERVAL));
+        self.next
+            .insert(source, recorded_at.saturating_add(MIN_INTERVAL));
         if storage && let Some(map) = fields.as_object_mut() {
             // Les anciens relevés locaux ne décrivent pas les montages de l'hôte.
             *map = std::mem::take(map)
@@ -655,7 +690,7 @@ impl Recorder {
         }
         self.send(Batch {
             now,
-            at,
+            at: recorded_at,
             host_at,
             fields,
         });

@@ -1,8 +1,6 @@
 //! Mesures hôte. Les trois éventuels témoins de capacité sont en lecture seule.
-use crate::{
-    physical::{Mounts, interface, issue, read, temperature_celsius},
-    wire::{CHANNEL_LIMIT, Channel, Host, Issue, Kind, Space, VOLUMES},
-};
+use super::physical::{self, Mounts, interface, issue, read, temperature_celsius};
+use crate::smart_wire::{self as wire, CHANNEL_LIMIT, Channel, Host, Issue, Kind, Space, VOLUMES};
 use std::{fs, path::Path};
 
 fn index(name: &str, prefix: &str) -> Option<u8> {
@@ -65,7 +63,7 @@ fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
             if found.len() == CHANNEL_LIMIT {
                 return Err(Issue::Unsupported);
             }
-            let value = crate::physical::sensor_input(&path, sensor).and_then(|value| {
+            let value = physical::sensor_input(&path, sensor).and_then(|value| {
                 let n = value.trim().parse::<i32>().map_err(|_| Issue::Unknown)?;
                 match kind {
                     Kind::Fan if (0..=100_000).contains(&n) => Ok(n),
@@ -111,24 +109,24 @@ fn marker(table: &Mounts, name: &str) -> Result<Space, Issue> {
             return Err(Issue::Unknown);
         }
     }
-    let stat = crate::physical::filesystem_stats(Path::new(&path))?;
+    let stat = physical::filesystem_stats(Path::new(&path))?;
     if stat.f_flag & libc::ST_RDONLY == 0 {
         return Err(Issue::Denied);
     }
-    let [total, used, free] = crate::physical::capacity(&stat).ok_or(Issue::Unknown)?;
+    let [total, used, free] = physical::capacity(&stat).ok_or(Issue::Unknown)?;
     let sample = Space {
         block,
         total,
         used,
         free,
-        inodes: crate::physical::inodes(&stat),
+        inodes: physical::inodes(&stat),
     };
     sample.valid().then_some(sample).ok_or(Issue::Unknown)
 }
 
 // Quatre fichiers sysfs d'un même lien physique, sélectionnés par l'opérateur.
 // Le nom de l'interface et les chemins de l'hôte ne quittent pas la sonde.
-fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interface, Issue> {
+fn bound_interface(root: &Path, mounts: &Mounts) -> Result<wire::Interface, Issue> {
     let path = root.join("run/host-net");
     let mut origin = None;
     for (name, suffix) in [
@@ -161,7 +159,7 @@ fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interfac
         }
         origin = Some((dev, base));
     }
-    let (index, link) = crate::physical::interface_status(&path)?;
+    let (index, link) = physical::interface_status(&path)?;
     let bytes = |name: &str| {
         read(&path.join(name), 32)?
             .trim()
@@ -186,7 +184,7 @@ fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interfac
         }
         Some(counters)
     })();
-    Ok(crate::wire::Interface {
+    Ok(wire::Interface {
         index,
         faults,
         link,

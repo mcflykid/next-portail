@@ -4,8 +4,11 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::{io::Read, net::TcpStream, time::Instant};
 
+#[path = "smart_wire/storage.rs"]
+pub mod storage;
 pub const PORT: u16 = 9625;
-pub const MAX_FRAME: usize = 8192;
+pub const MAX_FRAME: usize = 48 * 1024;
+pub const SYSTEM_PERIOD: i64 = 5;
 pub const HOST_PERIOD: i64 = 30;
 pub const HOST_AGE: i64 = HOST_PERIOD * 3;
 pub const CHANNEL_LIMIT: usize = 16;
@@ -55,6 +58,73 @@ pub struct Disk {
     pub power: Option<Power>,
 }
 
+/// Compteurs noyau, relevés plus souvent que le matériel. Aucune chaîne fournie par l’hôte.
+pub type CpuTicks = [u64; 8];
+pub const CORE_LIMIT: usize = 32;
+
+// Ne jamais laisser une charge aberrante faire rejeter les autres séries par SQLite.
+pub fn valid_load(n: f64) -> bool {
+    (0.0..=1e100).contains(&n)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub used_bytes: u64,
+    pub cache_bytes: Option<u64>,
+    pub buffers_bytes: Option<u64>,
+    pub swap_total_bytes: Option<u64>,
+    pub swap_used_bytes: Option<u64>,
+}
+
+impl Memory {
+    pub fn valid(&self) -> bool {
+        self.total_bytes > 0
+            && self.available_bytes.checked_add(self.used_bytes) == Some(self.total_bytes)
+            && self.cache_bytes.is_none_or(|v| v <= self.total_bytes)
+            && self.buffers_bytes.is_none_or(|v| v <= self.total_bytes)
+            && self
+                .swap_used_bytes
+                .is_none_or(|used| self.swap_total_bytes.is_some_and(|total| used <= total))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    pub at: i64,
+    /// Empreinte opaque de la génération du noyau et de la Sonde.
+    pub epoch: Option<[u64; 2]>,
+    pub cpu: Option<CpuTicks>,
+    pub cores: Vec<(u8, CpuTicks)>,
+    pub memory: Option<Memory>,
+    pub load: Option<[f64; 3]>,
+    /// Compteurs cumulés en octets, entrée et sortie indépendantes.
+    pub swap: [Option<u64>; 2],
+}
+
+impl System {
+    pub fn valid(&self, now: i64) -> bool {
+        self.at > 0
+            && self.at <= now
+            && self.epoch.is_none_or(|v| v != [0, 0])
+            && (self.epoch.is_some() || (self.cpu.is_none() && self.swap == [None, None]))
+            && (self.cpu.is_some() || self.cores.is_empty())
+            && self.cores.len() <= CORE_LIMIT
+            && self
+                .cores
+                .iter()
+                .all(|(id, _)| usize::from(*id) < CORE_LIMIT)
+            && self.cores.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            && self.memory.is_none_or(|m| m.valid())
+            && self
+                .load
+                .is_none_or(|load| load.into_iter().all(valid_load))
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
@@ -63,6 +133,10 @@ pub struct Snapshot {
     pub disks: Vec<Disk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<Host>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<System>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<storage::Storage>,
 }
 
 pub fn count(raw: &str) -> Option<usize> {
@@ -76,8 +150,15 @@ pub fn fresh(checked: i64, now: i64) -> bool {
 
 impl Snapshot {
     pub fn valid(&self, n: usize, now: i64) -> bool {
-        self.version == 1
-            && self.checked > 0
+        (match (&self.system, self.version) {
+            (None, 1) => self.storage.is_none(),
+            (Some(sys), 2) => {
+                sys.valid(now)
+                    && self.host.as_ref().is_none_or(|h| h.at <= sys.at)
+                    && self.storage.as_ref().is_none_or(|s| s.valid(sys.at))
+            }
+            _ => false,
+        }) && self.checked > 0
             && self.checked <= now
             && self.host.as_ref().is_none_or(|h| h.valid(now))
             && n <= MAX_DISKS

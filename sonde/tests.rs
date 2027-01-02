@@ -256,6 +256,8 @@ fn raid_01_exit_bit_three_preserves_the_failure_without_identifiers() {
                 version: 1,
                 checked: 100,
                 disks: vec![disk],
+                storage: None,
+                system: None,
                 host: None
             }),
             expected
@@ -284,6 +286,183 @@ fn interrupted_client_does_not_stop_the_probe() {
     }
     assert_eq!(served, [1, 2, 3]);
     assert_eq!(connections.len(), 1);
+}
+
+#[test]
+fn kernel_frame_is_bounded_generation_aware_and_omits_raw_identifiers() {
+    use std::fs;
+    let root = env::temp_dir().join(format!("next-system-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root).unwrap();
+    let seed = |name: &str, text: &str| {
+        let p = root.join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    let table = "17 2 0:18 / /proc rw - proc proc rw\n";
+    seed("proc/self/mountinfo", table);
+    let id = "11111111-2222-3333-9999-000000000001";
+    seed("proc/sys/kernel/random/boot_id", id);
+    seed("proc/meminfo", "MemTotal: 1024 kB\nMemAvailable: 256 kB\n");
+    seed(
+        "proc/stat",
+        "cpu 100 0 0 100 0 0 0 0\ncpu10 8 0 0 9 0 0 0 0\ncpu2 1 0 0 2 0 0 0 0\ncpu32 3 0 0 3 0 0 0 0",
+    );
+    seed("proc/loadavg", "0.1 0.2 0.3 1/2 4");
+    seed("proc/vmstat", "pswpin 1\npswpout 2\npswpout 2\n");
+    let sample = system::collect(&root, 101, 17);
+    assert!(sample.valid(101) && !sample.valid(100));
+    assert_eq!(
+        sample.cores.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [2, 10]
+    );
+    assert_eq!(sample.memory.unwrap().used_bytes, 768 * 1024);
+    assert_eq!(sample.load, Some([0.1, 0.2, 0.3]));
+    assert!(sample.swap[0].is_some_and(|n| n > 0) && sample.swap[1].is_none());
+    let json = serde_json::to_string(&sample).unwrap();
+    assert!(!json.contains(id) && !json.contains("proc/"));
+    assert_eq!(system::collect(&root, 102, 17).epoch, sample.epoch);
+    assert_ne!(system::collect(&root, 102, 18).epoch, sample.epoch);
+    seed(
+        "proc/self/mountinfo",
+        &format!("{table}18 2 0:31 / /proc/meminfo ro - fuse.lxcfs lxcfs ro\n"),
+    );
+    let masked = system::collect(&root, 103, 17);
+    assert!(masked.memory.is_none() && masked.cpu.is_some());
+    seed("proc/loadavg", "1.7976931348623157e308 1.0 0.5");
+    let bad_load = system::collect(&root, 104, 17);
+    assert!(bad_load.cpu.is_some() && bad_load.load.is_none());
+    seed("proc/sys/kernel/random/boot_id", "invalid");
+    let missing = system::collect(&root, 104, 17);
+    assert!(missing.cpu.is_none() && missing.cores.is_empty() && missing.epoch.is_none());
+    assert_eq!(missing.swap, [None, None]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn version_two_respects_the_envelope_at_full_capacity() {
+    use wire::*;
+    let max = u64::MAX;
+    let mut frame = Snapshot {
+        version: 2,
+        checked: 1700000000,
+        disks: (1..=MAX_DISKS)
+            .map(|i| Disk {
+                slot: i as u8,
+                block: Some([4095, 1048575 - i as u32]),
+                state: Health::Failed,
+                celsius: Some(-40),
+                bytes: Some(i64::MAX as u64),
+                power: Some(Power {
+                    kind: Bus::Nvme,
+                    hours: Some(u32::MAX),
+                    cycles: Some(u32::MAX),
+                }),
+            })
+            .collect(),
+        storage: Some({
+            use wire::storage::{Details, Io, MAX_MEMBERS, Member, Raid, Storage};
+            let io = |i: u32| Io {
+                block: [4095, 1048575 - i],
+                sequence: max,
+                counters: [max, max / 512, max, max, max / 512, max, max, max],
+            };
+            Storage {
+                at: 1700000000,
+                array: Some(Raid {
+                    block: Some(io(500).block),
+                    state: "busy".into(),
+                    progress: Some(99.9),
+                    details: Details {
+                        members: Some(MAX_MEMBERS as u16),
+                        degraded: Some(0),
+                        action: Some("recover".into()),
+                        level: Some("raid10".into()),
+                        condition: Some("write-pending".into()),
+                        bytes: Some(max),
+                    },
+                    members: (1..=MAX_MEMBERS)
+                        .map(|i| Member {
+                            slot: Some(i as u16),
+                            state: "pending".into(),
+                            block: Some(io(i as u32).block),
+                            label: Some("Z".repeat(64)),
+                            size: Some(112345678901.12345),
+                        })
+                        .collect(),
+                }),
+                raid_io: Some(io(500)),
+                volumes: std::array::from_fn(|i| Some(io(i as u32))),
+            }
+        }),
+        system: Some(System {
+            at: 1700000000,
+            epoch: Some([max; 2]),
+            cpu: Some([max; 8]),
+            cores: (0..CORE_LIMIT).map(|i| (i as u8, [max; 8])).collect(),
+            swap: [Some(max); 2],
+            load: Some([1.7976931348623157e99; 3]),
+            memory: Some(Memory {
+                total_bytes: max,
+                available_bytes: max / 2,
+                used_bytes: max / 2 + 1,
+                cache_bytes: Some(max),
+                buffers_bytes: Some(max),
+                swap_total_bytes: Some(max),
+                swap_used_bytes: Some(max),
+            }),
+        }),
+        host: Some(Host {
+            at: 1700000000,
+            uptime: Ok(1600000000),
+            network: Ok(Interface {
+                index: u32::MAX,
+                link: Ok(Link::LowerLayerDown),
+                rx: max,
+                tx: max,
+                faults: Some([max; 4]),
+            }),
+            tcp: Some(Ok([u32::MAX; 2])),
+            sensors: Ok((1..=CHANNEL_LIMIT)
+                .map(|id| Channel {
+                    chip: 255,
+                    channel: id as u8,
+                    kind: Kind::Temperature,
+                    value: Err(Issue::Unavailable),
+                })
+                .collect()),
+            volumes: Some(std::array::from_fn(|i| {
+                Ok(Space {
+                    block: [4095, 1048575 - i as u32],
+                    total: i64::MAX as u64,
+                    used: max / 4,
+                    free: max / 4,
+                    inodes: Some([max, max / 2]),
+                })
+            })),
+        }),
+    };
+    assert!(frame.valid(MAX_DISKS, 1700000000));
+    let bytes = serde_json::to_vec(&frame).unwrap();
+    println!(
+        "compteurs, hôte, stockage, md et SMART {} octets sur {}",
+        bytes.len(),
+        MAX_FRAME
+    );
+    assert!(bytes.len() <= MAX_FRAME);
+    assert!(
+        serde_json::from_slice::<Snapshot>(&bytes)
+            .unwrap()
+            .valid(MAX_DISKS, 1700000000)
+    );
+    frame.version = 1;
+    assert!(!frame.valid(MAX_DISKS, 1700000000));
+    frame.version = 2;
+    let sys = frame.system.as_mut().unwrap();
+    sys.cores[1].0 = 0;
+    assert!(!sys.valid(1700000000));
+    sys.cores[1].0 = 1;
+    sys.memory.as_mut().unwrap().available_bytes = max;
+    assert!(!sys.valid(1700000000));
 }
 
 #[test]

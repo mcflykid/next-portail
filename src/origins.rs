@@ -48,11 +48,9 @@ fn capture_with(
     };
     let selected = |id: &str| settings.modules.iter().any(|m| m.id == id);
     let mut inputs = BTreeMap::new();
-    let mut sonde_smart = false;
     if ctx.monitoring() {
         let n = read("PORTAL_SMART_COUNT");
         if !matches!(n, Err("unavailable")) {
-            sonde_smart = !matches!(&n,Ok((count,_)) if count=="0");
             inputs.insert("PORTAL_SMART_COUNT", n);
             inputs.insert("PORTAL_PROBE_KEY", read("PORTAL_PROBE_KEY"));
         }
@@ -70,14 +68,8 @@ fn capture_with(
                 }
                 _ => selected(plugin.id),
             };
-            if ctx.monitoring() && matches!(source, "system" | "volumes") {
-                // Seule la transition SMART peut encore utiliser le compte existant.
-                if source == "volumes" && plugin.id == "raid" && needed && !sonde_smart {
-                    for &key in required(source).unwrap_or_default() {
-                        store(key);
-                    }
-                    store("BESZEL_SYSTEM_ID");
-                }
+            if !ctx.simulated() && matches!(source, "system" | "volumes") {
+                // Ne jamais capturer les accès historiques, même sans Sonde configurée.
                 continue;
             }
             if needed {
@@ -173,14 +165,11 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
             part(role.as_bytes());
         }
     }
-    let via_probe = ctx.monitoring()
-        && ((source == "system" && key != "system.ram" && ctx.sonde_configured())
-            || (key == "volumes.raid" && ctx.sonde_smart())
-            || host_storage);
-    if ctx.monitoring() && matches!(source, "system" | "volumes") {
-        // Interdire la restauration de relevés Beszel en tant que données natives.
-        part(b"monitoring/linux/v1");
-        if key != "volumes.raid" && !via_probe {
+    let via_probe = !ctx.simulated() && matches!(source, "system" | "volumes");
+    if via_probe {
+        // Révoquer les mesures provenant autrefois du conteneur web ou de Beszel.
+        part(b"monitoring/probe/v2");
+        if !ctx.sonde_configured() {
             return Ok(mac.finalize().into_bytes().into());
         }
     }
@@ -218,9 +207,6 @@ fn token(ctx: &Context, seed: &[u8; 32], key: &str) -> Result<[u8; 32]> {
             part(&id.to_be_bytes());
         }
     }
-    if key == "volumes.raid" {
-        part(&[u8::from(ctx.blocks.is_some())]);
-    }
     Ok(mac.finalize().into_bytes().into())
 }
 
@@ -234,8 +220,6 @@ pub(crate) fn scope(ctx: &Context, plan: &Plan, seed: &[u8; 32]) -> Result<(Map,
             && ctx.owns(source, owner)
         {
             let scoped = match label {
-                // Une rotation de la sonde ne change pas la mémoire lue localement.
-                "system.ram" if ctx.monitoring() => token(ctx, seed, label)?,
                 "volumes.raid" | "volumes.storage" | "services.airvpn" => token(ctx, seed, label)?,
                 _ => origin,
             };
@@ -429,6 +413,7 @@ pub(crate) fn invalidate(ctx: &Context, changes: &Changes, before: Option<&Input
     if changes.contains("volumes.raid") || changed(&["PORTAL_SMART_COUNT", "PORTAL_PROBE_KEY"]) {
         ctx.cache.invalidate("monitoring.sonde");
         ctx.cache.invalidate("monitoring.nic");
+        ctx.cache.invalidate("monitoring.ticks");
     }
     for &source in changes {
         let prefixes: &[&str] = match source {
@@ -476,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn sonde_scope_rotates_probe_without_relabeling_ram_or_storage() {
+    fn sonde_scope_rotates_cpu_ram_and_configured_volumes() {
         let mut ctx = configured();
         let data = tempfile::tempdir().unwrap();
         ctx.appdata = Some(data.path().into());
@@ -498,23 +483,42 @@ mod tests {
         let plan = [("system", task.clone()), ("volumes", task)].into();
         let legacy = inputs(&ctx, None, "b510");
         assert!(!legacy.contains_key("PORTAL_PROBE_KEY"));
-        assert!(legacy.contains_key("BESZEL_SYSTEM_ID"));
+        assert!(!legacy.keys().any(|k| k.contains("BESZEL")));
         let host = inputs(&ctx, Some("0"), "b510");
-        assert!(host.contains_key("PORTAL_PROBE_KEY") && host.contains_key("BESZEL_SYSTEM_ID"));
+        assert!(
+            host.contains_key("PORTAL_PROBE_KEY") && !host.keys().any(|k| k.contains("BESZEL"))
+        );
         let old = inputs(&ctx, Some("2"), "b510");
         assert!(!old.keys().any(|k| k.contains("BESZEL")));
         ctx.inputs = Some(Arc::new(old.clone()));
         let (before, _) = scope(&ctx, &plan, &[7; 32]).unwrap();
-        for name in ["monitoring.sonde", "monitoring.nic", "other"] {
+        for name in [
+            "monitoring.sonde",
+            "monitoring.nic",
+            "monitoring.ticks",
+            "other",
+        ] {
             ctx.cache_put(name, json!(true), 90);
         }
         ctx.inputs = Some(Arc::new(inputs(&ctx, Some("2"), "32fe")));
         let (after, _) = scope(&ctx, &plan, &[7; 32]).unwrap();
         let changes = differences(Some(&before), &Value::Null, &after);
-        assert_eq!(changes, ["system", "system.cpu", "volumes.raid"].into());
+        assert_eq!(
+            changes,
+            [
+                "system",
+                "system.cpu",
+                "system.ram",
+                "volumes",
+                "volumes.storage",
+                "volumes.raid"
+            ]
+            .into()
+        );
         invalidate(&ctx, &changes, Some(&old));
         assert!(ctx.cache_get("monitoring.sonde").is_none());
         assert!(ctx.cache_get("monitoring.nic").is_none());
+        assert!(ctx.cache_get("monitoring.ticks").is_none());
         assert_eq!(ctx.cache_get("other"), Some(json!(true)));
         let mut mounted = ctx.clone();
         let config = Arc::make_mut(mounted.settings.as_mut().unwrap());

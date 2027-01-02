@@ -4,8 +4,11 @@
 !sonde/main.rs
 !sonde/disks.rs
 !sonde/host.rs
+!sonde/system.rs
+!sonde/storage.rs
 !src/monitoring/physical.rs
 !src/smart_wire.rs
+!src/smart_wire/storage.rs
 !LICENSE
 !licenses/cargo.txt
 !licenses/rust/rust-runtime.txt
