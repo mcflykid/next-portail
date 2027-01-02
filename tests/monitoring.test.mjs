@@ -246,6 +246,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
     const points=['read_bytes','write_bytes','rx_bytes','tx_bytes','used','read'].includes(metric)
       ? [raw(0,120),raw(60,200),raw(120,0),raw(180,20)] : [raw(0),raw(60),raw(240,15)];
+    if(metric==='data_inodes'&&deadlines.storage)return {status:200,json:async()=>({from:0,to:300,points:[]})};
     if(metric==='home_queue')return {status:200,json:async()=>({from:0,to:120,points:[raw(0),raw(60,.001)]})};
     if(url.endsWith('ram/used/12h')||url.endsWith('ram/buffers/24h'))return {status:503};
     if(url.endsWith('/12h')&&section==='ram'&&['cache','buffers'].includes(metric)){
@@ -597,8 +598,12 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   dom.close.onclick();
   // Une température en fin de validité n’invalide ni un inventaire récent
   // ni le panneau d’un disque qui a été contrôlé indépendamment.
-  Object.assign(deadlines,{cpu:204,docker:212,raid:218});
+  Object.assign(deadlines,{cpu:204,docker:212,raid:218,storage:204});
   await dom.refresh.onclick();await tick();
+  const dataSubtitle=key=>card(key).children[0].children[0].children[1].textContent;
+  assert.match(dataSubtitle('data_used'),/Accès refusé/);
+  assert.match(card('data_inodes').children[2].textContent,/Accès refusé/);
+  const former=chart(card('data_used'));
   const dockerControls=()=>['docker_cpu','docker_memory','docker_disk','docker_network'].map(id=>{
     const strip=card(id).firstElementChild.children[1];
     const [button,panel]=strip.firstElementChild.children;
@@ -624,6 +629,11 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const prior=calls.length;
   t.mock.timers.tick(5000);
   assert.equal(card('temperature').firstElementChild.firstElementChild.title,undefined);
+  assert.equal(dataSubtitle('data_used'),'Utilisation du disque de Images');
+  assert.equal(dataSubtitle('data_inodes'),'Utilisation des inodes de Images');
+  assert.doesNotMatch(card('data_inodes').children[2].textContent,/Accès refusé/);
+  assert.ok(chart(card('data_used'))===former,'L’échéance du dernier état ne retire pas la courbe historique');
+  delete deadlines.storage;
   assert.equal(dom.refresh.hidden,false);
   assert.equal(rows.children.length,2,'Inventaire plus récent que les capteurs');
   assert.equal(dom.detail.open,true,'Échéance SMART indépendante des capteurs');

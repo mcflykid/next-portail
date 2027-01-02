@@ -180,12 +180,12 @@ function storageGraphs(data,raid){
     if(!name||(!data.volumes&&role==='home'&&!Object.hasOwn(data.values,'home')))continue;
     const at=role===data.volume_raid&&raid;
     const target=role==='root'?first:extra;
-    const note=data.issues?.[role]?issue(data.issues[role]):'';
+    const problem=data.issues?.[role]?issue(data.issues[role]):'';
     const used=curve(role+'_used','Utilisé',purple),inodes=curve(role+'_inodes','Utilisation des inodes',pink);
-    target.push(graph('storage',name+' Utilisation','Utilisation du disque de '+name+(note?' · '+note:''),'Gio',[used],{
-      note,limit:data.values[role+'_total'],anchor:at?'raid':'storage'}),
-      graph('storage',name+' Inodes','Utilisation des inodes de '+name+(note?' · '+note:''),'inodes',[inodes],{
-        note,limit:data.values[role+'_inodes_total']}));
+    target.push(graph('storage',name+' Utilisation','Utilisation du disque de '+name,'Gio',[used],{
+      problem,limit:data.values[role+'_total'],anchor:at?'raid':'storage'}),
+      graph('storage',name+' Inodes','Utilisation des inodes de '+name,'inodes',[inodes],{
+        problem,limit:data.values[role+'_inodes_total']}));
     if(at)target.push(activity(name,'raid','',role+'_read'));
     else if(data.volumes)target.push(activity(name,'storage',role+'_'));
   }
@@ -1077,11 +1077,8 @@ function install(){
     figure.dataset.key=spec.id;
     if(!panel&&spec.anchor&&!anchors.has(spec.anchor))anchors.set(spec.anchor,figure);
     el('h2',caption,spec.title);
-    el('p',caption,spec.caption);
-    if(spec.info){
-      caption.title=spec.info;
-      descriptions.set(caption,spec.section);
-    }
+    const subtitle=el('p',caption,spec.caption+(spec.problem?' · '+spec.problem:''));
+    if(spec.info)caption.title=spec.info;
     if(spec.detail){
       const button=el('button',head,'⋯');
       button.type='button';
@@ -1097,6 +1094,15 @@ function install(){
     const legend=el('div',figure);
     legend.className='legend';
     let responses,selection,filter='',selected=new Set();
+    const empty=()=>responses.some(v=>!v)?'Historique indisponible.':'Aucun relevé sur cette période.';
+    if(spec.info||spec.problem)descriptions.set(()=>{
+      caption.removeAttribute('title');
+      if(spec.problem){
+        subtitle.textContent=spec.caption;
+        if(note.textContent===spec.problem)note.textContent=empty();
+        spec.problem='';
+      }
+    },spec.section);
     function draw(text=filter,stacks=selected,expired=false){
       if(expired){
         if(pending.delete(figure))observer.unobserve(figure);
@@ -1141,8 +1147,7 @@ function install(){
         const paint=renderPlot(plot,{...spec,lines,total},history,pos,legend);
         if(paint)redraw.set(figure,paint);
       }
-      if(!note.textContent&&!redraw.has(figure))note.textContent=spec.note||
-        (responses.some(v=>!v)?'Historique indisponible.':'Aucun relevé sur cette période.');
+      if(!note.textContent&&!redraw.has(figure))note.textContent=spec.problem||spec.note||empty();
     }
     if(spec.filter)selectors.bind(head,spec,draw);
     async function fetchChart(){
@@ -1263,7 +1268,7 @@ function install(){
         const expire=deadline(view,view.expires,()=>{
           if(view===diskView)clearTable(false);
           if(section==='docker')clearTable(true);
-          for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
+          for(const [clear,source] of descriptions)if(source===section)clear();
         });
         if(section==='docker')expireDocker=expire;
       }
