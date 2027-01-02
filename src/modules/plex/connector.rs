@@ -128,6 +128,23 @@ fn formats(
     out
 }
 
+// Une déclaration ambiguë ne permet pas de confirmer l'état du lecteur.
+fn player_state<'a>(session: &roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    let mut players = session
+        .children()
+        .filter(|n| n.tag_name().name() == "Player");
+    let player = players.next()?;
+    if players.next().is_some()
+        || player.tag_name().namespace().is_some()
+        || player
+            .attributes()
+            .any(|a| a.name() == "state" && a.namespace().is_some())
+    {
+        return None;
+    }
+    player.attribute("state")
+}
+
 pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     let bytes = ctx.bytes("plex", "/status/sessions")?;
     let observed_at = ctx.now();
@@ -136,28 +153,35 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
     let doc = roxmltree::Document::parse(text).map_err(|_| "invalid XML")?;
     let root = doc.root_element();
     if !root.has_tag_name("MediaContainer")
-        || root.attribute("error").is_some()
-        || root.children().any(|n| n.has_tag_name("Error"))
+        || root.tag_name().namespace().is_some()
+        || root.attributes().any(|a| {
+            a.name() == "error"
+                || (matches!(a.name(), "size" | "totalSize") && a.namespace().is_some())
+        })
     {
         return Err("invalid");
     }
-    let known = root
-        .children()
-        .filter(|n| matches!(n.tag_name().name(), "Video" | "Track" | "Photo"))
-        .count();
+    let mut known = 0;
+    for node in root.children() {
+        if node.is_element() {
+            if node.tag_name().namespace().is_some()
+                || !matches!(node.tag_name().name(), "Video" | "Track" | "Photo")
+            {
+                return Err("invalid");
+            }
+            known += 1;
+        } else if node.is_text() && node.text().is_some_and(|s| !s.trim().is_empty()) {
+            return Err("invalid");
+        }
+    }
     if ["size", "totalSize"].iter().any(|&field| {
         root.attribute(field)
             .is_some_and(|s| s.parse::<usize>() != Ok(known))
-    }) || (known == 0 && root.children().any(|n| n.is_element()))
-    {
+    }) {
         return Err("invalid");
     }
     let mut output = Vec::new();
-    for session in doc
-        .root_element()
-        .children()
-        .filter(|n| matches!(n.tag_name().name(), "Video" | "Track" | "Photo"))
-    {
+    for session in root.children().filter(|n| n.is_element()) {
         let kind = attr(&session, "type");
         let stream = stream_ref(&session);
         let metadata = if kind == "track" {
@@ -222,15 +246,7 @@ pub fn read(ctx: &Context, _source: &str) -> Result<Value> {
             "stream"
         };
         let media = selected_media(&session);
-        // Une seule déclaration explicite fait foi. Les trois indicateurs
-        // restent faux si le lecteur manque, est ambigu ou a un état inconnu.
-        let mut players = session.children().filter(|n| n.has_tag_name("Player"));
-        let state = match (players.next(), players.next()) {
-            (Some(player), None) if player.tag_name().namespace().is_none() => {
-                player.attribute("state")
-            }
-            _ => None,
-        };
+        let state = player_state(&session);
         let mut detail = formats(media.as_ref(), conversion.as_ref());
         let basic = match kind {
             "movie" => "Film",
@@ -429,13 +445,48 @@ mod tests {
             r#"<MediaContainer totalSize="broken"/>"#,
             r#"<MediaContainer size="0"><Track/></MediaContainer>"#,
             r#"<MediaContainer size="1"><Other/></MediaContainer>"#,
+            "<MediaContainer><Video/><Other/></MediaContainer>",
             "<MediaContainer><Error/></MediaContainer>",
+            "<MediaContainer>erreur</MediaContainer>",
+            "<MediaContainer><Video/><![CDATA[erreur]]></MediaContainer>",
+            r#"<MediaContainer xmlns="urn:autre" size="0"/>"#,
+            r#"<MediaContainer xmlns:x="urn:autre" x:size="1"/>"#,
+            r#"<MediaContainer xmlns:x="urn:autre" size="1"><x:Video><Player state="playing"/></x:Video></MediaContainer>"#,
+            r#"<MediaContainer xmlns:x="urn:autre"><Video/><x:Track/></MediaContainer>"#,
+            r#"<MediaContainer><Photo xmlns="urn:autre"/></MediaContainer>"#,
         ] {
             let ctx = Context::mock(1, move |_, _| Ok(xml.as_bytes().to_vec()));
-            assert!(read(&ctx, "plex").is_err());
+            assert!(read(&ctx, "plex").is_err(), "{xml}");
         }
-        let ctx = Context::mock(1, |_, _| Ok(b"<MediaContainer/>".to_vec()));
-        assert_eq!(read(&ctx, "plex").unwrap()["plex"], json!([]));
+        for xml in [
+            "<MediaContainer/>",
+            r#"<MediaContainer size="0" totalSize="0"> <!-- rien --> </MediaContainer>"#,
+            "<MediaContainer>\n\t</MediaContainer>",
+        ] {
+            let ctx = Context::mock(1, move |_, _| Ok(xml.as_bytes().to_vec()));
+            assert_eq!(read(&ctx, "plex").unwrap()["plex"], json!([]), "{xml}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_player_never_confirms_a_session_state() {
+        let ctx = Context::mock(1, |_, _| {
+            Ok(br#"<MediaContainer xmlns:x="urn:autre" size="4">
+                <Video><x:Player state="playing"/></Video>
+                <Track><Player state="paused"/><x:Player state="playing"/></Track>
+                <Photo><Player x:state="playing"/></Photo>
+                <Video><Player state="playing" x:state="paused"/></Video>
+            </MediaContainer>"#
+                .to_vec())
+        });
+        let result = read(&ctx, "plex").unwrap();
+        let sessions = result["plex"].as_array().unwrap();
+        assert_eq!(sessions.len(), 4);
+        for session in sessions {
+            for key in ["playing", "paused", "buffering"] {
+                assert_eq!(session[key], false);
+            }
+        }
     }
 
     #[test]
