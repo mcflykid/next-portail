@@ -156,13 +156,15 @@ const CPU_LABELS: [&str; 9] = [
     "cpu.busy",
 ];
 
-fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) {
-    let Some(raw) = text(&root.join("proc/stat"), 1024 * 1024) else {
-        return;
-    };
-    let Some(ticks) = cpu_ticks(&raw) else {
-        return;
-    };
+fn processor(
+    ctx: &Context,
+    root: &Path,
+    now: i64,
+    generation: &str,
+    data: &mut Value,
+) -> Option<()> {
+    let raw = text(&root.join("proc/stat"), 1024 * 1024)?;
+    let ticks = cpu_ticks(&raw)?;
     let prior = ctx.cache_get("monitoring.ticks").unwrap_or_default();
     ctx.cache_put(
         "monitoring.ticks",
@@ -171,7 +173,7 @@ fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut 
     );
     let period = interval(ctx, "cpu", "ram", 5);
     if prior["boot"] != generation || !recent(&prior, now, period) {
-        return;
+        return Some(());
     }
     for (name, current) in ticks {
         let Ok(before) = serde_json::from_value::<CpuTicks>(prior["ticks"][name].clone()) else {
@@ -192,6 +194,7 @@ fn processor(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut 
             data[format!("cpu.core{core}")] = json!(values[8]);
         }
     }
+    Some(())
 }
 
 // Le relevé instantané porte sur un seul cycle. L'historique doit compter
@@ -345,15 +348,13 @@ fn traffic(
 }
 
 // Linux compte les pages échangées, dont la taille dépend du noyau hôte.
-fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) {
+fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Value) -> Option<()> {
     use crate::monitoring_history::{Counter, rate};
-    let Some(raw) = text(&root.join("proc/vmstat"), 128 * 1024) else {
-        return;
-    };
+    let raw = text(&root.join("proc/vmstat"), 128 * 1024)?;
     // SAFETY: sysconf lit un paramètre scalaire, sans pointeur ni tampon.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if page <= 0 {
-        return;
+        return None;
     }
     let prior = ctx.cache_get("monitoring.swap").unwrap_or_default();
     let mut next = json!({"id":generation,"at":now});
@@ -390,6 +391,7 @@ fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Va
         }
     }
     ctx.cache_put("monitoring.swap", next, 3601);
+    Some(())
 }
 
 fn probe_system(
@@ -461,21 +463,35 @@ fn probe_system(
 }
 
 pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
-    let mounts = Mounts::read(root).ok_or("unavailable")?;
+    let Some(mounts) = Mounts::read(root) else {
+        for key in ["monitoring.ticks", "monitoring.swap", "monitoring.nic"] {
+            ctx.cache_put(key, Value::Null, 0);
+        }
+        return Err("unavailable");
+    };
     let mut summary = json!({});
     let mut data = json!({});
     let generation = boot(root);
     let sonde = ctx.sonde_configured();
-    if mounts.proc_files(&["/proc/stat"])
-        && let Some(generation) = generation.as_deref()
+    // Une lecture manquée rompt la continuité, même si la lecture suivante
+    // arrive avant la limite de temps. Les autres familles restent autonomes.
+    let cpu = generation
+        .as_deref()
+        .filter(|_| mounts.proc_files(&["/proc/stat"]));
+    if cpu
+        .and_then(|id| processor(ctx, root, now, id, &mut data))
+        .is_none()
     {
-        processor(ctx, root, now, generation, &mut data);
-        if let Some(value) = data["cpu.busy"].as_f64() {
-            summary["cpu"] = json!(value.round_ties_even() as i64);
-        }
-        if !sonde && mounts.proc_files(&["/proc/net", "/proc/net/dev", "/proc/self/net/dev"]) {
-            network(ctx, root, now, generation, &mut data);
-        }
+        ctx.cache_put("monitoring.ticks", Value::Null, 0);
+    }
+    if let Some(value) = data["cpu.busy"].as_f64() {
+        summary["cpu"] = json!(value.round_ties_even() as i64);
+    }
+    if !sonde
+        && let Some(id) = cpu
+        && mounts.proc_files(&["/proc/net", "/proc/net/dev", "/proc/self/net/dev"])
+    {
+        network(ctx, root, now, id, &mut data);
     }
     if mounts.proc_files(&["/proc/meminfo"])
         && let Some(m) = text(&root.join("proc/meminfo"), 128 * 1024)
@@ -504,10 +520,13 @@ pub(crate) fn system(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
             }
         }
     }
-    if mounts.proc_files(&["/proc/vmstat"])
-        && let Some(id) = generation.as_deref()
+    if !mounts.proc_files(&["/proc/vmstat"])
+        || generation
+            .as_deref()
+            .and_then(|id| swap_io(ctx, root, now, id, &mut data))
+            .is_none()
     {
-        swap_io(ctx, root, now, id, &mut data);
+        ctx.cache_put("monitoring.swap", Value::Null, 0);
     }
     if mounts.proc_files(&["/proc/loadavg"])
         && let Some(loads) = text(&root.join("proc/loadavg"), 256)
@@ -794,6 +813,54 @@ mod tests {
         Arc::make_mut(ctx.active.as_mut().unwrap()).insert("raid".into());
         let attached = system(&ctx, temp.path(), 121).unwrap();
         assert!(attached["_monitoring"].get("standalone").is_none());
+    }
+
+    #[test]
+    fn native_counter_gaps_need_two_observations_after_recovery() {
+        let temp = host();
+        let root = temp.path();
+        let ctx = Context::mock(140, |_, _| panic!("aucun accès extérieur"));
+        let read = |now, cpu: &str, swap: &str| {
+            seed(root, "proc/stat", cpu);
+            seed(root, "proc/vmstat", swap);
+            system(&ctx, root, now).unwrap()
+        };
+        read(100, "cpu 100 0 0 100 0 0 0 0", "pswpin 2\npswpout 2");
+        let gap = read(105, "cpu 10", "pswpin 3\npswpout 2");
+        assert!(gap["system"]["cpu"].is_null());
+        assert_eq!(gap["_monitoring"]["ram.swap_out"], 0.);
+        let mut recovered = read(110, "cpu 130 0 0 110 0 0 0 0", "pswpin 4\npswpout 2");
+        assert_eq!(recovered["system"]["ram"], 75);
+        assert!(recovered["system"]["cpu"].is_null(), "CPU après un trou");
+        assert!(recovered["_monitoring"]["ram.swap_in"].as_f64().unwrap() > 0.);
+        let mut recorder = super::super::Recorder::start(root);
+        recorder.observe(&ctx, "system", &mut recovered, 110, 5);
+        let live = ctx.cache_get("monitoring.live.system").unwrap();
+        assert!(live["values"]["cpu.busy"].is_null());
+        assert_eq!(live["values"]["ram.percent"], 75.);
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        assert!(db.read("cpu.busy", 140, 100, 141).unwrap().is_empty());
+        assert_eq!(db.read("ram.percent", 140, 100, 141).unwrap().len(), 1);
+        fs::remove_file(root.join("proc/vmstat")).unwrap();
+        seed(root, "proc/stat", "cpu 140 0 0 120 0 0 0 0");
+        let gap = system(&ctx, root, 115).unwrap();
+        assert_eq!(gap["system"]["cpu"], 50);
+        assert!(gap["_monitoring"]["ram.swap_in"].is_null());
+        let again = read(120, "cpu 150 0 0 130 0 0 0 0", "pswpin 6\npswpout 2");
+        assert!(again["_monitoring"]["ram.swap_in"].is_null());
+        assert!(again["_monitoring"]["ram.swap_out"].is_null());
+        ctx.cache_put("monitoring.nic", json!({"at":120}), 60);
+        fs::remove_file(root.join("proc/self/mountinfo")).unwrap();
+        assert!(system(&ctx, root, 125).is_err());
+        assert!(ctx.cache_get("monitoring.nic").is_none());
+        seed(root, "proc/self/mountinfo", MOUNT);
+        let back = read(130, "cpu 210 0 0 150 0 0 0 0", "pswpin 9\npswpout 3");
+        assert!(back["system"]["cpu"].is_null());
+        assert!(back["_monitoring"]["ram.swap_out"].is_null());
+        let stable = read(135, "cpu 220 0 0 180 0 0 0 0", "pswpin 9\npswpout 3");
+        assert_eq!(stable["system"]["cpu"], 25);
+        assert_eq!(stable["_monitoring"]["ram.swap_out"], 0.);
     }
 
     #[test]
