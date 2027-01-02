@@ -227,6 +227,38 @@ async function detailTitles(browser) {
   },{mock:true,reduced:true});
 }
 
+async function ownerExpiry(browser) {
+  await visit(browser,'desktop',async(page,state)=>{
+    const spec=JSON.parse(read('modules/alerts/module.json'));
+    spec.acknowledgements=true;
+    state.catalog=original.replace(/^alerts .*$/m,'alerts '+Buffer.from(JSON.stringify(spec)).toString('base64'));
+    const calls=[];
+    await page.route(origin+'/api/alertes',route=>{
+      calls.push(route.request().method());
+      return route.fulfill({json:{csrf:'a'.repeat(43),maintenant:start,validite:start+120,reste_ms:300000,
+        alertes:[{id:'a'.repeat(64),titre:'Volume du banc',niveau:'critical',depuis:start-300,masquee:false}]}});
+    });
+    await ready(page);
+    await page.locator(dial).click();
+    const sheet=page.locator(panel);
+    const manage=sheet.getByRole('button',{name:'Gérer les alertes'});
+    await manage.click();
+    const button=sheet.getByRole('button',{name:'Masquer · Volume du banc'});
+    await button.waitFor();
+    await button.evaluate(el=>{
+      const now=Date.now;
+      Date.now=()=>now()+121000;
+      window.dispatchEvent(new Event('focus'));
+      el.click(); // Un clic déjà en attente ne doit jamais envoyer un PATCH périmé.
+    });
+    assert.equal(await sheet.locator('.alerts-owner').textContent(),'');
+    assert(await manage.isVisible());
+    assert(await sheet.locator('.report').isVisible());
+    await close(page);
+    assert.deepEqual(calls,['GET']);
+  },{mock:true,reduced:true});
+}
+
 async function visitors(browser,name) {
   let first;
   for(const viewport of Object.keys(viewports)) await visit(browser,viewport,async page=>{
@@ -1048,7 +1080,7 @@ async function main() {
   for(const name of ['webkit','chromium']) {
     const browser=await playwright[name].launch();
     try {
-      for(const check of [reportPages,landscapeMessages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,delayedStorage,abortedReceipt,gestures,visitors,variants,continuity,revoke,writtenReport]) {
+      for(const check of [reportPages,ownerExpiry,landscapeMessages,detailTitles,observations,permissionRevoked,freshness,delayed,notifications,delayedStorage,abortedReceipt,gestures,visitors,variants,continuity,revoke,writtenReport]) {
         await check(browser,name);
         console.log(name,check.name,'OK');
       }

@@ -1,4 +1,4 @@
-import {portalClock,surDeconnexion} from '/portal/cache.js';
+import {aLaReprise,debutPrive,portalClock,restePrive,surDeconnexion} from '/portal/cache.js';
 import {reportList,fitMessages} from '/portal/navigation.js';
 import {node,action} from '/portal/components.js';
 
@@ -310,8 +310,9 @@ function ownerView(content,body,actions,signal) {
   const open=action(actions,'Gérer',()=>read(),'action alerts-manage');
   open.setAttribute('aria-label','Gérer les alertes');
   open.title='Masquer ou réafficher une alerte';
-  let request,expiry;
+  let request,expiry,valid;
   function clear(){
+    valid=null;
     clearTimeout(expiry);
     request?.abort();
     panel.replaceChildren();
@@ -324,6 +325,7 @@ function ownerView(content,body,actions,signal) {
   }
   const lose=()=>{if(!panel.hidden)clear()};
   surDeconnexion(signal,lose);
+  aLaReprise(signal,()=>{if(valid&&!valid())back()});
   signal.addEventListener('abort',clear,{once:true});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)lose()},{signal});
   window.addEventListener('pagehide',lose,{signal});
@@ -340,6 +342,7 @@ function ownerView(content,body,actions,signal) {
   }
   async function read(change,csrf){
     if(signal.aborted || document.hidden)return;
+    if(change&&!valid?.())return back();
     request?.abort();
     const local=request=new AbortController();
     const headers={Accept:'application/json'};
@@ -352,7 +355,7 @@ function ownerView(content,body,actions,signal) {
       options.body=JSON.stringify(change);
       for(const button of panel.querySelectorAll('.alerts-item button'))button.disabled=true;
     }else start('Vérification de la session…');
-    const at=performance.now();
+    const at=debutPrive();
     const timeout=setTimeout(()=>{if(!local.signal.aborted){
       local.abort();
       start('Délai dépassé. Rouvrez la liste pour vérifier le dernier état.');
@@ -366,7 +369,8 @@ function ownerView(content,body,actions,signal) {
       const data=await answer.json();
       if(local.signal.aborted)return;
       const {maintenant,validite,reste_ms,alertes}=data;
-      const left=Math.floor(Math.min(reste_ms,(validite-maintenant)*1000)-(performance.now()-at));
+      const limit=Math.min(reste_ms,(validite-maintenant)*1000);
+      const left=restePrive(limit,at);
       if(!stamp(maintenant)||!stamp(validite)||validite>maintenant+180||
         !Number.isInteger(reste_ms)||reste_ms>300000||!(left>0)||
         !/^[\w-]{43}$/.test(data.csrf)||!Array.isArray(alertes)||alertes.length>96||
@@ -374,6 +378,7 @@ function ownerView(content,body,actions,signal) {
           !['critical','warning','unknown'].includes(r.niveau)||!stamp(r.depuis)||
           r.depuis>maintenant||typeof r.masquee!=='boolean'))throw Error();
       clearTimeout(expiry);
+      valid=()=>restePrive(limit,at)>0;
       expiry=setTimeout(back,left);
       start(change?'Choix enregistré. Le bilan suivra au prochain relevé.':
         alertes.length?'La surveillance continue pour les alertes masquées.':'Aucune alerte confirmée à gérer.');
