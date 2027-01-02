@@ -54,7 +54,11 @@ function picture(row,f,placeholder='◇',decorate=null) {
   paint(canvas,source,decorate);
 }
 const format = n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2});
-const rate = n=>n>0 && n<1000000 ? format(n/1000)+' ko/s' : format(n/1000000)+' Mo/s';
+function rate(n) {
+  // Sous un centième de ko/s, afficher les octets pour éviter un arrondi à zéro.
+  if(n>0 && n<10)return format(n)+' o/s';
+  return n>0 && n<1000000 ? format(n/1000)+' ko/s' : format(n/1000000)+' Mo/s';
+}
 function clock(seconds) {
   const h = Math.floor(seconds/3600);
   return (h?h+':':'')+[Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');

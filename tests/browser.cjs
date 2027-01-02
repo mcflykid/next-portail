@@ -378,6 +378,7 @@ async function check(name) {
           row.querySelector('strong').textContent,row.querySelector('.fact-value').textContent]));
       };
       return {
+        tiny:render({speed:1}),rates:[0,4,9,10,1000000].map(rate),
         stale:render({},{downloads:3600,uploads:3600}),separate:render({},{downloads:3600,uploads:3500}),
         blocked:render({stalled:true}),unknown:render({eta:null}),
         empty:render({count:0,speed:0,eta:0,sharing:0,freeBytes:0}),
@@ -388,6 +389,8 @@ async function check(name) {
     const finish='Fin estimée des transferts actifs',sharing='Torrents en partage',space='Espace libre du volume de téléchargement';
     for(const result of [seedbox.stale,seedbox.separate,seedbox.blocked,seedbox.unknown,seedbox.empty])
       assert.ok(!Object.hasOwn(result,finish),'Seedbox · aucune estimation non vérifiable');
+    assert.equal(seedbox.tiny['Débits'],'↓ 1 o/s · ↑ 2 ko/s');
+    assert.deepEqual(seedbox.rates,['0 Mo/s','4 o/s','9 o/s','0,01 ko/s','1 Mo/s']);
     assert.equal(seedbox.stale['Débits au dernier relevé'],'↓ 12 ko/s · ↑ 2 ko/s');
     assert.equal(seedbox.separate['Débits au dernier relevé'],'↓ 12 ko/s · ↑ —');
     assert.equal(seedbox.stale[sharing+' au dernier relevé'],'5');
