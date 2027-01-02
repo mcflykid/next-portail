@@ -264,7 +264,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
        raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
-         series:deadlines.docker?{cpu:{from:0,to:120,points:[raw(0,23),raw(60,19)]}}:undefined},{name:'autre',health:false}]}};
+         series:deadlines.docker?{cpu:{from:0,to:120,points:[raw(0,0),raw(60,19)]}}:undefined},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
   await tick();
@@ -565,6 +565,15 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   });
   assert.deepEqual(legend(card('docker_cpu')),['unité-A']);
   const first=dockerControls()[0];
+  const selectedCpu=()=>elPlot(card('docker_cpu'))['aria-valuetext'];
+  assert.match(selectedCpu(),/unité-A.*19 %/);
+  assert.doesNotMatch(selectedCpu(),/Total/,'Un second conteneur ne fournit pas son CPU');
+  first.field.value='unité';first.field.oninput();
+  assert.match(selectedCpu(),/Total.*19 %/,'La sélection mesurée est complète');
+  elPlot(card('docker_cpu')).onkeydown({key:'Home',preventDefault(){}});
+  assert.match(selectedCpu(),/Total.*0 %/,'Un zéro mesuré est significatif');
+  first.field.value='';first.field.oninput();
+  assert.doesNotMatch(selectedCpu(),/Total/);
   const check=first.panel.querySelectorAll('label')[0].firstElementChild;
   check.checked=true;
   check.onchange();

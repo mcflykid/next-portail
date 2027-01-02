@@ -1043,7 +1043,10 @@ function install(){
       if(!lines.length&&spec.items?.length&&!spec.items.some(c=>match(c.name||'',c.stack)))note.textContent='Aucun résultat.';
       else if(spec.stack&&lines.length<spec.lines.length&&spec.filter!=='docker')note.textContent='Historique incomplet.';
       else if(history.length){
-        const paint=renderPlot(plot,{...spec,lines},history,pos,legend);
+        // Une série absente de l'inventaire mesuré ne vaut pas zéro.
+        const total=spec.total&&(spec.filter!=='docker'||
+          lines.length===spec.items.filter(c=>match(c.name||'',c.stack)).length);
+        const paint=renderPlot(plot,{...spec,lines,total},history,pos,legend);
         if(paint)redraw.set(figure,paint);
       }
       if(!note.textContent&&!redraw.has(figure))note.textContent=spec.note||
