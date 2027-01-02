@@ -360,9 +360,9 @@ function memoryAreas(used,cache,buffers,total){
 
 // Cubiques monotones entre échantillons adjacents. La tangente s’annule à
 // un changement de pente. Chaque segment démarre après un trou ou un reset.
-function trace(points,X,Y,base=false){
+function trace(points,X,Y,abscissa,base=false){
   const n=points.length,column=base?3:2;
-  const xy=(x,y)=>x.toFixed(2)+','+y.toFixed(2);
+  const xy=abscissa?(x,y)=>abscissa(x)+','+y.toFixed(2):(x,y)=>x.toFixed(2)+','+y.toFixed(2);
   // Les fragments isolés sont déjà tracés comme des points. Parcourir le
   // bord inférieur en sens inverse, sans copier ni retourner les mesures.
   const first=points[base?n-1:0],second=points[base?n-2:1];
@@ -381,7 +381,10 @@ function trace(points,X,Y,base=false){
       tangent=slope*b<=0?0:Math.sign(slope)*Math.min(Math.abs(slope+b)/2,2*Math.abs(slope),2*Math.abs(b));
       slope=b;
     }
-    d+='C'+xy(x+w,y+w*previous)+' '+xy(u-w,v-w*tangent)+' '+xy(u,v);
+    if(abscissa&&y===v){
+      const flat=','+y.toFixed(2);
+      d+='C'+abscissa(x+w)+flat+' '+abscissa(u-w)+flat+' '+abscissa(u)+flat;
+    }else d+='C'+xy(x+w,y+w*previous)+' '+xy(u-w,v-w*tangent)+' '+xy(u,v);
     previous=tangent;
     x=u;y=v;u=nextX;v=nextY;
   }
@@ -571,6 +574,14 @@ function renderPlot(plot,spec,series,position,legend){
       const align=at<left+margin?'start':at>right-margin?'end':'middle';
       svg(chart,'text',{x:at,y:height+20,'text-anchor':align},label);
     }
+    // Les courbes d'une pile ont les mêmes dates. Mutualiser uniquement
+    // les abscisses arrondies, pour la durée de ce tracé.
+    const ticksX=spec.stack&&groups.length>2?new Map():null;
+    const abscissa=ticksX&&((n)=>{
+      let value=ticksX.get(n);
+      if(value===undefined){value=n.toFixed(2);ticksX.set(n,value);}
+      return value;
+    });
     groups.forEach((points,i)=>{
       const {key,color,opacity,dim}=lines[i];
       const spans=segments(points,key.endsWith('_bytes'));
@@ -580,11 +591,11 @@ function renderPlot(plot,spec,series,position,legend){
           const p=rows[0];isolated.push('M'+x(p).toFixed(2)+','+Y(p[2]).toFixed(2)+'h.01');
           continue;
         }
-        const path='M'+trace(rows,x,Y);
+        const path='M'+trace(rows,x,Y,abscissa);
         line.push(path);
         if(!spec.line){
           const base=spec.stack||spec.memory&&spec.layer&&i===1?
-            trace(rows,x,Y,true):
+            trace(rows,x,Y,abscissa,true):
             x(rows.at(-1))+','+height+'L'+x(rows[0])+','+height;
           areas.push(path+'L'+base+'Z');
         }
@@ -1085,7 +1096,7 @@ function install(){
     note.className='note';
     const legend=el('div',figure);
     legend.className='legend';
-    let responses,filter='',selected=new Set();
+    let responses,selection,filter='',selected=new Set();
     function draw(text=filter,stacks=selected,expired=false){
       if(expired){
         if(pending.delete(figure))observer.unobserve(figure);
@@ -1095,6 +1106,13 @@ function install(){
       if(!valid()||!responses)return;
       const terms=filter.trim().toLocaleLowerCase('fr').split(/\s+/).filter(Boolean);
       const match=(name,stack)=>(!stacks.size||stacks.has(stack))&&(!terms.length||terms.some(q=>name.toLocaleLowerCase('fr').includes(q)));
+      if(spec.filter==='docker'&&!expired){
+        // Inclure les membres sans courbe et distinguer un groupe filtré
+        // d'une vue complète même si les mêmes noms restent sélectionnés.
+        const key=terms.length||stacks.size?spec.items.map(c=>+match(c.name||'',c.stack)).join(''):'*';
+        if(selection===key&&redraw.has(figure))return;
+        selection=key;
+      }
       const lines=[],history=[];
       const pos={};
       // Une recherche vide de résultats conserve les repères du graphique.

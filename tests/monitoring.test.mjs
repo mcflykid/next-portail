@@ -746,8 +746,15 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   networkSearch.value='passerelle';networkSearch.oninput();
   assert.match(traffic(),/réseau partagé/);
   assert.doesNotMatch(traffic(),/Total/);
+  const sameChart=chart(card('docker_network'));
+  networkSearch.value='passer';networkSearch.oninput();
+  assert.ok(chart(card('docker_network'))===sameChart,'Une sélection inchangée conserve le tracé');
   networkSearch.value='seul';networkSearch.oninput();
   assert.match(traffic(),/Total\s+180 o\/s/);
+  networkSearch.value='e';networkSearch.oninput();
+  assert.doesNotMatch(traffic(),/Total/,'Même sélection, mais filtre actif sur un réseau partagé');
+  networkSearch.value='';networkSearch.oninput();
+  assert.match(traffic(),/Total\s+240 o\/s/,'Retour à la vue sans filtre');
   assert.equal(batches.length,8,'filtres purement locaux');
   for(const mode of ['partiel','doublon','groupe','ordre','decale']){
     await measure(mode);
