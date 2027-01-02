@@ -91,6 +91,35 @@ fn next_client<T>(incoming: &mut impl Iterator<Item = io::Result<T>>) -> Option<
     None
 }
 
+struct SmartSample {
+    frame: Snapshot,
+    sequences: Vec<Option<u64>>,
+}
+
+impl SmartSample {
+    fn current(&self, root: &std::path::Path, at: i64) -> Option<Snapshot> {
+        if self.frame.checked > at || self.frame.disks.len() != self.sequences.len() {
+            return None;
+        }
+        let mut sample = self.frame.clone();
+        for (disk, before) in sample.disks.iter_mut().zip(&self.sequences) {
+            if matches!(disk.state, wire::Health::Passed | wire::Health::Failed)
+                && (before.is_none()
+                    || disk.block.and_then(|id| disks::generation(root, id)) != *before)
+            {
+                // Le nom de nœud comme le numéro bloc peuvent avoir été réattribués.
+                // L'identité de démarrage Linux ne quitte jamais la Sonde.
+                disk.state = wire::Health::Unknown;
+                disk.block = None;
+                disk.power = None;
+                disk.bytes = None;
+                disk.celsius = None;
+            }
+        }
+        Some(sample)
+    }
+}
+
 fn run() -> Option<()> {
     if !cfg!(target_os = "linux") || env::args_os().len() != 1 {
         return None;
@@ -108,17 +137,23 @@ fn run() -> Option<()> {
             .spawn(move || {
                 loop {
                     let checked = now();
+                    let (disks, sequences) = list.iter().map(disks::collect).unzip();
                     let data = Snapshot {
                         version: 1,
                         checked,
-                        disks: list.iter().map(disks::collect).collect(),
+                        disks,
                         system: None,
                         storage: None,
                         host: None,
                     };
                     if let Ok(mut last) = measures.write() {
-                        *last = (data.valid(count, now()) && wire::fresh(checked, now()))
-                            .then_some(data);
+                        *last =
+                            (data.valid(count, now()) && wire::fresh(checked, now())).then(|| {
+                                Arc::new(SmartSample {
+                                    frame: data,
+                                    sequences,
+                                })
+                            });
                     }
                     thread::sleep(Duration::from_secs(PERIOD as u64));
                 }
@@ -143,9 +178,11 @@ fn run() -> Option<()> {
                 {
                     host = Some(host::collect(root, at));
                 }
+                let observations = smart.read().ok().and_then(|v| v.clone());
                 let storage = storage::collect(root, blocks.as_deref(), host.as_ref(), at);
+                let current = observations.and_then(|sample| sample.current(root, at));
                 if let Ok(mut frame) = sensors.write() {
-                    *frame = Some((host.clone(), storage));
+                    *frame = Some((host.clone(), storage, current));
                 }
                 let wait = Duration::from_secs(wire::storage::PERIOD as u64)
                     .saturating_sub(start.elapsed());
@@ -166,36 +203,40 @@ fn run() -> Option<()> {
                 let begin = Instant::now();
                 let at = now();
                 let sample = system::collect(std::path::Path::new("/"), at, started);
-                let mut data = smart
+                let (host, storage, smart) = slow
                     .read()
                     .ok()
                     .and_then(|v| v.clone())
-                    .filter(|s| s.checked <= at)
-                    .unwrap_or_else(|| Snapshot {
-                        version: 2,
-                        checked: at,
-                        disks: (1..=count)
-                            .map(|i| wire::Disk {
-                                slot: i as u8,
-                                block: None,
-                                state: wire::Health::Unavailable,
-                                celsius: None,
-                                bytes: None,
-                                power: None,
-                            })
-                            .collect(),
-                        host: None,
-                        system: None,
-                        storage: None,
-                    });
+                    .map(|(h, s, d)| {
+                        let current = (0..wire::storage::PERIOD * 3).contains(&(at - s.at));
+                        (
+                            h.filter(|v| v.current(at)),
+                            (current && s.valid(at)).then_some(s),
+                            d.filter(|_| current),
+                        )
+                    })
+                    .unwrap_or_default();
+                let mut data = smart.unwrap_or_else(|| Snapshot {
+                    version: 2,
+                    checked: at,
+                    disks: (1..=count)
+                        .map(|i| wire::Disk {
+                            slot: i as u8,
+                            block: None,
+                            state: wire::Health::Unavailable,
+                            celsius: None,
+                            bytes: None,
+                            power: None,
+                        })
+                        .collect(),
+                    host: None,
+                    system: None,
+                    storage: None,
+                });
                 data.version = 2;
                 data.system = Some(sample);
-                if let Some((host, storage)) = slow.read().ok().and_then(|v| v.clone()) {
-                    data.host = host.filter(|h| h.current(at));
-                    data.storage = (storage.valid(at)
-                        && at - storage.at < wire::storage::PERIOD * 3)
-                        .then_some(storage);
-                }
+                data.host = host;
+                data.storage = storage;
                 let bytes = if data.valid(count, at) {
                     serde_json::to_vec(&data).unwrap_or_default()
                 } else {

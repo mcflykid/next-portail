@@ -287,26 +287,44 @@ fn read(device: &Device) -> io::Result<(i32, Vec<u8>)> {
     }
 }
 
-pub fn collect(device: &Device) -> Disk {
+// Les nœuds SMART déclarés désignent le disque entier. Ne déduire aucune
+// génération de parent pour une partition ou un chemin non reconnu.
+pub fn generation(root: &std::path::Path, id: [u32; 2]) -> Option<u64> {
+    let [major, minor] = id;
+    let path = root.join("sys/dev/block").join(format!("{major}:{minor}"));
+    if path.join("partition").is_file() || crate::storage::dev(&path) != Some(id) {
+        return None;
+    }
+    crate::storage::sequence(&path)
+}
+
+pub fn collect(device: &Device) -> (Disk, Option<u64>) {
     let id = match block(device) {
         Ok(v) => v,
-        Err(reason) => return empty(device, reason, None),
+        Err(reason) => return (empty(device, reason, None), None),
+    };
+    let root = std::path::Path::new("/");
+    let Some(seq) = generation(root, id) else {
+        return (empty(device, Health::Unknown, None), None);
     };
     let (exit, data) = match read(device) {
         Ok(v) => v,
         Err(e) => {
-            return empty(
-                device,
-                match reason(&e) {
-                    Health::Missing => Health::Unsupported,
-                    other => other,
-                },
-                Some(id),
+            return (
+                empty(
+                    device,
+                    match reason(&e) {
+                        Health::Missing => Health::Unsupported,
+                        other => other,
+                    },
+                    Some(id),
+                ),
+                None,
             );
         }
     };
-    if block(device) != Ok(id) {
-        return empty(device, Health::Unknown, None);
+    if block(device) != Ok(id) || generation(root, id) != Some(seq) {
+        return (empty(device, Health::Unknown, None), None);
     }
-    decode(device, id, exit, &data)
+    (decode(device, id, exit, &data), Some(seq))
 }

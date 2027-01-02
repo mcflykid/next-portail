@@ -466,6 +466,63 @@ fn version_two_respects_the_envelope_at_full_capacity() {
 }
 
 #[test]
+fn cached_smart_does_not_transfer_to_a_replacement_with_the_same_block() {
+    let dir = env::temp_dir().join(format!("np-check-{}-{}", std::process::id(), now()));
+    let sys = dir.join("sys/dev/block/8:0");
+    std::fs::create_dir_all(&sys).unwrap();
+    std::fs::write(sys.join("dev"), "8:0").unwrap();
+    std::fs::write(sys.join("diskseq"), "1234567").unwrap();
+    let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
+    let disk = decode(d, [8, 0], 0, &serde_json::to_vec(&demo()).unwrap());
+    assert_eq!(disk.state, Health::Passed);
+    let sample = SmartSample {
+        frame: Snapshot {
+            version: 1,
+            checked: 100,
+            disks: vec![disk],
+            system: None,
+            host: None,
+            storage: None,
+        },
+        sequences: vec![Some(1234567)],
+    };
+    assert_eq!(
+        sample.current(&dir, 115).unwrap().disks[0].state,
+        Health::Passed
+    );
+    assert!(sample.current(&dir, 99).is_none());
+    std::fs::write(sys.join("dev"), "8:1").unwrap();
+    assert_eq!(
+        sample.current(&dir, 116).unwrap().disks[0].state,
+        Health::Unknown
+    );
+    std::fs::write(sys.join("dev"), "8:0").unwrap();
+    let mut sample = sample;
+    sample.frame.disks[0].state = Health::Failed;
+    assert_eq!(
+        sample.current(&dir, 117).unwrap().disks[0].state,
+        Health::Failed
+    );
+    std::fs::write(sys.join("diskseq"), "1234568").unwrap();
+    let next = sample.current(&dir, 130).unwrap();
+    assert_eq!(next.disks[0].state, Health::Unknown);
+    assert!(
+        next.disks[0].bytes.is_none()
+            && next.disks[0].power.is_none()
+            && next.disks[0].celsius.is_none()
+    );
+    assert_eq!(next.checked, 100);
+    assert!(next.valid(1, 130));
+    assert!(!serde_json::to_string(&next).unwrap().contains("123456"));
+    std::fs::remove_file(sys.join("diskseq")).unwrap();
+    sample.frame.disks[0].state = Health::Passed;
+    assert_eq!(
+        sample.current(&dir, 145).unwrap().disks[0].state,
+        Health::Unknown
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+#[test]
 fn host_only_profile_does_not_require_a_disk() {
     assert_eq!(wire::count("0"), Some(0));
     assert!(devices("", 0).is_some());

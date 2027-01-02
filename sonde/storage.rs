@@ -274,13 +274,13 @@ fn stats(raw: &str) -> Option<[u64; 8]> {
     Some(counters)
 }
 
-fn dev(path: &Path) -> Option<Block> {
+pub(crate) fn dev(path: &Path) -> Option<Block> {
     let s = text(&path.join("dev"), 64)?;
     let (a, b) = s.trim().split_once(':')?;
     let id = [a.parse().ok()?, b.parse().ok()?];
     block_id(id).then_some(id)
 }
-fn sequence(path: &Path) -> Option<u64> {
+pub(crate) fn sequence(path: &Path) -> Option<u64> {
     let disk = if path.join("partition").is_file() {
         path.join("..")
     } else {
