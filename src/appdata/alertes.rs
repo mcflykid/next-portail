@@ -44,6 +44,11 @@ fn id_for(code: &str, trace: &Value) -> Option<String> {
     if since <= 0 || !trace["policy"].is_array() {
         return None;
     }
+    let detail = if code == "dockhand" {
+        "docker_rise"
+    } else {
+        "members"
+    };
     let key = json!([
         code,
         since,
@@ -51,7 +56,7 @@ fn id_for(code: &str, trace: &Value) -> Option<String> {
         trace["active"],
         trace["confirmed_raid"],
         trace["slots"],
-        trace["members"]
+        trace[detail]
     ]);
     Some(format!("{:x}", Sha256::digest(key.to_string())))
 }
@@ -404,6 +409,58 @@ mod tests {
         assert_ne!(d.entries[0]["id"], id);
         assert_eq!(apply(&mut d, root, &id, true), Err(Refusal::Conflict));
     }
+    #[test]
+    fn more_docker_failures_reopen_a_hidden_warning_even_at_the_same_level() {
+        let dir = temp();
+        let root = dir.path();
+        let source = Some([6; 32]);
+        let mut s = nas();
+        s.modules = vec![Module::new("dockhand"), Module::new("alerts")];
+        let frame = |at, running: Option<u32>, unhealthy, prior: &Value| {
+            let input = json!({"timestamp":at, "observed":{"maintenance":at},
+                "status":{"dockhand":{"state":if running.is_some(){"fresh"}else{"partial"},
+                "attempt":at,"lastSuccess":at}},
+                "maintenance":{"total":5,"running":running,"unhealthy":unhealthy}});
+            report::build(&input, &s, prior)
+        };
+        let mut d = Display::open(root).unwrap();
+        let initial = frame(1000, Some(4), 0, &Value::Null);
+        let mut result = frame(1060, Some(4), 0, &initial);
+        d.project(root, source, &mut result);
+        let id = d.entries[0]["id"].as_str().unwrap().to_owned();
+        apply(&mut d, root, &id, true).unwrap();
+        let mut d = Display::open(root).unwrap();
+        let mut stable = frame(1090, Some(4), 0, &result);
+        d.project(root, source, &mut stable);
+        assert!(stable["report"]["incidents"].as_array().unwrap().is_empty());
+        let mut more = frame(1120, Some(4), 1, &stable);
+        d.project(root, source, &mut more);
+        assert_eq!(more["report"]["level"], "warning");
+        assert_eq!(more["report"]["incidents"][0]["module"], "dockhand");
+        assert_eq!(more["events"], json!([]));
+        assert!(d.hidden.is_empty());
+        assert_eq!(apply(&mut d, root, &id, true), Err(Refusal::Conflict));
+        let next = d.entries[0]["id"].as_str().unwrap().to_owned();
+        assert_ne!(next, id);
+        apply(&mut d, root, &next, true).unwrap();
+        for (at, running, errors) in [(1150, None, 1), (1180, Some(4), 1), (1210, Some(4), 0)] {
+            more = frame(at, running, errors, &more);
+            d.project(root, source, &mut more);
+            assert_eq!(d.entries[0]["id"], next);
+            assert_eq!(d.entries[0]["masquee"], true);
+            assert_eq!(more["events"], json!([]));
+        }
+        let mut again = frame(1240, Some(3), 0, &more);
+        d.project(root, source, &mut again);
+        assert_eq!(again["report"]["level"], "warning");
+        assert!(!again["report"].to_string().contains("docker_"));
+        assert!(!again["facts"].to_string().contains("docker_"));
+        let wait = frame(1270, Some(5), 0, &again);
+        let back = frame(1330, Some(5), 0, &wait);
+        assert_eq!(back["events"][0]["kind"], "recovery");
+        assert_eq!(back["events"].as_array().unwrap().len(), 1);
+    }
+
     #[test]
     fn escalation_rule_change_and_other_incident_are_visible() {
         let dir = temp();

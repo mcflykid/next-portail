@@ -151,6 +151,10 @@ struct Trace {
     coverage: u64,
     #[serde(default)]
     slots: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    docker_issues: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    docker_rise: Option<u64>,
     #[serde(default)]
     legacy_since: Option<i64>,
     #[serde(default)]
@@ -189,6 +193,8 @@ impl Trace {
             // Un inventaire diminué ne prouve toujours pas un retour sain.
             coverage: self.coverage,
             slots: std::mem::take(&mut self.slots),
+            docker_issues: self.docker_issues,
+            docker_rise: self.docker_rise,
             ..Self::default()
         }
     }
@@ -286,6 +292,26 @@ impl Trace {
                     if !self.slots.contains(&slot) && self.slots.len() < 256 {
                         self.slots.push(slot);
                     }
+                }
+            } else if row.at.is_some_and(|at| at > self.last) {
+                let m = &public["maintenance"];
+                let running = m["running"].as_u64();
+                let errors = m["unhealthy"].as_u64().unwrap_or_default();
+                // Un inventaire partiel donne un minimum, jamais la preuve
+                // d'une baisse. Seule une hausse invalide l'acquittement.
+                let known = match running {
+                    Some(n) => count - n + errors,
+                    None => public["_dockerProblems"]
+                        .as_u64()
+                        .filter(|n| *n < count)
+                        .unwrap_or_default()
+                        .max(errors),
+                };
+                if self.docker_issues.is_some_and(|prior| known > prior) {
+                    self.docker_rise = Some(self.docker_rise.unwrap_or_default().saturating_add(1));
+                }
+                if running.is_some() || self.docker_issues.is_none_or(|prior| known > prior) {
+                    self.docker_issues = Some(known);
                 }
             }
         } else if row.level == Level::Ok
@@ -389,6 +415,8 @@ impl Trace {
                 self.recovered = Some(at);
                 self.coverage = 0;
                 self.slots.clear();
+                self.docker_issues = None;
+                self.docker_rise = None;
                 self.since = None;
                 self.episode_since = None;
                 self.continuity = None;
