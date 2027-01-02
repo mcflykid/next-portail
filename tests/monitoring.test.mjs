@@ -751,6 +751,51 @@ test('Une lacune sépare les courbes et un relevé isolé reste un point',()=>{
     assert.deepEqual(trend(s,1,300,60,100),[]);
 });
 
+test('La veille invalide les aperçus privés CPU et RAID même sans changement de visibilité', async t=>{
+  const original=globalThis.fetch;
+  globalThis.window=new EventTarget();
+  globalThis.document=Object.assign(new EventTarget(),{hidden:false});
+  const controllers=[];
+  t.after(()=>{
+    for(const c of controllers)c.abort();
+    delete globalThis.window;delete globalThis.document;globalThis.fetch=original;
+  });
+  let wall=Date.now(),late=false,calls=0;
+  t.mock.method(Date,'now',()=>wall);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  globalThis.fetch=async url=>{
+    calls++;
+    const cpu=url.endsWith('summary');
+    return {status:200,json:async()=>{
+      if(late)wall+=31000;
+      return {now:100,expires:cpu?110:150,reste_ms:30000,rx:0,disks:[{slot:1}]};
+    }};
+  };
+  const views=['cpu','raid'].map(id=>{
+    const c=new AbortController();controllers.push(c);
+    const opts={id,signal:c.signal,data:{observed:{system:100,raid:100}},detail(){opts.last=privateSnapshot(opts)}};
+    opts.detail();
+    return opts;
+  });
+  await tick();
+  assert.equal(views[0].last.rx,0);
+  assert.equal(views[1].last.disks.length,1);
+  wall+=12000;
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(views[0].last,null);
+  assert.equal(views[1].last.disks.length,1);
+  wall+=19000;
+  document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(views[1].last,null);
+  assert.equal(calls,2);
+  late=true;
+  views[1].data.observed.raid++;
+  views[1].detail();
+  await tick();
+  assert.equal(privateSnapshot(views[1]),null);
+  assert.equal(calls,3);
+});
+
 test('La déconnexion retire les deux aperçus privés et toute réponse tardive', async t=>{
   const original=globalThis.fetch;
   const channels=new Set();

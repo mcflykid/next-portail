@@ -17,6 +17,18 @@ export function referenceClock(mono=()=>performance.now(),wall=()=>Date.now()) {
 }
 export const portalClock=referenceClock();
 
+// La veille peut suspendre l’horloge monotone. Un recul de l’heure
+// civile ne doit pas non plus prolonger un affichage privé.
+export const debutPrive=()=>({mur:Date.now(),mono:performance.now()});
+export function restePrive(duree,debut) {
+  const age=Math.max(0,Date.now()-debut.mur,performance.now()-debut.mono);
+  return Math.max(0,Math.floor(duree-age));
+}
+export function aLaReprise(signal,verifier) {
+  for(const name of ['focus','pageshow'])window.addEventListener(name,verifier,{signal});
+  for(const name of ['pointerdown','keydown','visibilitychange'])document.addEventListener(name,verifier,{signal,capture:true});
+}
+
 // Une autre fenêtre peut seulement demander le masquage. Aucun contenu de
 // session n’est partagé. À défaut de canal, les délais et le serveur font foi.
 export function surDeconnexion(signal,masquer){

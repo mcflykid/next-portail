@@ -2,7 +2,7 @@
 // survit ni au dialogue ni à sa session et n'est jamais recopié dans l'index.
 import {bar,colors,duration,node} from './components.js';
 import {current} from './complications.js';
-import {surDeconnexion} from './cache.js';
+import {aLaReprise,debutPrive,restePrive,surDeconnexion} from './cache.js';
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 const measured=(v,limit)=>Number.isFinite(v) && v>=0 && v<=limit;
@@ -77,6 +77,16 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
   if(!state){
     state={stamp:undefined,value:null};
     views.set(signal,state);
+    const expire=()=>{
+      if(!state.value)return;
+      clearTimeout(state.expiry);
+      state.value=null;
+      if(!signal.aborted && !state.hidden)detail(id);
+    };
+    aLaReprise(signal,()=>{
+      if(state.value&&!restePrive(state.limit,state.start))expire();
+    });
+    state.expire=expire;
     const clear=()=>{
       clearTimeout(state.expiry);
       state.request?.abort();
@@ -108,10 +118,11 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
   const key=id==='cpu'?'system':'raid';
   if(state.hidden || state.denied || data.offline || data.stale?.[key])return null;
   const stamp=data.observed?.[key]??null;
+  if(state.value&&!restePrive(state.limit,state.start))state.value=null;
   if(state.stamp===stamp || state.request)return state.value;
   state.stamp=stamp;
   const request=state.request=new AbortController();
-  const start=performance.now();
+  const start=debutPrive();
   const deadline=setTimeout(()=>request.abort(),4000);
   const redraw=()=>{if(!signal.aborted && !state.hidden)detail(id)};
   (async()=>{
@@ -124,12 +135,15 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
         throw Error();
       }
       const result=await response.json();
-      const left=Math.min(result.reste_ms,(result.expires-result.now)*1000)-(performance.now()-start);
+      const limit=Math.min(result.reste_ms,(result.expires-result.now)*1000);
+      const left=restePrive(limit,start);
       if(request.signal.aborted || !Number.isSafeInteger(result.reste_ms) || result.reste_ms>300000 ||
          !Number.isSafeInteger(result.now) || !Number.isSafeInteger(result.expires) || !(left>0))throw Error();
       state.value=result;
+      state.limit=limit;
+      state.start=start;
       clearTimeout(state.expiry);
-      state.expiry=setTimeout(()=>{state.value=null;redraw()},left);
+      state.expiry=setTimeout(state.expire,left);
     } catch { if(state.request===request)state.value=null; }
     finally {
       clearTimeout(deadline);
