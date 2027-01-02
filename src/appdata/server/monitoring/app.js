@@ -746,6 +746,7 @@ function install(){
     drawer=null;
     clearSide();
     if(dialog.open)dialog.close();
+    dialog.removeAttribute('aria-label');
     if(restore&&opener?.isConnected)opener.focus({preventScroll:true});
   }
   byId('close').onclick=()=>close();

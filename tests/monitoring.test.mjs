@@ -387,12 +387,17 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   globalThis.fetch=direct;
   await route('docker');
   assert.equal(rows.children.length,2);
+  rows.children[0].onclick();
+  assert.equal(dom.detail['aria-label'],'autre');
   locked=true;
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,true);
   assert.match(dom.status.textContent,/Session terminée/);
   assert.equal(dom.filter.value,'');
   assert.equal(dom.filter.oninput,null);
+  assert.equal(dom.detail.open,false);
+  assert.equal(dom.detail['aria-label'],undefined);
+  assert.equal(dom['detail-title'].textContent,'');
   for(const name of ['charts','detail-charts','container-columns','drives','inventory-rows','drive-columns','coverage']){
     assert.equal(dom[name].children.length,0);
     assert.equal(dom[name].textContent,'');
