@@ -747,6 +747,13 @@ fn hide(data: &mut Value, fields: &[&str]) {
         }
     }
 }
+// Sans compteurs actuels, la tendance reste privée jusqu'à la reprise.
+fn prior_system_history(old: &Value) -> &Value {
+    old["system"]
+        .get("history")
+        .unwrap_or(&old["_systemHistory"])
+}
+
 // Deux changements de configuration peuvent précéder une seule publication.
 // Dès le retrait, restreindre aussi la copie lue par les collecteurs et la reprise.
 pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Result<()> {
@@ -757,7 +764,7 @@ pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Resu
         fields
             .iter()
             .any(|&field| old["system"].get(field).is_some())
-            || old["system"]["history"]
+            || prior_system_history(old)
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|row| row[column].is_number()))
     };
@@ -765,18 +772,27 @@ pub fn restrict_system(ctx: &Context, out: &mut Output, old: &mut Value) -> Resu
         && (old["_cpuHistoryFrom"].is_number()
             || contains(&["cpu", "temp", "_tempAt", "temperatures", "hours"], 1));
     let revoke_ram = !ram && contains(&["ram", "total", "used", "free"], 2);
-    if !revoke_cpu && !revoke_ram && (scoped || !old["system"].is_object()) {
+    if !revoke_cpu
+        && !revoke_ram
+        && (scoped || (!old["system"].is_object() && !old["_systemHistory"].is_array()))
+    {
         return Ok(());
     }
     if revoke_cpu && scoped {
         old["_cpuHistoryFrom"] = Value::Null;
     }
     let history =
-        crate::public::system_history(ctx, &old["system"]["history"], i64::MIN..=i64::MAX);
+        crate::public::system_history(ctx, prior_system_history(old), i64::MIN..=i64::MAX);
+    old.as_object_mut()
+        .ok_or("invalid")?
+        .remove("_systemHistory");
     if scoped && retain_fields("system", ctx, old) {
         old["system"]["history"] = Value::Array(history);
     } else {
         old.as_object_mut().ok_or("invalid")?.remove("system");
+        if scoped && !history.is_empty() {
+            old["_systemHistory"] = Value::Array(history);
+        }
         for key in ["observed", "stale", "versions"] {
             if let Some(group) = old.get_mut(key).and_then(Value::as_object_mut) {
                 group.remove("system");
@@ -810,11 +826,28 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     } else if ctx.owns("system", "ram") || previous.is_some() {
         data["_cpuHistoryFrom"] = Value::Null;
     }
-    if !data["system"].is_object() {
-        return;
-    }
-    if !retain_fields("system", ctx, data) {
-        hide(data, &["system"]);
+    let visible = retain_fields("system", ctx, data);
+    // L'âge d'une sonde de température seule ne date pas la courbe des compteurs.
+    let sampled =
+        visible && (data["system"]["cpu"].is_number() || data["system"]["ram"].is_number());
+    let end = if sampled { at } else { now };
+    let mut history = if previous.is_some() {
+        crate::public::system_history(
+            ctx,
+            prior_system_history(old),
+            end.saturating_sub(14_400)..=end,
+        )
+    } else {
+        Vec::new()
+    };
+    if !visible {
+        if data.get("system").is_some() {
+            hide(data, &["system"]);
+        }
+        if !history.is_empty() {
+            history.drain(..history.len().saturating_sub(480));
+            data["_systemHistory"] = Value::Array(history);
+        }
         return;
     }
     let system = &mut data["system"];
@@ -835,21 +868,72 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
         fields.remove("temp");
         fields.remove("_tempAt");
     }
-    let mut history = if previous.is_some() {
-        crate::public::system_history(
-            ctx,
-            &old["system"]["history"],
-            at.saturating_sub(14_400)..=at,
-        )
-    } else {
-        Vec::new()
-    };
-    if let Some(t) = observed {
+    if let Some(t) = observed.filter(|_| sampled) {
         history.retain(|row| row[0].as_i64().is_some_and(|s| s / 30 < t / 30));
         history.push(json!([t, system["cpu"], system["ram"]]));
     }
     history.drain(..history.len().saturating_sub(480));
     system["history"] = Value::Array(history);
+}
+
+#[test]
+fn monitoring_summary_resumes_only_the_allowed_samples_after_an_outage() {
+    fn context(ids: &[&str]) -> Context {
+        let mut ctx = Context::network();
+        ctx.appdata = Some(Default::default());
+        ctx.inputs = Some(std::sync::Arc::new(
+            [("PORTAL_SMART_COUNT", Ok("0".to_owned()))].into(),
+        ));
+        ctx.active = Some(std::sync::Arc::new(
+            ids.iter().map(|s| s.to_string()).collect(),
+        ));
+        ctx
+    }
+    let ctx = context(&["cpu", "ram"]);
+    let publish = |now: i64, t: i64, fields: Value, old: &Value| {
+        let mut data = json!({"timestamp":now,"observed":{"system":t},"stale":{},"versions":{}});
+        if !fields.is_null() {
+            data["system"] = fields;
+        } else {
+            data["observed"] = json!({});
+        }
+        finish_system(&ctx, &mut data, old, now);
+        data
+    };
+    let first = publish(120, 120, json!({"cpu":0,"ram":61}), &json!({}));
+    let read = |old: &Value, now| {
+        let after = publish(now, now, json!({"cpu":14,"ram":64}), old);
+        crate::public::project(&ctx, &after)["system"]["history"].clone()
+    };
+    let lost = publish(150, 150, json!({}), &first);
+    assert!(lost.get("system").is_none() && lost["observed"].get("system").is_none());
+    let absent = publish(160, 160, Value::Null, &lost);
+    let public = crate::public::project(&ctx, &absent);
+    assert!(public.get("system").is_none() && public.get("_systemHistory").is_none());
+    assert_eq!(read(&absent, 180), json!([[120, 0, 61], [180, 14, 64]]));
+    assert_eq!(read(&absent, 14600), json!([[14600, 14, 64]]));
+    let thermal = publish(
+        150,
+        105,
+        json!({"temp":49,"_tempAt":105,"temperatures":[[105,49]]}),
+        &first,
+    );
+    assert_eq!(read(&thermal, 180), json!([[120, 0, 61], [180, 14, 64]]));
+    for (ids, expected) in [
+        (vec!["cpu"], json!([[120, 0, null], [180, 14, 64]])),
+        (vec!["ram"], json!([[120, null, 61], [180, 14, 64]])),
+        (vec![], json!([[180, 14, 64]])),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Output::open(dir.path(), true).unwrap();
+        let mut previous = absent.clone();
+        restrict_system(&context(&ids), &mut out, &mut previous).unwrap();
+        assert_eq!(read(&previous, 180), expected);
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("cadrans.json")).unwrap())
+                .unwrap();
+        assert_eq!(read(&saved, 180), expected);
+    }
 }
 
 #[test]

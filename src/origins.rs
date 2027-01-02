@@ -366,7 +366,7 @@ pub(crate) fn revoke(frame: &mut Value, changes: &Changes) {
             "volumes.storage" => &["storage"],
             "system.ram" | "system.cpu" => continue,
             "downloads" => &["downloads", "uploads", "waiting", "speeds"],
-            "system" => &["system", "_cpuHistoryFrom"],
+            "system" => &["system", "_cpuHistoryFrom", "_systemHistory"],
             "plex" => &["plex", "playback"],
             "weather" => &["weather", "weatherRevision"],
             "additions" | "bookorbit" => &[],
