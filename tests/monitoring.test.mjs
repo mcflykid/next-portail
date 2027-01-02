@@ -1209,12 +1209,15 @@ test('Ciel • composition du cadran, prévision unique et Lune nommée sans dou
   assert.equal(nodes.moon['aria-label'],'Lune · Dernier quart · 50 %');
   assert.deepEqual(text('moon').map(([,s])=>s),[view.lunar,view.percent]);
   const single=text('tonight');
-  assert.deepEqual(single.map(([,s])=>s),['Ce soir',...view.tonight]);
+  assert.deepEqual(single.map(([,s])=>s),view.tonight);
+  assert.equal(nodes.tonight['aria-label'],'Ce soir · 23:00  Bruine');
   paintForecast({...view,tonight:['20:00  Pluie',...view.tonight]},false);
   const two=text('tonight');
-  assert.ok(two[1][0]<single[1][0] && single[1][0]<two[2][0]);
+  assert.deepEqual(two.map(([,s])=>s),['20:00  Pluie','23:00  Bruine']);
+  assert.ok(two[0][0]<single[0][0] && single[0][0]<two[1][0]);
   paintForecast({...view,tonight:[]},false);
-  assert.deepEqual(text('tonight').map(([,s])=>s),['Ce soir','Indisponible']);
+  assert.deepEqual(text('tonight').map(([,s])=>s),['Indisponible']);
+  assert.equal(nodes.tonight['aria-label'],'Ce soir · Indisponible');
   assert.deepEqual(text('sun').map(([,s])=>s),[view.progress,view.schedule]);
 });
 

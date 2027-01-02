@@ -245,14 +245,14 @@ export function paintForecast({temp,kind,description,preview,tonight,fraction,pr
     [[lunar,percent],stars+'<g transform="translate(0 -5)">'+lunarDisc(f,illumination)+'</g>'+
       label(87,lunar,10.5)+label(100,percent,9.5,'#dedbff')],
     [tonight.length?tonight:['Indisponible'],
-      stars+(tonight.length>1?constellation:'<g transform="translate(0 5)">'+constellation+'</g>')+
-      label(tonight.length>1?79:89,tonight[0]??'Indisponible',Math.min(10.4,158/(tonight[0]?.length||1)))+
-      (tonight[1]?label(92,tonight[1],Math.min(10.4,138/tonight[1].length),'#c4d5ff'):'')]
+      stars+'<g transform="translate(55 '+(tonight.length>1?46:51)+') scale(1.1) translate(-55 -52)">'+constellation+'</g>'+
+      label(tonight.length>1?78:86,tonight[0]??'Indisponible',Math.min(10.4,158/(tonight[0]?.length||1)))+
+      (tonight[1]?label(94,tonight[1],Math.min(10.4,138/tonight[1].length),'#c4d5ff'):'')]
   ];
   skyStyles.forEach(([id,title,top,bottom],j)=>{
     const button=document.querySelector('[data-key="'+id+'"]');
     const [values,art]=rows[j];
     paint(button,title,values.filter(Boolean).join(' · '),outline=>
-      `<svg viewBox="0 0 110 127" aria-hidden="true"><defs><linearGradient id="sky${j}" x2=".24" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><path transform="translate(55 63.5) scale(1.025)" d="${outline}" fill="url(#sky${j})" stroke="#ffffff59"/>${id==='tonight'?label(30,title,11):''}${art}</svg>`);
+      `<svg viewBox="0 0 110 127" aria-hidden="true"><defs><linearGradient id="sky${j}" x2=".24" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><path transform="translate(55 63.5) scale(1.025)" d="${outline}" fill="url(#sky${j})" stroke="#ffffff59"/>${art}</svg>`);
   });
 }
