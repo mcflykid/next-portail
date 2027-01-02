@@ -238,6 +238,7 @@
 !src/appdata/server/monitoring/index.html
 !src/appdata/server/monitoring/app.css
 !src/appdata/server/monitoring/app.js
+!src/appdata/server/monitoring/inter.woff2
 !src/appdata/session.rs
 !src/appdata/transport.rs
 !src/cache.rs

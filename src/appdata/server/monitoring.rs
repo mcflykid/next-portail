@@ -386,6 +386,9 @@ fn serve(state: &Mutex<Handler>, cache: &Cache, message: &Message, after: impl F
                 "text/javascript; charset=utf-8",
                 include_bytes!("monitoring/app.js"),
             ),
+            "/monitoring/inter.woff2" => {
+                asset("font/woff2", include_bytes!("monitoring/inter.woff2"))
+            }
             "/monitoring/app.css" => asset(
                 "text/css; charset=utf-8",
                 include_bytes!("monitoring/app.css"),
@@ -587,6 +590,22 @@ mod tests {
             json!({})
         );
         assert_eq!(get("/api/monitoring/storage/root/1h", 160), Err(404));
+    }
+
+    #[test]
+    fn private_monitoring_uses_a_local_authenticated_font() {
+        let (_root, state, cookie, _) = fixture();
+        let cache = Cache::default();
+        let mut r = request("GET", "/monitoring/inter.woff2");
+        assert_eq!(serve(&state, &cache, &r, || {}).status, 401);
+        r.headers.push(("Cookie".into(), cookie));
+        let res = serve(&state, &cache, &r, || {});
+        assert_eq!(res.status, 200);
+        assert_eq!(res.mime, "font/woff2");
+        assert!(res.body.starts_with(b"wOF2"));
+        assert_eq!(res.body.len(), 345588);
+        r.path = "/monitoring/other.woff2".into();
+        assert_eq!(serve(&state, &cache, &r, || {}).status, 404);
     }
 
     #[test]

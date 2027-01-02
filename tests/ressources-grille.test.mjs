@@ -31,7 +31,7 @@ test('la liste statique reste fermée aux chemins privés et aux ressources étr
   for (const name of [
     '.env', 'config.yaml', 'appdata/config.yaml', 'appdata/logo.webp', 'logo.png', 'logo.next', 'portal/lumiere.js.map', 'portal/reglages.yaml', 'portal/aide.svg',
     'portal/roue.svg.bak', 'portal/reglages.js.map', 'themes/prive/theme.yaml',
-    'monitoring','monitoring/app.js','monitoring/app.css','api/monitoring/cpu/busy/1h',
+    'monitoring','monitoring/app.js','monitoring/app.css','monitoring/inter.woff2','api/monitoring/cpu/busy/1h',
     'api/positions', 'api/reglages', 'api/reglages/login', 'api/reglages/logout', 'decors/espace/01.webp',
   ]) {
     assert.equal(publicFile.test('/' + name), false, name);
@@ -59,7 +59,7 @@ test('le frontal limite les routes dynamiques au canal local et aux méthodes pr
   const text=readFileSync('Caddyfile','utf8');
   const expected=[
     ['readGrid','GET HEAD','/api/positions /decors/*'],
-    ['readMonitoring','GET','/monitoring /monitoring/app.js /monitoring/app.css /api/monitoring/*'],
+    ['readMonitoring','GET','/monitoring /monitoring/app.js /monitoring/app.css /monitoring/inter.woff2 /api/monitoring/*'],
     ['readSettings','GET','/api/reglages /api/alertes'],
     ['writeSettings','PATCH','/api/reglages /api/alertes'],
     ['session','POST','/api/reglages/login /api/reglages/logout']

@@ -199,6 +199,7 @@ probe() {
   esac
 }
 probe GET "" 200
+if grep -iq "^Content-Security-Policy:.*font-src" /tmp/response; then exit 1; fi
 probe HEAD cadrans.json 200
 probe GET api/positions 200
 probe HEAD api/positions 200
@@ -206,8 +207,11 @@ probe GET api/reglages 404
 probe GET api/alertes 404
 probe PATCH api/alertes 404
 probe GET monitoring 404
+test "$(grep -ic "^Content-Security-Policy:" /tmp/response)" = 1
+grep -iq "^Content-Security-Policy:.*font-src 'self';" /tmp/response
 probe GET monitoring/app.js 404
 probe GET monitoring/app.css 404
+probe GET monitoring/inter.woff2 404
 probe GET api/monitoring/cpu 404
 probe GET api/monitoring/raid/synced/60d 404
 probe PATCH api/reglages 404

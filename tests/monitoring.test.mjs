@@ -72,7 +72,7 @@ test('Voir le détail ouvre la seule page Monitoring gérée dans un nouvel ongl
   }
 });
 
-import {format,seriesData,segments} from '../src/appdata/server/monitoring/app.js';
+import {format,seriesData,segments,charts,stacked} from '../src/appdata/server/monitoring/app.js';
 const raw=(t,n=0)=>[t,0,n,n,n,1];
 
 test('Les interruptions brutes et les agrégats incomplets ne sont jamais interpolés',()=>{
@@ -98,15 +98,61 @@ test('Une réponse hors période, trop volumineuse ou incohérente ne devient pa
   assert.throws(()=>seriesData({...query,to:120+60*86400+1}));
   assert.throws(()=>seriesData({...query,to:120+60*86400,points:Array.from({length:4097},(_,i)=>raw(120+i*60))}));
   assert.deepEqual(seriesData(query).points,[]);
+  for(const row of [[130,0,9,7,9,1],[130,120,23,2,21,2],raw(140,-1.25)]){
+    assert.throws(()=>seriesData({...query,points:[row]}));
+  }
+  assert.equal(seriesData({...query,points:[raw(140,-1.25)]},true).points[0][2],-1.25);
 });
 
 import {readFileSync} from 'node:fs';
 import {setImmediate as tick} from 'node:timers/promises';
 
+test('Le monitoring place la lecture dans les courbes et regroupe le détail dans un volet',()=>{
+  const html=readFileSync(new URL('../src/appdata/server/monitoring/index.html',import.meta.url),'utf8');
+  assert.equal(/type="range"|Point de mesure|Valeurs du graphique|Agrandir|id="series"|id="sections"/.test(html),false);
+  assert.match(html,/<dialog id="detail"/);
+  assert.match(html,/<div id="charts"/);
+});
+
+test('La grille authentifiée suit la référence, les détails ne sont pas dupliqués en façade',()=>{
+  const models=charts({
+    cpu:{values:{busy:8,core0:22,core1:14}},ram:{values:{}},network:{values:{}},
+    storage:{values:{},volumes:{root:'Système',data:'Data'},volume_raid:'data'},
+    raid:{values:{synced:7}},docker:{values:{},containers:[]}
+  });
+  assert.deepEqual(models.map(c=>c.id),['busy','docker_cpu','used','docker_memory','load1','temperature',
+      'root_used','root_inodes','root_read','rx','docker_network','docker_disk','rx_errors','tcp','swap',
+      'data_used','data_inodes','data_read']);
+  assert.deepEqual(models.filter(c=>c.detail).map(c=>c.id),['busy','root_read','rx','rx_errors','swap','data_read']);
+  assert.deepEqual(models.filter(c=>c.filter).map(c=>c.id),['docker_cpu','docker_memory','temperature','docker_network','docker_disk']);
+  const cpu=models[0];
+  assert.equal(cpu.detail[0].lines.length,8);
+  assert.deepEqual(cpu.detail.map(c=>c.title),['Répartition du temps CPU','Cœurs CPU','CPU 0','CPU 1']);
+  assert.deepEqual(models.at(-1).detail.map(c=>c.title),['E/S Data','Utilisation E/S','Temps E/S','Profondeur de file d’attente','Attente E/S','Total lu','Total écrit']);
+  assert.equal(models.at(-1).section,'raid');
+  assert.equal(models.at(-1).detail[2].unit,'%');
+  assert.equal(models.at(-1).detail[4].unit,'ms');
+  assert.equal(models.find(c=>c.id==='rx').detail.length,4);
+  assert.equal(models.find(c=>c.id==='rx_errors').detail.length,4);
+  assert.equal(models.find(c=>c.id==='swap').detail.length,1);
+  assert.equal(models.find(c=>c.id==='tcp').lines.length,0);
+  const only=charts({cpu:{values:{}},ram:{values:{}},network:{values:{}},storage:{values:{},volumes:{home:'Home'}}});
+  assert(!only.some(c=>c.id.startsWith('root')||c.id.startsWith('docker')||c.section==='raid'));
+  assert(only.some(c=>c.id==='home_used'));
+});
+
+test('Les piles n’inventent pas les états absents',()=>{
+  const series=[new Map([[0,raw(0,20)],[60,raw(60,40)]]),new Map([[0,raw(0,80)]])];
+  assert.deepEqual(stacked(series),[[[0,0,20,0,20,1]],[[0,0,100,20,100,1]]]);
+  assert.deepEqual(stacked([]),[]);
+  assert.deepEqual(stacked([series[0],new Map()]),[[],[]]);
+});
+
 test('La page privée suit la section, filtre en mémoire et efface les données à la révocation',async t=>{
   // Contrat DOM réduit, sans prétendre tester le rendu d’un navigateur.
   function element(tag){
-    return {tag,children:[],dataset:{},style:{setProperty(){}},
+    return {tag,children:[],dataset:{},style:{setProperty(){}},showModal(){this.open=true;},close(){this.open=false;},
+      get firstElementChild(){return this.children[0];},
       append(child){this.children.push(child);},
       replaceChildren(){this.children=[];this.textContent='';this.value='';},
       setAttribute(k,v){this[k]=String(v);},removeAttribute(k){delete this[k];},
@@ -131,7 +177,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   const calls=[];
   t.mock.timers.enable({apis:['setTimeout']});
   let locked=false,enabled=false,conflict=false;
-  const live={cpu:{busy:0},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
+  const live={cpu:{busy:0,core0:50,core1:40},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
     calls.push([url,options.credentials,options.cache]);
     const [section,metric]=url.slice('/api/monitoring/'.length).split('/');
@@ -147,147 +193,175 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
   await tick();
-  assert.deepEqual(dom.sections.children.map(a=>a.href),['#cpu','#ram','#storage','#network']);
-  assert.deepEqual(calls.at(-1),['/api/monitoring/cpu/busy/1h','same-origin','no-store']);
-  assert.equal(dom.graph.hidden,false);
-  assert.equal(dom.channels.children[0].children[1].textContent,'0 tr/min');
-  assert.equal(dom.channels.children[1].children[1].textContent,'Accès refusé');
-  assert.match(dom.boot.textContent,/démarrage/);
-  assert.equal(dom.chart.children.find(n=>n.class==='line').d.split('M').length,3);
-  assert.match(dom.cursor['aria-valuetext'],/15 %/);
-  const aria=dom.cursor.setAttribute;
+  const chartsFor=place=>dom[place].children;
+  const card=(key,side=false)=>chartsFor(side?'detail-charts':'charts').find(n=>n.dataset.key===key);
+  const elPlot=figure=>figure.children[1],chart=figure=>elPlot(figure).children[0].children[0];
+  const open=key=>card(key).children[0].children[1].onclick();
+  const keydown=(plot,key)=>plot.onkeydown({key,preventDefault(){}});
+  const route=async name=>{location.hash='#'+name;window.dispatchEvent(new Event('hashchange'));await tick();};
+  const callsTo=name=>calls.filter(v=>v[0].endsWith(name)).length;
+  assert.equal(dom.sections,undefined);
+  assert(card('busy')&&card('load1')&&card('temperature')&&card('used')&&card('rx'));
+  assert.equal(card('docker_cpu'),undefined);
+  assert.equal(callsTo('/api/monitoring/raid'),0);
+  assert(calls.some(([p,m,c])=>p==='/api/monitoring/cpu/busy/1h'&&m==='same-origin'&&c==='no-store'));
+  assert.match(card('temperature').children[0].children[0].title,/0 tr\/min/);
+  assert.match(card('temperature').children[0].children[0].title,/Accès refusé/);
+  assert.match(card('busy').children[0].children[0].title,/démarrage/);
+  const legend=figure=>figure.children.at(-1).children.map(n=>n.textContent);
+  assert.deepEqual(legend(card('busy')),['Utilisation du CPU']);
+  assert.deepEqual(legend(card('used')),['Utilisé','Cache / Tampons']);
+  assert.equal(card('temperature').firstElementChild.children[1].firstElementChild.placeholder,'Filtrer…');
+  const plot=elPlot(card('busy'));
+  const tracks=figure=>chart(figure).children.filter(n=>['line','point'].includes(n.class)).reduce((count,n)=>count+n.d.split('M').length-1,0);
+  assert.equal(tracks(card('busy')),2);
+  assert(!chart(card('busy')).children.some(n=>n.d?.includes('NaN')));
+  assert.match(plot['aria-valuetext'],/15 %/);
+  const aria=plot.setAttribute;
   let writes=0;
-  dom.cursor.setAttribute=function(k,v){
+  plot.setAttribute=function(k,v){
     if(k==='aria-valuetext')writes++;
     aria.call(this,k,v);
   };
-  for(let i=0;i<60;i++)dom.chart.onpointermove({clientX:5+i,pointerType:'mouse'});
+  for(let i=0;i<60;i++)plot.onpointermove({clientX:5+i*.3,pointerType:'mouse'});
   assert.equal(writes,1);
-  assert.match(dom.cursor['aria-valuetext'],/0 %/);
-  dom.chart.onpointerleave();
-  assert.equal(dom.tooltip.hidden,true);
-  dom.chart.onpointermove({clientX:30,pointerType:'mouse'});
-  assert.equal(dom.tooltip.hidden,false);
+  assert.match(plot['aria-valuetext'],/0 %/);
+  plot.onpointerleave({pointerType:'mouse'});
+  assert.equal(plot.children[1].hidden,true);
+  plot.onpointermove({clientX:30,pointerType:'mouse'});
+  assert.equal(plot.children[1].hidden,false);
   assert.equal(writes,1);
-  dom.cursor.value='2';
-  dom.cursor.oninput();
+  keydown(plot,'End');
   assert.equal(writes,2);
-  assert.match(dom.cursor['aria-valuetext'],/15 %/);
-  dom.cursor.value='1';
-  dom.cursor.oninput();
-  const chosen=dom.reading.textContent;
-  for(const pressed of ['true','false']){
-    dom.expand.onclick();
-    assert.equal(dom.expand['aria-pressed'],pressed);
-    assert.equal(Number(dom.cursor.value),1);
-    assert.equal(dom.reading.textContent,chosen);
-    assert.equal(dom.cursor['aria-valuetext'],chosen);
-  }
+  assert.match(plot['aria-valuetext'],/15 %/);
+  keydown(plot,'ArrowLeft');
+  const chosen=plot['aria-valuetext'];
+  open('busy');
+  await tick();
+  assert.equal(dom.detail.open,true);
+  assert.equal(callsTo('cpu/core0/1h'),1);
+  assert.equal(callsTo('cpu/core1/1h'),1);
+  assert.equal(chartsFor('detail-charts').length,4);
+  assert.deepEqual(legend(card('core1',true)),['Utilisation']);
+  dom['detail-period'].value='12h';
+  dom['detail-period'].onchange();await tick();
+  assert.equal(callsTo('cpu/core0/12h'),1);
+  assert.equal(dom.period.value,'1h');
+  assert.equal(plot,elPlot(card('busy')));
+  assert.equal(callsTo('cpu/busy/1h'),1);
+  dom.close.onclick();
+  assert.equal(dom.detail.open,false);
+  assert.equal(plot['aria-valuenow'],'1');
+  assert.equal(plot['aria-valuetext'],chosen);
   dom.period.value='60d';
   await dom.period.onchange();
-  assert.equal(calls.at(-1)[0],'/api/monitoring/cpu/busy/60d');
-  assert.equal(Number(dom.cursor.value),2);
-  location.hash='#storage';
-  window.dispatchEvent(new Event('hashchange'));
   await tick();
+  assert.equal(callsTo('cpu/busy/60d'),1);
+  assert.equal(elPlot(card('busy'))['aria-valuenow'],'2');
+  await route('storage');
   assert.equal(dom.inventory.hidden,false);
-  assert.equal(dom['md-column'].hidden,true);
-  assert.equal(dom.drives.children[0].children[1].textContent,'Échec');
-  assert.match(dom['smart-date'].textContent,/SMART/);
-  for(const [section,metrics] of [
-    ['storage',['read','read_bytes','write_bytes']],['ram',['used']],['network',['rx_bytes','tx_bytes']]
+  assert.equal(dom.drives.children[0].children[3].textContent,'Échec');
+  assert.equal(dom.drives.children[0].children[1].textContent,'Atlas A12');
+  assert.notEqual(dom.drives.children[0].children[8].textContent,'—');
+  for(const [section,trigger,keys] of [
+    ['storage','read',['read','read_bytes','write_bytes']],['ram',null,['used']],['network','rx',['rx_bytes','tx_bytes']]
   ]){
-    location.hash='#'+section;
-    window.dispatchEvent(new Event('hashchange'));
-    await tick();
-    for(const key of metrics){
-      dom.series.value=key;
-      await dom.series.onchange();
-      const line=dom.chart.children.find(n=>n.class==='line');
-      assert.equal(line.d.match(/M/g).length,key.endsWith('_bytes')?2:1,key);
+    await route(section);
+    if(trigger){open(trigger);await tick();}
+    for(const key of keys){
+      const samples=chart(card(key,!!trigger)).children.filter(n=>['line','point'].includes(n.class));
+      const first=samples[0].stroke;
+      const measured=samples.filter(n=>n.stroke===first).map(n=>n.d).join('');
+      assert.equal(measured.match(/M/g).length,key.endsWith('_bytes')?2:1,key);
+      if(key==='read')assert.equal(new Set(samples.map(n=>n.stroke)).size,2,'lecture et écriture sont distinctes');
     }
+    dom.close.onclick();
   }
-  // Un ancien favori RAID peut survivre au retrait de la grappe.
-  location.hash='#raid';
-  window.dispatchEvent(new Event('hashchange'));
-  await tick();
+  await route('raid');
   assert.equal(dom.monitor.hidden,true);
   assert.match(dom.status.textContent,/indisponible/);
   assert.doesNotMatch(dom.status.textContent,/Session terminée/);
   assert.equal(dom.status.children[0].href,'#cpu');
+  const previousRoot=callsTo('storage/root_used/60d');
+  assert(previousRoot>0);
   enabled=true;
-  for(const name of ['ram','storage','raid','docker']){
-    location.hash='#'+name;
-    window.dispatchEvent(new Event('hashchange'));
-    await tick();
-    assert.equal(dom.sections.children.find(a=>a['aria-current']==='page')?.href,location.hash);
-    assert.equal(calls.at(-1)[0],'/api/monitoring/'+name+'/'+Object.keys(live[name])[0]+'/60d');
-    if(name==='storage'){
-      assert(dom.inventory.hidden);
-      assert.deepEqual(dom.overview.children.map(n=>n.dataset.key),['home','data']);
-      assert.equal(dom.overview.children.at(-1).children[0].textContent,'Accès refusé');
-      assert(!dom.series.children.some(n=>n.value.startsWith('root')));
-      assert.equal(dom.series.children.find(n=>n.value==='data_free').textContent,'Images · libre');
-      assert.equal(dom.series.children.find(n=>n.value==='home_read')?.textContent,'Home · Lecture');
-      dom.series.value='home_read';
-      await dom.series.onchange();
-      assert.equal(calls.at(-1)[0],'/api/monitoring/storage/home_read/60d');
-      dom.series.value='data_free';
-      await dom.series.onchange();
-      const last=calls.length;
-      document.hidden=true;
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('hashchange'));
-      await tick();
-      const cached=dom.series.children.some(n=>n.textContent.includes('Images'));
-      assert.deepEqual([cached,dom.metric.textContent,calls.length-last,dom.monitor.hidden],[false,'',0,true]);
-      document.hidden=false;
-      document.dispatchEvent(new Event('visibilitychange'));
-      await tick();
-      assert.equal(dom.series.value,'data_free');
-      assert.equal(dom.period.value,'60d');
-    }
-    if(name==='raid'){
-      assert.equal(dom['md-column'].hidden,false);
-      assert.equal(dom.overview.children[0].children[0].textContent,'Inconnu');
-      assert.equal(dom.drives.children[0].children[0].textContent,'Atlas A12 · n° 1');
-      assert.deepEqual(dom.drives.children.map(row=>row.children[2].textContent),
-        ['Échec','En veille','Absent','Inaccessible','Délai dépassé','Accès refusé','Non pris en charge','Périmé','Inconnu']);
-    }
+  await route('storage');
+  assert.equal(dom.inventory.hidden,false);
+  const names=dom.charts.children.map(n=>n.dataset.key);
+  assert.deepEqual(names.filter(n=>/^(home|data)_/.test(n)),
+    ['home_used','home_inodes','home_read','data_used','data_inodes','data_read']);
+  assert.equal(callsTo('storage/root_used/60d'),previousRoot);
+  assert.match(card('data_used').children[0].children[0].children[1].textContent,/Accès refusé/);
+  assert.equal(callsTo('storage/home_read/60d'),1);
+  assert.equal(callsTo('storage/data_read/60d'),1);
+  assert.equal(callsTo('storage/home_read_time/60d'),0);
+  open('home_read');await tick();
+  assert.equal(callsTo('storage/home_read_time/60d'),1);
+  assert.equal(callsTo('storage/home_read/60d'),1);
+  const last=calls.length;
+  document.hidden=true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('hashchange'));
+  await tick();
+  assert.deepEqual([dom.charts.children.length,dom.detail.open,calls.length-last,dom.monitor.hidden],[0,false,0,true]);
+  document.hidden=false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await tick();
+  assert.equal(dom.period.value,'60d');
+  for(const name of ['ram','raid','docker']){
+    await route(name);
+    assert(callsTo('/api/monitoring/'+name)>0);
   }
+  assert.equal(dom.drives.children[0].children[3].textContent,'Inconnu');
+  assert.deepEqual(dom.drives.children.slice(1).map(row=>row.children[3].textContent),
+    ['Échec','En veille','Absent','Inaccessible','Délai dépassé','Accès refusé','Non pris en charge','Périmé','Inconnu']);
+  dom['disk-filter'].value='atlas';
+  dom['disk-filter'].oninput();
+  assert.equal(dom.drives.children.length,1);
+  dom.drives.children[0].onclick();
+  assert.equal(dom.detail.open,true);
+  assert(dom['detail-period'].hidden);
+  assert.match(dom['detail-title'].textContent,/Emplacement 1/);
+  dom.close.onclick();
   const rows=dom['inventory-rows'];
   assert.equal(rows.children.length,2);
   dom.filter.value='  UNITÉ-';
   dom.filter.oninput();
   assert.equal(rows.children.length,1);
-  assert.match(dom.coverage.textContent,/1 sur 3 · Inventaire partiel/);
-  assert.equal(rows.children[0].children[2].textContent,'Inconnue');
+  assert.match(dom.coverage.textContent,/1 ligne sur 3 · Inventaire partiel/);
+  assert.equal(rows.children[0].children[7].textContent,'Inconnue');
+  for(const i of [2,3,4,5,6])assert.equal(rows.children[0].children[i].textContent,'—');
+  assert.equal(card('docker_cpu').children[2].textContent,'Statistiques par conteneur indisponibles.');
+  rows.children[0].onclick();
+  assert.equal(dom.detail.open,true);
+  assert(dom['detail-period'].hidden);
+  dom.close.onclick();
+  await route('cpu');
   conflict=true;
-  await dom.period.onchange();
+  await dom.period.onchange();await tick();
   assert.equal(dom.monitor.hidden,true);
   assert.equal(rows.children.length,0);
   assert.equal(dom.filter.value,'');
   assert.match(dom.status.textContent,/configuration/i);
   assert.doesNotMatch(dom.status.textContent,/Session terminée/);
   conflict=false;
-  await dom.refresh.onclick();
+  await dom.refresh.onclick();await tick();
   assert.equal(dom.monitor.hidden,false);
-  assert.equal(rows.children.length,2);
   const direct=globalThis.fetch;
   let aborts=0;
   const stalled=signal=>new Promise((resolve,reject)=>{
     signal.addEventListener('abort',()=>{aborts++;reject(new DOMException('Annulé','AbortError'));},{once:true});
   });
-  // Un serveur peut envoyer les en-têtes mais ne jamais terminer le corps.
-  globalThis.fetch=async (url,{signal})=>({status:200,json:()=>stalled(signal)});
+  // Un serveur peut envoyer les en-têtes sans jamais terminer le corps.
+  globalThis.fetch=async (url,options)=>url.endsWith('cpu/busy/60d')?{status:200,json:()=>stalled(options.signal)}:direct(url,options);
   void dom.period.onchange();
   await tick();
   t.mock.timers.tick(9999);
-  assert.match(dom.empty.textContent,/Lecture/);
+  assert.match(card('busy').children[2].textContent,/Lecture/);
   t.mock.timers.tick(1);
   await tick();
   assert.equal(aborts,1);
-  assert.equal(dom.empty.textContent,'Historique indisponible.');
+  assert.equal(card('busy').children[2].textContent,'Historique indisponible.');
   assert.equal(dom.monitor.hidden,false);
   globalThis.fetch=(url,{signal})=>stalled(signal);
   void dom.refresh.onclick();
@@ -298,30 +372,31 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(dom.status.textContent,/Monitoring indisponible/);
   void dom.refresh.onclick();
   globalThis.fetch=direct;
-  await dom.refresh.onclick();
+  await dom.refresh.onclick();await tick();
   assert.equal(aborts,3);
   assert.equal(dom.monitor.hidden,false);
-  assert.equal(rows.children.length,2);
   assert.doesNotMatch(dom.status.textContent,/indisponible/);
-  globalThis.fetch=(url,{signal})=>stalled(signal);
-  void dom.period.onchange();
+  globalThis.fetch=(url,{signal})=>url.endsWith('cpu')?direct(url,{signal}):stalled(signal);
+  void dom.period.onchange();await tick();
+  assert.equal(aborts,3);
   window.dispatchEvent(new Event('pagehide'));
   await tick();
-  assert.equal(aborts,4);
+  assert.equal(aborts,5,'au plus deux séries simultanées, file annulée avec la page');
   assert.equal(dom.status.textContent,'');
-  assert.equal(dom.empty.textContent,'');
+  assert.equal(dom.charts.children.length,0);
   globalThis.fetch=direct;
+  await route('docker');
+  assert.equal(rows.children.length,2);
   locked=true;
   await dom.refresh.onclick();
   assert.equal(dom.monitor.hidden,true);
   assert.match(dom.status.textContent,/Session terminée/);
   assert.equal(dom.filter.value,'');
   assert.equal(dom.filter.oninput,null);
-  for(const name of ['metric','source','series','sections']){
+  for(const name of ['charts','detail-charts','container-columns','drives','inventory-rows','drive-columns','coverage']){
     assert.equal(dom[name].children.length,0);
     assert.equal(dom[name].textContent,'');
   }
-  for(const n of [rows,dom.drives,dom.values,dom.chart,dom.overview,dom.channels,dom.boot,dom['smart-date']])assert.equal(n.children.length,0);
 });
 
 import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes} from '../site/portal/synthese.js';
