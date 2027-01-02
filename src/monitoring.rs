@@ -23,23 +23,70 @@ pub(crate) fn volume_io(name: &str) -> bool {
     })
 }
 
+const IO_RATES: [&str; 11] = [
+    "read",
+    "write",
+    "iops",
+    "queue",
+    "io_ms",
+    "busy",
+    "latency",
+    "read_time",
+    "write_time",
+    "read_wait",
+    "write_wait",
+];
+
 fn io_metric(name: &str) -> bool {
-    matches!(
-        name,
-        "read"
-            | "write"
-            | "iops"
-            | "queue"
-            | "io_ms"
-            | "busy"
-            | "latency"
-            | "read_time"
-            | "write_time"
-            | "read_wait"
-            | "write_wait"
-            | "read_bytes"
-            | "write_bytes"
-    )
+    matches!(name, "read_bytes" | "write_bytes") || IO_RATES.contains(&name)
+}
+
+pub(crate) fn io_key(section: &str, metric: &str) -> String {
+    if section.starts_with("storage.") {
+        format!("{section}_{metric}")
+    } else {
+        format!("{section}.{metric}")
+    }
+}
+
+pub(crate) fn io_delta(
+    a: [u64; 8],
+    b: [u64; 8],
+    seconds: f64,
+    section: &str,
+    data: &mut Value,
+) -> Option<()> {
+    if !seconds.is_finite() || seconds <= 0. {
+        return None;
+    }
+    let mut d = [0.; 8];
+    for i in 0..8 {
+        d[i] = b[i].checked_sub(a[i])? as f64;
+    }
+    let ms = seconds * 1000.;
+    let mut set = |name: &str, n: f64| data[io_key(section, name)] = json!(n);
+    set("read", 512. * d[1] / seconds);
+    set("write", 512. * d[4] / seconds);
+    set("iops", (d[0] + d[3]) / seconds);
+    set("queue", d[7] / ms);
+    set("io_ms", d[6]);
+    // Les durées de requêtes se cumulent en parallèle et peuvent dépasser
+    // le temps écoulé. Une attente moyenne sans opération reste inconnue.
+    set("read_time", 100. * d[2] / ms);
+    set("write_time", 100. * d[5] / ms);
+    if d[0] > 0. {
+        set("read_wait", d[2] / d[0]);
+    }
+    if d[3] > 0. {
+        set("write_wait", d[5] / d[3]);
+    }
+    if d[6] <= ms {
+        set("busy", 100. * d[6] / ms);
+    }
+    if d[0] + d[3] > 0. {
+        set("latency", (d[2] + d[5]) / (d[0] + d[3]));
+    }
+    Some(())
 }
 
 pub(crate) fn sensor(key: &str) -> Option<(u8, u8)> {
@@ -216,6 +263,7 @@ pub(crate) struct Recorder {
     worker: Option<thread::JoinHandle<()>>,
     next: BTreeMap<&'static str, i64>,
     cpu_start: Value,
+    disk_starts: BTreeMap<&'static str, Value>,
     byte_starts: [Option<(i64, u64)>; 4],
     packet_starts: [Option<u64>; 4],
     maintenance: i64,
@@ -260,6 +308,7 @@ impl Recorder {
             worker,
             next: BTreeMap::new(),
             cpu_start: Value::Null,
+            disk_starts: BTreeMap::new(),
             byte_starts: [None; 4],
             packet_starts: [None; 4],
             maintenance: 0,
@@ -334,10 +383,54 @@ impl Recorder {
                     let rate = first.zip(end).and_then(|((before, a), (after, b))| {
                         let seconds = after.checked_sub(before)?;
                         let bytes = b.checked_sub(a)?;
-                        (seconds > 0).then(|| bytes as f64 / seconds as f64)
+                        if seconds <= 0 {
+                            return None;
+                        }
+                        Some(bytes as f64 / seconds as f64)
                     });
                     *value = json!(rate);
                 }
+            }
+        }
+    }
+
+    // Conserver l'identité et les huit compteurs d'un seul bloc par rôle.
+    // Les latences se calculent sur les opérations, jamais sur une moyenne de moyennes.
+    fn disk_rates(&mut self, ctx: &Context, fields: &mut Value, at: i64, due: bool) {
+        for section in [
+            "raid",
+            "storage",
+            "storage.root",
+            "storage.home",
+            "storage.data",
+        ] {
+            if fields.get(io_key(section, "read")).is_none() {
+                self.disk_starts.remove(section);
+            }
+            if !due || fields.get(io_key(section, "read_bytes")).is_none() {
+                continue;
+            }
+            let Some(end) = ctx
+                .cache_get(&format!("monitoring.io.{section}"))
+                .filter(|v| v["at"] == at)
+            else {
+                self.disk_starts.remove(section);
+                continue;
+            };
+            if let Some(data) = fields.as_object_mut() {
+                for metric in IO_RATES {
+                    data.remove(&io_key(section, metric));
+                }
+            }
+            let first = self.disk_starts.insert(section, end);
+            let last = &self.disk_starts[section];
+            if let Some(first) = first
+                && first["identity"] == last["identity"]
+                && let Some(start) = first["at"].as_i64()
+                && let Ok(a) = serde_json::from_value(first["stats"].clone())
+                && let Ok(b) = serde_json::from_value(last["stats"].clone())
+            {
+                let _ = io_delta(a, b, (at - start) as f64, section, fields);
             }
         }
     }
@@ -486,6 +579,8 @@ impl Recorder {
                 linux::cpu_history(ctx, &mut self.cpu_start, &mut fields, at, due);
             }
             self.byte_rates(&mut fields, swap, at, host_at.unwrap_or(at), repeated, due);
+        } else if source == "volumes" {
+            self.disk_rates(ctx, &mut fields, at, due);
         }
         if !due {
             return;

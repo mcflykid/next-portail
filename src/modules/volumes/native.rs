@@ -1,6 +1,7 @@
 //! Mesures locales à partir du montage exact et de la seule grappe identifiable.
 use super::*;
 use crate::monitoring::linux::{self, Mounts};
+use crate::monitoring::{io_delta, io_key};
 
 fn single(root: &Path) -> Option<Array> {
     let mut found = None;
@@ -189,48 +190,6 @@ fn stats(raw: &str) -> Option<[u64; 8]> {
         *out = fields.get(key)?.parse().ok()?;
     }
     Some(counters)
-}
-
-fn io_key(section: &str, metric: &str) -> String {
-    if section.starts_with("storage.") {
-        format!("{section}_{metric}")
-    } else {
-        format!("{section}.{metric}")
-    }
-}
-
-fn io_delta(a: [u64; 8], b: [u64; 8], seconds: f64, section: &str, data: &mut Value) -> Option<()> {
-    if !seconds.is_finite() || seconds <= 0. {
-        return None;
-    }
-    let mut d = [0.; 8];
-    for i in 0..8 {
-        d[i] = b[i].checked_sub(a[i])? as f64;
-    }
-    let ms = seconds * 1000.;
-    let mut set = |name: &str, n: f64| data[io_key(section, name)] = json!(n);
-    set("read", 512. * d[1] / seconds);
-    set("write", 512. * d[4] / seconds);
-    set("iops", (d[0] + d[3]) / seconds);
-    set("queue", d[7] / ms);
-    set("io_ms", d[6]);
-    // Les durées de requêtes se cumulent en parallèle et peuvent dépasser
-    // le temps écoulé. Une attente moyenne sans opération reste inconnue.
-    set("read_time", 100. * d[2] / ms);
-    set("write_time", 100. * d[5] / ms);
-    if d[0] > 0. {
-        set("read_wait", d[2] / d[0]);
-    }
-    if d[3] > 0. {
-        set("write_wait", d[5] / d[3]);
-    }
-    if d[6] <= ms {
-        set("busy", 100. * d[6] / ms);
-    }
-    if d[0] + d[3] > 0. {
-        set("latency", (d[2] + d[5]) / (d[0] + d[3]));
-    }
-    Some(())
 }
 
 fn io(
@@ -909,6 +868,55 @@ mod tests {
         assert_eq!(reset, json!({}));
     }
 
+    #[test]
+    fn history_io_accounts_for_early_reads_without_crossing_a_disk_change() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let ctx = Context::mock(200, |_, _| panic!("aucun accès distant"));
+        let mut recorder = crate::monitoring::Recorder::start(root);
+        for at in [140, 170, 200] {
+            let mut fields = json!({});
+            for (device, section) in [("vol", "storage"), ("array", "raid")] {
+                let p = root.join(device);
+                fs::create_dir_all(&p).unwrap();
+                fs::write(p.join("dev"), if device == "vol" { "8:3" } else { "9:0" }).unwrap();
+                let changed = section == "raid" && at >= 170;
+                fs::write(p.join("diskseq"), if changed { "2" } else { "1" }).unwrap();
+                let stats = if at == 140 {
+                    "0 0 0 0 0 0 0 0 0 0 0"
+                } else {
+                    "40 0 120 400 0 0 0 0 0 600 1200"
+                };
+                fs::write(p.join("stat"), stats).unwrap();
+                io(&ctx, &p, at, "boot", section, None, &mut fields).unwrap();
+            }
+            let mut frame = json!({"_monitoring":fields});
+            recorder.observe(&ctx, "volumes", &mut frame, at, 30);
+        }
+        let live = ctx.cache_get("monitoring.live.volumes").unwrap();
+        assert_eq!(live["values"]["storage.read"], 0.);
+        assert!(live["values"]["storage.read_wait"].is_null());
+        drop(recorder);
+        let db = crate::monitoring_history::History::reader(root).unwrap();
+        let read = |key: &str| db.read(key, 200, 140, 201).unwrap();
+        for (key, n) in [
+            ("read", 1024.),
+            ("write", 0.),
+            ("read_wait", 10.),
+            ("busy", 1.),
+            ("queue", 0.02),
+            ("io_ms", 600.),
+            ("latency", 10.),
+            ("iops", 40. / 60.),
+        ] {
+            let points = read(&format!("storage.{key}"));
+            assert_eq!(points.len(), 1, "{key}");
+            assert_eq!(points[0].mean(), n, "{key}");
+        }
+        assert!(read("storage.write_wait").is_empty());
+        assert!(read("raid.read").is_empty());
+        assert_eq!(read("raid.read_bytes").last().unwrap().mean(), 61440.);
+    }
     #[test]
     fn monitoring_mount_and_io_are_tied_to_one_device() {
         let tmp = tempfile::tempdir().unwrap();
