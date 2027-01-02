@@ -60,7 +60,7 @@ async function fixture(status=200,open=true,decor=null) {
   }
   const api=await runInNewContext(code,{document,window,Event,TextDecoder,atob,URL,AbortController,AbortSignal,
     location:{protocol:'https:',reload(){state.reloads++}},reference,readPortal,fetch,
-    completer(){},configure(_,v){state.decor=v},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
+    completer(){},configure(_,v){state.decor=v},reprendreDecors(){state.reprises=(state.reprises??0)+1},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
     appliquerPositions(p){p.forEach((key,i)=>{tiles[i].dataset.key=key});return true}
   });
   dialog.open=open;
@@ -117,6 +117,7 @@ test('un échec initial des positions est récupéré malgré un catalogue ident
   assert.equal(f.tiles[0].dataset.key,'ram');
   await f.check();
   assert.deepEqual(state.requests.map(r=>r[1]),['GET','GET','HEAD']);
+  assert.equal(state.reprises,2);
   assert(state.requests.every(([url,,credentials])=>url==='/api/positions' && credentials==='omit'));
   assert.equal(state.reloads,0);
 });

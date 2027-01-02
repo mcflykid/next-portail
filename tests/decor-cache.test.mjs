@@ -7,7 +7,7 @@ import {runInNewContext} from 'node:vm';
 const source=file=>readFileSync('site/portal/'+file+'.js','utf8')
   .replace(/^import .*$/gm,'').replace(/^export /gm,'');
 const code=source('grille')+'\n'+source('placement')+
-  '\n;({reference,construire,appliquerPositions,appliquerDecor,edition})';
+  '\n;({reference,construire,appliquerPositions,appliquerDecor,reprendreDecors,edition})';
 const routes=['06','09','12','13'].map(rank=>'/decors/nature/'+rank+'.webp');
 
 function fixture(intercept=(_url,response)=>response) {
@@ -97,9 +97,36 @@ test('quatre dessins gardent leur identité après validation puis annulation de
   assert.equal(f.blobs.size,0);
 });
 
+test('une seule reprise relit le rang manquant sans toucher aux autres dessins',async()=>{
+  for(const failure of ['503','réseau','persistante','nouvel écran']) {
+    let n=0;
+    const f=fixture((url,r)=>{
+      if(url!==routes[0])return r;
+      n++;
+      if(failure==='réseau' && n===1)throw Error();
+      return n===1 || failure==='persistante'?{...r,status:503}:r;
+    });
+    await f.save();
+    assert.deepEqual(f.art(),[undefined,0,2,3]);
+    if(failure==='nouvel écran')f.grid.appliquerDecor(null);
+    f.grid.reprendreDecors();
+    f.grid.reprendreDecors();
+    await settle();
+    f.grid.reprendreDecors();
+    await settle();
+    const removed=failure==='nouvel écran';
+    assert.deepEqual(f.calls.map(c=>c.url).sort(),[...routes,...(removed?[]:[routes[0]])].sort());
+    assert.deepEqual(f.art(),removed?Array(4).fill(undefined):[failure==='persistante'?undefined:1,0,2,3]);
+    assert.equal(f.blobs.size,0);
+  }
+});
+
 test('la 404 d’un rang réaffecté ne réaffiche pas son ancien dessin',async()=>{
   const f=fixture((url,r)=>url===routes[0]?{...r,status:404}:r);
   await f.save();
+  f.grid.reprendreDecors();
+  await settle();
+  assert.equal(f.calls.length,4);
   assert.deepEqual(f.art(),[undefined,0,2,3]);
   assert.equal(f.blobs.size,0);
 });

@@ -23,18 +23,36 @@ let decor='espace', ordre=null;
 // Les navigateurs réutilisent les pixels déjà décodés dans le document,
 // même avec Cache-Control: no-store. Seuls ces rangs exigent une relecture.
 const reaffectes=new Set();
-async function relire(image,frame,url) {
+// Le prochain catalogue inchangé autorise une seule relecture par image
+// manquante. Les cases remplacées ou retirées ne sont jamais réinsérées.
+const manquants=new Map();
+export function reprendreDecors() {
+  for(const [url,image] of manquants) {
+    if(image.isConnected)void relire(image,image.parentElement,url,true);
+  }
+  manquants.clear();
+}
+function interrompu(image,url) {
+  if(image.isConnected)manquants.set(url,image);
+}
+async function relire(image,frame,url,reprise=false) {
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),5000);
   try {
-    const r=await fetch(url,{cache:'no-store',credentials:'omit',redirect:'error'});
-    if(r.status!==200 || r.headers.get('content-type')!=='image/webp')throw Error();
+    const r=await fetch(url,{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    if(r.status>=500 || r.status===408 || r.status===429)throw Error();
+    if(r.status!==200 || r.headers.get('content-type')!=='image/webp')return image.remove();
     const blob=await r.blob();
-    if(!blob.size || blob.size>600*1024)throw Error();
+    if(!blob.size || blob.size>600*1024)return image.remove();
     if(frame.firstElementChild!==image || !frame.isConnected)return;
     const src=URL.createObjectURL(blob);
     image.onload=()=>{URL.revokeObjectURL(src);image.hidden=false};
     image.onerror=()=>{URL.revokeObjectURL(src);image.remove()};
     image.src=src;
-  } catch {image.remove()}
+  } catch {
+    if(reprise)image.remove();
+    else interrompu(image,url);
+  } finally {clearTimeout(timer)}
 }
 export function numeroDecor(index,plan=disponibles.size?disposition(disponibles):positions) {
   if(!Number.isInteger(index) || index<0 || index>36 || index===18 || plan[index]!==null)return null;
@@ -55,7 +73,7 @@ function illustrer(box,index,plan) {
   image.hidden=true;
   image.draggable=false;
   image.onload=()=>{image.hidden=false};
-  image.onerror=()=>image.remove();
+  image.onerror=()=>interrompu(image,url);
   frame.append(image);
   if(reaffectes.has(motif))void relire(image,frame,url);
   else image.src=url;
@@ -64,6 +82,7 @@ export function appliquerDecor(nom) {
   const valide=nom===null || (typeof nom==='string' && /^[a-z][a-z0-9-]{0,31}$/.test(nom));
   const choix=valide?nom:null;
   if(choix===decor)return valide;
+  manquants.clear();
   decor=choix;
   if(typeof document!=='undefined'){
     const plan=disposition(disponibles);

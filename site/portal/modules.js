@@ -1,5 +1,6 @@
 import {detailView,initialise,grilleModifiee} from './reglages.js';
 import {completer} from './natifs.js';
+import {reprendreDecors} from './grille.js';
 import {readPortal,loadStyle,retryAssets} from './cache.js';
 import {configure} from './preferences.js';
 // Seuls les composants visuels publiés par le cœur sont chargés ici.
@@ -174,6 +175,7 @@ async function checkModules(scheduled=false) {
       }
       applyCatalog();
     } else {
+      reprendreDecors();
       for(const [id,url] of missing) void load(id,url,true,scheduled);
     }
   } catch { /* Conserver la grille en cas d’indisponibilité temporaire. */ }
