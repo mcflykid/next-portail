@@ -840,6 +840,16 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     } else {
         Vec::new()
     };
+    // Une coupure, même inférieure à 30 s, sépare les deux tracés. Garder
+    // son premier instant sans prolonger ni multiplier les points vides.
+    if !sampled
+        && history.last().is_some_and(|last| {
+            last[0].as_i64().is_some_and(|s| s < now)
+                && (last[1].is_number() || last[2].is_number())
+        })
+    {
+        history.push(json!([now, null, null]));
+    }
     if !visible {
         if data.get("system").is_some() {
             hide(data, &["system"]);
@@ -869,7 +879,18 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
         fields.remove("_tempAt");
     }
     if let Some(t) = observed.filter(|_| sampled) {
-        history.retain(|row| row[0].as_i64().is_some_and(|s| s / 30 < t / 30));
+        // Un changement de disponibilité est une frontière de série à part
+        // entière. Compacter seulement deux états consécutifs de même nature.
+        if history.last().is_some_and(|last| {
+            last[0].as_i64().is_some_and(|s| {
+                s == t
+                    || (s / 30 == t / 30
+                        && last[1].is_number() == system["cpu"].is_number()
+                        && last[2].is_number() == system["ram"].is_number())
+            })
+        }) {
+            history.pop();
+        }
         history.push(json!([t, system["cpu"], system["ram"]]));
     }
     history.drain(..history.len().saturating_sub(480));
@@ -905,12 +926,35 @@ fn monitoring_summary_resumes_only_the_allowed_samples_after_an_outage() {
         let after = publish(now, now, json!({"cpu":14,"ram":64}), old);
         crate::public::project(&ctx, &after)["system"]["history"].clone()
     };
+    // Une coupure plus courte que le pas d'affichage doit séparer les deux tracés.
+    let before = publish(145, 145, json!({"cpu":40,"ram":60}), &json!({}));
+    let cut = publish(150, 150, Value::Null, &before);
+    let still_down = publish(159, 159, Value::Null, &cut);
+    let expected = json!([[145, 40, 60], [150, null, null], [170, 14, 64]]);
+    assert_eq!(read(&still_down, 170), expected);
+    let partial = publish(165, 165, json!({"ram":61}), &before);
+    assert_eq!(
+        read(&partial, 170),
+        json!([[145, 40, 60], [165, null, 61], [170, 14, 64]])
+    );
+    let back = publish(170, 170, json!({"cpu":30,"ram":62}), &partial);
+    assert_eq!(
+        read(&back, 175),
+        json!([[145, 40, 60], [165, null, 61], [175, 14, 64]])
+    );
+    assert_eq!(
+        read(&back, 170),
+        json!([[145, 40, 60], [165, null, 61], [170, 14, 64]])
+    );
     let lost = publish(150, 150, json!({}), &first);
     assert!(lost.get("system").is_none() && lost["observed"].get("system").is_none());
     let absent = publish(160, 160, Value::Null, &lost);
     let public = crate::public::project(&ctx, &absent);
     assert!(public.get("system").is_none() && public.get("_systemHistory").is_none());
-    assert_eq!(read(&absent, 180), json!([[120, 0, 61], [180, 14, 64]]));
+    assert_eq!(
+        read(&absent, 180),
+        json!([[120, 0, 61], [150, null, null], [180, 14, 64]])
+    );
     assert_eq!(read(&absent, 14600), json!([[14600, 14, 64]]));
     let thermal = publish(
         150,
@@ -918,10 +962,19 @@ fn monitoring_summary_resumes_only_the_allowed_samples_after_an_outage() {
         json!({"temp":49,"_tempAt":105,"temperatures":[[105,49]]}),
         &first,
     );
-    assert_eq!(read(&thermal, 180), json!([[120, 0, 61], [180, 14, 64]]));
+    assert_eq!(
+        read(&thermal, 180),
+        json!([[120, 0, 61], [150, null, null], [180, 14, 64]])
+    );
     for (ids, expected) in [
-        (vec!["cpu"], json!([[120, 0, null], [180, 14, 64]])),
-        (vec!["ram"], json!([[120, null, 61], [180, 14, 64]])),
+        (
+            vec!["cpu"],
+            json!([[120, 0, null], [150, null, null], [180, 14, 64]]),
+        ),
+        (
+            vec!["ram"],
+            json!([[120, null, 61], [150, null, null], [180, 14, 64]]),
+        ),
         (vec![], json!([[180, 14, 64]])),
     ] {
         let dir = tempfile::tempdir().unwrap();

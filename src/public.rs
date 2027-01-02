@@ -75,7 +75,7 @@ fn chart(
 }
 
 // Une colonne vide marque une période sans ce cadran. Conserver les indices
-// CPU et RAM et ne garder une ligne que si une mesure autorisée subsiste.
+// CPU et RAM. Une rupture explicite n'a de sens qu'après un point autorisé.
 pub(crate) fn system_history(
     ctx: &Context,
     history: &Value,
@@ -83,6 +83,7 @@ pub(crate) fn system_history(
 ) -> Vec<Value> {
     let cpu = ctx.owns("system", "cpu");
     let ram = ctx.owns("system", "ram");
+    let mut has_sample = false;
     history
         .as_array()
         .into_iter()
@@ -96,12 +97,18 @@ pub(crate) fn system_history(
             {
                 return None;
             }
-            match (cpu && load.is_number(), ram && memory.is_number()) {
-                (true, true) => Some(row.clone()),
-                (true, false) => Some(json!([stamp, load, null])),
-                (false, true) => Some(json!([stamp, null, memory])),
-                (false, false) => None,
-            }
+            let point = match (cpu && load.is_number(), ram && memory.is_number()) {
+                (true, true) => row.clone(),
+                (true, false) => json!([stamp, load, null]),
+                (false, true) => json!([stamp, null, memory]),
+                (false, false) if has_sample && load.is_null() && memory.is_null() => {
+                    has_sample = false;
+                    return Some(row.clone());
+                }
+                (false, false) => return None,
+            };
+            has_sample = true;
+            Some(point)
         })
         .collect()
 }

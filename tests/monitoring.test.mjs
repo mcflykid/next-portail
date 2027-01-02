@@ -1101,6 +1101,10 @@ test('Une lacune sépare les courbes et un relevé isolé reste un point',()=>{
     assert.equal(trend(full,field,at,30,100)[0].length,120);
     assert.deepEqual(trend([[at-14400,4,36],...full],field,at,30,100),[]);
   }
+  const partial=[[145,40,60],[165,null,61],[170,14,64]];
+  assert.deepEqual(trend(partial,1,170,30,100),[[[145,40]],[[170,14]]]);
+  assert.deepEqual(trend(partial,2,170,30,100),[[[145,60],[165,61],[170,64]]]);
+  assert.deepEqual(trend([[145,40,60],[150,null,null],[170,14,64]],2,170,30,100),[[[145,60]],[[170,64]]]);
   const rows=[[120,0],[150,1],[180,null],[210,14],[360,20]];
   assert.deepEqual(trend(rows,1,365,30,100),[[[120,0],[150,1]],[[210,14]],[[360,20]]]);
   assert.deepEqual(trend([[90,1],[150,2],[280,3]],1,300,60,100),[[[90,1],[150,2]],[[280,3]]]);
