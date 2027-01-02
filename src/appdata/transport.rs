@@ -192,6 +192,7 @@ pub(super) fn send(output: impl Write, answer: &Answer, head: bool) -> io::Resul
             "application/json"
                 | "application/json; charset=utf-8"
                 | "image/webp"
+                | "font/woff2"
                 | "text/html; charset=utf-8"
                 | "text/css; charset=utf-8"
                 | "text/javascript; charset=utf-8"
@@ -432,6 +433,7 @@ mod tests {
     fn invalid_response_fields_write_nothing() {
         for (mime, cookie) in [
             ("text/html", None),
+            ("font/woff", None),
             ("application/json\r\nX: b", None),
             (JSON, Some("a=b\r\nX: b")),
             (JSON, Some("a=b\0")),

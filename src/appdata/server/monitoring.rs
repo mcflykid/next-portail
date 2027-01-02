@@ -604,6 +604,19 @@ mod tests {
         assert_eq!(res.mime, "font/woff2");
         assert!(res.body.starts_with(b"wOF2"));
         assert_eq!(res.body.len(), 345588);
+        let mut wire = Vec::new();
+        transport::send(&mut wire, &res, false).unwrap();
+        let boundary = wire.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let headers = std::str::from_utf8(&wire[..boundary]).unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200 "));
+        assert!(headers.lines().any(|h| h == "Content-Type: font/woff2"));
+        assert!(headers.lines().any(|h| h == "Cache-Control: no-store"));
+        assert!(
+            headers
+                .lines()
+                .any(|h| h == "X-Content-Type-Options: nosniff")
+        );
+        assert_eq!(&wire[boundary + 4..], &res.body);
         r.path = "/monitoring/other.woff2".into();
         assert_eq!(serve(&state, &cache, &r, || {}).status, 404);
     }
