@@ -82,12 +82,15 @@ fn totals<'a>(rows: impl Iterator<Item = &'a Value>, free: Option<u64>) -> Resul
     let mut stalled = false;
     let mut eta = Some(0u64);
     for row in rows {
+        let state = crate::string(&row["state"])?;
         if let Some(speed) = row.get("upspeed") {
             let speed = speed.as_u64().ok_or("invalid")?;
             outgoing = outgoing.checked_add(speed).ok_or("invalid")?;
             uploads += u64::from(speed > 0);
+        } else if state == "uploading" {
+            // Un envoi actif sans débit ne prouve pas l'absence de transfert.
+            return Err("invalid");
         }
-        let state = crate::string(&row["state"])?;
         match state {
             "queuedDL" => waiting += 1,
             "uploading" | "stalledUP" | "forcedUP" => sharing = sharing.map(|n| n + 1),
@@ -179,6 +182,35 @@ mod tests {
             "uploads":{"count":0,"speed":0},"waiting":0})
         );
         assert!(info(json!([{"state":"unknown"}])).unwrap()["downloads"]["sharing"].is_null());
+    }
+
+    #[test]
+    fn upload_without_speed_never_becomes_an_idle_seedbox() {
+        let ctx = Context::mock(1, |_, path| match path {
+            "/api/v2/sync/maindata" => {
+                Ok(br#"{"full_update":true,"torrents":{"a":{"state":"uploading"}}}"#.to_vec())
+            }
+            "/api/v2/torrents/info" => {
+                Ok(br#"[{"state":"uploading","upspeed":2048,"name":"private"}]"#.to_vec())
+            }
+            _ => panic!("lecture inattendue"),
+        });
+        let result = read(&ctx, "downloads").unwrap();
+        assert_eq!(result["uploads"], json!({"count":1,"speed":2048}));
+        assert_eq!(result["downloads"]["sharing"], 1);
+        assert_eq!(crate::public::seedbox(&result), Some(result.clone()));
+        assert!(!result.to_string().contains("private"));
+        assert_eq!(info(json!([{"state":"uploading"}])), Err("auth"));
+        let zero = info(json!([{"state":"uploading","upspeed":0}])).unwrap();
+        assert_eq!(zero["uploads"], json!({"count":0,"speed":0}));
+        let incomplete = Context::mock(1, |_, path| match path {
+            "/api/v2/sync/maindata" => {
+                Ok(br#"{"full_update":true,"torrents":{"a":{"state":"uploading"}}}"#.to_vec())
+            }
+            "/api/v2/torrents/info" => Ok(br#"[{"state":"uploading"}]"#.to_vec()),
+            _ => panic!("lecture inattendue"),
+        });
+        assert_eq!(read(&incomplete, "downloads"), Err("invalid"));
     }
 
     #[test]
