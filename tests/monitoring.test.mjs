@@ -1047,7 +1047,7 @@ test('Le dialogue révoque les détails privés en cas de refus, masquage et fer
   assert.equal(privateSnapshot({...opts,id:'dockhand'}),null);
 });
 
-import {energyWeek,metric} from '../site/portal/cadrans.js';
+import {energy,energyWeek,metric} from '../site/portal/cadrans.js';
 
 test('Électricité • la veille locale fixe les sept jours, même au changement d’heure',()=>{
   const now=Date.parse('2026-03-29T22:04:00Z'),at=now/1000;
@@ -1110,6 +1110,28 @@ test('Électricité • minuit conserve les six jours communs sans publier un to
     data.failures={myelectricaldata:true};
     assert.deepEqual(read().days,[]);
   }
+});
+
+test('Électricité • une seule ligne de période sous la courbe, sept jours dans le nom accessible',t=>{
+  const button={dataset:{},getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v},
+    firstElementChild:{querySelector(){return {getAttribute:()=> 'M0 0'}},prepend(n){this.art=n}}};
+  t.after(()=>delete globalThis.document);
+  globalThis.document={body:{hasAttribute:()=>false},createElement:()=>({setAttribute(){}})};
+  const now=Date.parse('2027-01-02T13:00:00Z'),at=now/1000;
+  const data={timestamp:at,observed:{myelectricaldata:at},
+    myelectricaldata:{end:'2027-01-01',days:[10000,30000,12000,55000,21000,64000,45500]}};
+  const paint=()=>{
+    energy(button,data,now,'Europe/Paris');
+    return button.firstElementChild.art.innerHTML;
+  };
+  const full=paint();
+  assert.match(button['aria-label'],/7 jours · 237,5 kWh · 26 déc.*2026.*1 janv.*2027/);
+  assert.match(full,/<polyline points="[^"]+"/);
+  assert.doesNotMatch(full,/>7 jours</);
+  assert.match(full,/<text [^>]*y="91"[^>]*>26\/12–01\/01<\/text>/);
+  data.myelectricaldata.days[2]=null;
+  assert.match(paint(),/y="91"[^>]*>Incomplet<\/text>/);
+  assert.equal(button['aria-label'],'MyElectricalData · 7 jours · — kWh · Incomplet');
 });
 
 test('Électricité • la période tient dans le bas du cadran en gardant la date accessible',()=>{

@@ -162,8 +162,7 @@ export function energy(button,data,now,zone){
 
 <text x="34" y="66" font-size="${Math.min(21,87/value.length)}" letter-spacing="-1">${escapeText(value)}</text>
 <text x="34" y="77" font-size="9">kWh</text>${chart}
-<text x="55" y="91" font-size="10.5">7 jours</text>
-<text x="55" y="102" font-size="8.6">${escapeText(period)}</text>
+<text x="55" y="91" font-size="10.5">${escapeText(period)}</text>
 </g></svg>`);
 }
 
