@@ -599,7 +599,14 @@ function client(mainPeriod){
       if(line.series)return Promise.resolve(line.series);
       const path=section+'/'+key+'/'+period;
       if(!known.has(path)){
-        const promise=read(path,detail).then(raw=>seriesData(raw,section==='cpu'&&(key==='temperature'||key.startsWith('sensor'))));
+        const promise=read(path,detail)
+          .then(raw=>seriesData(raw,section==='cpu'&&(key==='temperature'||key.startsWith('sensor'))))
+          .catch(error=>{
+            // Une ouverture ultérieure peut retenter cette seule série. La
+            // fermeture d’un ancien volet ne doit pas oublier son remplaçant.
+            if(known.get(path)?.promise===promise)known.delete(path);
+            throw error;
+          });
         known.set(path,{promise,detail});
       }
       return known.get(path).promise;

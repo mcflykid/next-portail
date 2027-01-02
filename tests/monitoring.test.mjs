@@ -619,6 +619,20 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(calls.length,priorWake,'La reprise ne réauthentifie personne');
   for(const key of Object.keys(deadlines))delete deadlines[key];
   const direct=globalThis.fetch;
+  let downloads=0,uploads=0;
+  globalThis.fetch=async (url,options)=>{
+    if(url.endsWith('network/rx/60d')&&++downloads===1)return {status:503};
+    if(url.endsWith('network/tx/60d'))uploads++;
+    return direct(url,options);
+  };
+  await dom.refresh.onclick();await tick();
+  assert.equal(downloads,1,'Aucune répétition automatique après indisponibilité');
+  assert.deepEqual(legend(card('rx')),['Envoyé']);
+  open('rx');await tick();
+  assert.equal(downloads,2,'Voir plus peut relire le seul sens momentanément indisponible');
+  assert.equal(uploads,1);
+  assert.deepEqual(legend(card('rx',true)),['Interface physique']);
+  dom.close.onclick();
   for(const section of ['cpu','docker']){
     globalThis.fetch=async (url,options)=>{
       const response=await direct(url,options);
