@@ -232,6 +232,75 @@ fn nvme_matches_a_private_serial_digest_and_cannot_be_in_ata_standby() {
 }
 
 #[test]
+fn published_portal_gets_only_the_v1_contract() {
+    // Domaines et JSON du Portail 0.5.0, indépendants du choix de version actuel.
+    let secret = "1bf4".repeat(16);
+    let key = Key::parse(&secret).unwrap();
+    let nonce = [9; 32];
+    let legacy = |domain: &[u8], data: &[u8]| {
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(domain);
+        mac.update(&nonce);
+        mac.update(data);
+        mac
+    };
+    let mut challenge = [0; 64];
+    challenge[..32].copy_from_slice(&nonce);
+    challenge[32..].copy_from_slice(
+        &legacy(b"next-smart/v1/request", &[])
+            .finalize()
+            .into_bytes(),
+    );
+    let old = json!({
+        "version":1,"checked":101,
+        "disks":[{"slot":1,"block":[8,0],"state":"failed","celsius":29,"bytes":4096}],
+        "host":{"at":102,"uptime":{"Ok":98},"sensors":{"Err":"missing"},
+            "network":{"Ok":{"index":2,"link":{"Ok":"up"},"rx":11,"tx":12}},
+            "volumes":[{"Ok":{"block":[8,0],"total":4096,"used":100,"free":3900}},
+                       {"Err":"missing"},{"Err":"denied"}]}
+    });
+    let mut current = old.clone();
+    current["version"] = json!(2);
+    current["system"] = json!({"at":103,"cores":[],"swap":[null,null]});
+    current["storage"] = json!({"at":102,"volumes":[null,null,null]});
+    current["disks"][0]["power"] = json!({"kind":"ata","hours":7,"cycles":1});
+    current["host"]["tcp"] = json!({"Err":"denied"});
+    current["host"]["network"]["Ok"]["faults"] = json!([1, 2, 3, 4]);
+    current["host"]["volumes"][0]["Ok"]["inodes"] = json!([20, 1]);
+    let bytes = serde_json::to_vec(&current).unwrap();
+    assert!(
+        serde_json::from_slice::<Snapshot>(&bytes)
+            .unwrap()
+            .valid(1, 103)
+    );
+    let out = answer(&key, Feed::Host, &challenge, &bytes).unwrap();
+    let payload = &out[34..];
+    assert_eq!(
+        u16::from_be_bytes(out[..2].try_into().unwrap()) as usize,
+        payload.len()
+    );
+    assert!(payload.len() <= 8192);
+    legacy(b"next-smart/v1/response", payload)
+        .verify_slice(&out[2..34])
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(payload).unwrap(),
+        old
+    );
+    assert!(answer(&key, Feed::Containers, &challenge, &bytes).is_none());
+    assert!(
+        key.proof(Feed::Host, &nonce, Some(payload))
+            .verify_slice(&out[2..34])
+            .is_err()
+    );
+    challenge[32..].copy_from_slice(&key.proof(Feed::Host, &nonce, None).finalize().into_bytes());
+    assert_eq!(
+        &answer(&key, Feed::Host, &challenge, &bytes).unwrap()[34..],
+        bytes
+    );
+}
+
+#[test]
 fn bounded_authenticated_snapshot_is_bound_to_one_challenge() {
     let key = Key::parse(&"01a9".repeat(16)).unwrap();
     assert!(Key::parse(&"a".repeat(64)).is_none());
@@ -620,6 +689,22 @@ fn version_two_respects_the_envelope_at_full_capacity() {
         MAX_FRAME
     );
     assert!(bytes.len() <= MAX_FRAME);
+    let key = Key::parse(&"1bf4".repeat(16)).unwrap();
+    let mut challenge = [4; 64];
+    challenge[32..].copy_from_slice(
+        &key.proof(Feed::HostV1, &[4; 32], None)
+            .finalize()
+            .into_bytes(),
+    );
+    let legacy = answer(&key, Feed::Host, &challenge, &bytes).unwrap();
+    assert!(legacy.len() <= 8192 + 34);
+    let old: Snapshot = serde_json::from_slice(&legacy[34..]).unwrap();
+    assert!(old.version == 1 && old.valid(MAX_DISKS, 1700000000));
+    assert!(
+        old.disks
+            .iter()
+            .all(|d| d.state == Health::Failed && d.power.is_none())
+    );
     assert!(
         serde_json::from_slice::<Snapshot>(&bytes)
             .unwrap()

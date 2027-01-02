@@ -42,6 +42,19 @@ Depuis la racine du dépôt, sur un moteur de banc isolé, utiliser `docker buil
 - Le serveur répond en TCP interne sur `next-sonde:9625`. Aucun port publié. La sonde n’appartient qu’au [réseau interne](https://docs.docker.com/reference/compose-file/networks/). Requête fixe avec défi aléatoire et preuve HMAC, réponse système liée au défi, plafonnée à 48 Kio hors en-tête (8 Kio pour l'ancien format). Le transport vérifie l’authenticité et l’intégrité. Il ne chiffre pas le contenu. Les numéros de série, les WWN et les chemins de périphériques restent dans la Sonde. Les repères de génération, les numéros de bloc et les compteurs cumulés permettent le rapprochement interne. Seul un libellé de modèle validé peut figurer dans le détail privé.
 - L’interface lit le dernier relevé. Elle ne pilote aucune commande. La sonde n’a ni base, ni configuration du Portail, ni accès au relais Docker. L’utilisateur `1000:1000`, le système de fichiers en lecture seule, la suppression de toutes les capacités et `no-new-privileges` s’appliquent en configuration proposée.
 
+## Compatibilité des deux images
+
+Les numéros du Portail et de la Sonde peuvent évoluer indépendamment. C’est la version de la requête authentifiée qui fixe le contenu de la réponse. Le flux Docker facultatif conserve son propre domaine et une limite de 128 Kio.
+
+| Portail | Sonde | Contrat et limites |
+|---|---|---|
+| 0.5.0 | 0.5.0 | Trame hôte v1, au plus 8 Kio. |
+| 0.5.0 | Nouvelle | La demande v1 reçoit une projection v1 du même relevé. La Sonde ne relance aucune collecte. |
+| Nouveau | 0.5.0 | Après une fermeture sans le moindre octet en réponse à v2, le Portail essaie v1 une seule fois avec un défi différent. Le délai global reste d’une seconde. Les mesures absentes du contrat v1 restent indisponibles. |
+| Nouveau | Nouvelle | V2, au plus 48 Kio, incluant la taille dans la preuve. Les mesures système, volumes, RAID et capteurs dépendent des sources disponibles et déclarées. |
+
+Une erreur d’authentification, une longueur invalide, une lecture partielle ou une version inconnue dans une réponse n’autorisent aucun nouvel essai v1. Le Portail public continue à fonctionner sans inventer de mesure. Chaque changement de contrat doit garder une réponse valide pour le lecteur précédent ou annoncer une migration coordonnée. Une nouvelle donnée est facultative et doit être absente de la projection d’un lecteur qui ne la comprend pas.
+
 ## Interpréter le relevé
 
 Next Sonde relève le CPU et la mémoire toutes les 5 secondes, les blocs et md toutes les 15 secondes, les capteurs, le lien et les capacités toutes les 30 secondes. Chaque famille expire au bout de trois périodes. Le Portail partage la lecture en mémoire pendant 4 secondes, échecs compris. Une cadence de lecture du Portail plus lente que la fraîcheur d’un relevé peut laisser des trous.

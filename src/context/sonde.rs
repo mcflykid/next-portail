@@ -1,41 +1,67 @@
 //! Une lecture authentifiée du dernier relevé. Destination et opération fixes.
 use super::Context;
-use crate::smart_wire::{self as wire, Feed, Key, MAX_FRAME, PORT, Snapshot, containers::Frame};
+use crate::smart_wire::{self as wire, Feed, Key, PORT, Snapshot, containers::Frame};
 use hmac::Mac;
 use serde_json::Value;
 use std::{
-    io::Write,
+    io::{Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-fn fetch(stream: &mut TcpStream, key: &Key, feed: Feed, until: Instant) -> Option<Vec<u8>> {
-    let mut nonce = [0; 32];
-    getrandom::fill(&mut nonce).ok()?;
-    let mut request = [0; 64];
-    request[..32].copy_from_slice(&nonce);
-    request[32..].copy_from_slice(&key.proof(feed, &nonce, None).finalize().into_bytes());
-    stream
-        .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
-        .ok()?;
-    stream.write_all(&request).ok()?;
-    let mut header = [0; 36];
-    let start = match feed {
-        Feed::Host => 2,
-        Feed::Containers => 0,
-    };
-    wire::receive(stream, &mut header[start..], until)?;
-    let len = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
-    if !(1..=feed.max()).contains(&len) {
+fn fetch<R: Read>(
+    key: &Key,
+    mut feed: Feed,
+    mut send: impl FnMut(&[u8; 64]) -> Option<R>,
+) -> Option<(Feed, Vec<u8>)> {
+    loop {
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).ok()?;
+        let mut request = [0; 64];
+        request[..32].copy_from_slice(&nonce);
+        request[32..].copy_from_slice(&key.proof(feed, &nonce, None).finalize().into_bytes());
+        let mut stream = send(&request)?;
+        let mut header = [0; 36];
+        let start = match feed {
+            Feed::Host | Feed::HostV1 => 2,
+            Feed::Containers => 0,
+        };
+        let n = stream.read(&mut header[start..]).ok()?;
+        // La Sonde 0.5.0 ferme sans réponse devant un domaine inconnu. Un
+        // seul nouvel essai, jamais après le premier octet ni sur erreur.
+        if n == 0 && feed == Feed::Host {
+            feed = Feed::HostV1;
+            continue;
+        }
+        if n == 0 {
+            return None;
+        }
+        stream.read_exact(&mut header[start + n..]).ok()?;
+        let len = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
+        if !(1..=feed.max()).contains(&len) {
+            return None;
+        }
+        let mut body = vec![0; len];
+        stream.read_exact(&mut body).ok()?;
+        key.proof(feed, &nonce, Some(&body))
+            .verify_slice(&header[4..])
+            .ok()?;
+        return Some((feed, body));
+    }
+}
+
+fn decode(feed: Feed, bytes: &[u8], count: usize, now: i64) -> Option<Snapshot> {
+    if bytes.len() > feed.max() {
         return None;
     }
-    let mut body = vec![0; len];
-    wire::receive(stream, &mut body, until)?;
-    key.proof(feed, &nonce, Some(&body))
-        .verify_slice(&header[4..])
-        .ok()?;
-    Some(body)
+    let mut s: Snapshot = serde_json::from_slice(bytes).ok()?;
+    let compatible = match feed {
+        Feed::Host => s.version == 2,
+        Feed::HostV1 => !s.project_v1(),
+        Feed::Containers => false,
+    };
+    (compatible && s.valid(count, now)).then_some(s)
 }
 
 impl Context {
@@ -63,7 +89,7 @@ impl Context {
             return None;
         }
         let key = Key::parse(&self.env("PORTAL_PROBE_KEY").ok()?)?;
-        let data = self.sonde_read(&key, Feed::Containers)?;
+        let (_, data) = self.sonde_read(&key, Feed::Containers)?;
         if data.len() > wire::containers::MAX_FRAME {
             return None;
         }
@@ -71,16 +97,21 @@ impl Context {
         f.valid(self.now()).then_some(f)
     }
 
-    fn sonde_read(&self, key: &Key, feed: Feed) -> Option<Vec<u8>> {
+    fn sonde_read(&self, key: &Key, feed: Feed) -> Option<(Feed, Vec<u8>)> {
         if let Some(handler) = &self.mock {
-            return handler(
+            let data = handler(
                 "sonde",
                 match feed {
-                    Feed::Host => "/snapshot",
+                    Feed::Host | Feed::HostV1 => "/snapshot",
                     Feed::Containers => "/containers",
                 },
             )
-            .ok();
+            .ok()?;
+            // Une fixture décrit le relevé seul, sans enveloppe de transport.
+            let legacy = feed == Feed::Host
+                && data.len() <= Feed::HostV1.max()
+                && serde_json::from_slice::<Snapshot>(&data).is_ok_and(|s| s.version == 1);
+            return Some((if legacy { Feed::HostV1 } else { feed }, data));
         }
         if !self.monitoring()
             || self
@@ -100,10 +131,16 @@ impl Context {
         if addrs.next().is_some() {
             return None;
         }
-        let mut stream =
-            TcpStream::connect_timeout(&peer, until.checked_duration_since(Instant::now())?)
+        fetch(key, feed, |request| {
+            let mut stream =
+                TcpStream::connect_timeout(&peer, until.checked_duration_since(Instant::now())?)
+                    .ok()?;
+            stream
+                .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
                 .ok()?;
-        fetch(&mut stream, key, feed, until)
+            stream.write_all(request).ok()?;
+            Some(wire::Reader(stream, until))
+        })
     }
 
     // La Sonde répète entre deux lectures. Le verrou samples protège à la
@@ -175,14 +212,8 @@ impl Context {
         } else {
             // Mutualiser aussi l’échec sans prolonger le relevé précédent.
             self.cache_put(cache, Value::Null, 5);
-            let bytes = self.sonde_read(&key, Feed::Host)?;
-            if bytes.len() > MAX_FRAME {
-                return None;
-            }
-            let mut s: Snapshot = serde_json::from_slice(&bytes).ok()?;
-            if (s.version == 1 && bytes.len() > 8192) || !s.valid(n, now) {
-                return None;
-            }
+            let (feed, bytes) = self.sonde_read(&key, Feed::Host)?;
+            let mut s = decode(feed, &bytes, n, now)?;
             self.order_readings(&mut s);
             // Un cache plus long que le cycle CPU sauterait des générations de compteurs.
             let ttl = if s.system.is_some() {
@@ -194,6 +225,103 @@ impl Context {
             s
         };
         snapshot.valid(n, now).then_some(snapshot)
+    }
+}
+
+#[test]
+fn sonde_negotiates_the_published_probe_with_a_fresh_challenge() {
+    let secret = "1bf4".repeat(16);
+    let key = Key::parse(&secret).unwrap();
+    let body = br#"{"version":1,"checked":101,"disks":[]}"#;
+    let mut previous = None;
+    let (feed, data) = fetch(&key, Feed::Host, |request| {
+        let nonce: [u8; 32] = request[..32].try_into().unwrap();
+        let legacy = |domain: &[u8], data: &[u8]| {
+            let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+            mac.update(domain);
+            mac.update(&nonce);
+            mac.update(data);
+            mac
+        };
+        let proof = legacy(b"next-smart/v1/request", &[]);
+        if let Some(first) = previous {
+            assert_ne!(first, nonce);
+            proof.verify_slice(&request[32..]).unwrap();
+            let mut out = (body.len() as u16).to_be_bytes().to_vec();
+            out.extend(
+                legacy(b"next-smart/v1/response", body)
+                    .finalize()
+                    .into_bytes(),
+            );
+            out.extend(body);
+            Some(std::io::Cursor::new(out))
+        } else {
+            previous = Some(nonce);
+            assert!(proof.verify_slice(&request[32..]).is_err());
+            Some(std::io::Cursor::new(Vec::new()))
+        }
+    })
+    .unwrap();
+    assert!(feed == Feed::HostV1);
+    let sample = decode(feed, &data, 0, 101).unwrap();
+    assert!(sample.system.is_none() && sample.storage.is_none() && sample.host.is_none());
+    assert!(decode(Feed::Host, &data, 0, 101).is_none());
+}
+
+#[test]
+fn sonde_rejects_downgrade_and_version_confusion() {
+    let key = Key::parse(&"1bf4".repeat(16)).unwrap();
+    let current = br#"{"version":2,"checked":101,"disks":[],"system":{"at":101,"cores":[],"swap":[null,null]}}"#;
+    let mut calls = 0;
+    let (feed, data) = fetch(&key, Feed::Host, |request| {
+        calls += 1;
+        let nonce = request[..32].try_into().unwrap();
+        key.proof(Feed::Host, nonce, None)
+            .verify_slice(&request[32..])
+            .unwrap();
+        let mut out = (current.len() as u16).to_be_bytes().to_vec();
+        out.extend(
+            key.proof(Feed::Host, nonce, Some(current))
+                .finalize()
+                .into_bytes(),
+        );
+        out.extend(current);
+        Some(std::io::Cursor::new(out))
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert!(decode(feed, &data, 0, 101).is_some());
+    assert!(decode(Feed::HostV1, &data, 0, 101).is_none());
+    let extended = br#"{"version":1,"checked":101,"disks":[],"host":{"at":101,"uptime":{"Ok":90},"network":{"Err":"missing"},"tcp":{"Ok":[15,0]},"sensors":{"Err":"missing"}}}"#;
+    assert!(decode(Feed::HostV1, extended, 0, 101).is_none());
+    assert!(
+        decode(
+            Feed::Host,
+            br#"{"version":3,"checked":101,"disks":[]}"#,
+            0,
+            101
+        )
+        .is_none()
+    );
+    let mut forged = vec![0; 35];
+    forged[1] = 1;
+    for (feed, reply, limit) in [
+        (Feed::Host, &[][..], 2),
+        (Feed::Containers, &[], 1),
+        (Feed::Host, &[0], 1),
+        (Feed::Host, &forged, 1),
+        (Feed::Host, &[255; 34], 1),
+    ] {
+        let mut calls = 0;
+        assert!(
+            fetch(&key, feed, |_| {
+                calls += 1;
+                assert!(calls <= limit);
+                Some(reply)
+            })
+            .is_none()
+        );
+        assert_eq!(calls, limit);
     }
 }
 

@@ -12,7 +12,7 @@ mod system;
 use hmac::Mac;
 use std::{
     env,
-    io::{self, Write},
+    io::{self, Read, Write},
     net::{TcpListener, TcpStream},
     process::ExitCode,
     sync::{Arc, RwLock},
@@ -29,15 +29,41 @@ fn now() -> i64 {
 
 fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Vec<u8>> {
     let nonce = challenge[..32].try_into().ok()?;
-    key.proof(feed, nonce, None)
-        .verify_slice(&challenge[32..])
-        .ok()?;
+    let accepts = |f| {
+        key.proof(f, nonce, None)
+            .verify_slice(&challenge[32..])
+            .is_ok()
+    };
+    let feed = if accepts(feed) {
+        feed
+    } else if feed == Feed::Host && accepts(Feed::HostV1) {
+        Feed::HostV1
+    } else {
+        return None;
+    };
+    // Projeter uniquement sur demande historique authentifiée, à partir de la
+    // même génération de cache, sans refaire de lecture matérielle.
+    let legacy;
+    let body = if feed == Feed::HostV1 {
+        if body.len() > wire::MAX_FRAME {
+            return None;
+        }
+        let mut sample = serde_json::from_slice::<Snapshot>(body).ok()?;
+        if sample.version != 2 {
+            return None;
+        }
+        sample.project_v1();
+        legacy = serde_json::to_vec(&sample).ok()?;
+        &legacy[..]
+    } else {
+        body
+    };
     if body.is_empty() || body.len() > feed.max() {
         return None;
     }
     let mut out = Vec::with_capacity(body.len() + 36);
     match feed {
-        Feed::Host => out.extend((body.len() as u16).to_be_bytes()),
+        Feed::Host | Feed::HostV1 => out.extend((body.len() as u16).to_be_bytes()),
         Feed::Containers => out.extend((body.len() as u32).to_be_bytes()),
     }
     out.extend(key.proof(feed, nonce, Some(body)).finalize().into_bytes());
@@ -46,14 +72,16 @@ fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Ve
 }
 
 fn serve(
-    mut stream: TcpStream,
+    stream: TcpStream,
     key: &Key,
     cache: &RwLock<Vec<u8>>,
     docker: Option<&RwLock<Vec<u8>>>,
 ) -> Option<()> {
     let until = Instant::now() + Duration::from_millis(500);
     let mut request = [0; 64];
-    wire::receive(&stream, &mut request, until)?;
+    let mut input = wire::Reader(stream, until);
+    input.read_exact(&mut request).ok()?;
+    let mut stream = input.0;
     let bytes = answer(key, Feed::Host, &request, &cache.read().ok()?)
         .or_else(|| answer(key, Feed::Containers, &request, &docker?.read().ok()?))?;
     stream

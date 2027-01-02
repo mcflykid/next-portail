@@ -2,7 +2,11 @@
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::{io::Read, net::TcpStream, time::Instant};
+use std::{
+    io::{self, Read},
+    net::TcpStream,
+    time::Instant,
+};
 
 #[path = "smart_wire/containers.rs"]
 pub mod containers;
@@ -151,6 +155,31 @@ pub fn fresh(checked: i64, now: i64) -> bool {
 }
 
 impl Snapshot {
+    // Le Portail 0.5.0 refuse tout champ inconnu, même dans les objets imbriqués.
+    // La Sonde projette son relevé. Le Portail refuse une trame v1 qui aurait
+    // besoin de cette projection après réception.
+    pub fn project_v1(&mut self) -> bool {
+        let mut changed = self.version != 1;
+        self.version = 1;
+        changed |= self.system.take().is_some();
+        changed |= self.storage.take().is_some();
+        for disk in &mut self.disks {
+            changed |= disk.power.take().is_some();
+        }
+        if let Some(host) = &mut self.host {
+            changed |= host.tcp.take().is_some();
+            if let Ok(link) = &mut host.network {
+                changed |= link.faults.take().is_some();
+            }
+            if let Some(volumes) = &mut host.volumes {
+                for volume in volumes.iter_mut().flatten() {
+                    changed |= volume.inodes.take().is_some();
+                }
+            }
+        }
+        changed
+    }
+
     pub fn valid(&self, n: usize, now: i64) -> bool {
         (match (&self.system, self.version) {
             (None, 1) => self.storage.is_none(),
@@ -188,7 +217,10 @@ pub struct Key(Hmac<Sha256>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Feed {
+    // Contrats indépendants des versions des images. Chaque demande authentifie
+    // son flux et son schéma, y compris si aucune option matérielle n'est active.
     Host,
+    HostV1,
     Containers,
 }
 
@@ -196,6 +228,7 @@ impl Feed {
     pub fn max(self) -> usize {
         match self {
             Self::Host => MAX_FRAME,
+            Self::HostV1 => 8192,
             Self::Containers => containers::MAX_FRAME,
         }
     }
@@ -212,15 +245,19 @@ impl Key {
     pub fn proof(&self, feed: Feed, nonce: &[u8; 32], data: Option<&[u8]>) -> Hmac<Sha256> {
         let mut mac = self.0.clone();
         mac.update(match (feed, data.is_some()) {
-            (Feed::Host, false) => b"next-smart/v1/request",
-            (Feed::Host, true) => b"next-smart/v1/response",
+            (Feed::Host, false) => b"next-smart/v2/request",
+            (Feed::Host, true) => b"next-smart/v2/response",
+            (Feed::HostV1, false) => b"next-smart/v1/request",
+            (Feed::HostV1, true) => b"next-smart/v1/response",
             (Feed::Containers, false) => b"next-containers/v1/request",
             (Feed::Containers, true) => b"next-containers/v1/response",
         });
         mac.update(nonce);
         if let Some(data) = data {
-            if feed == Feed::Containers {
-                mac.update(&(data.len() as u32).to_be_bytes());
+            match feed {
+                Feed::Host => mac.update(&(data.len() as u16).to_be_bytes()),
+                Feed::HostV1 => (),
+                Feed::Containers => mac.update(&(data.len() as u32).to_be_bytes()),
             }
             mac.update(data);
         }
@@ -229,18 +266,17 @@ impl Key {
 }
 
 // Un délai global même lorsque le pair envoie les octets au compte-gouttes.
-pub fn receive(mut stream: &TcpStream, mut buf: &mut [u8], until: Instant) -> Option<()> {
-    while !buf.is_empty() {
-        stream
-            .set_read_timeout(Some(until.checked_duration_since(Instant::now())?))
-            .ok()?;
-        let n = stream.read(buf).ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf = &mut buf[n..];
+pub struct Reader(pub TcpStream, pub Instant);
+
+impl Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self
+            .1
+            .checked_duration_since(Instant::now())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        self.0.set_read_timeout(Some(remaining))?;
+        self.0.read(buf)
     }
-    Some(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
