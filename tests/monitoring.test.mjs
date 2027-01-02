@@ -259,7 +259,8 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
-       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null},{name:'autre',health:false}]}};
+       raid:'unknown',disks:[{slot:1,display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
+         series:deadlines.docker?{cpu:{from:0,to:120,points:[raw(0,23),raw(60,19)]}}:undefined},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
   await tick();
@@ -535,6 +536,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     const [button,panel]=strip.firstElementChild.children;
     return {button,panel,field:strip.children[1]};
   });
+  assert.deepEqual(legend(card('docker_cpu')),['unité-A']);
   const first=dockerControls()[0];
   const check=first.panel.querySelectorAll('label')[0].firstElementChild;
   check.checked=true;
@@ -556,6 +558,10 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.containers.hidden,true);
   assert.equal(rows.children.length,0);
   assert.equal(dom.detail.open,true,'Échéance SMART indépendante de Docker');
+  assert.deepEqual(legend(card('docker_cpu')),[],'Un libellé de série ne survit pas à son inventaire');
+  assert.equal(elPlot(card('docker_cpu')).children.length,0);
+  assert.equal(elPlot(card('docker_cpu')).onfocus,null);
+  assert.ok(elPlot(card('used')).children.length);
   for(const {button,panel,field} of dockerControls()){
     assert.equal(button.textContent,'Toutes les piles');
     assert.equal(panel.querySelectorAll('label').length,0);

@@ -819,6 +819,8 @@ function filters(data){
         panel.replaceChildren();
         checks.length=0;
         spec.items=[];
+        // Les légendes et infobulles associent les séries aux noms du même inventaire.
+        spec.lines=[];
       }
       if(field.value!==query)field.value=query;
       for(const {box,name} of checks)box.checked=selected.has(name);
