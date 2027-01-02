@@ -242,7 +242,9 @@ fn host_tcp(root: &Path, mounts: &Mounts) -> Result<[u32; 2], Issue> {
         if !dev.starts_with("0:")
             || dev == local
             || origin.replace(dev).is_some_and(|id| id != dev)
-            || source != format!("/1/net/{name}")
+            // Le noyau peut détacher l'entrée du cache de noms d'un bind procfs.
+            // Le fichier monté continue de lire les compteurs du même espace réseau.
+            || source.strip_suffix("//deleted").unwrap_or(source) != format!("/1/net/{name}")
             || !fs::symlink_metadata(&path).map_err(issue)?.is_file()
         {
             return Err(Issue::Unknown);

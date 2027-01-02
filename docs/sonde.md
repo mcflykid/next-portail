@@ -118,7 +118,7 @@ Après validation de l’hôte Linux du moteur Docker et accord sur ces deux acc
 | `/proc/1/net/snmp` | `/run/host-tcp/snmp` | `Tcp: CurrEstab` inclut les états ESTABLISHED et CLOSE_WAIT |
 | `/proc/1/net/sockstat` | `/run/host-tcp/sockstat` | `TCP: tw` inclut TIME_WAIT et certains FIN_WAIT2 orphelins |
 
-Vérifier que le processus 1 utilise bien l’espace réseau à surveiller. Avec une VM Docker, c’est celui de la VM. Les deux fichiers doivent venir du même montage proc de l’hôte, distinct de celui de la Sonde. En leur absence ou si la lecture est ambiguë, la courbe reste sans nouveau point. Une valeur zéro exige une lecture explicite. Les deux nombres rejoignent uniquement le Monitoring privé. Aucune adresse de connexion, table de sockets ou liste de processus n’est nécessaire.
+Vérifier que le processus 1 utilise bien l’espace réseau à surveiller. Avec une VM Docker, c’est celui de la VM. Les deux fichiers doivent venir du même montage proc de l’hôte, distinct de celui de la Sonde. Linux peut marquer la racine d’un fichier procfs déjà monté avec le suffixe [`//deleted`](https://github.com/torvalds/linux/blob/master/fs/d_path.c#L355-L356). La Sonde le reconnaît uniquement en fin de ces deux noms exacts. Elle lit de nouveau les compteurs et maintient les contrôles du montage en lecture seule et de son origine. En leur absence ou si la lecture est ambiguë, la courbe reste sans nouveau point. Une valeur zéro exige une lecture explicite. Les deux nombres rejoignent uniquement le Monitoring privé. Aucune adresse de connexion, table de sockets ou liste de processus n’est nécessaire.
 
 ### Volumes hôte optionnels
 

@@ -882,7 +882,22 @@ fn tcp_uses_only_two_readonly_host_summaries_or_nothing() {
     seed("run/host-tcp/snmp", snmp);
     seed("run/host-tcp/sockstat", sock);
     assert_eq!(read(table), json!({"Ok":[0,19]}));
+    let detached = table.replace(" /run/host-tcp", "//deleted /run/host-tcp");
+    assert_eq!(read(&detached), json!({"Ok":[0,19]}));
+    seed("run/host-tcp/snmp", &snmp.replace("-1 0", "-1 3"));
+    assert_eq!(read(&detached), json!({"Ok":[3,19]}));
+    seed("run/host-tcp/snmp", snmp);
+    assert_eq!(
+        read(&table.replacen(" /run/host-tcp", "//deleted /run/host-tcp", 1)),
+        json!({"Ok":[0,19]})
+    );
     for wrong in [
+        detached.replace("//deleted", "/deleted"),
+        detached.replace("//deleted", "//deleted//deleted"),
+        detached.replace("/1/net/snmp", "/1/net/other"),
+        detached.replace("/1/net/sockstat", "/2/net/sockstat"),
+        detached.replace("snmp ro,", "snmp rw,"),
+        detached.replace("0:24", "0:18"),
         table.replacen("0:24", "0:25", 1),
         table.replace("0:24", "0:18"),
         table.replace("/1/net/snmp", "/self/net/snmp"),
