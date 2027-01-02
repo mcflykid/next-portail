@@ -35,6 +35,15 @@ fn optional(source: &str) -> &'static [&'static str] {
     }
 }
 
+// L'accès à la Sonde ne change ni l'origine de Dockhand ni celle du tunnel.
+pub(crate) fn container_probe(inputs: Option<&Inputs>) -> Option<&Result<String>> {
+    let i = inputs?;
+    if i.get("PORTAL_PROBE_DOCKER")?.as_deref() != Ok("1") {
+        return None;
+    }
+    i.get("PORTAL_PROBE_KEY")
+}
+
 pub(crate) fn capture(ctx: &Context) -> Inputs {
     capture_with(ctx, |key| ctx.read_input(key))
 }
@@ -53,6 +62,9 @@ fn capture_with(
         if !matches!(n, Err("unavailable")) {
             inputs.insert("PORTAL_SMART_COUNT", n);
             inputs.insert("PORTAL_PROBE_KEY", read("PORTAL_PROBE_KEY"));
+            if selected("dockhand") {
+                inputs.insert("PORTAL_PROBE_DOCKER", read("PORTAL_PROBE_DOCKER"));
+            }
         }
     }
     let mut store = |key| {
@@ -458,6 +470,43 @@ mod tests {
         let mut ctx = Context::network();
         ctx.settings = Some(Arc::new(crate::appdata::validate(yaml.as_bytes()).unwrap()));
         ctx
+    }
+
+    #[test]
+    fn containers_credentials_do_not_reset_the_service_inventory_or_vpn() {
+        let mut ctx = configured();
+        let data = tempfile::tempdir().unwrap();
+        ctx.appdata = Some(data.path().into());
+        Arc::make_mut(ctx.settings.as_mut().unwrap()).modules = ["dockhand", "airvpn"]
+            .map(crate::settings::Module::new)
+            .into();
+        let plan = [(
+            "services",
+            crate::catalog::Task {
+                read: |_, _| panic!("aucune collecte"),
+                interval: 5,
+                owners: Default::default(),
+            },
+        )]
+        .into();
+        let mut initial = None;
+        for (flag, key) in [("0", "ac04"), ("1", "ac04"), ("1", "62da"), ("0", "62da")] {
+            let private = capture_with(&ctx, |name| match name {
+                "PORTAL_SMART_COUNT" => Ok(("0".to_owned(), None)),
+                "PORTAL_PROBE_DOCKER" => Ok((flag.to_owned(), None)),
+                "PORTAL_PROBE_KEY" => Ok((key.repeat(16), None)),
+                "NEXT_DOCKER_URL" => Ok(("http://proxy-portail".to_owned(), None)),
+                "GLUETUN_CONTAINER" => Ok(("vpn".to_owned(), None)),
+                _ => Err("unavailable"),
+            });
+            ctx.inputs = Some(Arc::new(private));
+            let (current, _) = scope(&ctx, &plan, &[1; 32]).unwrap();
+            let original = initial.get_or_insert(current.clone());
+            assert!(
+                differences(Some(original), &Value::Null, &current).is_empty(),
+                "révocation des services par les mesures seules"
+            );
+        }
     }
 
     #[test]

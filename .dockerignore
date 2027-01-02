@@ -286,9 +286,11 @@
 !src/journal.rs
 !src/lib.rs
 !src/monitoring.rs
+!src/monitoring/containers.rs
 !src/monitoring/linux.rs
 !src/monitoring/physical.rs
 !src/monitoring_history.rs
+!src/monitoring_history/containers.rs
 !src/notifications.rs
 !src/notifications/delivery.rs
 !src/notifications/delivery/tests.rs
@@ -318,6 +320,7 @@
 !src/settings/grid.rs
 !src/sheets.rs
 !src/smart_wire.rs
+!src/smart_wire/containers.rs
 !src/smart_wire/storage.rs
 !src/state.rs
 !src/modules/additions/connector.rs

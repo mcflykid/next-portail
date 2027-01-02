@@ -1,4 +1,4 @@
-// Une seule série par requête. Aucun échantillon de démonstration ni stockage navigateur.
+// Séries hôte à l’unité et lots de conteneurs bornés. Aucun stockage navigateur.
 const byId=id=>document.getElementById(id);
 const date=new Intl.DateTimeFormat('fr-FR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
@@ -196,24 +196,55 @@ function storageGraphs(data,raid){
 
 // Un inventaire Docker ne mesure ni les octets ni le CPU. Aucune requête
 // individuelle vers le moteur et aucune répartition d'un total par conteneur.
-function dockerGraph(data,metric,title,caption,unit){
-  if(!data)return;
-  const items=data.containers||[];
+// Une seule ligne par groupe réseau attesté. Les autres membres ne
+// reçoivent jamais la valeur du groupe, même si on les filtre par nom.
+function dockerSnapshot({at,now,expires,cohort,values,containers}){
+  if(typeof cohort!=='string'||!/^[a-f0-9]{32}$/.test(cohort)||
+    ![at,now,expires].every(Number.isSafeInteger)||at<=0||at>now||now>=expires||expires-at>31||
+    !Array.isArray(containers)||containers.length>128||containers.length!==values?.total)return;
+  const names=new Set(),counts=new Uint8Array(containers.length);
+  for(const item of containers){
+    if(item.name){
+      if(names.has(item.name))return;
+      names.add(item.name);
+    }
+    const {group,members,sharedNetwork,network}=item;
+    if(group===undefined&&members===undefined&&sharedNetwork===undefined)continue;
+    const owner=containers[group];
+    if(!Number.isInteger(group)||owner?.group!==group||!Number.isInteger(members)||members<2||
+      owner.members!==members||network!=null||!item.name||
+      (item===owner?!Number.isFinite(sharedNetwork)||sharedNetwork<0:sharedNetwork!==undefined))return;
+    counts[group]++;
+  }
+  if(counts.some((n,i)=>n&&n!==containers[i].members))return;
+  return {at,cohort,count:containers.length};
+}
+
+function dockerLines(items,metric,sets){
   // Beszel classe chaque métrique par cumul sur la période, avant le filtre.
   const usage=[];
-  for(const item of items){
-    if(!item.name||!item.series?.[metric])continue;
-    let series;
-    try{series=seriesData(item.series[metric]);}catch{continue;}
-    if(!series.points.length)continue;
+  for(const [index,item] of items.entries()){
+    if(!item.name)continue;
+    let series=sets?.[index];
+    if(!sets&&item.series?.[metric])try{series=seriesData(item.series[metric]);}catch{continue;}
+    if(!series?.points.length)continue;
+    const members=metric==='network'?item.members||1:1;
+    if(members>1&&(item.group!==index||!Number.isFinite(item.sharedNetwork)))continue;
     const sum=series.points.reduce((total,row)=>total+row[2],0);
-    usage.push({item,series,sum});
+    usage.push({item,series,sum,members});
   }
   usage.sort((a,b)=>b.sum-a.sum);
-  const lines=usage.map(({item,series},i)=>({
-    ...curve(metric,item.name,hue(i,usage.length)),stack:item.stack,series
+  return usage.map(({item:{name,stack},series,members},i)=>({
+    ...curve(metric,members>1?name+' · réseau partagé ('+members+')':name,hue(i,usage.length)),
+    stack,series,name,members
   }));
-  return graph('docker',title,caption,unit,lines,{id:'docker_'+metric,items,
+}
+
+function dockerGraph(data,metric,title,caption,unit){
+  if(!data)return;
+  const items=data.containers||[],snapshot=data.snapshot;
+  const lines=data.cohort===undefined?dockerLines(items,metric):[];
+  return graph('docker',title,caption,unit,lines,{id:'docker_'+metric,items,metric,snapshot,
     filter:'docker',stack:true,total:true,note:'Statistiques par conteneur indisponibles.'});
 }
 
@@ -587,6 +618,7 @@ function client(mainPeriod){
     const deadline=setTimeout(()=>task.abort(),10000);
     try{
       const headers=revision?{'X-Portal-Revision':revision}:undefined;
+      if(job.cohort)headers['X-Portal-Cohort']=job.cohort;
       const response=await fetch('/api/monitoring/'+path,{method:'GET',headers,signal:task.signal,cache:'no-store',
         credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
       if(response.status!==200)throw Object.assign(Error('unavailable'),{status:response.status});
@@ -604,22 +636,47 @@ function client(mainPeriod){
       reject(error);
     }finally{clearTimeout(deadline);active.delete(job);drain();}
   }
-  function read(path,detail=false){
+  function read(path,detail=false,cohort){
     return new Promise((resolve,reject)=>{
       if(stopped)return reject(Error('cancelled'));
-      const job={path,resolve,reject,detail,task:new AbortController()};
+      const job={path,resolve,reject,detail,cohort,task:new AbortController()};
       waiting.push(job);
       drain();
     });
   }
-  function forget(detailsOnly){
-    for(const job of active)if(!detailsOnly||job.detail)job.task.abort();
-    for(let i=waiting.length-1;i>=0;i--)if(!detailsOnly||waiting[i].detail)
+  function forget(matches){
+    for(const job of active)if(matches(job))job.task.abort();
+    for(let i=waiting.length-1;i>=0;i--)if(matches(waiting[i]))
       waiting.splice(i,1)[0].reject(Error('cancelled'));
-    for(const [path,job] of known)if(!detailsOnly||job.detail)known.delete(path);
+    for(const [path,job] of known)if(matches(job))known.delete(path);
+  }
+  // Le serveur sélectionne les clés. Le navigateur n’envoie qu’un rang
+  // et lie toutes les pages à la révision et au même lot de la Sonde.
+  async function containers({metric,snapshot:{at,cohort,count}},valid){
+    const sets=[];
+    const width={'1m':60,'1h':3600,'12h':43200,'24h':86400,'7d':604800,'30d':2592000,'60d':5184000}[mainPeriod];
+    const from=Math.max(0,at+1-width);
+    while(sets.length<count){
+      if(!valid())throw Error();
+      const page=await read('docker/'+metric+'/'+mainPeriod+'/'+sets.length,false,cohort);
+      if(!valid()||page.start!==sets.length||!Array.isArray(page.items)||
+        !page.items.length||sets.length+page.items.length>count)throw Error();
+      let rows=0;
+      for(const item of page.items){
+        const data=seriesData(item);
+        rows+=data.points.length;
+        if(rows>4096||data.to!==at+1||data.from!==from||
+          (metric==='cpu'&&data.points.some(p=>p[4]>100)))throw Error();
+        sets.push(data);
+      }
+      if(page.next!==(sets.length<count?sets.length:null))throw Error();
+    }
+    return sets;
   }
   return {
     view:key=>read(key),
+    containers,
+    stopDocker:()=>forget(job=>job.cohort),
     series(section,line,period=mainPeriod,detail=false){
       const key=line.key;
       if(line.series)return Promise.resolve(line.series);
@@ -637,8 +694,8 @@ function client(mainPeriod){
       }
       return known.get(path).promise;
     },
-    close:()=>forget(true),
-    stop(){stopped=true;forget(false);}
+    close:()=>forget(job=>job.detail),
+    stop(){stopped=true;forget(()=>true);}
   };
 }
 
@@ -689,7 +746,7 @@ function containerRows(data){
   const states={running:'En cours',exited:'Arrêté',restarting:'Redémarrage',removing:'Retrait',dead:'En échec',paused:'En pause',created:'Créé'};
   return (data.containers||[]).map(item=>({
     kind:'container',name:item.name||'Conteneur',cells:[
-      word(item.name),word(item.stack),numeric(item.cpu,'%'),numeric(item.memory,'o'),numeric(item.network,'o/s'),
+      word(item.name),word(item.stack),numeric(item.cpu,'%'),numeric(item.memory,'o'),numeric(item.group===undefined&&item.members===undefined&&item.sharedNetwork===undefined?item.network:null,'o/s'),
       numeric(item.read,'o/s'),numeric(item.write,'o/s'),
       word(item.health===false?'Échec':item.health===true?'Sain':'Inconnue',item.health===false?'failed':item.health===true?'ok':''),
       word(item.ports?.join(', ')),word(item.image),word(states[item.state]),instant(data.at)
@@ -857,6 +914,7 @@ function filters(data){
         button.onclick=field.oninput=null;
         panel.replaceChildren();
         checks.length=0;
+        spec.snapshot=undefined;
         spec.items=[];
         // Les légendes et infobulles associent les séries aux noms du même inventaire.
         spec.lines=[];
@@ -864,7 +922,7 @@ function filters(data){
       if(field.value!==query)field.value=query;
       for(const {box,name} of checks)box.checked=selected.has(name);
       button.textContent=selected.size===1?[...selected][0]:selected.size?selected.size+' piles':'Toutes les piles';
-      draw(query,selected);
+      draw(query,selected,expired);
     });
   }
   // Safari retire parfois le focus avant le clic sur un bouton. Seule
@@ -898,7 +956,7 @@ function install(){
       el('option',select,text).value=value;
     select.value='1h';
   }
-  let current,timer,update,drawer,selectors,notices,recheck;
+  let current,timer,update,drawer,selectors,notices,recheck,expireDocker;
   const expiries=new Map(),descriptions=new Map();
   const redraw=new Map(),pending=new Map(),anchors=new Map();
   const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
@@ -936,7 +994,9 @@ function install(){
     const ids=docker?['container-columns','inventory-rows','coverage','page']:['drive-columns','drives'];
     for(const id of ids)byId(id).replaceChildren();
     if(docker){
+      current?.stopDocker();
       selectors?.expire();
+      expireDocker=null;
       byId('pagination').hidden=true;
       byId('size').onchange=byId('first').onclick=byId('previous').onclick=byId('next').onclick=byId('last').onclick=null;
     }
@@ -1026,7 +1086,11 @@ function install(){
     const legend=el('div',figure);
     legend.className='legend';
     let responses,filter='',selected=new Set();
-    function draw(text=filter,stacks=selected){
+    function draw(text=filter,stacks=selected,expired=false){
+      if(expired){
+        if(pending.delete(figure))observer.unobserve(figure);
+        responses=[];
+      }
       filter=text;selected=stacks;
       if(!valid()||!responses)return;
       const terms=filter.trim().toLocaleLowerCase('fr').split(/\s+/).filter(Boolean);
@@ -1034,9 +1098,9 @@ function install(){
       const lines=[],history=[];
       const pos={};
       // Une recherche vide de résultats conserve les repères du graphique.
-      const narrow=spec.filter==='docker'&&spec.lines.some(c=>match(c.label,c.stack));
+      const narrow=spec.filter==='docker'&&spec.lines.some(c=>match(c.name||c.label,c.stack));
       spec.lines.forEach((c,i)=>{
-        const dim=!match(c.label,c.stack);
+        const dim=!match(c.name||c.label,c.stack);
         if(dim&&narrow)return;
         if(!responses[i])return;
         lines.push({...c,dim});
@@ -1052,8 +1116,10 @@ function install(){
       else if(spec.stack&&lines.length<spec.lines.length&&spec.filter!=='docker')note.textContent='Historique incomplet.';
       else if(history.length){
         // Une série absente de l'inventaire mesuré ne vaut pas zéro.
-        const total=spec.total&&(spec.filter!=='docker'||
-          lines.length===spec.items.filter(c=>match(c.name||'',c.stack)).length);
+        const total=spec.total&&(spec.filter!=='docker'||(!terms.length&&!stacks.size?
+          lines.reduce((n,line)=>n+line.members,0)===spec.items.length:
+          lines.every(line=>line.members===1)&&
+          lines.length===spec.items.filter(c=>match(c.name||'',c.stack)).length));
         const paint=renderPlot(plot,{...spec,lines,total},history,pos,legend);
         if(paint)redraw.set(figure,paint);
       }
@@ -1068,6 +1134,15 @@ function install(){
           return null;
         });
       try{
+        if(spec.snapshot){
+          const fresh=()=>valid()&&recheck?.()&&!!spec.snapshot;
+          const sets=await reader.containers(spec,fresh);
+          if(!fresh())return;
+          spec.lines=dockerLines(spec.items,spec.metric,sets);
+          responses=spec.lines.map(line=>line.series);
+          draw();
+          return;
+        }
         const tasks=spec.lines.map(get);
         if(spec.memory)tasks.push(get({key:'buffers'}));
         const values=await Promise.all(tasks);
@@ -1080,11 +1155,14 @@ function install(){
           }else responses=[values[0],null];
         }else responses=values.slice(0,spec.lines.length);
         draw();
-      }catch{
-        if(valid())note.textContent='Historique indisponible.';
+      }catch(error){
+        if(!valid())return;
+        if(invalidatesView(error.status))return failed(error.status);
+        if(spec.snapshot&&error.status===412)return expireDocker?.();
+        if(spec.filter!=='docker'||spec.items.length)note.textContent='Historique indisponible.';
       }
     }
-    if(observer&&spec.lines.length){pending.set(figure,fetchChart);observer.observe(figure);}
+    if(observer&&(spec.lines.length||spec.snapshot)){pending.set(figure,fetchChart);observer.observe(figure);}
     else void fetchChart();
   }
 
@@ -1137,7 +1215,13 @@ function install(){
       if(reader!==current||!recheck())return;
       const all=Object.values(views);
       if(all.some(v=>v.raid_declare!==cpu.raid_declare||v.docker!==cpu.docker))return failed(409);
-      const available=all.some(v=>v.at);
+      if(views.docker?.cohort!==undefined){
+        const snapshot=dockerSnapshot(views.docker);
+        // Aucun tableau sans date de fin ni avec un groupe contradictoire.
+        if(!snapshot)views.docker={};
+        else if(snapshot.count)views.docker.snapshot=snapshot;
+      }
+      const available=Object.values(views).some(v=>v.at);
       status.textContent=available?'':'Mesures actuelles indisponibles.';
       refresh.hidden=available;
       // Les capteurs, le RAID et Docker ne suivent pas la même cadence.
@@ -1155,12 +1239,16 @@ function install(){
           refresh.hidden=false;
         };
         expiries.set(expire,{limit,timer:setTimeout(expire,Math.max(0,limit-age()))});
+        return expire;
       }
-      for(const [section,view] of Object.entries(views))deadline(view,view.expires,()=>{
-        if(view===diskView)clearTable(false);
-        if(section==='docker')clearTable(true);
-        for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
-      });
+      for(const [section,view] of Object.entries(views)){
+        const expire=deadline(view,view.expires,()=>{
+          if(view===diskView)clearTable(false);
+          if(section==='docker')clearTable(true);
+          for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
+        });
+        if(section==='docker')expireDocker=expire;
+      }
       monitor.hidden=period.hidden=false;
       selectors=filters(views.docker);
       for(const spec of charts(views))card(spec,main);

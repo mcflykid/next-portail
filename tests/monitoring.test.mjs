@@ -696,6 +696,89 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(calls.length,priorWake,'La reprise ne réauthentifie personne');
   for(const key of Object.keys(deadlines))delete deadlines[key];
   const direct=globalThis.fetch;
+  // Page à 60 jours, deux conteneurs partagent la même pile réseau.
+  const cohort='b'.repeat(32),roster=[
+    {name:'passerelle',stack:'fictif',members:2,group:0,sharedNetwork:60},
+    {name:'compagnon',stack:'fictif',members:2,group:0},
+    {name:'seul',network:180}
+  ];
+  const batches=[];
+  let scenario='',late,held;
+  globalThis.fetch=async (url,options)=>{
+    if(url.endsWith('/docker'))return {status:200,json:async()=>({
+      at:200,now:200,expires:scenario==='expire'?undefined:231,docker:true,raid_declare:true,cohort,
+      values:{total:scenario==='partiel'?4:3},containers:roster.map((item,i)=>({
+        ...item,...(i===0&&scenario==='confusion'?{network:60}:{}),...(i===1&&scenario==='groupe'?{group:2}:{}),...(i===2&&scenario==='doublon'?{name:'passerelle'}:{})
+      }))
+    })};
+    if(!url.includes('/docker/'))return direct(url,options);
+    const [,metric,period,offset]=url.split('/').slice(-4);
+    const start=Number(offset);
+    batches.push([metric,period,start,options.headers?.['X-Portal-Revision'],options.headers?.['X-Portal-Cohort']]);
+    if(metric==='cpu'&&start===2){
+      if(scenario==='change')return {status:412};
+      if(scenario==='session')return {status:401};
+      if(scenario==='tardif'){
+        held=options.signal;
+        await new Promise(resolve=>{late=resolve;});
+      }
+    }
+    const values=metric==='network'?[60,null,180]:[0,12,16];
+    const page={start,next:start===0?2:null,items:values.slice(start,start+2).map(value=>({
+      from:0,to:201,points:value==null?[]:[[0,201,value,value,value,2]],
+      coverage:value==null?[]:[[0,scenario==='decale'&&value===180?5:3,0]]
+    }))};
+    if(scenario==='ordre'&&start===2)page.start=1;
+    return {status:200,json:async()=>page};
+  };
+  const measure=async name=>{scenario=name;batches.length=0;await dom.refresh.onclick();await tick();};
+  const traffic=()=>elPlot(card('docker_network'))['aria-valuetext'];
+  await measure('');
+  assert.equal(batches.length,8,'deux pages par graphe');
+  for(const metric of ['cpu','memory','network','disk'])assert.deepEqual(
+    batches.filter(([key])=>key===metric),[0,2].map(start=>[metric,'60d',start,revision,cohort]));
+  assert.match(selectedCpu(),/Total\s+28 %/);
+  assert.match(traffic(),/passerelle · réseau partagé \(2\).*60 o\/s/);
+  assert.match(traffic(),/Total\s+240 o\/s/);
+  const tableTraffic=()=>rows.children.map(row=>row.children[4]?.textContent);
+  assert.deepEqual(tableTraffic(),['—','—','180 o/s'],'Une mesure partagée ne devient jamais individuelle');
+  const networkSearch=dockerControls()[2].field;
+  networkSearch.value='passerelle';networkSearch.oninput();
+  assert.match(traffic(),/réseau partagé/);
+  assert.doesNotMatch(traffic(),/Total/);
+  networkSearch.value='seul';networkSearch.oninput();
+  assert.match(traffic(),/Total\s+180 o\/s/);
+  assert.equal(batches.length,8,'filtres purement locaux');
+  for(const mode of ['partiel','doublon','groupe','ordre','decale']){
+    await measure(mode);
+    assert.doesNotMatch(traffic()||'',/Total/,mode);
+  }
+  for(const mode of ['expire','confusion']){
+    await measure(mode);
+    assert.deepEqual(tableTraffic(),[undefined],'Lot incohérent écarté · '+mode);
+    assert.equal(batches.length,0);
+  }
+  dom.period.value='1m';
+  await measure('duree');
+  assert.equal(traffic(),undefined,'Un graphe d’une minute ne reçoit pas 201 secondes');
+  dom.period.value='60d';
+  await measure('tardif');
+  assert.ok(held&&!held.aborted);
+  t.mock.timers.tick(31000);
+  assert.equal(held.aborted,true);
+  late();await tick();
+  assert.equal(selectedCpu(),undefined);
+  assert.deepEqual(legend(card('docker_cpu')),[]);
+  assert.equal(dom.containers.hidden,true);
+  assert.ok(elPlot(card('used')).children.length);
+  await measure('change');
+  assert.equal(dom.containers.hidden,true);
+  assert.equal(selectedCpu(),undefined);
+  assert.equal(traffic(),undefined);
+  assert.ok(elPlot(card('used')).children.length);
+  await measure('session');
+  assert.equal(dom.monitor.hidden,true);
+  globalThis.fetch=direct;
   let downloads=0,uploads=0;
   globalThis.fetch=async (url,options)=>{
     if(url.endsWith('network/rx/60d')&&++downloads===1)return {status:503};

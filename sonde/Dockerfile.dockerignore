@@ -6,9 +6,11 @@
 !sonde/host.rs
 !sonde/system.rs
 !sonde/storage.rs
+!sonde/containers.rs
 !src/monitoring/physical.rs
 !src/smart_wire.rs
 !src/smart_wire/storage.rs
+!src/smart_wire/containers.rs
 !LICENSE
 !licenses/cargo.txt
 !licenses/rust/rust-runtime.txt

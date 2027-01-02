@@ -1,6 +1,6 @@
 //! Une lecture authentifiée du dernier relevé. Destination et opération fixes.
 use super::Context;
-use crate::smart_wire::{self as wire, Key, MAX_FRAME, PORT, Snapshot};
+use crate::smart_wire::{self as wire, Feed, Key, MAX_FRAME, PORT, Snapshot, containers::Frame};
 use hmac::Mac;
 use serde_json::Value;
 use std::{
@@ -10,26 +10,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn fetch(stream: &mut TcpStream, key: &Key, until: Instant) -> Option<Vec<u8>> {
+fn fetch(stream: &mut TcpStream, key: &Key, feed: Feed, until: Instant) -> Option<Vec<u8>> {
     let mut nonce = [0; 32];
     getrandom::fill(&mut nonce).ok()?;
     let mut request = [0; 64];
     request[..32].copy_from_slice(&nonce);
-    request[32..].copy_from_slice(&key.proof(&nonce, None).finalize().into_bytes());
+    request[32..].copy_from_slice(&key.proof(feed, &nonce, None).finalize().into_bytes());
     stream
         .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
         .ok()?;
     stream.write_all(&request).ok()?;
-    let mut header = [0; 34];
-    wire::receive(stream, &mut header, until)?;
-    let len = u16::from_be_bytes([header[0], header[1]]) as usize;
-    if !(1..=MAX_FRAME).contains(&len) {
+    let mut header = [0; 36];
+    let start = match feed {
+        Feed::Host => 2,
+        Feed::Containers => 0,
+    };
+    wire::receive(stream, &mut header[start..], until)?;
+    let len = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
+    if !(1..=feed.max()).contains(&len) {
         return None;
     }
     let mut body = vec![0; len];
     wire::receive(stream, &mut body, until)?;
-    key.proof(&nonce, Some(&body))
-        .verify_slice(&header[2..])
+    key.proof(feed, &nonce, Some(&body))
+        .verify_slice(&header[4..])
         .ok()?;
     Some(body)
 }
@@ -48,9 +52,35 @@ impl Context {
         self.sonde_configured() && self.env("PORTAL_SMART_COUNT").as_deref() != Ok("0")
     }
 
-    fn sonde_read(&self, key: &Key) -> Option<Vec<u8>> {
+    // Le relais continue de servir l'inventaire de Dockhand et le statut du VPN.
+    // Les mesures par conteneur ne viennent que de la Sonde explicitement activée.
+    pub(crate) fn sonde_docker(&self) -> bool {
+        self.owns("services", "dockhand")
+            && crate::origins::container_probe(self.inputs.as_deref()).is_some()
+    }
+    pub(crate) fn sonde_containers(&self) -> Option<Frame> {
+        if !self.sonde_docker() {
+            return None;
+        }
+        let key = Key::parse(&self.env("PORTAL_PROBE_KEY").ok()?)?;
+        let data = self.sonde_read(&key, Feed::Containers)?;
+        if data.len() > wire::containers::MAX_FRAME {
+            return None;
+        }
+        let f: Frame = serde_json::from_slice(&data).ok()?;
+        f.valid(self.now()).then_some(f)
+    }
+
+    fn sonde_read(&self, key: &Key, feed: Feed) -> Option<Vec<u8>> {
         if let Some(handler) = &self.mock {
-            return handler("sonde", "/snapshot").ok();
+            return handler(
+                "sonde",
+                match feed {
+                    Feed::Host => "/snapshot",
+                    Feed::Containers => "/containers",
+                },
+            )
+            .ok();
         }
         if !self.monitoring()
             || self
@@ -73,7 +103,7 @@ impl Context {
         let mut stream =
             TcpStream::connect_timeout(&peer, until.checked_duration_since(Instant::now())?)
                 .ok()?;
-        fetch(&mut stream, key, until)
+        fetch(&mut stream, key, feed, until)
     }
 
     // La Sonde répète entre deux lectures. Le verrou samples protège à la
@@ -145,7 +175,7 @@ impl Context {
         } else {
             // Mutualiser aussi l’échec sans prolonger le relevé précédent.
             self.cache_put(cache, Value::Null, 5);
-            let bytes = self.sonde_read(&key)?;
+            let bytes = self.sonde_read(&key, Feed::Host)?;
             if bytes.len() > MAX_FRAME {
                 return None;
             }

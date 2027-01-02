@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::{io::Read, net::TcpStream, time::Instant};
 
+#[path = "smart_wire/containers.rs"]
+pub mod containers;
 #[path = "smart_wire/storage.rs"]
 pub mod storage;
 pub const PORT: u16 = 9625;
@@ -184,6 +186,21 @@ impl Snapshot {
 // à ce défi dans un domaine différent. La clé reste dans les deux services.
 pub struct Key(Hmac<Sha256>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Feed {
+    Host,
+    Containers,
+}
+
+impl Feed {
+    pub fn max(self) -> usize {
+        match self {
+            Self::Host => MAX_FRAME,
+            Self::Containers => containers::MAX_FRAME,
+        }
+    }
+}
+
 impl Key {
     pub fn parse(token: &str) -> Option<Self> {
         (token.len() == 64
@@ -192,15 +209,19 @@ impl Key {
         .then(|| Self(Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("hmac")))
     }
 
-    pub fn proof(&self, nonce: &[u8; 32], data: Option<&[u8]>) -> Hmac<Sha256> {
+    pub fn proof(&self, feed: Feed, nonce: &[u8; 32], data: Option<&[u8]>) -> Hmac<Sha256> {
         let mut mac = self.0.clone();
-        mac.update(if data.is_some() {
-            b"next-smart/v1/response"
-        } else {
-            b"next-smart/v1/request"
+        mac.update(match (feed, data.is_some()) {
+            (Feed::Host, false) => b"next-smart/v1/request",
+            (Feed::Host, true) => b"next-smart/v1/response",
+            (Feed::Containers, false) => b"next-containers/v1/request",
+            (Feed::Containers, true) => b"next-containers/v1/response",
         });
         mac.update(nonce);
         if let Some(data) = data {
+            if feed == Feed::Containers {
+                mac.update(&(data.len() as u32).to_be_bytes());
+            }
             mac.update(data);
         }
         mac

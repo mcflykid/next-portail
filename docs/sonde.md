@@ -73,6 +73,21 @@ node --test tests/monitoring.test.mjs sonde/stack.test.mjs
 
 Le contrôle de stack utilise uniquement la commande de configuration de Docker Compose, avec des entrées fictives et un chemin de socket inexistant. Voir également le [manuel du collecteur](https://github.com/AnalogJ/scrutiny/blob/master/docs/TROUBLESHOOTING_DEVICE_COLLECTOR.md), la [sélection des périphériques Docker](https://docs.docker.com/engine/containers/run/) et les [profils Compose](https://docs.docker.com/reference/compose-file/profiles/).
 
+### Compteurs privés de conteneurs sur banc
+
+L’inventaire de Dockhand ne fournit pas de compteurs. Sans producteur de confiance, laisser `PORTAL_PROBE_DOCKER` absent des deux services. La pile livrée n’installe aucun producteur et n’accorde aucun droit supplémentaire. Vérifier les mesures sur une installation isolée avant toute activation.
+
+Pour qualifier un relais capable de fournir une projection filtrée, conserver Dockhand configuré, la Sonde active et la même clé privée de Sonde. Passer explicitement `PORTAL_PROBE_DOCKER=1` dans l’environnement de **chacun** des deux conteneurs. Une variable dans le seul fichier de substitution Compose ne suffit pas. Le Portail obtient alors l’inventaire de Monitoring et les mesures de la Sonde sur le canal interne authentifié existant. Dockhand et AirVPN continuent d’utiliser leur relais pour leurs propres indicateurs.
+
+- Partager uniquement un répertoire temporaire dédié sur **un même tmpfs**. Le producteur en a l’écriture exclusive. Monter ce répertoire dans la Sonde à `/run/next-containers` en lecture seule. Le Portail n’y a aucun accès. Conserver les capacités supprimées, sans socket Docker, interface de gestion, journaux de conteneur ni accès réseau de la Sonde au relais.
+- Publier `stats.json` par remplacement atomique dans ce répertoire. Dossier `0750`, fichier ordinaire `0640`, propriétaire racine ou UID 1000, groupe lisible par la Sonde. Aucun lien, sous-montage, répertoire partagé avec d’autres producteurs ou copie dans AppData. La Sonde refuse une autre source.
+- Le schéma d’entrée est défini dans [sonde/containers.rs](../sonde/containers.rs) et [le contrat commun](../src/smart_wire/containers.rs). Maximum de 256 Kio, 128 lignes et 30 secondes d’âge. Le type `summary` ne permet qu’un nom court, une pile, une image réduite, un état, une santé et des ports de conteneur. Chaque `sample` exige une génération opaque stable depuis le dernier démarrage, une date Unix en secondes commune au lot et un instant monotone en microsecondes. Renouveler la révision à chaque lot.
+- Confirmer l’identité et le démarrage avant et après lecture. Sans confirmation, fournir `sample: null`. Ne transmettre ni identifiant brut, nom de machine, montage, adresse publiée, secret ou sortie brute du moteur. Isoler la portée du groupe réseau et celle des périphériques bloc. Un groupe partageant le réseau déclare tous ses membres et un seul rapporteur.
+- La Sonde calcule le CPU en pourcentage de l’hôte à partir des deux compteurs cumulés en nanosecondes, la mémoire en octets hors cache inactif, les débits réseau et disque en octets par seconde. Elle ignore les taux sans deux relevés compatibles. Une lecture de la copie intervient toutes les cinq secondes de chaque côté. Viser initialement un lot toutes les quinze secondes sur banc, en mesurant délai et coût du relais.
+- Le Portail réserve ces détails à la session privée. L’historique conserve seulement des clés dérivées et les mesures, une fois par minute au plus, pendant 60 jours au maximum. Chaque page est liée au même relevé et bornée à 4 096 points. Une perte de preuve laisse une lacune. Un trafic commun ne devient jamais une valeur individuelle.
+
+Avant une mise en service, contrôler le coût à charge réelle, les dates, les réinitialisations et les refus sur le relais exact. Pour revenir à l’inventaire seul, rétablir les deux environnements sans le drapeau et retirer le montage de cette projection. Ne pas supprimer l’historique ni élargir les autorisations du relais.
+
 ### Interface hôte en réseau isolé
 
 La sonde peut mesurer un seul lien physique explicitement désigné sans partager le réseau de l’hôte. Vérifier localement, sur l’hôte, que c’est bien l’interface à suivre. Ne pas sélectionner automatiquement la première interface active. Le choix reste privé.

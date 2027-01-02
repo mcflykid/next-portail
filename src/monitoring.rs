@@ -1,5 +1,6 @@
 //! Un seul relevé par tâche du moteur. Seules les séries autorisées vont dans
 //! SQLite. Les données instantanées privées expirent avec la collecte.
+pub(crate) mod containers;
 pub(crate) mod linux;
 #[cfg(test)]
 pub(crate) mod physical;
@@ -274,6 +275,7 @@ struct Batch {
     at: i64,
     host_at: Option<i64>,
     fields: Value,
+    containers: Vec<containers::Reading>,
 }
 
 fn persist(
@@ -307,7 +309,19 @@ fn persist(
             })
         })
         .collect::<Vec<_>>();
-    db.as_mut().unwrap().record(batch.now, &points)?;
+    let history = db.as_mut().unwrap();
+    if batch.containers.is_empty() {
+        history.record(batch.now, &points)?;
+    } else {
+        history.record_with_containers(
+            batch.now,
+            &points,
+            Some(&crate::monitoring_history::ContainerBatch {
+                at: batch.at,
+                rows: &batch.containers,
+            }),
+        )?;
+    }
     Ok(())
 }
 
@@ -356,6 +370,7 @@ pub(crate) struct Recorder {
     disk_starts: BTreeMap<&'static str, Value>,
     byte_starts: [CounterWindow; 4],
     packet_starts: [CounterWindow; 4],
+    docker: containers::Sampling,
     maintenance: i64,
     journal: Collection,
 }
@@ -401,6 +416,7 @@ impl Recorder {
             disk_starts: BTreeMap::new(),
             byte_starts: [CounterWindow::default(); 4],
             packet_starts: [CounterWindow::default(); 4],
+            docker: containers::Sampling::default(),
             maintenance: 0,
             journal: Collection::default(),
         }
@@ -431,6 +447,7 @@ impl Recorder {
                 self.byte_starts.fill(CounterWindow::default());
             }
             "volumes" => self.disk_starts.clear(),
+            "services" => self.docker.invalidate(),
             _ => (),
         }
     }
@@ -442,6 +459,7 @@ impl Recorder {
                 at: now,
                 host_at: None,
                 fields: Value::Null,
+                containers: Vec::new(),
             });
         }
     }
@@ -537,6 +555,9 @@ impl Recorder {
         let Some(mut fields) = frame.as_object_mut().and_then(|v| v.remove("_monitoring")) else {
             return;
         };
+        if source == "services" && ctx.sonde_docker() {
+            return;
+        }
         let now = ctx.now();
         let ttl = interval.min(1800) + 60;
         if !(0..=ttl as i64).contains(&(now - at)) {
@@ -706,6 +727,7 @@ impl Recorder {
             now,
             at: recorded_at,
             host_at,
+            containers: Vec::new(),
             fields,
         });
     }

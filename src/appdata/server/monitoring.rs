@@ -181,24 +181,24 @@ fn encode_value(value: &impl serde::Serialize) -> Result<Vec<u8>, u16> {
     serde_json::to_vec(value).map_err(|_| 503u16)
 }
 
-fn history_reply(from: i64, to: i64, points: &[Point]) -> Result<Vec<u8>, u16> {
-    // Les six nombres de chaque relevé sont écrits sans tableau JSON intermédiaire.
-    fn rows<S: serde::Serializer>(points: &[Point], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            points
-                .iter()
-                .map(|p| (p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples)),
-        )
-    }
-    #[derive(serde::Serialize)]
-    struct Series<'a> {
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        coverage: Vec<[i64; 3]>,
-        from: i64,
-        #[serde(serialize_with = "rows")]
-        points: &'a [Point],
-        to: i64,
-    }
+// Les six nombres de chaque relevé sont écrits sans tableau JSON intermédiaire.
+fn rows<S: serde::Serializer>(points: &[Point], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        points
+            .iter()
+            .map(|p| (p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples)),
+    )
+}
+#[derive(serde::Serialize)]
+struct Series<'a> {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    coverage: Vec<[i64; 3]>,
+    from: i64,
+    #[serde(serialize_with = "rows")]
+    points: &'a [Point],
+    to: i64,
+}
+fn series(from: i64, to: i64, points: &[Point]) -> Series<'_> {
     // Deux mots de 30 bits restent exacts en JavaScript.
     let coverage = points
         .iter()
@@ -208,11 +208,135 @@ fn history_reply(from: i64, to: i64, points: &[Point]) -> Result<Vec<u8>, u16> {
                 .map(|bits| [i as i64, bits & ((1 << 30) - 1), bits >> 30])
         })
         .collect();
-    encode_value(&Series {
+    Series {
         coverage,
         from,
         points,
         to,
+    }
+}
+
+fn seconds(period: &str) -> Result<i64, u16> {
+    Ok(match period {
+        "1m" => 60,
+        "1h" => 3600,
+        "12h" => 12 * 3600,
+        "24h" => 86400,
+        "7d" => 7 * 86400,
+        "30d" => 30 * 86400,
+        "60d" => crate::monitoring_history::RETENTION,
+        _ => return Err(400),
+    })
+}
+
+fn docker_revision(
+    message: &Message,
+    scope: &Scope,
+    cache: &Cache,
+    now: i64,
+) -> Result<Option<String>, u16> {
+    let Some(suffix) = message.path.strip_prefix("/api/monitoring/docker") else {
+        return Ok(None);
+    };
+    if !scope.docker || (!suffix.is_empty() && !suffix.starts_with('/')) {
+        return Ok(None);
+    }
+    let cohort =
+        live(cache, "services", now).and_then(|v| v.get("cohort")?.as_str().map(str::to_owned));
+    if suffix.matches('/').count() == 3 {
+        let mut guards = message
+            .headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("x-portal-cohort"));
+        if !message
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("x-portal-revision"))
+            || !guards
+                .next()
+                .is_some_and(|(_, v)| Some(v) == cohort.as_ref())
+            || guards.next().is_some()
+        {
+            return Err(412);
+        }
+    }
+    Ok(cohort)
+}
+
+fn docker_page(
+    scope: &Scope,
+    cache: &Cache,
+    now: i64,
+    metric: &str,
+    period: &str,
+    offset: &str,
+) -> Result<Vec<u8>, u16> {
+    use crate::{
+        monitoring::containers::Range,
+        monitoring_history::{ContainerWindow, RETENTION},
+    };
+    let metric = match metric {
+        "cpu" => 0,
+        "memory" => 1,
+        "network" => 2,
+        "disk" => 3,
+        _ => return Err(404),
+    };
+    let seconds = seconds(period)?;
+    let start = offset
+        .parse::<usize>()
+        .ok()
+        .filter(|n| n.to_string() == offset)
+        .ok_or(400u16)?;
+    let mut frame = live(cache, "services", now).ok_or(412u16)?;
+    let at = frame["at"].as_i64().ok_or(503u16)?;
+    let rows: Vec<Option<Range>> =
+        serde_json::from_value(frame["_scope"].take()).map_err(|_| 503u16)?;
+    if start >= rows.len()
+        || rows.len() > crate::smart_wire::containers::ROWS
+        || frame["containers"].as_array().map(Vec::len) != Some(rows.len())
+    {
+        return Err(400);
+    }
+    let to = at + 1;
+    let from = (to - seconds).max(0);
+    // Chaque page se cale sur le même lot. La borne de conservation reste actuelle.
+    let window = ContainerWindow {
+        now,
+        begin: from.max(now - RETENTION),
+        end: to,
+        hourly: seconds > 86400,
+        metric,
+    };
+    let count = window.page_size();
+    if count == 0 {
+        return Err(400);
+    }
+    let end = (start + count).min(rows.len());
+    let keys = rows[start..end]
+        .iter()
+        .map(|row| {
+            let (key, since, network, disk) = (*row)?;
+            let first = match metric {
+                2 => network?,
+                3 => disk?,
+                _ => since,
+            };
+            Some((key, first))
+        })
+        .collect::<Vec<_>>();
+    let history = History::reader(&scope.root).map_err(|_| 503u16)?;
+    let sets = history.read_containers(window, &keys).map_err(|_| 503u16)?;
+    #[derive(serde::Serialize)]
+    struct Page<'a> {
+        start: usize,
+        next: Option<usize>,
+        items: Vec<Series<'a>>,
+    }
+    encode_value(&Page {
+        start,
+        next: (end < rows.len()).then_some(end),
+        items: sets.iter().map(|points| series(from, to, points)).collect(),
     })
 }
 
@@ -354,6 +478,9 @@ fn data(
             }
             if *section == "docker" {
                 view["containers"] = frame["containers"].clone();
+                if let Some(cohort) = frame.get("cohort") {
+                    view["cohort"] = cohort.clone();
+                }
             }
             if *section == "raid" {
                 view["raid"] = if block_expired {
@@ -436,22 +563,16 @@ fn data(
             }
             encode_value(&view)
         }
+        ["docker", metric, period, offset] => {
+            docker_page(scope, cache, now, metric, period, offset)
+        }
         [section, metric, period] if allowed(section, metric) && permitted(metric) => {
             if *section == "docker"
                 && !live(cache, "services", now).is_some_and(|v| v["containers"].is_array())
             {
                 return Err(503);
             }
-            let seconds = match *period {
-                "1m" => 60,
-                "1h" => 3600,
-                "12h" => 12 * 3600,
-                "24h" => 86400,
-                "7d" => 7 * 86400,
-                "30d" => 30 * 86400,
-                "60d" => crate::monitoring_history::RETENTION,
-                _ => return Err(400),
-            };
+            let seconds = seconds(period)?;
             let end = now + 1;
             let start = (end - seconds).max(0);
             let prefix = if from_host { "host." } else { "" };
@@ -463,7 +584,7 @@ fn data(
             };
             let history = History::reader(&scope.root).map_err(|_| 503u16)?;
             let points = history.read(&name, now, lower, end).map_err(|_| 503u16)?;
-            history_reply(start, end, &points)
+            encode_value(&series(start, end, &points))
         }
         _ => Err(404),
     }
@@ -479,6 +600,8 @@ fn serve(state: &Mutex<Handler>, cache: &Cache, message: &Message, after: impl F
             return Err(400);
         }
         let (scope, remaining) = access(state, message)?;
+        let now = jiff::Timestamp::now().as_second();
+        let cohort = docker_revision(message, &scope, cache, now)?;
         let answer = match message.path.as_str() {
             "/monitoring" => asset(HTML, include_bytes!("monitoring/index.html")),
             "/monitoring/app.js" => asset(
@@ -492,17 +615,17 @@ fn serve(state: &Mutex<Handler>, cache: &Cache, message: &Message, after: impl F
                 "text/css; charset=utf-8",
                 include_bytes!("monitoring/app.css"),
             ),
-            path => {
-                let now = jiff::Timestamp::now().as_second();
-                Answer {
-                    body: data(&scope, cache, path, now, remaining)?,
-                    ..Answer::empty(200)
-                }
-            }
+            path => Answer {
+                body: data(&scope, cache, path, now, remaining)?,
+                ..Answer::empty(200)
+            },
         };
         after();
         if access(state, message)?.0 != scope {
             return Err(409);
+        }
+        if cohort != docker_revision(message, &scope, cache, jiff::Timestamp::now().as_second())? {
+            return Err(412);
         }
         Ok(answer)
     };
@@ -1150,6 +1273,105 @@ mod tests {
         get.path = "/api/monitoring/storage".into();
         let storage = serve(&state, &ctx.cache, &get, || {});
         assert!(!String::from_utf8(storage.body).unwrap().contains("Atlas"));
+    }
+
+    #[test]
+    fn private_monitoring_containers_gate_each_page_and_hide_the_keys() {
+        use crate::monitoring::{Recorder, containers::tests::sample};
+        let (root, state, cookie, _) = fixture();
+        let now = jiff::Timestamp::now().as_second();
+        let mut ctx = crate::Context::mock(now, |_, _| panic!("pas de relais"));
+        ctx.inputs = Some(Arc::new(
+            [
+                ("PORTAL_PROBE_DOCKER", Ok("1".to_owned())),
+                ("PORTAL_PROBE_KEY", Ok("73ba".repeat(16))),
+            ]
+            .into(),
+        ));
+        let mut recorder = Recorder::start(root.path());
+        let mut f = sample(now);
+        // Une troisième ligne impose deux pages à 60 jours.
+        f.total = 3;
+        let mut stopped = f.rows[0].clone();
+        stopped.0.name = Some("arrete".to_owned());
+        stopped.0.state = Some("exited".to_owned());
+        stopped.1 = None;
+        f.rows.push(stopped);
+        recorder.containers(&ctx, Some(f));
+        drop(recorder);
+        let mut get = request("GET", "/api/monitoring/docker");
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 401);
+        get.headers.push(("Cookie".into(), cookie.clone()));
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 404);
+        let revision = {
+            let mut h = state.lock().unwrap();
+            let p = h.published.as_mut().unwrap();
+            p.catalog.active.insert("dockhand".into());
+            p.view.revision().to_owned()
+        };
+        let res = serve(&state, &ctx.cache, &get, || {});
+        assert_eq!(res.status, 200);
+        let raw = String::from_utf8(res.body).unwrap();
+        for word in [
+            "generation",
+            "_scope",
+            "00000000000000000000000000000001",
+            "network_age",
+            "73ba73ba",
+        ] {
+            assert!(!raw.contains(word));
+        }
+        let view: Value = serde_json::from_str(&raw).unwrap();
+        let cohort = view["cohort"].as_str().unwrap().to_owned();
+        assert_eq!(view["values"]["total"], 3);
+        assert!(view["containers"][1].get("network").is_none());
+        get.path = "/api/monitoring/docker/network/60d/0".into();
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 412);
+        get.headers
+            .push(("X-Portal-Revision".into(), revision.clone()));
+        get.headers.push(("X-Portal-Cohort".into(), "f".repeat(32)));
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 412);
+        get.headers.last_mut().unwrap().1 = cohort.clone();
+        let page = serve(&state, &ctx.cache, &get, || {});
+        assert_eq!(page.status, 200);
+        let doc: Value = serde_json::from_slice(&page.body).unwrap();
+        assert_eq!(doc["items"][0]["points"][0][2], 76.);
+        assert_eq!(doc["items"][1]["points"], json!([]));
+        assert_eq!(doc["next"], 2);
+        let endpoint = queue(state.clone(), ctx.cache.clone()).unwrap();
+        let (mut client, socket) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(client,"GET /api/monitoring/docker/cpu/60d/2 HTTP/1.1\r\nHost: portail.invalid\r\nCookie: {cookie}\r\nSec-Fetch-Site: same-origin\r\nX-Portal-Revision: {revision}\r\nX-Portal-Cohort: {cohort}\r\n\r\n").unwrap();
+        exchange(socket, &state, &endpoint).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(
+            response.starts_with("HTTP/1.1 200") && response.contains("Cache-Control: no-store")
+        );
+        let page: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(page["start"], 2);
+        assert!(page["next"].is_null());
+        assert_eq!(page["items"][0]["points"], json!([]));
+        for (path, status) in [
+            ("cpu/1h/3", 400),
+            ("cpu/1h/01", 400),
+            ("cpu/61d/0", 400),
+            ("raw/1h/0", 404),
+        ] {
+            get.path = format!("/api/monitoring/docker/{path}");
+            assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, status);
+        }
+        get.path = "/api/monitoring/docker/disk/1h/0".into();
+        get.headers.push(("x-portal-cohort".to_owned(), cohort));
+        assert_eq!(serve(&state, &ctx.cache, &get, || {}).status, 412);
+        get.headers.pop();
+        let revoke = serve(&state, &ctx.cache, &get, || {
+            ctx.cache.invalidate("monitoring.live.services")
+        });
+        assert!(revoke.body.is_empty());
+        assert_eq!(revoke.status, 412);
     }
 
     #[test]

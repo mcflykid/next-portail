@@ -2,6 +2,9 @@
 use rusqlite::OpenFlags;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{os::unix::fs::MetadataExt, path::Path};
+mod containers;
+pub(crate) use containers::{ContainerBatch, ContainerWindow};
+
 pub const FILE: &str = "monitoring.sqlite3";
 const APPLICATION: i64 = 0x4e504d31;
 
@@ -168,14 +171,26 @@ impl History {
                 PRIMARY KEY (ts, series)
              ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS points_by_time ON points(ts);
-             CREATE INDEX IF NOT EXISTS hours_by_time ON hours(ts); COMMIT;",
+             CREATE INDEX IF NOT EXISTS hours_by_time ON hours(ts);",
         )?;
+        containers::initialize(&db)?;
+        db.execute_batch("COMMIT;")?;
         Ok(Self(db, id))
     }
 
     /// Une transaction par cycle. Un lot vide effectue uniquement la maintenance.
     /// Les doublons et les points anciens ou trop rapprochés sont ignorés.
     pub fn record(&mut self, now: i64, batch: &[Sample<'_>]) -> Result<usize, Error> {
+        self.record_with_containers(now, batch, None)
+            .map(|(n, _)| n)
+    }
+
+    pub(crate) fn record_with_containers(
+        &mut self,
+        now: i64,
+        batch: &[Sample<'_>],
+        docker: Option<&ContainerBatch<'_>>,
+    ) -> Result<(usize, usize), Error> {
         if now < 0
             || batch.len() > MAX_SERIES
             || batch.iter().any(|s| {
@@ -205,6 +220,7 @@ impl History {
         if advanced == 0 {
             return Err(Error::Invalid);
         }
+        let written = containers::maintain(&tx, now, docker)?;
         // Avant le nouveau lot, un long arrêt peut avoir fermé toutes les
         // heures brutes. Tester les bornes par index dans la transaction.
         let (compact, keep_raw, expire_all): (bool, bool, bool) = tx.query_row(
@@ -300,7 +316,7 @@ impl History {
             }
         }
         tx.commit()?;
-        Ok(accepted)
+        Ok((accepted, written))
     }
 
     /// Une série exacte, une fenêtre semi-ouverte. Le serveur fixe `now`.

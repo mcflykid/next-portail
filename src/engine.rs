@@ -249,10 +249,17 @@ impl Engine {
                 || old_providers != self.ctx.poster_scope)
         {
             revoked = rt.authorize(&self.ctx, &plan, &mut self.previous)?;
-            if !revoked.is_empty() {
-                if revoked.contains("services") || revoked.contains("services.dockhand") {
-                    self.ctx.cache.invalidate("monitoring.live.services");
+            if revoked.contains("services")
+                || revoked.contains("services.dockhand")
+                || origins::container_probe(old_inputs.as_deref())
+                    != origins::container_probe(self.ctx.inputs.as_deref())
+            {
+                self.ctx.cache.invalidate("monitoring.live.services");
+                if let Some(r) = &mut self.monitoring {
+                    r.reset_source("services");
                 }
+            }
+            if !revoked.is_empty() {
                 if revoked.iter().any(|key| key.starts_with("volumes")) {
                     self.ctx.cache.invalidate("monitoring.live.volumes");
                     self.ctx.cache.invalidate("monitoring.io.");
@@ -507,7 +514,9 @@ impl Engine {
                     job.good = Some((observed_at, value));
                 }
                 failure => {
-                    if self.monitoring.is_some() && matches!(key, "system" | "volumes" | "services")
+                    if self.monitoring.is_some()
+                        && (matches!(key, "system" | "volumes")
+                            || key == "services" && !self.ctx.sonde_docker())
                     {
                         self.ctx.cache.invalidate(&format!("monitoring.live.{key}"));
                     }
@@ -594,8 +603,12 @@ impl Engine {
             }
             self.dirty = true;
         }
+        let mut slots = 6usize.saturating_sub(self.workers.len());
         if let Some(recorder) = &mut self.monitoring {
             recorder.maintain(self.ctx.now());
+            if recorder.poll_containers(&self.ctx, cutoff, slots > 0) {
+                slots = slots.saturating_sub(1);
+            }
         }
         let mut due: Vec<_> = self
             .jobs
@@ -603,10 +616,7 @@ impl Engine {
             .filter(|(k, job)| job.due <= cutoff && !self.workers.contains_key(*k))
             .collect();
         due.sort_by_key(|(_, job)| job.due);
-        for (&key, job) in due
-            .into_iter()
-            .take(6usize.saturating_sub(self.workers.len()))
-        {
+        for (&key, job) in due.into_iter().take(slots) {
             let mut ctx = self.ctx.budget(60);
             if key == "requests"
                 && !self.workers.contains_key("releases")
@@ -847,6 +857,56 @@ impl Engine {
             completed = self.finished.recv_timeout(Duration::from_millis(200)).ok();
         }
     }
+}
+
+#[test]
+fn containers_can_refresh_without_waiting_for_the_service_relay() {
+    let root = tempfile::tempdir().unwrap();
+    let mut ctx = Context::mock(1020, |service, path| {
+        assert_eq!((service, path), ("sonde", "/containers"));
+        Ok(serde_json::to_vec(&crate::monitoring::containers::tests::sample(1000)).unwrap())
+    });
+    ctx.inputs = Some(Arc::new(
+        [
+            ("PORTAL_PROBE_DOCKER", Ok("1".to_owned())),
+            ("PORTAL_PROBE_KEY", Ok("73ba".repeat(16))),
+        ]
+        .into(),
+    ));
+    let mut engine = Engine::open(ctx, &root.path().join("out")).unwrap();
+    engine.monitoring = Some(crate::monitoring::Recorder::start(root.path()));
+    let (release, wait) = mpsc::channel::<()>();
+    let start = Instant::now();
+    engine.workers.insert(
+        "services",
+        Worker {
+            handle: thread::spawn(move || {
+                let _ = wait.recv_timeout(Duration::from_secs(4));
+                (1020, Err("unavailable"), None)
+            }),
+            generation: Arc::new(AtomicBool::new(true)),
+            start,
+            started_at: 1020,
+        },
+    );
+    loop {
+        engine.tick(start, None).unwrap();
+        if let Some(frame) = engine.ctx.cache_get("monitoring.live.services") {
+            assert_eq!(frame["at"], 1000);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!engine.workers["services"].handle.is_finished());
+    release.send(()).unwrap();
+    let _ = engine
+        .workers
+        .remove("services")
+        .unwrap()
+        .handle
+        .join()
+        .unwrap();
 }
 
 #[test]

@@ -1,4 +1,5 @@
 //! Next Sonde. Le serveur lit une copie expurgée, jamais les périphériques.
+mod containers;
 mod disks;
 #[path = "../src/smart_wire.rs"]
 mod smart_wire;
@@ -18,7 +19,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use wire::{Key, MAX_FRAME, PERIOD, PORT, Snapshot};
+use wire::{Feed, Key, PERIOD, PORT, Snapshot};
 
 fn now() -> i64 {
     SystemTime::now()
@@ -26,24 +27,35 @@ fn now() -> i64 {
         .map_or(0, |t| t.as_secs() as i64)
 }
 
-fn answer(key: &Key, challenge: &[u8; 64], body: &[u8]) -> Option<Vec<u8>> {
+fn answer(key: &Key, feed: Feed, challenge: &[u8; 64], body: &[u8]) -> Option<Vec<u8>> {
     let nonce = challenge[..32].try_into().ok()?;
-    key.proof(nonce, None).verify_slice(&challenge[32..]).ok()?;
-    if body.is_empty() || body.len() > MAX_FRAME {
+    key.proof(feed, nonce, None)
+        .verify_slice(&challenge[32..])
+        .ok()?;
+    if body.is_empty() || body.len() > feed.max() {
         return None;
     }
-    let mut out = Vec::with_capacity(body.len() + 34);
-    out.extend((body.len() as u16).to_be_bytes());
-    out.extend(key.proof(nonce, Some(body)).finalize().into_bytes());
+    let mut out = Vec::with_capacity(body.len() + 36);
+    match feed {
+        Feed::Host => out.extend((body.len() as u16).to_be_bytes()),
+        Feed::Containers => out.extend((body.len() as u32).to_be_bytes()),
+    }
+    out.extend(key.proof(feed, nonce, Some(body)).finalize().into_bytes());
     out.extend(body);
     Some(out)
 }
 
-fn serve(mut stream: TcpStream, key: &Key, cache: &RwLock<Vec<u8>>) -> Option<()> {
+fn serve(
+    mut stream: TcpStream,
+    key: &Key,
+    cache: &RwLock<Vec<u8>>,
+    docker: Option<&RwLock<Vec<u8>>>,
+) -> Option<()> {
     let until = Instant::now() + Duration::from_millis(500);
     let mut request = [0; 64];
     wire::receive(&stream, &mut request, until)?;
-    let bytes = answer(key, &request, &cache.read().ok()?)?;
+    let bytes = answer(key, Feed::Host, &request, &cache.read().ok()?)
+        .or_else(|| answer(key, Feed::Containers, &request, &docker?.read().ok()?))?;
     stream
         .set_write_timeout(Some(until.checked_duration_since(Instant::now())?))
         .ok()?;
@@ -328,9 +340,10 @@ fn run() -> Option<()> {
             }
         })
         .ok()?;
+    let docker = containers::enable();
     let mut incoming = listener.incoming();
     while let Some(stream) = next_client(&mut incoming) {
-        let _ = serve(stream, &key, &cache);
+        let _ = serve(stream, &key, &cache, docker.as_deref());
     }
     None
 }

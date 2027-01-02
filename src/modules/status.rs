@@ -133,7 +133,7 @@ pub fn services(ctx: &Context) -> Result<Value> {
         "problems":(unknown==0 || problems>0).then_some(problems)
     }});
     super::export::retain_fields("services", ctx, &mut fields);
-    if ctx.monitoring() && ctx.owns("services", "dockhand") {
+    if ctx.monitoring() && ctx.owns("services", "dockhand") && !ctx.sonde_docker() {
         fields["_monitoring"] = json!({"docker.total":total,"docker.running":fields["maintenance"]["running"],
             "containers":containers.iter().take(128).map(summary).collect::<Vec<_>>()});
     }

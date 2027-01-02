@@ -1,7 +1,7 @@
 use super::disks::{decode, devices, status};
 use super::*;
 use serde_json::json;
-use wire::Health;
+use wire::{Health, MAX_FRAME};
 
 #[test]
 fn sleep_is_not_a_fault_and_open_errors_are_not_sleep() {
@@ -212,28 +212,159 @@ fn bounded_authenticated_snapshot_is_bound_to_one_challenge() {
     let mut req = [0; 64];
     let nonce = [2; 32];
     req[..32].copy_from_slice(&nonce);
-    req[32..].copy_from_slice(&key.proof(&nonce, None).finalize().into_bytes());
-    let bytes = answer(&key, &req, b"{}").unwrap();
+    req[32..].copy_from_slice(&key.proof(Feed::Host, &nonce, None).finalize().into_bytes());
+    let bytes = answer(&key, Feed::Host, &req, b"{}").unwrap();
     assert_eq!(u16::from_be_bytes(bytes[..2].try_into().unwrap()), 2);
     assert!(
-        key.proof(&nonce, Some(b"{}"))
+        key.proof(Feed::Host, &nonce, Some(b"{}"))
             .verify_slice(&bytes[2..34])
             .is_ok()
     );
     assert!(
-        key.proof(&[1; 32], Some(b"{}"))
+        key.proof(Feed::Host, &[1; 32], Some(b"{}"))
             .verify_slice(&bytes[2..34])
             .is_err()
     );
     assert!(
-        key.proof(&nonce, Some(b"[]"))
+        key.proof(Feed::Host, &nonce, Some(b"[]"))
             .verify_slice(&bytes[2..34])
             .is_err()
     );
-    assert!(answer(&key, &req, &[]).is_none());
-    assert!(answer(&key, &req, &vec![1; MAX_FRAME + 1]).is_none());
+    assert!(answer(&key, Feed::Host, &req, &[]).is_none());
+    assert!(answer(&key, Feed::Host, &req, &vec![1; MAX_FRAME + 1]).is_none());
     req[63] ^= 1;
-    assert!(answer(&key, &req, b"{}").is_none());
+    assert!(answer(&key, Feed::Host, &req, b"{}").is_none());
+}
+
+#[test]
+fn containers_use_an_independent_authenticated_envelope() {
+    let key = Key::parse(&"2fa1".repeat(16)).unwrap();
+    let nonce = [12; 32];
+    let mut challenge = [0; 64];
+    challenge[..32].copy_from_slice(&nonce);
+    challenge[32..].copy_from_slice(
+        &key.proof(Feed::Containers, &nonce, None)
+            .finalize()
+            .into_bytes(),
+    );
+    assert!(answer(&key, Feed::Host, &challenge, b"{}").is_none());
+    let body = vec![b'a'; wire::containers::MAX_FRAME];
+    let out = answer(&key, Feed::Containers, &challenge, &body).unwrap();
+    assert_eq!(&out[..4], &(body.len() as u32).to_be_bytes());
+    assert_eq!(&out[36..], body);
+    assert!(
+        key.proof(Feed::Containers, &nonce, Some(&body))
+            .verify_slice(&out[4..36])
+            .is_ok()
+    );
+    assert!(
+        key.proof(Feed::Containers, &nonce, Some(&body[1..]))
+            .verify_slice(&out[4..36])
+            .is_err()
+    );
+    assert!(
+        key.proof(Feed::Host, &nonce, Some(&body))
+            .verify_slice(&out[4..36])
+            .is_err()
+    );
+    assert!(answer(&key, Feed::Containers, &challenge, &vec![0; body.len() + 1]).is_none());
+    assert!(answer(&key, Feed::Containers, &challenge, &[]).is_none());
+}
+
+#[test]
+fn containers_link_to_a_generation_and_one_network_reporter() {
+    let batch = |t: i64, dt: i64| {
+        let row = |i| {
+            let mut net = json!({"scope":"a".repeat(32),"members":2});
+            if i == 0 {
+                net["bytes"] = json!([t * 3, t * 2]);
+            }
+            json!({"summary":{"name":format!("service-{i}"),"state":"running"},
+             "sample":{"generation":format!("{:032x}",i+1),"at":t,"us":t*1_000_000+if i==1{dt}else{0},
+             "cpu":[t,10*t],"memory":[1000,250],"io":{"scope":"b".repeat(32),"bytes":[t*100,t*50]},"net":net}})
+        };
+        json!({"version":1,"at":t,"revision":format!("{t:032x}"),"total":2,"running":2,"rows":[row(0),row(1)]})
+    };
+    let get = |tr: &mut containers::Tracker, v: &serde_json::Value| {
+        tr.receive(
+            v["at"].as_i64().unwrap(),
+            Some(&serde_json::to_vec(v).unwrap()),
+        )
+    };
+    for (delta, ok) in [(-999_999, false), (-1, false), (0, true)] {
+        let mut tr = containers::Tracker::default();
+        let first = get(&mut tr, &batch(1000, 0)).unwrap();
+        assert_eq!(first.rows[0].1.as_ref().unwrap().cpu, None);
+        let f = get(&mut tr, &batch(1001, delta)).unwrap();
+        let member = f.rows[1].1.as_ref().unwrap();
+        assert_eq!(member.memory, Some(750));
+        assert_eq!(member.cpu, ok.then_some(10.));
+        assert_eq!(member.read, ok.then_some(100.));
+        assert_eq!(member.network, None);
+        let owner = f.rows[0].1.as_ref().unwrap();
+        assert_eq!(owner.network, ok.then_some(5.));
+        assert_eq!(owner.members, if ok { 2 } else { 0 });
+    }
+    let mut tr = containers::Tracker::default();
+    for t in [1000, 1030, 1060] {
+        get(&mut tr, &batch(t, 0)).unwrap();
+    }
+    let mut f = get(&mut tr, &batch(1090, 0)).unwrap();
+    let s = serde_json::to_vec(&f).unwrap();
+    let r: wire::containers::Frame = serde_json::from_slice(&s).unwrap();
+    assert!(r.valid(1120) && !r.valid(1121));
+    let m = f.rows[1].1.as_mut().unwrap();
+    m.age = 30;
+    m.io_age = Some(30);
+    assert!(!f.valid(1090));
+    let mut next = batch(1120, 0);
+    next["rows"][1]["sample"]["generation"] = json!("c".repeat(32));
+    let f = get(&mut tr, &next).unwrap();
+    assert_eq!(f.rows[0].1.as_ref().unwrap().network, None);
+    assert_eq!(f.rows[1].1.as_ref().unwrap().cpu, None);
+    assert!(tr.receive(1120, None).is_none());
+    assert!(get(&mut tr, &next).is_none());
+    let mut raw = batch(1150, 0);
+    raw["rows"][0]["summary"]["command"] = json!("refus");
+    assert!(get(&mut tr, &raw).is_none());
+    assert!(
+        get(&mut tr, &batch(1180, 0)).unwrap().rows[0]
+            .1
+            .as_ref()
+            .unwrap()
+            .network
+            .is_none()
+    );
+}
+#[test]
+fn containers_accept_only_the_dedicated_regular_file() {
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
+    };
+    let dir = env::temp_dir().join(format!("np-stats-{}-{}", std::process::id(), now()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let uid = fs::metadata(&dir).unwrap().uid();
+    let path = dir.join("stats.json");
+    fs::write(&path, b"{}").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        containers::read_file(&dir, uid).as_deref(),
+        Some(b"{}".as_slice())
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o664)).unwrap();
+    assert!(containers::read_file(&dir, uid).is_none());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&path, dir.join("second")).unwrap();
+    assert!(containers::read_file(&dir, uid).is_none());
+    fs::remove_file(dir.join("second")).unwrap();
+    fs::write(&path, vec![0; 256 * 1024 + 1]).unwrap();
+    assert!(containers::read_file(&dir, uid).is_none());
+    fs::rename(&path, dir.join("other")).unwrap();
+    fs::write(dir.join("other"), "{}").unwrap();
+    symlink("other", &path).unwrap();
+    assert!(containers::read_file(&dir, uid).is_none());
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
