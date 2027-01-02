@@ -48,6 +48,32 @@ fn sleep_is_not_a_fault_and_open_errors_are_not_sleep() {
 }
 
 #[test]
+fn ata_power_object_proves_sleep_without_publishing_a_measurement() {
+    let d = &devices("sat:wwn-5000001000000002", 1).unwrap()[0];
+    let read = |v: &serde_json::Value| decode(d, [8, 0], 3, &serde_json::to_vec(v).unwrap());
+    for (ata, name) in [(-1, "SLEEP"), (0, "STANDBY"), (1, "STANDBY_Y")] {
+        let v = json!({
+            "smartctl":{"exit_status":3},
+            "power_mode":{"ata_value":ata,"name":name},
+            "temperature":{"current":36},"user_capacity":{"bytes":4096}
+        });
+        let result = read(&v);
+        assert_eq!(result.state, Health::Standby, "{name}");
+        assert!(result.celsius.is_none() && result.bytes.is_none() && result.power.is_none());
+        assert_eq!(status(2, &v), Health::Unknown);
+    }
+    let mut v = json!({
+        "smartctl":{"exit_status":3,"messages":[{"string":"Device is in STANDBY mode, exit(3)"}]},
+        "power_mode":{"ata_value":128,"name":"STANDBY"}
+    });
+    assert_eq!(read(&v).state, Health::Unknown);
+    v["power_mode"] = json!({"ata_value":128,"name":"IDLE"});
+    assert_eq!(read(&v).state, Health::Unknown);
+    v["power_mode"] = serde_json::Value::Null;
+    assert_eq!(read(&v).state, Health::Standby);
+}
+
+#[test]
 fn status_needs_a_verdict_and_consistent_process_exit() {
     for (exit, passed, expected) in [
         (0, true, Health::Passed),
@@ -164,6 +190,12 @@ fn nvme_matches_a_private_serial_digest_and_cannot_be_in_ata_standby() {
     let id = format!("nvme:serial-{:x}", Sha256::digest(b"never-publish"));
     let d = &devices(&id, 1).unwrap()[0];
     assert!(!d.args().iter().any(|arg| arg.contains("standby")));
+    let asleep =
+        json!({"smartctl":{"exit_status":3},"power_mode":{"ata_value":1,"name":"STANDBY_Y"}});
+    assert_eq!(
+        decode(d, [259, 0], 3, &serde_json::to_vec(&asleep).unwrap()).state,
+        Health::Unknown
+    );
     let mut v = demo();
     let read = |v: &serde_json::Value| decode(d, [259, 0], 0, &serde_json::to_vec(v).unwrap());
     assert_eq!(read(&v).state, Health::Unknown);

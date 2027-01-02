@@ -119,12 +119,30 @@ pub fn status(exit: i32, v: &Value) -> Health {
             .take(16)
             .any(|m| m["string"].as_str().is_some_and(|s| s.contains(pattern)))
     };
-    if exit == 3
-        && (matches!(v["power_mode"].as_str(), Some("SLEEP" | "STANDBY"))
-            || message("in STANDBY mode")
-            || message("in SLEEP mode"))
-    {
-        return Health::Standby;
+    if exit == 3 {
+        // smartctl 7.5 donne le nom et le code ATA. Un texte ne corrige jamais
+        // un mode structuré incohérent, et le code de sortie seul ne suffit pas.
+        let standby = match &v["power_mode"] {
+            Value::Object(mode) => matches!(
+                (
+                    mode.get("ata_value").and_then(Value::as_i64),
+                    mode.get("name").and_then(Value::as_str)
+                ),
+                (Some(-1), Some("SLEEP"))
+                    | (Some(0), Some("STANDBY"))
+                    | (Some(1), Some("STANDBY_Y"))
+            ),
+            Value::String(name) => matches!(name.as_str(), "SLEEP" | "STANDBY" | "STANDBY_Y"),
+            Value::Null => {
+                message("in STANDBY mode")
+                    || message("in STANDBY_Y mode")
+                    || message("in SLEEP mode")
+            }
+            _ => false,
+        };
+        if standby {
+            return Health::Standby;
+        }
     }
     if exit & 8 != 0 || v["smart_status"]["passed"] == false {
         return Health::Failed;
