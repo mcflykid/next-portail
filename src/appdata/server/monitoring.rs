@@ -6,7 +6,7 @@ use crate::{
     appdata::{reglages::api::Reply, session::Request},
     cache::Cache,
     monitoring::allowed,
-    monitoring_history::History,
+    monitoring_history::{History, Point},
 };
 use serde_json::{Value, json};
 use std::sync::mpsc::{self, SyncSender};
@@ -163,9 +163,54 @@ fn sensor_start(cache: &Cache, now: i64, key: &str) -> Option<i64> {
     (active && (0..=at).contains(&elapsed)).then(|| at - elapsed)
 }
 
-fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> Result<Value, u16> {
+fn encode_value(value: &impl serde::Serialize) -> Result<Vec<u8>, u16> {
+    serde_json::to_vec(value).map_err(|_| 503u16)
+}
+
+fn history_reply(from: i64, to: i64, points: &[Point]) -> Result<Vec<u8>, u16> {
+    // Les six nombres de chaque relevé sont écrits sans tableau JSON intermédiaire.
+    fn rows<S: serde::Serializer>(points: &[Point], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            points
+                .iter()
+                .map(|p| (p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples)),
+        )
+    }
+    #[derive(serde::Serialize)]
+    struct Series<'a> {
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        coverage: Vec<[i64; 3]>,
+        from: i64,
+        #[serde(serialize_with = "rows")]
+        points: &'a [Point],
+        to: i64,
+    }
+    // Deux mots de 30 bits restent exacts en JavaScript.
+    let coverage = points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            p.minutes
+                .map(|bits| [i as i64, bits & ((1 << 30) - 1), bits >> 30])
+        })
+        .collect();
+    encode_value(&Series {
+        coverage,
+        from,
+        points,
+        to,
+    })
+}
+
+fn data(
+    scope: &Scope,
+    cache: &Cache,
+    path: &str,
+    now: i64,
+    remaining: u32,
+) -> Result<Vec<u8>, u16> {
     if path == "/api/monitoring/summary" {
-        return Ok(summary(scope, cache, now, remaining));
+        return encode_value(&summary(scope, cache, now, remaining));
     }
     let q = path
         .strip_prefix("/api/monitoring/")
@@ -205,7 +250,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                 None
             };
             let Some(frame) = primary.as_ref().or(standalone.as_ref()) else {
-                return Ok(view);
+                return encode_value(&view);
             };
             for (id, v) in frame["values"].as_object().into_iter().flatten() {
                 if let Some((group, key)) = id.split_once('.')
@@ -331,7 +376,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                 view["at"] = json!(last_smart);
                 view["expires"] = json!(expires);
             }
-            Ok(view)
+            encode_value(&view)
         }
         [section, metric, period] if allowed(section, metric) && permitted(metric) => {
             if *section == "docker"
@@ -360,24 +405,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             };
             let history = History::reader(&scope.root).map_err(|_| 503u16)?;
             let points = history.read(&name, now, lower, end).map_err(|_| 503u16)?;
-            // La réponse conserve ses six colonnes. Les deux mots de
-            // 30 bits restent exacts en JavaScript et uniquement en privé.
-            let mut coverage = Vec::new();
-            let points = points
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    if let Some(bits) = p.minutes {
-                        coverage.push([i as i64, bits & ((1 << 30) - 1), bits >> 30]);
-                    }
-                    json!([p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples])
-                })
-                .collect::<Vec<_>>();
-            let mut result = json!({"from":start,"to":end,"points":points});
-            if !coverage.is_empty() {
-                result["coverage"] = json!(coverage);
-            }
-            Ok(result)
+            history_reply(start, end, &points)
         }
         _ => Err(404),
     }
@@ -408,9 +436,8 @@ fn serve(state: &Mutex<Handler>, cache: &Cache, message: &Message, after: impl F
             ),
             path => {
                 let now = jiff::Timestamp::now().as_second();
-                let view = data(&scope, cache, path, now, remaining)?;
                 Answer {
-                    body: serde_json::to_vec(&view).map_err(|_| 503u16)?,
+                    body: data(&scope, cache, path, now, remaining)?,
                     ..Answer::empty(200)
                 }
             }
@@ -589,7 +616,10 @@ mod tests {
             120,
             None,
         );
-        let get = |q, now| data(&scope, &cache, q, now, 120);
+        let get = |q, now| {
+            data(&scope, &cache, q, now, 120)
+                .map(|body| serde_json::from_slice::<Value>(&body).unwrap())
+        };
         let view = get("/api/monitoring/storage", 160).unwrap();
         assert_eq!(view["values"], json!({"home":0,"home_read":2}));
         assert_eq!(get("/api/monitoring/storage/root_read/1h", 160), Err(404));
