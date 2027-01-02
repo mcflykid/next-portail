@@ -569,6 +569,7 @@ function renderPlot(plot,spec,series,position,legend){
   paint();
   return paint;
 }
+const invalidatesView=status=>status===401||status===403||status===409;
 // Deux lectures simultanées maximum. Le panneau peut être fermé pendant
 // une réponse sans annuler les lectures encore utilisées par la grille.
 function client(mainPeriod){
@@ -593,8 +594,11 @@ function client(mainPeriod){
         revision=data.revision;
       }
       resolve(data);
-    }catch(error){reject(error);}
-    finally{clearTimeout(deadline);active.delete(job);drain();}
+    }catch(error){
+      // Bloquer la file avant que le traitement du refus ne ferme la vue.
+      if(invalidatesView(error.status))stopped=true;
+      reject(error);
+    }finally{clearTimeout(deadline);active.delete(job);drain();}
   }
   function read(path,detail=false){
     return new Promise((resolve,reject)=>{
@@ -943,7 +947,7 @@ function install(){
     main.replaceChildren();
   }
   function failed(code){
-    if(![401,403,404,409].includes(code))return false;
+    if(code!==404&&!invalidatesView(code))return false;
     hide();
     if(code===409){status.textContent='La configuration a changé. Actualisez le monitoring.';refresh.hidden=false;}
     else if(code===404){
@@ -1047,7 +1051,7 @@ function install(){
     async function fetchChart(){
       const get=line=>reader.series(spec.section,line,panel?period2.value:period.value,!!panel)
         .catch(error=>{
-          if(reader===current&&[401,403,409].includes(error.status))failed(error.status);
+          if(reader===current&&invalidatesView(error.status))failed(error.status);
           return null;
         });
       try{

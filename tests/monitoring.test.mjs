@@ -228,7 +228,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   });
   const calls=[];
   t.mock.timers.enable({apis:['setTimeout']});
-  let locked=false,enabled=false,conflict=false,revision='a'.repeat(43);
+  let locked=false,enabled=false,refusal=0,revision='a'.repeat(43);
   const deadlines={};
   const live={cpu:{busy:0,core0:50,core1:40},ram:{percent:42},storage:{home:15},raid:{synced:1},network:{rx_bytes:0},docker:{running:1,total:3}};
   globalThis.fetch=async (url,options)=>{
@@ -253,7 +253,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
     if(url.endsWith('cpu/busy/7d'))return {status:200,json:async()=>({from:0,to:604800,points:[
       [0,3600,15,10,20,60],[3600,3600,40,30,50,60],raw(10800,75)
     ]})};
-    const status=locked?401:conflict&&metric?409:section==='raid'&&!enabled?404:200;
+    const status=locked?401:refusal&&metric?refusal:section==='raid'&&!enabled?404:200;
     return {status,json:async()=>metric?{from:0,to:300,points}:
       {values:live[section],revision:section==='cpu'?revision:undefined,at:section==='raid'&&!Object.keys(live.raid).length?190:200,now:200,expires:deadlines[section]??300,theme:'sombre',reste_ms:60000,raid_declare:enabled,docker:enabled,
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
@@ -500,14 +500,19 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert(dom['detail-period'].hidden);
   dom.close.onclick();
   await route('cpu');
-  conflict=true;
-  await dom.period.onchange();await tick();
-  assert.equal(dom.monitor.hidden,true);
-  assert.equal(rows.children.length,0);
-  assert.equal(dom.filter.value,'');
-  assert.match(dom.status.textContent,/configuration/i);
-  assert.doesNotMatch(dom.status.textContent,/Session terminée/);
-  conflict=false;
+  for(const status of [409,401,403]){
+    refusal=status;
+    const beforeRefusal=calls.length;
+    await dom.period.onchange();await tick();
+    const rejected=calls.slice(beforeRefusal).filter(([url])=>url.endsWith('/60d'));
+    assert.equal(rejected.length,2,'Aucune courbe supplémentaire ne part après le premier '+status);
+    assert.equal(dom.monitor.hidden,true);
+    assert.equal(rows.children.length,0);
+    assert.equal(dom.filter.value,'');
+    assert.match(dom.status.textContent,status===409?/configuration/i:/Session terminée/);
+    if(status===409)assert.doesNotMatch(dom.status.textContent,/Session terminée/);
+  }
+  refusal=0;
   revision='';
   const missing=calls.length;
   await dom.refresh.onclick();await tick();
