@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {toneAt,curveStops,domain,bar,colors,percentage,duration,hourMinute,indicators,facts} from '../site/portal/components.js';
+import {activityMap,toneAt,curveStops,domain,bar,colors,percentage,duration,hourMinute,indicators,facts} from '../site/portal/components.js';
 import {detailView as nasDetail} from '../site/modules/dsm/widget.js';
 import {detailView as raidDetail} from '../site/modules/raid/widget.js';
 import {megabits,missedCalls} from '../site/modules/freebox-delta/widget.js';
@@ -165,4 +165,27 @@ test('les cellules, la période et les faits restent paginables indépendamment'
   assert.deepEqual(list.children[1].children.map(el=>el.textContent),['4 dernières heures','Relevé ancien']);
   assert.deepEqual(list.children.slice(2).map(el=>el.children[1].textContent),[0,'Indisponible','Sain']);
   assert.deepEqual(list.children.slice(2).map(el=>el.children[1].dataset.tone),['good','unknown','unknown']);
+});
+
+test('Tautulli parcourt la même journée de semaine malgré les cases vides',()=>{
+  let focus;
+  const buttons=[];
+  const element=(_,tag)=>{
+    const node={style:{},dataset:{},setAttribute(){},append(){},focus(){focus=node.dataset.date;node.onfocus()}};
+    if(tag==='button')buttons.push(node);
+    return node;
+  };
+  const history={'2026-06-30':2,'2026-07-01':3,'2026-07-07':0,'2026-07-21':1,'2026-07-22':4};
+  activityMap({element,history,date:new Date('2026-12-31T12:00:00Z'),content:{querySelector(){return null}},formatCount:String});
+  const cells=Object.fromEntries(buttons.map(b=>[b.dataset.date,b]));
+  assert.deepEqual(Object.keys(cells),Object.keys(history));
+  cells['2026-06-30'].focus();
+  for(const [key,expected] of [
+    ['ArrowRight','2026-07-07'],['ArrowRight','2026-07-21'],['ArrowRight','2026-07-21'],
+    ['ArrowLeft','2026-07-07'],['ArrowUp','2026-07-01'],['ArrowDown','2026-07-07']
+  ]){
+    cells[focus].onkeydown({key,preventDefault(){}});
+    assert.equal(focus,expected,key);
+    assert.deepEqual(Object.keys(cells).filter(d=>cells[d].tabIndex===0),[expected]);
+  }
 });

@@ -242,7 +242,11 @@ export function activityMap({list,element,content,history,date,formatCount}) {
         continue;
       }
       const t=first+i*day,key=iso(t),n=history[key];
-      if(n==null) {element(grid,'span').className='watch-empty';continue}
+      if(n==null) {
+        days.push(null);
+        element(grid,'span').className='watch-empty';
+        continue;
+      }
       const cell=element(grid,'button');
       cell.dataset.date=key;
       cell.dataset.level=n?Math.ceil(4*Math.sqrt(n/peak)):0;
@@ -255,7 +259,10 @@ export function activityMap({list,element,content,history,date,formatCount}) {
         const step={ArrowLeft:-7,ArrowRight:7,ArrowUp:-1,ArrowDown:1}[e.key];
         if(!step) return;
         e.preventDefault();
-        days[position+step]?.focus({preventScroll:true});
+        // Un pas horizontal reste sur le même jour de la semaine.
+        let next=position+step;
+        while(days[next]===null) next+=step;
+        days[next]?.focus({preventScroll:true});
       };
       cell.onfocus=cell.onclick=()=>{activate(cell);detail.textContent=label};
       cell.onmouseenter=()=>{detail.textContent=label};
@@ -264,7 +271,8 @@ export function activityMap({list,element,content,history,date,formatCount}) {
   }
   const bottom=element(box,'div');
   bottom.className='watch-summary';
-  if(!days.length) {
+  const target=(selected&&days.find(b=>b?.dataset.date===selected))||days.findLast(Boolean);
+  if(!target) {
     element(bottom,'span','Historique indisponible');
     if(selected) queueMicrotask(()=>content.focus({preventScroll:true}));
     return;
@@ -274,9 +282,6 @@ export function activityMap({list,element,content,history,date,formatCount}) {
   const scale=element(bottom,'span','Moins');
   for(let n=0;n<5;n++) element(scale,'i').dataset.level=n;
   scale.append('Plus');
-  const target=days.find(b=>b.dataset.date===selected)||days.at(-1);
-  if(target) {
-    activate(target);
-    if(selected) queueMicrotask(()=>target.focus({preventScroll:true}));
-  }
+  activate(target);
+  if(selected) queueMicrotask(()=>target.focus({preventScroll:true}));
 }
