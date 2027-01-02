@@ -55,7 +55,10 @@ fn unknown_time_zone_must_not_silently_render_as_utc() {
 #[test]
 fn partial_install_does_not_activate_missing_sources() {
     let dir = install(&[
-        ("PORTAL_MODULES", "clock,github,cpu,plex,bookorbit"),
+        (
+            "PORTAL_MODULES",
+            "clock,github,cpu,ram,storage,raid,plex,bookorbit",
+        ),
         ("NEXT_LINK_GITHUB", "https://example.org/"),
         ("NEXT_LINK_PLEX", "https://example.org/?private-example"),
         ("NEXT_LINK_BOOKORBIT", "https://example.org/reader"),
@@ -66,7 +69,15 @@ fn partial_install_does_not_activate_missing_sources() {
     let folder = dir.path().join("modules");
     assert!(folder.join("github/github.svg").is_file());
     assert!(!folder.join("plex").exists());
-    assert!(!folder.join("cpu").exists());
+    let catalog = fs::read_to_string(dir.path().join("portal/modules.txt")).unwrap();
+    for native in ["cpu", "ram", "storage", "raid"] {
+        assert!(!folder.join(native).exists(), "{native}");
+        assert!(
+            !catalog
+                .lines()
+                .any(|line| line.starts_with(&format!("{native} ")))
+        );
+    }
     assert!(folder.join("bookorbit/widget.js").is_file());
     assert!(folder.join("additions/widget.js").is_file());
     assert!(!dir.path().join("nouveautes.json").exists());

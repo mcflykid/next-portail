@@ -189,6 +189,11 @@ pub fn configure(ctx: &Context, id: &str, spec: &mut Value) -> Result<()> {
     {
         return Err("disabled");
     }
+    // Le mode réseau autonome n’assemble ni AppData ni la Sonde. Une liste
+    // de prérequis vide dans ces manifestes ne fournit donc aucune source.
+    if matches!(id, "cpu" | "ram" | "storage" | "raid") {
+        return Err("unconfigured");
+    }
     let suffix = id.to_ascii_uppercase().replace('-', "_");
     if spec["url"].is_string() {
         let key = format!("NEXT_LINK_{suffix}");
