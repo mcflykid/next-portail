@@ -150,6 +150,28 @@ fn cpu_spike_and_sustained_load_use_distinct_evidence_and_custom_thresholds() {
 }
 
 #[test]
+fn host_volume_alert_cannot_outlive_the_probe_sample() {
+    let mut s = config(&["storage"]);
+    s.collectes.insert("storage".into(), 300);
+    let mut frame = fresh("storage", "storage", 1000);
+    frame["timestamp"] = json!(1089);
+    frame["storage"] = json!({"data":{"total":100,"used":98,"free":2,"percent":98}});
+    s.volumes.insert("data".into(), "Data".into());
+    let last = build(&frame, &s, &Value::Null);
+    assert_eq!(last["report"]["validUntil"], 1090);
+    assert!(last["report"].to_string().contains("Data"));
+    frame["timestamp"] = json!(1090);
+    let expired = build(&frame, &s, &last);
+    assert_eq!(expired["report"]["level"], "unknown");
+    assert!(!expired["report"].to_string().contains("98 %"));
+    assert_eq!(expired["events"], json!([]));
+    assert_eq!(readings::lifetime(&s, "storage"), 361);
+    s.volumes.clear();
+    assert_eq!(readings::valid_for(&s, "storage", 361), 361);
+    assert_eq!(readings::valid_for(&s, "dsm", 361), 361);
+}
+
+#[test]
 fn ram_and_space_comparisons_require_actual_samples() {
     let now = 2_000_000;
     let s = config(&["ram", "storage"]);

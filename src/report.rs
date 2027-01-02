@@ -534,7 +534,8 @@ pub(crate) fn update(
         if row.level != Unknown
             && let Some(at) = row.at
         {
-            until = until.min(at.saturating_add(row.lifetime(settings)));
+            let valid = readings::valid_for(settings, row.module, row.lifetime(settings));
+            until = until.min(at.saturating_add(valid));
         }
         if public["status"][row.module]["state"] == "unconfigured" {
             continue;

@@ -41,6 +41,16 @@ pub(super) fn lifetime(settings: &Settings, id: &str) -> i64 {
     u64::from(configured).clamp(minimum, 1800) as i64 + 61
 }
 
+// L’intervalle entre deux collectes permises n’allonge pas la validité
+// des valeurs d’un témoin relevé par la Sonde.
+pub(super) fn valid_for(settings: &Settings, id: &str, interval: i64) -> i64 {
+    if id == "storage" && !settings.volumes.is_empty() {
+        interval.min(crate::smart_wire::HOST_AGE)
+    } else {
+        interval
+    }
+}
+
 pub(super) fn enabled(public: &Value, s: &Settings, id: &str) -> bool {
     public["status"][id].is_object() && s.modules.iter().any(|m| m.id == id)
 }
@@ -81,9 +91,8 @@ pub(super) fn collect(p: &Value, s: &Settings, now: i64) -> Vec<Reading> {
             continue;
         }
         let status = &p["status"][id];
-        let Some(at) =
-            stamp(p, id, key).filter(|t| *t > 0 && *t <= now && now - *t < lifetime(s, id))
-        else {
+        let valid = valid_for(s, id, lifetime(s, id));
+        let Some(at) = stamp(p, id, key).filter(|t| *t > 0 && *t <= now && now - *t < valid) else {
             rows.push(missing(id, title, status, now));
             continue;
         };

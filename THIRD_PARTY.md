@@ -149,16 +149,16 @@ La [bibliothèque standard, les objets de liaison et musl](licenses/rust/rust-ru
 
 La [notice Alpine](licenses/alpine-3.24.4-NOTICE.txt) couvre les 32 [paquets](https://pkgs.alpinelinux.org/) de la base finale et deux bibliothèques nécessaires à la construction de BusyBox. Les deux architectures utilisent les mêmes versions. Pour obtenir les sources, les [recettes Alpine](https://github.com/alpinelinux/aports), les correctifs et les réglages de compilation, y compris ceux de [BusyBox](https://busybox.net/license.html), télécharger l’archive de la version qui correspond à l’image.
 
-Les deux archives de la version 0.5.48 doivent être jointes à sa préversion publique. Les sources du Portail conservent la même empreinte que pour la 0.4.0. Pour Next Sonde, conserver également le complément décrit plus bas.
+Les deux archives de la version 0.5.49 doivent être jointes à sa préversion publique. Les sources du Portail conservent la même empreinte que pour la 0.4.0. Pour Next Sonde, conserver également le complément décrit plus bas.
 
-- [Sources Alpine 3.24.4 pour Next Portail 0.5.48](https://github.com/mcflykid/next-portail/releases/download/v0.5.48/alpine-3.24.4-sources.tar) · 82 585 600 octets, pour Linux amd64 et arm64.
+- [Sources Alpine 3.24.4 pour Next Portail 0.5.49](https://github.com/mcflykid/next-portail/releases/download/v0.5.49/alpine-3.24.4-sources.tar) · 82 585 600 octets, pour Linux amd64 et arm64.
 - SHA-256 `36b766d8b177c258fb621fe93cf2f6eddfdccdd82ff4adb751f2d0b57b40fdd3`.
 
 Le [kit de vérification](tools/sources/kit/USAGE.md) permet de contrôler l’archive et de reconstruire la notice sans réseau. Copier `tools/sources/kit`, `tools/sources/KIT-SHA256SUMS`, les deux notices Alpine et Caddy et l’archive dans un même répertoire privé avant de suivre les commandes du kit. Le fichier `kit/README.fr.md` est le modèle du guide placé dans l’archive. Ces outils sont réservés au contrôle de la distribution. Le portail ne les exécute jamais.
 
 ## Next Sonde
 
-Les [19 paquets APK](tools/sources/sonde/packages.tsv) sont communs aux deux architectures de la sonde. Seize sont déjà couverts par l’archive Alpine du Portail. Le [complément de sources](https://github.com/mcflykid/next-portail/releases/download/v0.5.48/alpine-3.24.4-sonde-sources.tar) de 102 512 640 octets contient les archives de smartmontools 7.5 et GCC 15.2.0, les recettes Alpine, leurs correctifs et les mentions de licence. Son empreinte SHA-256 est `4028f50b2fdada184721afe4316948019029ff019f6f011b35bb92bdf725b470`. Distribuer les deux archives ensemble avant les images.
+Les [19 paquets APK](tools/sources/sonde/packages.tsv) sont communs aux deux architectures de la sonde. Seize sont déjà couverts par l’archive Alpine du Portail. Le [complément de sources](https://github.com/mcflykid/next-portail/releases/download/v0.5.49/alpine-3.24.4-sonde-sources.tar) de 102 512 640 octets contient les archives de smartmontools 7.5 et GCC 15.2.0, les recettes Alpine, leurs correctifs et les mentions de licence. Son empreinte SHA-256 est `4028f50b2fdada184721afe4316948019029ff019f6f011b35bb92bdf725b470`. Distribuer les deux archives ensemble avant les images.
 
 La [notice de la sonde](licenses/alpine-3.24.4-sonde-NOTICE.txt) accompagne celle d’Alpine et les notices Rust sous `/usr/share/licenses/next-sonde/`. Elle précise notamment les licences de `smartmontools`, de `libgcc` et de `libstdc++`. Consulter les textes applicables, dont la [GPL, section 3](https://spdx.org/licenses/GPL-2.0-or-later.html) et l’[exception des bibliothèques d’exécution GCC](https://spdx.org/licenses/GCC-exception-3.1.html). Les versions et sommes des dépendances Rust de la sonde doivent se retrouver dans l’inventaire Cargo du Portail.
 
