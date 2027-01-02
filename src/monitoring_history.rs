@@ -323,13 +323,14 @@ impl History {
         // construire un vecteur détaillé qui serait aussitôt écarté.
         const MAX_RAW: i64 = (RAW_WINDOW + HOUR) / MIN_INTERVAL;
         if end - start > (MAX_ROWS as i64 - MAX_RAW) * HOUR {
-            // Les mesures assemblées sur la carte mémoire doivent garder la
-            // même résolution, y compris si un compteur est apparu plus tard.
+            // Les mesures combinées mais collectées indépendamment gardent
+            // une résolution commune, même après la perte d’un compteur.
             let group: &[&str] = match series {
                 "ram.used" | "ram.cache" | "ram.buffers" => {
                     &["ram.used", "ram.cache", "ram.buffers"]
                 }
                 "ram.swap_in" | "ram.swap_out" => &["ram.swap_in", "ram.swap_out"],
+                "network.rx" | "network.tx" => &["network.rx", "network.tx"],
                 _ => std::slice::from_ref(&series),
             };
             let mut size = self.0.prepare(
@@ -764,6 +765,48 @@ mod tests {
         assert_eq!(count(&history), 6);
         history.record(BASE + RETENTION + 1, &[]).unwrap();
         assert_eq!(count(&history), 0);
+    }
+
+    #[test]
+    fn one_missing_tx_sample_does_not_desynchronize_two_days_of_traffic() {
+        let history = History::open(Path::new(":memory:")).unwrap();
+        let end = BASE + RETENTION;
+        let raw = end - RAW_WINDOW;
+        // 1 392 heures + 2 705 minutes RX mais une minute TX manquante.
+        for key in ["network.rx", "network.tx", "network.rx_errors"] {
+            history
+                .0
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1391)
+                INSERT INTO hours SELECT ?1,?2+i*3600,1,1,60,60 FROM n",
+                    params![key, BASE],
+                )
+                .unwrap();
+            history
+                .0
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 175 UNION ALL SELECT i+1 FROM n WHERE i<2879)
+                INSERT INTO points SELECT ?1,?2+i*60,1 FROM n WHERE ?1='network.rx' OR i!=201",
+                    params![key, raw],
+                )
+                .unwrap();
+        }
+        let read = |key, start| history.read(key, end - 1, start, end).unwrap();
+        let rx = read("network.rx", BASE);
+        let tx = read("network.tx", BASE);
+        assert_eq!(rx.len(), 1440 - 2);
+        assert_eq!(tx.len(), rx.len());
+        let lost = 1393;
+        assert_eq!(tx[lost].at, raw + 3 * HOUR);
+        assert_eq!((rx[lost].samples, tx[lost].samples), (60, 59));
+        assert_eq!(tx[lost].minutes, Some(((1_i64 << 60) - 1) ^ (1 << 21)));
+        assert_eq!(rx[lost + 1..], tx[lost + 1..]);
+        assert_eq!(read("network.rx_errors", BASE).len(), MAX_ROWS);
+        for key in ["network.rx", "network.tx"] {
+            let day = read(key, end - 86400);
+            assert_eq!(day.len(), 1440);
+            assert_eq!(day.last().unwrap().width, 0);
+        }
     }
 
     #[test]
