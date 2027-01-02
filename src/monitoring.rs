@@ -139,8 +139,42 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
     }
 }
 
-/// Même critère de fraîcheur pour le cadran et le moteur d’incidents.
-pub(crate) fn smart_fact(disk: &Value, frame: &Value) -> Option<(bool, i64)> {
+/// Une panne est valable jusqu'au dernier échec attesté. Un succès exige
+/// tous les membres et expire avec le plus ancien de leurs relevés.
+#[derive(Default)]
+pub(crate) struct SmartSummary {
+    failure: Option<i64>,
+    oldest: Option<i64>,
+    partial: bool,
+}
+
+impl SmartSummary {
+    pub(crate) fn observe(&mut self, disk: &Value, frame: &Value) -> Option<bool> {
+        let Some((ok, at)) = smart_fact(disk, frame) else {
+            self.partial = true;
+            return None;
+        };
+        if ok {
+            self.oldest = Some(at.min(self.oldest.unwrap_or(at)));
+        } else {
+            self.failure = self.failure.max(Some(at));
+        }
+        Some(ok)
+    }
+
+    pub(crate) fn checked(&self) -> Option<i64> {
+        self.failure.or(self.oldest)
+    }
+
+    pub(crate) fn verdict(&self) -> Option<(bool, i64)> {
+        if self.failure.is_none() && self.partial {
+            return None;
+        }
+        self.checked().map(|t| (self.failure.is_none(), t))
+    }
+}
+
+fn smart_fact(disk: &Value, frame: &Value) -> Option<(bool, i64)> {
     let checked = disk["smartAt"].as_i64()?;
     let observed = frame["observed"]["raid"].as_i64()?;
     let now = frame["timestamp"].as_i64()?;

@@ -612,28 +612,18 @@ fn report_input<'a>(
         && public["stale"]["raid"].is_null()
         && let Some(disks) = frame["disks"].as_array()
     {
-        // Une autre mesure saine ne redonne pas de fraîcheur à une panne.
-        // Un retour exige en revanche la couverture de tous les membres.
-        let mut failure = None;
-        let mut oldest = None;
+        let mut summary = crate::monitoring::SmartSummary::default();
         input.to_mut()["disks"] = Value::Array(
             disks
                 .iter()
                 .filter(|d| d["state"] != "other")
                 .map(|d| {
-                    let ok = crate::monitoring::smart_fact(d, frame).map(|(ok, t)| {
-                        if ok {
-                            oldest = Some(t.min(oldest.unwrap_or(t)));
-                        } else {
-                            failure = failure.max(Some(t));
-                        }
-                        ok
-                    });
+                    let ok = summary.observe(d, frame);
                     json!({"state":d["state"],"ok":ok,"slot":d["slot"]})
                 })
                 .collect(),
         );
-        if let Some(t) = failure.or(oldest) {
+        if let Some(t) = summary.checked() {
             input.to_mut()["_smartAt"] = json!(t);
         }
     }
@@ -1610,6 +1600,48 @@ fn monitoring_smart_alert_uses_the_date_of_the_disk_that_actually_failed() {
     assert_eq!(public["raidSmart"], true);
     let facts = report_input(&ctx, &frame, &public, Value::Null);
     assert_eq!(facts["_smartAt"], 4500);
+}
+
+#[test]
+fn monitoring_smart_deadline_belongs_to_the_verdict_not_the_array() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = Context::network();
+    ctx.appdata = Some(dir.path().into());
+    ctx.active = Some(std::sync::Arc::new(["raid".to_owned()].into()));
+    let old = 5000 - crate::smart_wire::MAX_AGE + 1;
+    let mut frame = json!({"timestamp":5000,"observed":{"raid":5000},"raid":"healthy",
+        "disks":[{"slot":1,"state":"sync","ok":true,"smartAt":old,"label":"private"},
+                 {"slot":2,"state":"sync","ok":true,"smartAt":4999}]});
+    let view = |sample: &Value| crate::public::project(&ctx, sample);
+    let pass = view(&frame);
+    assert_eq!(pass["raidSmart"], true);
+    assert_eq!(pass["raidSmartUntil"], 5001);
+    assert!(pass.get("disks").is_none());
+    assert!(!pass.to_string().contains("private"));
+    frame["timestamp"] = json!(5001);
+    let stale = view(&frame);
+    assert!(stale["raidSmart"].is_null());
+    assert!(stale.get("raidSmartUntil").is_none());
+    frame["timestamp"] = json!(5000);
+    frame["raid"] = json!("unknown");
+    frame["disks"][0]["ok"] = json!(false);
+    frame["disks"][1]["ok"] = json!(false);
+    frame["disks"][1]["smartAt"] = json!(old + 2);
+    for _ in 0..2 {
+        let failure = view(&frame);
+        assert_eq!(failure["raidSmart"], false);
+        assert_eq!(failure["raidSmartUntil"], 5003);
+        assert_eq!(
+            report_input(&ctx, &frame, &failure, Value::Null)["_smartAt"],
+            old + 2
+        );
+        frame["disks"].as_array_mut().unwrap().reverse();
+    }
+    frame["disks"][0]["ok"] = Value::Null;
+    frame["disks"][1]["ok"] = json!(true);
+    let incomplete = view(&frame);
+    assert!(incomplete["raidSmart"].is_null());
+    assert!(incomplete.get("raidSmartUntil").is_none());
 }
 
 #[test]

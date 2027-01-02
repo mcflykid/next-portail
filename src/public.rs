@@ -243,20 +243,21 @@ fn volumes(ctx: &Context, frame: &Value, out: &mut Value) {
                 out["raidCount"] =
                     json!({"synced":slots().filter(|d|d["state"]=="sync").count(),"total":count});
             }
-            let mut all_ok = members().next().is_some();
+            let mut summary = crate::monitoring::SmartSummary::default();
             for disk in members() {
-                match crate::monitoring::smart_fact(disk, frame) {
-                    Some((false, _)) => {
-                        out["raidSmart"] = Value::Bool(false);
-                        all_ok = false;
-                        break;
-                    }
-                    Some((true, _)) => (),
-                    None => all_ok = false,
-                }
+                summary.observe(disk, frame);
             }
-            if all_ok {
-                out["raidSmart"] = Value::Bool(true);
+            if let Some((ok, checked)) = summary.verdict() {
+                out["raidSmart"] = Value::Bool(ok);
+                let until = checked.saturating_add(crate::smart_wire::MAX_AGE);
+                // Une seule échéance agrégée, seulement si le verdict expire
+                // avant les 90 secondes de validité de l’index public.
+                if frame["timestamp"]
+                    .as_i64()
+                    .is_some_and(|t| until < t.saturating_add(90))
+                {
+                    out["raidSmartUntil"] = json!(until);
+                }
             }
         }
         return;
