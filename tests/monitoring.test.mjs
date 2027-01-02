@@ -274,7 +274,7 @@ test('La page privée suit la section, filtre en mémoire et efface les données
        ...(section==='storage' && enabled ? {volumes:{home:'Home',data:'Images'},issues:{data:'denied'}}:{}),
        host:section==='cpu'?{state:'current',at:190,uptime:{Ok:180},sensors:{Ok:[
          {kind:'fan',channel:1,chip:2,value:{Ok:0}},{kind:'temperature',channel:1,chip:2,value:{Err:'denied'}}]}}:undefined,
-       raid:deadlines.md?'healthy':'unknown',raidUntil:deadlines.md,disks:[{slot:1,state:'sync',display:'Atlas A12 · n° 1',ok:false,smartAt:190},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
+       raid:deadlines.md?'healthy':'unknown',raidUntil:deadlines.md,disks:[{slot:1,state:'sync',display:'Atlas A12 · n° 1',ok:false,smartAt:190,smartUntil:deadlines.disk},...['standby','missing','unavailable','timeout','denied','unsupported','stale','unknown'].map(smart=>({smart,ok:null}))],containers:[{name:'unité-A',stack:'pile-locale',health:null,
          series:deadlines.docker?{cpu:{from:0,to:120,points:[raw(0,0),raw(60,19)]}}:undefined},{name:'autre',health:false}]}};
   };
   await import('../src/appdata/server/monitoring/app.js?parcours');
@@ -500,7 +500,19 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.drives.children[1].children[1].textContent,'—');
   assert.equal(memberState(),'Inconnu');
   dom.close.onclick();
+  deadlines.md=245;
+  deadlines.disk=203;
+  await dom.refresh.onclick();await tick();
+  dom.drives.children[1].onclick();
+  t.mock.timers.tick(3000);
+  assert.equal(dom.drives.children[0].children[3].textContent,'Fonctionnel');
+  assert.equal(dom.drives.children[1].children[3].textContent,'Périmé');
+  assert.equal(dom.drives.children[1].children[8].textContent,'—');
+  assert.equal(dom.drives.children[2].children[3].textContent,'En veille');
+  assert.equal(memberState(),'Synchronisé');
+  dom.close.onclick();
   delete deadlines.md;
+  delete deadlines.disk;
   // Si md est illisible, la seule date de section vient du disque en panne.
   live.raid={};
   await dom.refresh.onclick();await tick();
@@ -928,7 +940,9 @@ test('La veille invalide les aperçus privés CPU et RAID même sans changement 
     const cpu=url.endsWith('summary');
     return {status:200,json:async()=>{
       if(late)wall+=31000;
-      return {now:100,expires:cpu?110:150,reste_ms:30000,rx:0,disks:[{slot:1}]};
+      return {now:100,expires:cpu?110:150,reste_ms:30000,rx:0,raidUntil:114,disks:[
+        {slot:1,state:'sync',ok:true,smartAt:90,smartUntil:111,power:{cycles:20},temp:48},
+        {slot:2,state:'sync',ok:false,smartAt:99}]};
     }};
   };
   const views=['cpu','raid'].map(id=>{
@@ -939,12 +953,21 @@ test('La veille invalide les aperçus privés CPU et RAID même sans changement 
   });
   await tick();
   assert.equal(views[0].last.rx,0);
-  assert.equal(views[1].last.disks.length,1);
+  assert.equal(views[1].last.disks.length,2);
+  assert.equal(views[1].last.disks[0].ok,true);
   wall+=12000;
   window.dispatchEvent(new Event('focus'));
   assert.equal(views[0].last,null);
-  assert.equal(views[1].last.disks.length,1);
-  wall+=19000;
+  const [first,other]=views[1].last.disks;
+  assert.equal(first.smart,'stale');
+  assert.equal(first.state,'sync');
+  for(const key of ['ok','power','temp','smartAt'])assert.ok(first[key]==null);
+  assert.equal(other.ok,false);
+  wall+=2000;
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(views[1].last.disks[1].state,'unknown');
+  assert.equal(views[1].last.disks[1].ok,false);
+  wall+=17000;
   document.dispatchEvent(new Event('pointerdown'));
   assert.equal(views[1].last,null);
   assert.equal(calls,2);

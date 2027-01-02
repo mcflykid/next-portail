@@ -391,7 +391,11 @@ fn data(
                         }
                     } else if let Some(at) = disk["smartAt"].as_i64() {
                         last_smart = last_smart.max(Some(at));
-                        expires = expires.min(at.saturating_add(crate::smart_wire::MAX_AGE));
+                        // L'échéance d'un disque n'invalide ni les autres ni l'état md.
+                        let until = at.saturating_add(crate::smart_wire::MAX_AGE);
+                        if until < expires {
+                            disk["smartUntil"] = json!(until);
+                        }
                     }
                 }
             }
@@ -1014,6 +1018,25 @@ mod tests {
         assert_eq!(v["disks"][0]["state"], "unknown");
         assert!(v["disks"][0].get("display").is_none());
         assert_eq!(read("storage", 145)["values"], json!({"home":32}));
+        // Une seule mesure ancienne ne doit pas faire expirer la grappe et les autres disques.
+        let now = 3000;
+        ctx.cache.put(
+            "monitoring.live.volumes",
+            json!({"at":now,"expires":now+90,"raid":"healthy",
+            "storage_at":now,"values":{"raid.synced":2},"disks":[
+            {"state":"sync","slot":1,"ok":true,"smartAt":now-crate::smart_wire::MAX_AGE+2},
+            {"state":"sync","slot":2,"ok":false,"smartAt":now}]}),
+            90,
+            None,
+        );
+        let v = read("raid", now);
+        assert_eq!(v["expires"], now + 90);
+        assert_eq!(v["disks"][0]["smartUntil"], now + 2);
+        assert_eq!(v["raidUntil"], now + 45);
+        let v = read("raid", now + 2);
+        assert_eq!(v["raid"], "healthy");
+        assert!(v["disks"][0]["ok"].is_null());
+        assert_eq!(v["disks"][1]["ok"], false);
     }
 
     #[test]

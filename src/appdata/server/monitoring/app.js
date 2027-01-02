@@ -1167,15 +1167,26 @@ function install(){
       if(!anchors.has('storage'))anchors.set('storage',anchors.get('raid')||main);
       if(views.raid||diskView.disks?.length){
         const redrawDrives=table(false,diskView,showRow);
-        if(diskView.raidUntil<diskView.expires)deadline(diskView,diskView.raidUntil,()=>{
+        const disks=diskView.disks||[];
+        const dates=new Set([diskView.raidUntil,...disks.map(d=>d.smartUntil)]);
+        for(const at of dates)if(at<diskView.expires)deadline(diskView,at,()=>{
           if(byId('inventory').hidden)return;
-          diskView.raid='unknown';
-          diskView.values={};
-          delete diskView.array;
-          for(const disk of diskView.disks||[]){
-            disk.state='unknown';
-            delete disk.display;
-            if(!disk.smartAt)delete disk.size;
+          const md=diskView.raidUntil===at;
+          if(md){
+            diskView.raid='unknown';
+            diskView.values={};
+            delete diskView.array;
+          }
+          for(const disk of disks){
+            if(md){
+              disk.state='unknown';
+              delete disk.display;
+              if(!disk.smartAt)delete disk.size;
+            }
+            if(disk.smartUntil===at){
+              disk.smart='stale';
+              for(const key of ['ok','power','temp','size','smartAt'])delete disk[key];
+            }
           }
           redrawDrives(drawer);
           if(drawer?.docker===false){

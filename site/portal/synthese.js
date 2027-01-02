@@ -110,16 +110,49 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
   if(!state){
     state={stamp:undefined,value:null};
     views.set(signal,state);
-    const expire=()=>{
-      if(!state.value)return;
+    // Une seule minuterie par fenêtre. L'échéance du bail de session
+    // et celle de chaque disque sont aussi contrôlées au retour de veille.
+    const recheck=(notify=true)=>{
+      if(!state.value || (state.next && restePrive(state.next,state.start)>0))return;
       clearTimeout(state.expiry);
-      state.value=null;
-      if(!signal.aborted && !state.hidden)detail(id);
+      const left=restePrive(state.limit,state.start);
+      let changed=!left;
+      if(!left)state.value=null;
+      else{
+        const {disks,now,raidUntil}=state.value;
+        state.next=state.limit;
+        const due=until=>{
+          if(until===undefined)return false;
+          const dt=(until-now)*1000;
+          if(!restePrive(dt,state.start))return true;
+          state.next=Math.min(state.next,dt);
+          return false;
+        };
+        const md=due(raidUntil);
+        if(md){
+          state.value.raid='unknown';
+          state.value.values={};
+          delete state.value.array;
+          delete state.value.raidUntil;
+          changed=true;
+        }
+        for(const disk of disks||[]){
+          if(md){
+            disk.state='unknown';
+            delete disk.display;
+            if(!disk.smartAt)delete disk.size;
+          }
+          if(!due(disk.smartUntil))continue;
+          disk.smart='stale';
+          for(const key of ['ok','power','temp','size','smartAt','smartUntil'])delete disk[key];
+          changed=true;
+        }
+        state.expiry=setTimeout(()=>{state.next=0;recheck();},restePrive(state.next,state.start));
+      }
+      if(changed && notify && !signal.aborted && !state.hidden)detail(id);
     };
-    aLaReprise(signal,()=>{
-      if(state.value&&!restePrive(state.limit,state.start))expire();
-    });
-    state.expire=expire;
+    aLaReprise(signal,recheck);
+    state.check=recheck;
     const clear=()=>{
       clearTimeout(state.expiry);
       state.request?.abort();
@@ -151,7 +184,7 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
   const key=id==='cpu'?'system':'raid';
   if(state.hidden || state.denied || data.offline || data.stale?.[key])return null;
   const stamp=data.observed?.[key]??null;
-  if(state.value&&!restePrive(state.limit,state.start))state.value=null;
+  state.check(false);
   if(state.stamp===stamp || state.request)return state.value;
   state.stamp=stamp;
   const request=state.request=new AbortController();
@@ -175,8 +208,8 @@ export function privateSnapshot({id,signal,detail,data,panel}) {
       state.value=result;
       state.limit=limit;
       state.start=start;
-      clearTimeout(state.expiry);
-      state.expiry=setTimeout(state.expire,left);
+      state.next=0;
+      state.check(false);
     } catch { if(state.request===request)state.value=null; }
     finally {
       clearTimeout(deadline);
