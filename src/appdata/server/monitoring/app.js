@@ -369,18 +369,14 @@ function renderPlot(plot,spec,series,position,legend){
   const tip=el('output',plot);tip.hidden=true;tip.setAttribute('aria-hidden','true');
   // La molette arrive sur le graphique. Seule une longue liste sous pointeur
   // précis peut la retenir, et seulement tant que la liste défile réellement.
-  const dense=lines.filter(line=>!line.dim).length>15;
+  const active=lines.filter(line=>!line.dim);
+  const dense=active.length>15;
   if(dense)plot.onwheel=event=>{
     if(tip.hidden||event.ctrlKey||Math.abs(event.deltaX)>=Math.abs(event.deltaY))return;
     const rows=tip.children[1],before=rows.scrollTop;
     rows.scrollTop+=event.deltaY*(event.deltaMode===1?16:1);
     if(rows.scrollTop!==before)event.preventDefault();
   };
-  plot.tabIndex=0;
-  plot.setAttribute('role','slider');
-  plot.setAttribute('aria-label',spec.title);
-  plot.setAttribute('aria-valuemin','0');
-  plot.setAttribute('aria-valuemax',String(times.length-1));
   let index=Math.min(position.index??times.length-1,times.length-1),guide,locate,box;
   function show(next,visible=true){
     next=Math.max(0,Math.min(next,times.length-1));
@@ -430,24 +426,34 @@ function renderPlot(plot,spec,series,position,legend){
     tip.hidden=!visible;
   }
   const hideTip=()=>show(index,false);
-  plot.onfocus=()=>show(index);
-  plot.onblur=hideTip;
-  plot.onkeydown=event=>{
-    const jump={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index+1,ArrowDown:index-1,
-      PageUp:index+10,PageDown:index-10,Home:0,End:times.length-1};
-    if(Object.hasOwn(jump,event.key)){event.preventDefault();show(jump[event.key]);}
-    else if(event.key==='Escape'&&!tip.hidden){event.preventDefault();hideTip();}
-  };
   function point(event){
     const time=box(event.clientX-plot.getBoundingClientRect().left);
     let lo=0,hi=times.length-1;
     while(lo<hi){const m=(lo+hi)>>1;if(times[m]<time)lo=m+1;else hi=m;}
     show(lo>0&&time-times[lo-1]<times[lo]-time?lo-1:lo);
   }
-  plot.onpointerdown=point;
-  plot.onpointermove=event=>{if(event.pointerType!=='touch'||event.buttons)point(event);};
-  plot.onpointerleave=event=>{if(event.pointerType!=='touch')hideTip();};
-  plot.onpointercancel=hideTip;
+  if(active.length){
+    plot.tabIndex=0;
+    plot.setAttribute('role','slider');
+    plot.setAttribute('aria-label',spec.title);
+    plot.setAttribute('aria-valuemin','0');
+    plot.setAttribute('aria-valuemax',String(times.length-1));
+    plot.onfocus=()=>show(index);
+    plot.onblur=hideTip;
+    plot.onkeydown=event=>{
+      const jump={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index+1,ArrowDown:index-1,
+        PageUp:index+10,PageDown:index-10,Home:0,End:times.length-1};
+      if(Object.hasOwn(jump,event.key)){event.preventDefault();show(jump[event.key]);}
+      else if(event.key==='Escape'&&!tip.hidden){event.preventDefault();hideTip();}
+    };
+    plot.onpointerdown=point;
+    plot.onpointermove=event=>{if(event.pointerType!=='touch'||event.buttons)point(event);};
+    plot.onpointerleave=event=>{if(event.pointerType!=='touch')hideTip();};
+    plot.onpointercancel=hideTip;
+  }else{
+    plot.setAttribute('role','img');
+    plot.setAttribute('aria-label',spec.title+' · Aucun résultat.');
+  }
   let minimum=Infinity,maximum=-Infinity;
   for(const rows of groups)for(const p of rows){
     minimum=Math.min(minimum,p[2]);
@@ -460,7 +466,7 @@ function renderPlot(plot,spec,series,position,legend){
     const width=Math.max(160,Math.floor(plot.getBoundingClientRect().width));
     if(width===previous)return;
     previous=width;
-    drawLegend(legend,lines.filter(c=>!c.dim),width);
+    drawLegend(legend,active,width);
     geometry.replaceChildren();
     const available=plot.getBoundingClientRect().height||224;
     const height=Math.max(108,Math.floor(available-29-(legend?.getBoundingClientRect().height||0)));
@@ -501,11 +507,12 @@ function renderPlot(plot,spec,series,position,legend){
           areas.push(path+'L'+base+'Z');
         }
       }
-      if(areas.length)svg(chart,'path',{class:'area',fill:color,'fill-opacity':dim ? .04 : opacity,d:areas.join(' ')});
+      if(areas.length)svg(chart,'path',{class:'area',fill:color,'fill-opacity':dim ? .05 : opacity,d:areas.join(' ')});
       if(line.length)svg(chart,'path',{class:'line',stroke:color,opacity:dim ? .1 : 1,
         'stroke-width':spec.line?1.5:1,d:line.join(' ')});
       if(isolated.length)svg(chart,'path',{class:'point',stroke:color,opacity:dim ? .1 : 1,d:isolated.join(' ')});
     });
+    if(!active.length)return;
     guide=svg(chart,'path',{class:'guide',d:''});
     guide.dataset.bottom=String(height);
     locate=t=>[X(t),width];
@@ -947,9 +954,11 @@ function install(){
       const match=(name,stack)=>(!stacks.size||stacks.has(stack))&&(!terms.length||terms.some(q=>name.toLocaleLowerCase('fr').includes(q)));
       const lines=[],history=[];
       const pos={};
+      // Une recherche vide de résultats conserve les repères du graphique.
+      const narrow=spec.filter==='docker'&&spec.lines.some(c=>match(c.label,c.stack));
       spec.lines.forEach((c,i)=>{
         const dim=!match(c.label,c.stack);
-        if(dim&&spec.filter==='docker')return;
+        if(dim&&narrow)return;
         if(!responses[i])return;
         lines.push({...c,dim});
         history.push(responses[i]);
@@ -960,8 +969,7 @@ function install(){
       for(const field of ['label','valuenow','valuemax','valuemin','valuetext'])plot.removeAttribute('aria-'+field);
       plot.onfocus=plot.onblur=plot.onkeydown=plot.onpointermove=plot.onpointerdown=plot.onpointerleave=plot.onpointercancel=plot.onwheel=null;
       note.textContent='';
-      if(spec.items&&spec.items.length&&!spec.items.some(c=>match(c.name||'',c.stack)))note.textContent='Aucun résultat.';
-      else if(spec.filter==='sensor'&&lines.length&&lines.every(c=>c.dim))note.textContent='Aucun capteur correspondant.';
+      if(!lines.length&&spec.items?.length&&!spec.items.some(c=>match(c.name||'',c.stack)))note.textContent='Aucun résultat.';
       else if(spec.stack&&lines.length<spec.lines.length&&spec.filter!=='docker')note.textContent='Historique incomplet.';
       else if(history.length){
         const paint=renderPlot(plot,{...spec,lines},history,pos,legend);
