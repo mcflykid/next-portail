@@ -1,6 +1,6 @@
 // Réglages privés du lot de raccord. Les cartes restent gérées par le cœur.
 import {appliquerPositions} from './grille.js';
-import {surDeconnexion} from './cache.js';
+import {aLaReprise,debutPrive,restePrive,surDeconnexion} from './cache.js';
 import {deverrouiller,valide} from './placement.js';
 import {circuit} from './circuit.js';
 import {node,action,title as sectionTitle} from './components.js';
@@ -104,9 +104,7 @@ export function detailView({list, signal, panel, content, paginate}) {
     generation++;
     login('Session terminée dans une autre fenêtre.');
   });
-  const checkPrivate = () => checkAge?.();
-  document.addEventListener('visibilitychange',checkPrivate,{signal});
-  window.addEventListener('pageshow',checkPrivate,{signal});
+  aLaReprise(signal,()=>checkAge?.());
 
   function clear(message = '') {
     clearTimeout(expiry);
@@ -224,10 +222,11 @@ export function detailView({list, signal, panel, content, paginate}) {
       const reste=delai(reste_ms,debut);
       if(!reste) return mask();
       const duree=limite(reste);
-      const edition=surDeconnexion(duree.signal,duree.stop);
+      surDeconnexion(duree.signal,duree.stop);
+      aLaReprise(duree.signal,()=>{if(!delai(reste_ms,debut))duree.stop()});
       const session={positions,libres,revision,csrf,signal:duree.signal,fin(){
-        edition?.close();
         duree.fin();
+        duree.stop();
       }};
       if(!deverrouiller(session,enregistrer,view.closest('dialog'))) {
         session.fin();
@@ -368,6 +367,8 @@ export function detailView({list, signal, panel, content, paginate}) {
     form.onchange = updateSave;
     form.onsubmit = event => {
       event.preventDefault();
+      if(body.children[0]!==form)return;
+      if(!delai(reste_ms,debut))return mask();
       const patch = changes();
       if (!patch) return updateSave();
       if (!busy && !save.disabled) request('PATCH','',JSON.stringify(patch),csrf,
@@ -391,7 +392,7 @@ export function detailView({list, signal, panel, content, paginate}) {
     if (payload) headers['Content-Type'] = 'application/json';
     if (csrf) headers['X-CSRF-Token'] = csrf;
     let result, data;
-    const debut={mur:Date.now(),mono:performance.now()};
+    const debut=debutPrive();
     const attente=limite(10000,signal);
     const depart=generation;
     try {
@@ -448,8 +449,7 @@ export function detailView({list, signal, panel, content, paginate}) {
 }
 
 export function delai(duree,debut) {
-  const age=Math.max(0,Date.now()-debut.mur,performance.now()-debut.mono);
-  return Math.max(0,Math.floor(duree-age));
+  return restePrive(duree,debut);
 }
 
 // undefined tant que l'ordre public n'a pas été chargé. Une démo statique

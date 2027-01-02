@@ -26,7 +26,7 @@ export function restePrive(duree,debut) {
 }
 export function aLaReprise(signal,verifier) {
   for(const name of ['focus','pageshow'])window.addEventListener(name,verifier,{signal});
-  for(const name of ['pointerdown','keydown','visibilitychange'])document.addEventListener(name,verifier,{signal,capture:true});
+  for(const name of ['pointerdown','keydown','click','visibilitychange'])document.addEventListener(name,verifier,{signal,capture:true});
 }
 
 // Une autre fenêtre peut seulement demander le masquage. Aucun contenu de

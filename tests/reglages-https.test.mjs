@@ -257,6 +257,28 @@ test('les pages réutilisent les mêmes champs et disparaissent à la déconnexi
   assert(!list.all().includes(rows));
 });
 
+for(const event of ['focus','pointerdown','keydown','click','submit']){
+  test('Le formulaire privé périmé est masqué sans envoi à la reprise par '+event,async t=>{
+    const data={...session,reste_ms:3000,seuils_alertes:[{mesure:'cpu',avertissement:75,critique:95}]};
+    const {list,calls,find,submit}=await fixture(t,'https:',data,data);
+    const field=list.all().find(n=>n.name==='cpu-critique');
+    field.value='96';
+    const old=find('form');
+    old.oninput();
+    t.mock.timers.setTime(Date.now()+3200);
+    if(event==='submit')await submit();
+    else (event==='focus'?window:document).dispatchEvent(new Event(event));
+    assert(!find('form'));
+    old.onsubmit(new Event('submit',{cancelable:true}));
+    assert.deepEqual(calls.map(c=>c.method),['GET']);
+    list.all().find(n=>n.textContent==='Vérifier la session').onclick();
+    await settle();
+    assert.equal(find('form'),old);
+    assert.equal(field.value,'96');
+    assert.deepEqual(calls.map(c=>c.method),['GET','GET']);
+  });
+}
+
 test('La durée privée masque les réglages sans perdre le brouillon de la même session',async t=>{
   const data={...session,reste_ms:3000,seuils_alertes:[{mesure:'cpu',avertissement:75,critique:95}]};
   const {list,pages,calls,find,submit}=await fixture(t,'https:',data,data,data,401);
