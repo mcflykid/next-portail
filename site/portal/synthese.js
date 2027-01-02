@@ -1,12 +1,42 @@
 // Les cadrans et les fenêtres lisent la même projection. Un détail privé ne
 // survit ni au dialogue ni à sa session et n'est jamais recopié dans l'index.
 import {bar,colors,duration,node} from './components.js';
-import {current} from './complications.js';
+import {current,hostAge} from './complications.js';
 import {aLaReprise,debutPrive,restePrive,surDeconnexion} from './cache.js';
 
 const decimal=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 const measured=(v,limit)=>Number.isFinite(v) && v>=0 && v<=limit;
 const toneOf=(value,tone)=>value!=null && Object.hasOwn(colors,tone)?tone:'unknown';
+// Un relevé peut périmer entre deux lectures de l’index. Un seul réveil
+// suffit pour les tuiles et les fenêtres partageant ces mêmes mesures.
+export function watchHost(data,now,update) {
+  const deadlines=new Map();
+  const start=now();
+  function add(id,seconds){
+    const until=seconds*1000;
+    if(!Number.isSafeInteger(seconds) || until<=start || until-start>hostAge*1000)return false;
+    deadlines.set(id,until);
+    return true;
+  }
+  add('cpu',data.system?.tempUntil);
+  if(data.storage?.names)add('storage',data.observed?.storage+hostAge);
+  if(typeof data.raidSmart==='boolean' && Object.hasOwn(data,'raidSmartUntil') &&
+     !add('raid',data.raidSmartUntil))data.raidSmart=null;
+  let timer;
+  function refresh(at=now()){
+    const expired=new Set();
+    for(const [id,until] of deadlines){
+      if(until>at)continue;
+      expired.add(id);
+      deadlines.delete(id);
+    }
+    if(deadlines.size)timer=setTimeout(refresh,Math.ceil(Math.min(...deadlines.values())-at));
+    if(expired.size)update(expired);
+  }
+  if(deadlines.size)refresh(start);
+  return ()=>clearTimeout(timer);
+}
+
 export function gauges(data,now) {
   const x=data.system??{};
   const last=x.temperatures?.at(-1);

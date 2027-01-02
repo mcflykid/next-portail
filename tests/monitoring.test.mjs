@@ -694,7 +694,33 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   }
 });
 
-import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes} from '../site/portal/synthese.js';
+import {arrayStatus,gauges,privateSnapshot,rotation,size,trend,volumes,watchHost} from '../site/portal/synthese.js';
+
+test('Une seule échéance rafraîchit les capteurs déjà affichés et respecte le prochain index',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1_000_500});
+  const data={system:{tempUntil:1002},observed:{storage:913},storage:{names:{root:'Système'}},
+    raidSmart:false,raidSmartUntil:1002};
+  const calls=[];
+  const update=ids=>calls.push([...ids].sort());
+  const stop=watchHost(data,Date.now,update);
+  t.mock.timers.tick(1499);
+  assert.deepEqual(calls,[]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls,[['cpu','raid']]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls,[['cpu','raid'],['storage']]);
+  stop();
+  const cancel=watchHost({system:{tempUntil:1004}},Date.now,update);
+  cancel();
+  const saved={raidSmart:true,raidSmartUntil:1094};
+  watchHost(saved,Date.now,update);
+  assert.equal(saved.raidSmart,null,'Un délai SMART hors contrat est rejeté');
+  const legacy={raidSmart:true,storage:{root:{}},observed:{storage:1002}};
+  watchHost(legacy,Date.now,update);
+  t.mock.timers.tick(95000);
+  assert.equal(legacy.raidSmart,true);
+  assert.equal(calls.length,2,'Ni le délai annulé, ni les anciens formats ne provoquent de rappel');
+});
 
 test('La température de la Sonde cesse de qualifier le CPU dès son échéance propre',t=>{
   t.after(()=>delete globalThis.document);

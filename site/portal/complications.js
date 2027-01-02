@@ -155,12 +155,13 @@ const sources = {
   seerr:'requests', releases:'releases', alerts:'alerts'
 };
 
+export const hostAge=90;
 // Un volume absent ne doit pas masquer la défaillance d'un autre volume.
 export function current(data,id,now) {
   const key=sources[id]??id;
   const seconds=Math.floor(now/1000);
   return !freshness(data,id,key,seconds,undefined,true) &&
-    !(id==='storage' && data.storage?.names && seconds-data.observed[key]>=90);
+    !(id==='storage' && data.storage?.names && seconds-data.observed[key]>=hostAge);
 }
 
 // now est exprimé en millisecondes, les horodatages du collecteur en secondes.

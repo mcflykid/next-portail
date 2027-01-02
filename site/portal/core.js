@@ -9,12 +9,13 @@ import {panel,content,fit,motion} from './ui.js';
 import {initGrid} from './grid.js';
 import {backdropReady} from './backdrop.js';
 import {renderDials} from './indicators.js';
+import {watchHost} from './synthese.js';
 import {renderDetail,stopTicker} from './details.js';
 import {personalize,status} from './preferences.js';
 import {installMenu} from './menu.js';
 
 let data={},poll,pending,offline=false,suspended=false;
-let currentSheet,sheetRequest,lastGood,sheetRetry,smartExpiry;
+let currentSheet,sheetRequest,lastGood,sheetRetry,cancelExpiry;
 const serverNow=portalClock.now;
 const retryDelays=[250,1200];
 const freshness=document.createElement('span');
@@ -390,18 +391,14 @@ services.forEach(({id,name,dial},i)=>{
 const { syncCenter, replaceDial, reveal, settle } = initGrid(dials);
 installMenu(refresh,()=>data);
 function render(d) {
-  // Le contrôle des disques peut arriver à échéance avant l’index RAID.
-  // Le prochain index remplace ce délai, sans relancer la collecte.
-  clearTimeout(smartExpiry);
-  if(typeof d.raidSmart==='boolean' && Object.hasOwn(d,'raidSmartUntil')){
-    const delay=d.raidSmartUntil*1000-serverNow();
-    if(!Number.isSafeInteger(d.raidSmartUntil)||!(delay>0&&delay<=90000))d.raidSmart=null;
-    else smartExpiry=setTimeout(()=>{
-      data={...data,raidSmart:null};
-      renderDials(data,dials,selected);
-      if(selected?.dataset.key==='raid'&&!closing&&!document.hidden)detail('raid');
-    },Math.ceil(delay));
-  }
+  cancelExpiry?.();
+  cancelExpiry=watchHost(d,serverNow,expired=>{
+    if(expired.has('raid'))data={...data,raidSmart:null};
+    renderDials(data,dials,selected,expired);
+    // La synthèse Monitoring réunit température, volumes et état RAID.
+    const id=selected?.dataset.key;
+    if((id==='cpu'||expired.has(id))&&!closing&&!document.hidden)detail(id);
+  });
   const prior=data.catalogScopes;
   data=renderDials(d,dials,selected);
   // Une révocation invalide aussi les lectures partagées et en cours,

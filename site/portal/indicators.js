@@ -36,10 +36,10 @@ function indicate(node,id,label,d,now,zone) {
   }
 }
 
-export function renderDials(d,dials,selected) {
+export function renderDials(d,dials,selected,only) {
   const now=portalClock.now();
   const zone=document.documentElement.dataset.zone || 'Europe/Paris';
-  links.forEach((link,i)=>{
+  if(!only)links.forEach((link,i)=>{
     const {id,shortcut}=services[i];
     if(shortcut) return;
     try {
@@ -50,6 +50,7 @@ export function renderDials(d,dials,selected) {
     } catch {console.warn('Indicateur indisponible',id)}
   });
   definitions.forEach(([id,name],index)=>{
+    if(only && !only.has(id))return;
     const widget=widgets.get(id);
     const button=dials[index];
     if(button.hidden || widget?.refresh) return;
