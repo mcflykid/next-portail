@@ -90,9 +90,11 @@ fn sensors(root: &Path) -> Result<Vec<Channel>, Issue> {
 
 // Un fichier ordinaire vide par volume, sans accès à son répertoire parent.
 // Aucun chemin, périphérique ou argument ne provient de la requête.
-fn marker(table: &Mounts, name: &str) -> Result<Space, Issue> {
-    let path = format!("/run/volumes/{name}");
-    let target = table.block(&path, true).ok_or(Issue::Missing)?;
+fn marker(root: &Path, table: &Mounts, name: &str) -> Result<Space, Issue> {
+    let target = table
+        .block(&format!("/run/volumes/{name}"), true)
+        .ok_or(Issue::Missing)?;
+    let path = root.join("run/volumes").join(name);
     let meta = fs::symlink_metadata(&path).map_err(issue)?;
     if !meta.is_file() || meta.len() != 0 {
         return Err(Issue::Unsupported);
@@ -109,7 +111,7 @@ fn marker(table: &Mounts, name: &str) -> Result<Space, Issue> {
             return Err(Issue::Unknown);
         }
     }
-    let stat = physical::filesystem_stats(Path::new(&path))?;
+    let stat = physical::filesystem_stats(&path)?;
     if stat.f_flag & libc::ST_RDONLY == 0 {
         return Err(Issue::Denied);
     }
@@ -300,6 +302,6 @@ pub fn collect(root: &Path, now: i64) -> Host {
         sensors: sensors(root),
         volumes: mounts
             .as_ref()
-            .map(|table| VOLUMES.map(|name| marker(table, name))),
+            .map(|table| VOLUMES.map(|name| marker(root, table, name))),
     }
 }

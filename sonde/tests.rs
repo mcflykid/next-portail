@@ -4,6 +4,32 @@ use serde_json::json;
 use wire::{Health, MAX_FRAME};
 
 #[test]
+fn volume_markers_follow_the_same_root_as_the_mount_table() {
+    use std::{fs, os::unix::fs::symlink};
+    let root = env::temp_dir().join(format!("np-volumes-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("proc/self")).unwrap();
+    fs::create_dir_all(root.join("run/volumes")).unwrap();
+    fs::write(
+        root.join("proc/self/mountinfo"),
+        "1 0 0:18 / /proc rw - proc proc rw\n\
+         2 1 8:1 /temoin /run/volumes/root ro,nodev - ext4 exemple rw\n\
+         3 1 8:2 /temoin /run/volumes/home ro,nodev - ext4 exemple rw\n\
+         4 1 8:3 /temoin /run/volumes/data rw,nodev - ext4 exemple rw\n",
+    )
+    .unwrap();
+    fs::write(root.join("run/volumes/root"), b"non vide").unwrap();
+    symlink("root", root.join("run/volumes/home")).unwrap();
+    fs::write(root.join("run/volumes/data"), b"").unwrap();
+    let result = json!(host::collect(&root, 1800));
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(
+        result["volumes"],
+        json!([{"Err":"unsupported"},{"Err":"unsupported"},{"Err":"missing"}])
+    );
+}
+
+#[test]
 fn sleep_is_not_a_fault_and_open_errors_are_not_sleep() {
     assert_eq!(
         status(
