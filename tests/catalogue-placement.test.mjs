@@ -54,11 +54,15 @@ async function fixture(status=200,open=true,decor=null) {
     const lines=state.ids.map(id=>{
       const spec={name:id,url:'https://example.invalid/',access:'web',icon:'test.svg'};
       if(id==='clock')spec.interface={apparence:{couleur_lueur:state.version?'bleu':'jaune',animation_fond:state.mode||'pulse'}};
+      if(id==='clock' && Object.hasOwn(state,'theme'))spec.interface.apparence.theme_decor=state.theme;
       return id+' '+Buffer.from(JSON.stringify(spec)).toString('base64');
     });
     return {value:'catalog-v1\n'+lines.join('\n')};
   }
-  const api=await runInNewContext(code,{document,window,Event,TextDecoder,atob,URL,AbortController,AbortSignal,
+  window.addEventListener('portal-appearance',({detail})=>{
+    if(Object.hasOwn(detail,'theme_decor'))state.decor=detail.theme_decor;
+  });
+  const api=await runInNewContext(code,{document,window,Event,CustomEvent,TextDecoder,atob,URL,AbortController,AbortSignal,
     location:{protocol:'https:',reload(){state.reloads++}},reference,readPortal,fetch,
     completer(){},configure(_,v){state.decor=v},reprendreDecors(){state.reprises=(state.reprises??0)+1},retryAssets(){},setInterval(){},setTimeout(){},clearTimeout(){},
     appliquerPositions(p){p.forEach((key,i)=>{tiles[i].dataset.key=key});return true}
@@ -119,6 +123,36 @@ test('un échec initial des positions est récupéré malgré un catalogue ident
   assert.deepEqual(state.requests.map(r=>r[1]),['GET','GET','HEAD']);
   assert.equal(state.reprises,2);
   assert(state.requests.every(([url,,credentials])=>url==='/api/positions' && credentials==='omit'));
+  assert.equal(state.reloads,0);
+});
+
+test('la reprise du premier GET applique aussi le décor autorisé sans recharger au rattrapage du catalogue',async()=>{
+  for(const [header,expected] of [['nature','nature'],['-',null],['../autre',undefined],[null,undefined]]) {
+    const {state,check}=await fixture(503,false,header);
+    assert.equal(state.decor,undefined);
+    state.status=200;
+    await check();
+    assert.equal(state.decor,expected);
+    if(expected!==undefined)state.theme=expected;
+    await check();
+    assert.equal(state.reloads,0);
+    assert.deepEqual(state.requests.map(r=>r[1]),['GET','GET','HEAD']);
+  }
+});
+
+test('la reprise des décors ne remplace pas une sauvegarde plus récente',async()=>{
+  const {state,check,confirm}=await fixture(503,false,'nature');
+  let done;
+  state.status=200;
+  state.wait=new Promise(resolve=>{done=resolve});
+  const first=check();
+  await new Promise(resolve=>setImmediate(resolve));
+  state.stamp='c'.repeat(64);
+  await confirm();
+  done();
+  await first;
+  assert.equal(state.decor,undefined);
+  await check();
   assert.equal(state.reloads,0);
 });
 

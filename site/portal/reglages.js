@@ -520,7 +520,8 @@ async function lirePositions() {
 
 export async function grilleModifiee() {
   if(repere===undefined) {
-    await lirePositions();
+    const decor=await lirePositions();
+    if(decor!==undefined)apply({theme_decor:decor});
     return false;
   }
   if(!repere || document.querySelector('dialog[data-placement],body[data-placement]'))return false;
