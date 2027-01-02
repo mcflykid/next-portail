@@ -35,7 +35,9 @@ pub fn read(ctx: &Context, source: &str) -> Result<Value> {
     }
     let device = ctx.env("AIRVPN_DEVICE_API")?;
     let now = ctx.now();
-    let session = rows(&payload["sessions"])?
+    let sessions = rows(&payload["sessions"]).ok();
+    let session = sessions
+        .unwrap_or_default()
         .iter()
         .filter(|s| {
             s["device_name"]
@@ -47,12 +49,20 @@ pub fn read(ctx: &Context, source: &str) -> Result<Value> {
             (0..=now).contains(&since).then_some((since, s))
         })
         .max_by_key(|(since, _)| *since);
-    let mut res =
-        json!({"days":int(&payload["user"]["expiration_days"])?,"matched":session.is_some()});
+    let days = int(&payload["user"]["expiration_days"]).ok();
+    if days.is_none() && session.is_none() {
+        return Err("unavailable");
+    }
+    let mut res = json!({"days":days,"matched":sessions.map(|_| session.is_some())});
     if let Some((since, s)) = session {
         res["since"] = json!(since);
-        res["received"] = json!(int(&s["bytes_write"])?);
-        res["sent"] = json!(int(&s["bytes_read"])?);
+        if let (Ok(received), Ok(sent)) = (int(&s["bytes_write"]), int(&s["bytes_read"]))
+            && received >= 0
+            && sent >= 0
+        {
+            res["received"] = json!(received);
+            res["sent"] = json!(sent);
+        }
         if let (Some(d), Some(u)) = (s["speed_write"].as_u64(), s["speed_read"].as_u64()) {
             res["download"] = json!(d);
             res["upload"] = json!(u);
@@ -92,6 +102,39 @@ fn latest_session_cannot_begin_after_the_account_reading() {
         assert_eq!(row["since"], 112);
         assert_eq!(row["received"], 8);
     }
+}
+
+#[test]
+fn incomplete_session_does_not_discard_independent_account_fields() {
+    let account = |days: Value, sessions: Value| {
+        let ctx = Context::mock(120, move |_, _| {
+            Ok(
+                json!({"result":"ok","user":{"expiration_days":days},"sessions":sessions})
+                    .to_string()
+                    .into_bytes(),
+            )
+        });
+        read(&ctx, "airvpn")
+    };
+    let mut row = json!({"device_name":"TEST","connected_since_unix":100,"bytes_write":"0","speed_read":1,"speed_write":0});
+    for bad in [Value::Null, json!(-1), json!("invalid")] {
+        row["bytes_read"] = bad;
+        let v = account(json!(2), json!([row])).unwrap();
+        let data = &v["airvpn"];
+        assert_eq!(data["days"], 2);
+        assert_eq!(data["since"], 100);
+        assert_eq!(data["download"], 0);
+        assert_eq!(data["upload"], 1);
+        assert!(data["sent"].is_null());
+        assert!(data["received"].is_null());
+    }
+    row["bytes_read"] = json!(0);
+    let v = account(Value::Null, json!([row])).unwrap();
+    assert!(v["airvpn"]["days"].is_null());
+    assert_eq!(v["airvpn"]["sent"], 0);
+    assert_eq!(v["airvpn"]["received"], 0);
+    assert_eq!(account(json!(2), Value::Null).unwrap()["airvpn"]["days"], 2);
+    assert!(account(Value::Null, json!([])).is_err());
 }
 
 #[test]

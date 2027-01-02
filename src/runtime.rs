@@ -540,6 +540,17 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
             }
             count > 0
         }
+        ("airvpn", "airvpn") if frame[id].is_object() => {
+            let account = &frame[id];
+            if !account["days"].is_i64()
+                || account.get("matched").is_some_and(Value::is_null)
+                || (account["matched"] == true
+                    && (!account["sent"].is_u64() || !account["received"].is_u64()))
+            {
+                return Partial;
+            }
+            true
+        }
         ("services", "airvpn") => match frame["vpn"].as_str() {
             Some("unknown") => return Partial,
             Some("absent" | "healthy" | "starting" | "stopped" | "unhealthy") => true,
@@ -1025,6 +1036,22 @@ mod tests {
         assert_eq!(report["events"][0]["kind"], "open");
         assert_eq!(report["events"][0]["code"], format!("collect_{id}"));
         report
+    }
+
+    #[test]
+    fn airvpn_incomplete_account_marks_only_its_own_coverage_partial() {
+        let mut frame =
+            json!({"vpn":"healthy","airvpn":{"days":30,"matched":true,"since":10,"sent":0}});
+        assert!(coverage(&frame, "airvpn", "airvpn") == Coverage::Partial);
+        assert!(coverage(&frame, "services", "airvpn") == Coverage::Complete);
+        frame["airvpn"]["received"] = json!(0);
+        assert!(coverage(&frame, "airvpn", "airvpn") == Coverage::Complete);
+        frame["airvpn"]["days"] = Value::Null;
+        assert!(coverage(&frame, "airvpn", "airvpn") == Coverage::Partial);
+        frame["airvpn"] = json!({"days":2,"matched":null});
+        assert!(coverage(&frame, "airvpn", "airvpn") == Coverage::Partial);
+        frame["airvpn"]["matched"] = json!(false);
+        assert!(coverage(&frame, "airvpn", "airvpn") == Coverage::Complete);
     }
 
     #[test]

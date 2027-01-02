@@ -335,11 +335,14 @@ fn services(ctx: &Context, frame: &Value, out: &mut Value) {
                 since <= at.min(now)
             });
         out["airvpn"] = if healthy && account["matched"] == true && current {
-            fields(
-                account,
-                &["days", "since", "sent", "received", "download", "upload"],
-                &["matched"],
-            )
+            let mut view = fields(account, &["days", "since"], &["matched"]);
+            for (down, up) in [("received", "sent"), ("download", "upload")] {
+                if account[down].is_u64() && account[up].is_u64() {
+                    view[down] = account[down].clone();
+                    view[up] = account[up].clone();
+                }
+            }
+            view
         } else {
             fields(account, &["days"], &[])
         };
@@ -819,6 +822,11 @@ mod tests {
         let mut frame = json!({"timestamp":150,"observed":{"airvpn":100},"vpn":"healthy",
             "airvpn":{"days":30,"matched":true,"since":100,"sent":2,"received":3,"download":0,"upload":0}});
         assert_eq!(project(&ctx, &frame)["airvpn"], frame["airvpn"]);
+        frame["airvpn"]["received"] = json!(-1);
+        assert_eq!(
+            project(&ctx, &frame)["airvpn"],
+            json!({"days":30,"matched":true,"since":100,"download":0,"upload":0})
+        );
         for since in [json!(101), json!(151), json!(-1), Value::Null] {
             frame["airvpn"]["since"] = since;
             let data = project(&ctx, &frame);
