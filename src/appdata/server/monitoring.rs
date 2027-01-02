@@ -142,6 +142,27 @@ fn summary(scope: &Scope, cache: &Cache, now: i64, remaining: u32) -> Value {
     result
 }
 
+// Un numéro hwmon peut être réattribué après redémarrage. N'autoriser
+// que les canaux thermiques connus de la trame courante, sur ce démarrage.
+fn sensor_start(cache: &Cache, now: i64, key: &str) -> Option<i64> {
+    let (chip, channel) = crate::monitoring::sensor(key)?;
+    let frame = live(cache, "system", now)?;
+    let h = &frame["host"];
+    let at = h["at"].as_i64()?;
+    if h["state"] != "current"
+        || !(1..=now).contains(&at)
+        || now - at >= crate::smart_wire::HOST_AGE
+    {
+        return None;
+    }
+    let active = h["sensors"]["Ok"]
+        .as_array()?
+        .iter()
+        .any(|s| s["kind"] == "temperature" && s["chip"] == chip && s["channel"] == channel);
+    let elapsed = h["uptime"]["Ok"].as_i64()?;
+    (active && (0..=at).contains(&elapsed)).then(|| at - elapsed)
+}
+
 fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> Result<Value, u16> {
     if path == "/api/monitoring/summary" {
         return Ok(summary(scope, cache, now, remaining));
@@ -247,6 +268,7 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
                         view["values"] = json!({});
                     } else if let Some(fields) = view["values"].as_object_mut() {
                         fields.remove("temperature");
+                        fields.retain(|name, _| !name.starts_with("sensor"));
                         fields.remove("uptime");
                     }
                 }
@@ -323,8 +345,13 @@ fn data(scope: &Scope, cache: &Cache, path: &str, now: i64, remaining: u32) -> R
             let start = (end - hours * 3600).max(0);
             let prefix = if from_host { "host." } else { "" };
             let name = format!("{prefix}{section}.{metric}");
+            let lower = if *section == "cpu" && metric.starts_with("sensor") {
+                start.max(sensor_start(cache, now, metric).ok_or(404u16)?)
+            } else {
+                start
+            };
             let history = History::reader(&scope.root).map_err(|_| 503u16)?;
-            let points = history.read(&name, now, start, end).map_err(|_| 503u16)?;
+            let points = history.read(&name, now, lower, end).map_err(|_| 503u16)?;
             let points = points
                 .iter()
                 .map(|p| json!([p.at, p.width, p.mean(), p.minimum, p.maximum, p.samples]))
@@ -892,6 +919,60 @@ mod tests {
             state.lock().unwrap().published = None;
         });
         assert!(reply.status != 200 && reply.body.is_empty());
+    }
+
+    #[test]
+    fn private_monitoring_sensors_stop_at_boot_and_require_a_live_channel() {
+        let (root, state, cookie, _) = fixture();
+        let cache = Cache::default();
+        let now = jiff::Timestamp::now().as_second();
+        let mut writer = History::open(&root.path().join(FILE)).unwrap();
+        for at in [now - 120, now - 30] {
+            writer
+                .record(
+                    now,
+                    &[Sample {
+                        series: "cpu.sensor8_3",
+                        at,
+                        value: -1.25,
+                    }],
+                )
+                .unwrap();
+        }
+        let query = |name: &str| {
+            let mut r = request("GET", &format!("/api/monitoring/cpu/{name}/1h"));
+            r.headers.push(("Cookie".into(), cookie.clone()));
+            serve(&state, &cache, &r, || {})
+        };
+        let frame = |at| {
+            cache.put(
+                "monitoring.live.system",
+                json!({"at":now,"expires":now+120,"values":{"cpu.sensor8_3":-1.25},
+                "host":{"state":"current","at":at,"uptime":{"Ok":65},"sensors":{"Ok":[
+                    {"chip":8,"channel":3,"kind":"temperature","value":{"Ok":-1250}},
+                    {"chip":8,"channel":2,"kind":"fan","value":{"Ok":800}}
+                ]}}}),
+                120,
+                None,
+            )
+        };
+        frame(now - 2);
+        let reply = query("sensor8_3");
+        assert_eq!(reply.status, 200);
+        let v: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(v["points"], json!([[now - 30, 0, -1.25, -1.25, -1.25, 1]]));
+        for id in [
+            "sensor8_2",
+            "sensor08_3",
+            "sensor8_4",
+            "sensor8_65",
+            "sensor0_0",
+            "sensor256_1",
+        ] {
+            assert_eq!(query(id).status, 404, "{id}");
+        }
+        frame(now - 100);
+        assert!(query("sensor8_3").status != 200);
     }
 
     #[test]

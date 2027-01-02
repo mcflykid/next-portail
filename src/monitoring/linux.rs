@@ -371,12 +371,15 @@ fn probe_system(
     if let (Ok(nic), Some(id)) = (h.network, generation) {
         traffic(ctx, h.at, &format!("probe/{id}"), nic, HOST_PERIOD, data);
     }
-    let mut packages = h
-        .sensors
-        .as_ref()
-        .ok()?
-        .iter()
-        .filter(|v| v.kind == Kind::Package);
+    let sensors = h.sensors.as_ref().ok()?;
+    for s in sensors {
+        if s.kind == Kind::Temperature
+            && let Ok(v) = s.value
+        {
+            data[format!("cpu.sensor{}_{}", s.chip, s.channel)] = json!(f64::from(v) / 1000.);
+        }
+    }
+    let mut packages = sensors.iter().filter(|v| v.kind == Kind::Package);
     let point = packages.next()?;
     if packages.next().is_some() {
         return None;
@@ -562,13 +565,18 @@ mod tests {
         let inject = |at, uptime, rx| {
             ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
             "host":{"at":at,"uptime":{"Ok":uptime},"network":{"Ok":{"index":2,"link":{"Ok":"up"},"rx":rx,"tx":0}},
-              "sensors":{"Ok":[{"chip":0,"channel":1,"kind":"package","value":{"Ok":36500}}]}}}),60);
+              "sensors":{"Ok":[{"chip":0,"channel":1,"kind":"package","value":{"Ok":36500}},
+              {"chip":8,"channel":3,"kind":"temperature","value":{"Ok":-1250}},
+              {"chip":8,"channel":2,"kind":"fan","value":{"Ok":1000}}]}}}),60);
         };
         inject(120, 100, 10);
         let measured = read(121);
         assert_eq!(measured["system"]["_tempAt"], 120);
         assert_eq!(measured["system"]["temp"], 36.5);
         assert_eq!(measured["_monitoring"]["cpu.uptime"], 100);
+        assert_eq!(measured["_monitoring"]["cpu.sensor8_3"], -1.25);
+        assert!(measured["_monitoring"]["cpu.sensor0_1"].is_null());
+        assert!(measured["_monitoring"]["cpu.sensor8_2"].is_null());
         assert!(measured["_monitoring"]["network.rx"].is_null());
         assert!(
             !measured["_monitoring"]["host"]

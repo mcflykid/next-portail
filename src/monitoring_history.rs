@@ -12,6 +12,7 @@ pub const RETENTION: i64 = 60 * 24 * HOUR;
 // encore retenu représentent 163 séries. Réserver les capteurs sans
 // augmenter le nombre de points lisibles ni la durée de conservation.
 pub const MAX_SERIES: usize = 192;
+const MAX_SENSOR_SERIES: usize = MAX_SERIES - 163;
 pub const MAX_ROWS: usize = 4096;
 const MIN_INTERVAL: i64 = 60;
 
@@ -211,6 +212,17 @@ impl History {
                         continue;
                     }
                 } else {
+                    // Une renumérotation hwmon ne doit pas épuiser les places
+                    // réservées à la collecte des séries stables.
+                    if sample.series.starts_with("cpu.sensor")
+                        && tx.query_row(
+                            "SELECT count(*) FROM series WHERE id GLOB 'cpu.sensor*'",
+                            [],
+                            |r| r.get::<_, i64>(0),
+                        )? >= MAX_SENSOR_SERIES as i64
+                    {
+                        continue;
+                    }
                     if count >= MAX_SERIES as i64 {
                         return Err(Error::Capacity);
                     }
@@ -451,6 +463,33 @@ mod tests {
         };
         assert_eq!(values("ram.free"), [0., 1.]);
         assert_eq!(values("cpu.busy"), [100.]);
+    }
+
+    #[test]
+    fn sensor_renumbering_keeps_space_for_host_metrics() {
+        let mut history = History::open(Path::new(":memory:")).unwrap();
+        let channels = (0..=MAX_SENSOR_SERIES)
+            .map(|i| format!("cpu.sensor{i}_1"))
+            .collect::<Vec<_>>();
+        let mut batch = channels
+            .iter()
+            .map(|k| point(k, BASE, 4.))
+            .collect::<Vec<_>>();
+        batch.push(point("cpu.busy", BASE, 25.));
+        assert_eq!(history.record(BASE, &batch).unwrap(), MAX_SENSOR_SERIES + 1);
+        assert!(
+            history
+                .read(channels.last().unwrap(), BASE, BASE, BASE + 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            history
+                .read("cpu.busy", BASE, BASE, BASE + 1)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

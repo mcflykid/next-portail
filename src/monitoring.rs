@@ -42,6 +42,14 @@ fn io_metric(name: &str) -> bool {
     )
 }
 
+pub(crate) fn sensor(key: &str) -> Option<(u8, u8)> {
+    let (a, b) = key.strip_prefix("sensor")?.split_once('_')?;
+    let chip = a.parse::<u8>().ok()?;
+    let channel = b.parse::<u8>().ok()?;
+    ((1..=64).contains(&channel) && key == format!("sensor{chip}_{channel}"))
+        .then_some((chip, channel))
+}
+
 pub(crate) fn allowed(section: &str, name: &str) -> bool {
     match (section, name) {
         (
@@ -75,6 +83,7 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
                 )
         }
         ("raid", n) => io_metric(n),
+        ("cpu", key) if sensor(key).is_some() => true,
         ("cpu", core) => core
             .strip_prefix("core")
             .and_then(|n| n.parse::<u8>().ok())
@@ -171,6 +180,7 @@ fn persist(
         .filter_map(|(id, value)| {
             Some(Sample {
                 at: if matches!(id.as_str(), "cpu.temperature" | "cpu.uptime")
+                    || id.starts_with("cpu.sensor")
                     || id.starts_with("network.")
                     || id
                         .strip_prefix("host.storage.")
@@ -359,7 +369,15 @@ impl Recorder {
                 }
                 _ => false,
             };
-            active && allowed(section, name) && v.as_f64().is_some_and(|x| x.is_finite() && x >= 0.)
+            active
+                && allowed(section, name)
+                && v.as_f64().is_some_and(|x| {
+                    if id.starts_with("cpu.sensor") {
+                        host_at.is_some() && (-40.0..=150.).contains(&x)
+                    } else {
+                        x.is_finite() && x >= 0.
+                    }
+                })
         });
         let mut current = json!({"at":at,"expires":at.saturating_add(ttl as i64),"values":fields});
         if storage {
@@ -465,14 +483,15 @@ mod tests {
         let ctx = Context::mock(210, |_, _| panic!("réseau interdit"));
         let mut recorder = Recorder::start(dir.path());
         for at in [150, 210] {
-            let mut v = json!({"_monitoring":{"cpu.busy":15,"cpu.uptime":35,"network.rx_bytes":23,"host":{"at":130,"link":{"Ok":"up"}}}});
+            let mut v = json!({"_monitoring":{"cpu.busy":15,"cpu.uptime":35,"network.rx_bytes":23,"cpu.sensor8_3":-1.25,"cpu.sensor2_4":-145.,"host":{"at":130,"link":{"Ok":"up"}}}});
             recorder.observe(&ctx, "system", &mut v, at, 5);
             assert!(v.get("_monitoring").is_none());
         }
         drop(recorder);
         let db = History::reader(dir.path()).unwrap();
         assert_eq!(db.read("cpu.busy", 210, 100, 211).unwrap().len(), 2);
-        for metric in ["cpu.uptime", "network.rx_bytes"] {
+        assert!(db.read("cpu.sensor2_4", 210, 100, 211).unwrap().is_empty());
+        for metric in ["cpu.uptime", "network.rx_bytes", "cpu.sensor8_3"] {
             let series = db.read(metric, 210, 100, 211).unwrap();
             assert_eq!(series.len(), 1);
             assert_eq!(series[0].at, 130);
