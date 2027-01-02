@@ -337,7 +337,9 @@ fn traffic(
             data[format!("network.{key}")] = json!(speed);
         }
     }
-    if !repeated {
+    if repeated {
+        data["repeated_nic"] = json!(true);
+    } else {
         ctx.cache_put("monitoring.nic", previous, 3601);
     }
 }
@@ -365,6 +367,7 @@ fn swap_io(ctx: &Context, root: &Path, now: i64, generation: &str, data: &mut Va
             continue;
         }
         next[key] = json!(count);
+        data["swap_totals"][key] = json!(count.checked_mul(page as u64));
         let before = prior["id"]
             .as_str()
             .zip(prior["at"].as_i64())
@@ -795,10 +798,18 @@ mod tests {
                 145 => (20, 2, 70),
                 _ => (21, 12, 71),
             };
+            let received = if t == 140 { 100 } else { 700 };
+            let sent = match t {
+                140 => 200,
+                145 => 0,
+                _ => 250,
+            };
+            let pages = if t == 140 { 5 } else { 125 };
+            seed(root, "proc/vmstat", &format!("pswpin {pages}\npswpout 2\n"));
             seed(
                 root,
                 "proc/net/dev",
-                &format!("h\nh\neno1: 100 8 {rx} {drop} 0 0 0 0 200 6 {tx} 7 0 0 0 0\n"),
+                &format!("h\nh\neno1: {received} 8 {rx} {drop} 0 0 0 0 {sent} 6 {tx} 7 0 0 0 0\n"),
             );
             let mut f = system(&ctx, root, t).unwrap();
             recorder.observe(&ctx, "system", &mut f, t, 5);
@@ -817,6 +828,16 @@ mod tests {
             assert!(super::super::allowed("network", key));
         }
         assert!(read("tx_errors").is_empty());
+        let current = ctx.cache_get("monitoring.live.system").unwrap();
+        assert_eq!(current["values"]["network.rx"], 0.);
+        assert_eq!(current["values"]["ram.swap_in"], 0.);
+        assert_eq!(read("rx")[0].mean(), 10.);
+        assert!(read("tx").is_empty(), "reset entre deux points retenus");
+        assert_eq!(read("tx_bytes").last().unwrap().mean(), 250.);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as f64;
+        let swap = |key| db.read(key, 200, 100, 201).unwrap()[0].mean();
+        assert_eq!(swap("ram.swap_in"), 2. * page);
+        assert_eq!(swap("ram.swap_out"), 0.);
     }
     #[test]
     fn native_network_never_adds_virtual_and_physical_counters() {

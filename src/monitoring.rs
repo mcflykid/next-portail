@@ -216,6 +216,7 @@ pub(crate) struct Recorder {
     worker: Option<thread::JoinHandle<()>>,
     next: BTreeMap<&'static str, i64>,
     cpu_start: Value,
+    byte_starts: [Option<(i64, u64)>; 4],
     packet_starts: [Option<u64>; 4],
     maintenance: i64,
     journal: Collection,
@@ -259,6 +260,7 @@ impl Recorder {
             worker,
             next: BTreeMap::new(),
             cpu_start: Value::Null,
+            byte_starts: [None; 4],
             packet_starts: [None; 4],
             maintenance: 0,
             journal: Collection::default(),
@@ -288,6 +290,55 @@ impl Recorder {
                 host_at: None,
                 fields: Value::Null,
             });
+        }
+    }
+
+    // Le débit du dernier cycle reste dans le cache instantané. Le point
+    // d'historique couvre deux compteurs réellement observés et conserve
+    // l'horloge de la sonde, parfois différente de celle du moteur.
+    fn byte_rates(
+        &mut self,
+        fields: &mut Value,
+        swap: Value,
+        at: i64,
+        network_at: i64,
+        repeated: bool,
+        due: bool,
+    ) {
+        let counters = [
+            (
+                "network.rx",
+                network_at,
+                fields["network.rx_bytes"].as_u64(),
+            ),
+            (
+                "network.tx",
+                network_at,
+                fields["network.tx_bytes"].as_u64(),
+            ),
+            ("ram.swap_in", at, swap["swap_in"].as_u64()),
+            ("ram.swap_out", at, swap["swap_out"].as_u64()),
+        ];
+        for (start, (key, time, count)) in self.byte_starts.iter_mut().zip(counters) {
+            let end = count.map(|n| (time, n));
+            // La lecture instantanée a déjà contrôlé l'identité et la
+            // progression du compteur pour chaque cycle intermédiaire.
+            if fields.get(key).is_none()
+                && !(repeated && key.starts_with("network.") && *start == end)
+            {
+                *start = None;
+            }
+            if due {
+                let first = std::mem::replace(start, end);
+                if let Some(value) = fields.get_mut(key) {
+                    let rate = first.zip(end).and_then(|((before, a), (after, b))| {
+                        let seconds = after.checked_sub(before)?;
+                        let bytes = b.checked_sub(a)?;
+                        (seconds > 0).then(|| bytes as f64 / seconds as f64)
+                    });
+                    *value = json!(rate);
+                }
+            }
         }
     }
 
@@ -334,6 +385,8 @@ impl Recorder {
                 }
             }
         }
+        let repeated = metrics.remove("repeated_nic") == Some(Value::Bool(true));
+        let swap = metrics.remove("swap_totals").unwrap_or_default();
         let containers = metrics.remove("containers");
         let standalone = metrics.remove("standalone").filter(|_| {
             source == "system"
@@ -428,8 +481,11 @@ impl Recorder {
             current["containers"] = inventory;
         }
         ctx.cache_put(&format!("monitoring.live.{source}"), current, ttl);
-        if source == "system" && ctx.owns("system", "cpu") {
-            linux::cpu_history(ctx, &mut self.cpu_start, &mut fields, at, due);
+        if source == "system" {
+            if ctx.owns("system", "cpu") {
+                linux::cpu_history(ctx, &mut self.cpu_start, &mut fields, at, due);
+            }
+            self.byte_rates(&mut fields, swap, at, host_at.unwrap_or(at), repeated, due);
         }
         if !due {
             return;
@@ -495,6 +551,33 @@ mod tests {
         let io = db.read("host.storage.data_read", 210, 100, 211).unwrap();
         assert_eq!(io.iter().map(|p| p.at).collect::<Vec<_>>(), [150, 210]);
         assert_eq!(db.read("raid.synced", 210, 100, 211).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn host_rates_follow_source_time_even_when_the_first_reading_is_repeated() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::mock(200, |_, _| panic!("aucun accès distant"));
+        let mut recorder = Recorder::start(dir.path());
+        for (at, time, rx, repeat, speed) in [
+            (140, 134, 400, false, None),
+            (145, 134, 400, true, None),
+            (170, 164, 970, false, Some(19.)),
+            (200, 191, 970, false, Some(0.)),
+        ] {
+            let mut frame = json!({"_monitoring":{"network.rx_bytes":rx,
+                "network.rx":speed,"host":{"at":time},"repeated_nic":repeat}});
+            recorder.observe(&ctx, "system", &mut frame, at, 5);
+        }
+        let live = ctx.cache_get("monitoring.live.system").unwrap();
+        assert_eq!(
+            live["values"],
+            json!({"network.rx":0., "network.rx_bytes":970})
+        );
+        drop(recorder);
+        let db = History::reader(dir.path()).unwrap();
+        let points = db.read("network.rx", 200, 100, 201).unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!((points[0].at, points[0].mean()), (191, 10.));
     }
 
     #[test]
