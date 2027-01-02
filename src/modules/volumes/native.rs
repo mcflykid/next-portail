@@ -19,7 +19,23 @@ fn single(root: &Path) -> Option<Array> {
             return None;
         }
         let md = path.join("md");
-        let mut selected = scan_array(&md)?;
+        let members = scan_array(&md);
+        let state = linux::text(&md.join("array_state"), 64);
+        let condition = state.as_deref().map(str::trim);
+        let Some(mut selected) = members else {
+            // Le noyau peut retirer sync_action et les membres à l’arrêt.
+            // Seul un arrêt explicite reste concluant sans cette topologie.
+            if !matches!(condition, Some("inactive" | "clear")) {
+                return None;
+            }
+            found = Some(Array {
+                name: Some(name.to_owned()),
+                state: Some("offline"),
+                details: json!({"condition":condition}),
+                ..Array::default()
+            });
+            continue;
+        };
         if let Some(level) = linux::text(&md.join("level"), 32)
             && matches!(
                 level.trim(),
@@ -35,9 +51,9 @@ fn single(root: &Path) -> Option<Array> {
         {
             selected.details["bytes"] = json!(bytes);
         }
-        if let Some(state) = linux::text(&md.join("array_state"), 64) {
+        if let Some(state) = condition {
             if matches!(
-                state.trim(),
+                state,
                 "clean"
                     | "active"
                     | "active-idle"
@@ -48,9 +64,9 @@ fn single(root: &Path) -> Option<Array> {
                     | "read-auto"
                     | "suspended"
             ) {
-                selected.details["condition"] = json!(state.trim());
+                selected.details["condition"] = json!(state);
             }
-            match state.trim() {
+            match state {
                 "inactive" | "clear" => selected.state = Some("offline"),
                 "clean" | "active" | "active-idle" | "write-pending" => (),
                 _ if selected.state == Some("healthy") => selected.state = Some("warning"),
@@ -59,7 +75,9 @@ fn single(root: &Path) -> Option<Array> {
         } else if selected.state == Some("healthy") {
             selected.state = None;
         }
-        if selected.members.values().any(|d| d["state"] == "fault") {
+        if selected.state == Some("offline") {
+            selected.operation = Value::Null;
+        } else if selected.members.values().any(|d| d["state"] == "fault") {
             selected.state = Some("degraded");
         }
         if selected.state == Some("healthy")
@@ -152,7 +170,7 @@ fn probe(ctx: &Context, array: &mut Array, now: i64) {
     let Some(snapshot) = ctx.sonde(now) else {
         return;
     };
-    let known = array.name.is_some();
+    let known = !array.members.is_empty();
     for disk in snapshot.disks {
         let mut members = array.members.iter().filter(|(_, v)| v["slot"] == disk.slot);
         let member = members.next().map(|(name, _)| name.clone());
@@ -348,17 +366,27 @@ pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
     }
     if ctx.owns("volumes", "raid") {
         let mut array = ctx.blocks.as_deref().and_then(single).unwrap_or_default();
-        if let (Some(dir), Some(name), Some(boot)) = (&ctx.blocks, &array.name, &boot) {
-            raid_block = io(ctx, &dir.join(name), now, boot, "raid", None, &mut data);
-        }
         let state = array.state.unwrap_or("unknown");
+        if let (Some(dir), Some(name)) = (&ctx.blocks, &array.name) {
+            let path = dir.join(name);
+            if state != "offline"
+                && let Some(boot) = &boot
+            {
+                raid_block = io(ctx, &path, now, boot, "raid", None, &mut data);
+            }
+            if raid_block.is_none() {
+                // Une grappe arrêtée ne devient pas un autre disque sous son rôle de volume.
+                raid_block = linux::text(&path.join("dev"), 64).map(|id| id.trim().to_owned());
+                ctx.cache_put("monitoring.io.raid", Value::Null, 0);
+            }
+        }
         if array.details.is_object() {
             data["array"] = array.details.take();
         }
         if let Some(p) = array.operation["percent"].as_f64() {
             data["raid.progress"] = json!(p);
         }
-        if !array.members.is_empty() {
+        if state != "offline" && !array.members.is_empty() {
             data["raid.synced"] = json!(
                 array
                     .members
@@ -603,6 +631,26 @@ mod tests {
         assert_eq!(result["disks"][0]["smartAt"], 100);
         assert_eq!(result["disks"][0]["size"], 1.0);
         assert_eq!(result["raid"], "healthy");
+        let md = root.join("md0/md");
+        fs::write(md.join("dev-sda/state"), "faulty").unwrap();
+        assert_eq!(read(104)["raid"], "degraded");
+        fs::write(md.join("array_state"), "inactive").unwrap();
+        let offline = read(105);
+        assert_eq!(offline["raid"], "offline");
+        assert_eq!(offline["disks"][0]["state"], "fault");
+        assert_eq!(offline["disks"][0]["ok"], false);
+        fs::remove_file(md.join("sync_action")).unwrap();
+        for condition in ["inactive", "clear"] {
+            fs::write(md.join("array_state"), condition).unwrap();
+            let stopped = read(106);
+            assert_eq!(stopped["raid"], "offline");
+            assert_eq!(stopped["_monitoring"]["array"]["condition"], condition);
+            assert_eq!(stopped["disks"][0]["ok"], false);
+            assert!(stopped["operation"].is_null());
+        }
+        fs::write(md.join("array_state"), "clean").unwrap();
+        assert_eq!(read(107)["raid"], "unknown");
+        seed(root, "md0");
         let expired = read(100 + crate::smart_wire::MAX_AGE);
         assert_eq!(expired["disks"][0]["smart"], "stale");
         assert!(expired["disks"][0]["smartAt"].is_null());
@@ -832,6 +880,23 @@ mod tests {
         fs::write(part.join("dev"), "8:1").unwrap();
         assert!(read(240, 150)["storage.root_read_bytes"].is_null());
         assert!(read(270, 260)["storage.root_read"].is_null());
+        let md = blocks.join("md0/md");
+        fs::write(md.join("array_state"), "inactive").unwrap();
+        for now in [300, 330] {
+            let stopped = read(now, now - 10);
+            assert_eq!(stopped["volume_raid"], "data");
+            assert!(stopped["storage.data_read_bytes"].is_null());
+            assert!(stopped["raid.read_bytes"].is_null());
+            assert!(stopped["raid.synced"].is_null());
+            if now == 300 {
+                fs::remove_file(md.join("sync_action")).unwrap();
+            }
+        }
+        seed(&blocks, "md0");
+        let resumed = read(360, 350);
+        assert_eq!(resumed["raid.read_bytes"], 7168);
+        assert!(resumed["raid.read"].is_null());
+        assert_eq!(read(390, 380)["raid.read"], 0.);
     }
 
     #[test]

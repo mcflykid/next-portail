@@ -440,6 +440,8 @@ test('La synthèse joint CPU et RAM et préserve le zéro et les mesures indépe
   assert.equal(actual.ram.tone,'warning');
   assert.equal(actual.temp.text,'48 °C');
   assert.deepEqual(arrayStatus(data,100000),{text:'SMART !',bad:true,count:'Indisponible'});
+  data.raid='offline';
+  assert.equal(arrayStatus(data,100000).text,'Hors ligne');
   data.raid='degraded';
   assert.equal(arrayStatus(data,100000).count,'0 / 2 disques');
   data.system.temp=44;
