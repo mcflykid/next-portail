@@ -89,6 +89,15 @@ pub fn capacity(v: &libc::statvfs) -> Option<[u64; 3]> {
     ])
 }
 
+/// Inodes totaux puis utilisés. Un FS sans décompte ne vaut pas zéro.
+pub fn inodes(v: &libc::statvfs) -> Option<[u64; 2]> {
+    if v.f_files == 0 {
+        return None;
+    }
+    let count = |n: libc::fsfilcnt_t| u64::try_from(u128::from(n)).ok();
+    Some([count(v.f_files)?, count(v.f_files.checked_sub(v.f_ffree)?)?])
+}
+
 pub(crate) struct Mounts(String);
 impl Mounts {
     pub fn read(root: &Path) -> Option<Self> {

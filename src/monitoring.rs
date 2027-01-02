@@ -62,7 +62,14 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
         | ("docker", "running" | "total")
         | ("raid", "progress" | "synced")
         | ("network", "rx" | "tx" | "rx_bytes" | "tx_bytes") => true,
-        ("storage", n) => io_metric(n) || volume_io(n),
+        ("storage", n) => {
+            io_metric(n)
+                || volume_io(n)
+                || matches!(
+                    n.split_once('_'),
+                    Some(("root" | "data" | "home", "inodes" | "inodes_total"))
+                )
+        }
         ("raid", n) => io_metric(n),
         ("cpu", core) => core
             .strip_prefix("core")

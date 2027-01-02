@@ -246,6 +246,16 @@ fn io(
     Some(dev.trim().to_owned())
 }
 
+fn record_inodes(data: &mut Value, role: &str, counts: Option<[u64; 2]>) {
+    if let Some([total, used]) = counts
+        && (1..=i64::MAX as u64).contains(&total)
+        && used <= total
+    {
+        data[format!("storage.{role}_inodes")] = json!(used);
+        data[format!("storage.{role}_inodes_total")] = json!(total);
+    }
+}
+
 fn host_storage(
     ctx: &Context,
     now: i64,
@@ -286,6 +296,7 @@ fn host_storage(
             Ok((v, at)) => {
                 blocks.insert(*key, format!("{}:{}", v.block[0], v.block[1]));
                 storage[*key] = space_values([v.total, v.used, v.free]);
+                record_inodes(data, key, v.inodes);
                 storage["_at"] = json!(at);
                 data["volume_at"] = json!(at);
             }
@@ -306,21 +317,34 @@ pub(super) fn collect(ctx: &Context, root: &Path, now: i64) -> Result<Value> {
     if ctx.owns("volumes", "storage") {
         let sample = |p: &Path| {
             let device = mount(mounts.as_ref()?, p)?;
-            let stats = usage(p)?;
+            let (dev, v) = filesystem(p)?;
+            let stats = (dev, usage_stats(&v)?);
             #[cfg(target_os = "linux")]
             if format!("{}:{}", libc::major(stats.0), libc::minor(stats.0)) != device {
                 return None;
             }
-            Some((device, stats))
+            Some((device, stats, linux::inodes(&v)))
         };
         let storage = host_storage(ctx, now, &mut data, &mut blocks).unwrap_or_else(|| {
             let local = sample(Path::new("/"));
             let home = ctx.appdata.as_deref().and_then(sample);
-            if let (Some((dev, _)), Some(boot)) = (&home, &boot) {
+            if let Some((_, _, counts)) = &local {
+                record_inodes(&mut data, "root", *counts);
+            }
+            if let Some((dev, _, counts)) = &home
+                && local.as_ref().is_none_or(|(other, ..)| other != dev)
+            {
+                record_inodes(&mut data, "home", *counts);
+            }
+            if let (Some((dev, ..)), Some(boot)) = (&home, &boot) {
                 let path = root.join("sys/dev/block").join(dev);
                 io(ctx, &path, now, boot, "storage", Some(dev), &mut data);
             }
-            storage_projection(local.map(|(_, v)| v), home.map(|(_, v)| v), Value::Null)
+            storage_projection(
+                local.map(|(_, v, _)| v),
+                home.map(|(_, v, _)| v),
+                Value::Null,
+            )
         });
         for id in crate::smart_wire::VOLUMES {
             if let Some(pct) = storage[id]["percent"].as_f64() {
@@ -427,8 +451,14 @@ mod tests {
         assert!(bad["storage"]["root"].is_null());
         assert_eq!(bad["_monitoring"]["volume_status"]["data"], "unavailable");
         let inject = |block, used: u64| {
-            let volume =
-                |n, u| json!({"Ok":{"block":[8,n],"total":10737418240_u64,"free":0,"used":u}});
+            let volume = |n, u| {
+                let mut sample =
+                    json!({"Ok":{"block":[8,n],"total":10737418240_u64,"free":0,"used":u}});
+                if n != 1 {
+                    sample["Ok"]["inodes"] = json!([900, if n == 2 { 0 } else { 311 }]);
+                }
+                sample
+            };
             ctx.cache_put("monitoring.sonde",json!({"version":1,"checked":20,"disks":[],
             "host":{"at":110,"uptime":{"Ok":90},"network":{"Err":"missing"},"sensors":{"Err":"missing"},
             "volumes":[volume(1,1073741824_u64),volume(4,0),volume(block,used)]}}),60);
@@ -436,6 +466,15 @@ mod tests {
         inject(2, 10737418240);
         let fresh = read(120);
         assert_eq!(fresh["storage"]["root"]["percent"], 10.);
+        assert_eq!(fresh["_monitoring"]["storage.data_inodes"], 0);
+        assert_eq!(fresh["_monitoring"]["storage.data_inodes_total"], 900);
+        assert!(fresh["_monitoring"]["storage.root_inodes"].is_null());
+        assert!(!fresh["storage"].to_string().contains("inodes"));
+        assert!(read(200)["_monitoring"]["storage.data_inodes"].is_null());
+        inject(3, 0);
+        assert_eq!(read(120)["_monitoring"]["storage.data_inodes"], 311);
+        assert!(crate::monitoring::allowed("storage", "data_inodes"));
+        assert!(!crate::monitoring::allowed("storage", "other_inodes"));
         assert_eq!(fresh["storage"]["data"]["percent"], 100.);
         assert!(fresh["storage"].get("home").is_none());
         assert_eq!(fresh["_monitoring"]["storage.data_free"], 0.);

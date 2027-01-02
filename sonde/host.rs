@@ -111,6 +111,7 @@ fn marker(table: &Mounts, name: &str) -> Result<Space, Issue> {
         total,
         used,
         free,
+        inodes: crate::physical::inodes(&stat),
     };
     sample.valid().then_some(sample).ok_or(Issue::Unknown)
 }

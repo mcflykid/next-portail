@@ -225,9 +225,14 @@ fn scan_array(md: &Path) -> Option<Array> {
     }
     Some(array)
 }
+fn filesystem(path: &Path) -> Option<(u64, libc::statvfs)> {
+    Some((
+        fs::metadata(path).ok()?.dev(),
+        crate::monitoring::linux::filesystem_stats(path).ok()?,
+    ))
+}
 fn usage(path: &Path) -> Option<(u64, Value)> {
-    let device = fs::metadata(path).ok()?.dev();
-    let v = crate::monitoring::linux::filesystem_stats(path).ok()?;
+    let (device, v) = filesystem(path)?;
     Some((device, usage_stats(&v)?))
 }
 fn usage_stats(v: &libc::statvfs) -> Option<Value> {
@@ -574,6 +579,14 @@ fn impossible_filesystem_counts_are_unavailable() {
     v.f_bavail = 55;
     assert!(usage_stats(&v).is_none());
     v.f_frsize = 1 << 30;
+    assert_eq!(crate::monitoring::linux::inodes(&v), None);
+    v.f_files = 41;
+    v.f_ffree = 42;
+    assert_eq!(crate::monitoring::linux::inodes(&v), None);
+    v.f_ffree = 41;
+    assert_eq!(crate::monitoring::linux::inodes(&v), Some([41, 0]));
+    v.f_ffree = 11;
+    assert_eq!(crate::monitoring::linux::inodes(&v), Some([41, 30]));
     v.f_bavail = 70;
     assert!(usage_stats(&v).is_none());
 }

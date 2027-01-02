@@ -1,6 +1,6 @@
 //! Mesures du noyau visible. Aucune commande externe ni lecture libre de chemin.
 use super::physical::{self, temperature_celsius};
-pub(crate) use super::physical::{Mounts, capacity, filesystem_stats, text};
+pub(crate) use super::physical::{Mounts, capacity, filesystem_stats, inodes, text};
 use crate::smart_wire::Interface;
 use crate::{Context, Result};
 use serde_json::{Value, json};

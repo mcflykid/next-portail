@@ -178,6 +178,8 @@ pub struct Space {
     pub total: u64,
     pub used: u64,
     pub free: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inodes: Option<[u64; 2]>,
 }
 
 impl Space {
