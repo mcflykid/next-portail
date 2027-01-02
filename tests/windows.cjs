@@ -183,6 +183,51 @@ function refreshIndex(page) {
   });
 }
 
+// Le nombre de pages dépend de la hauteur utile. Le champ actif doit
+// rester à l'écran si le téléphone pivote au milieu d'une saisie.
+async function settingsRotation(page) {
+  const {reference}=require('../site/portal/grille.js');
+  const state={
+    valeurs:{titre:'Portail',theme:'sombre',fond:'#101522',accent:'#93dbff',flou_px:12,
+      espacement_px:8,matiere_fond:'carbone',couleur_lueur:'jaune',animation_fond:'pulse',
+      animations:true,theme_decor:'espace'},
+    positions:reference,libres:[6,9,14,28,32],themes:[{id:'espace',nom:'Espace'}],
+    seuils_alertes:['cpu','ram','stockage'].map(mesure=>({mesure,avertissement:75,critique:95})),
+    revision:'r'.repeat(43),csrf:'c'.repeat(43),reste_ms:300000
+  };
+  const writes=[];
+  await page.route(origin+'/api/reglages',route=>{
+    const req=route.request();
+    if(req.method()==='PATCH'){
+      writes.push([req.headers()['x-csrf-token'],req.postDataJSON()]);
+      state.seuils_alertes[2].critique=91;
+      state.revision='s'.repeat(43);
+    }
+    return route.fulfill({json:state,headers:{'Cache-Control':'no-store'}});
+  });
+  const panel=page.locator('dialog[open]');
+  await page.locator('nav [data-key=settings]').tap();
+  const next=panel.locator('[data-command=next]');
+  const field=panel.locator('[name=stockage-critique]');
+  await field.waitFor({state:'attached'});
+  for(let n=0;n<12&&!await field.isVisible();n++)await next.tap();
+  await field.fill('91');
+  for(const [width,height] of [viewports.landscape,viewports.portrait]){
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(w=>innerWidth===w,width);
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))));
+    assert(await field.isVisible(),'le seuil reste sur la page après rotation');
+    assert(await field.evaluate(e=>document.activeElement===e),'la saisie conserve le focus');
+    assert.equal(await field.inputValue(),'91');
+  }
+  await panel.getByRole('button',{name:'Enregistrer',exact:true}).tap();
+  await panel.getByText('Réglages enregistrés.',{exact:true}).waitFor();
+  assert.deepEqual(writes,[[state.csrf,{revision:'r'.repeat(43),
+    seuils_alertes:[{mesure:'stockage',avertissement:75,critique:91}]}]]);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({state:'hidden'});
+}
+
 async function exercise(browser,engine,viewport) {
   const errors=[];
   const {page,context,touch}=await localPage(browser,demo,viewport,errors,()=>{});
@@ -532,6 +577,7 @@ async function exercise(browser,engine,viewport) {
       await q('dialog[open]').waitFor({state:'hidden'});
       assert.ok(await key.evaluate(e=>document.activeElement===e),id+' · retour clavier');
     }
+    if(viewport==='portrait')await settingsRotation(page);
     assert.deepEqual(errors,[]);
     console.log(engine,viewport,'17 fenêtres, navigation et mesures vérifiées');
   } finally {await context.close()}
@@ -545,4 +591,4 @@ async function main() {
   }
 }
 if(require.main===module) main().catch(e=>{console.error(e);process.exitCode=1});
-module.exports={fixture,box,demo};
+module.exports={fixture,box,demo,settingsRotation};

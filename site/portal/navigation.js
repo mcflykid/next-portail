@@ -114,7 +114,7 @@ export function mountPages(panel,section,session,priorFocus) {
     });
   });
   state.fit=()=>{
-    if(section.clientHeight!==lastHeight || section.clientWidth!==lastWidth) draw();
+    if(section.clientHeight!==lastHeight || section.clientWidth!==lastWidth) draw(document.activeElement);
   };
   state.release=()=>{
     observer.disconnect();
@@ -130,7 +130,7 @@ export function mountPages(panel,section,session,priorFocus) {
     if(motion.matches && !document.hidden)
       section.animate([{opacity:.55},{opacity:1}],{duration:145,easing:'ease-out'});
   }
-  function draw() {
+  function draw(retain) {
     const before=currentKey();
     const comparing=state.compare;
     section.classList.toggle('comparing',comparing);
@@ -186,6 +186,12 @@ export function mountPages(panel,section,session,priorFocus) {
       };
       show(Math.min(state.index,pages.length-1));
       pages=partition(section,visible);
+      // À la rotation, garder la ligne en cours de saisie, même si sa page change.
+      // Une navigation explicite appelle draw() sans cette préférence.
+      if(retain && section.contains(retain)) {
+        const page=pages.findIndex(group=>group.some(row=>row.contains(retain)));
+        if(page>=0)state.index=page;
+      }
       controls.querySelector('.pager')?.remove();
       show(Math.min(state.index,pages.length-1));
     }
