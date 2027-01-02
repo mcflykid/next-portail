@@ -18,7 +18,7 @@ La [fenêtre](../guide.md#fenêtres-et-gestes) accepte `S`, `M`, `L` ou `XL`. L�
 
 Dans `.env`, renseignez `NEXT_TAUTULLI_URL` et `TAUTULLI_API`. Restreignez l’accès à la lecture des statistiques `get_plays_by_date` de l’API v2. Le portail regroupe les séries par jour, sans titre de média ni nom de spectateur.
 
-Lecture toutes les 900 s par défaut, minimum 300 s. Les jours absents restent vides. Les dates répétées, les compteurs négatifs et les séries de longueurs différentes invalident la lecture. Vérifiez la réponse à la demande sur 366 jours si l’historique est indisponible. La variable initiale est `NEXT_REFRESH_TAUTULLI`.
+Lecture toutes les 900 s par défaut, minimum 300 s. Les jours absents restent vides. Un calendrier sans série est indisponible. Une valeur mesurée à zéro reste visible. La série `Total`, si elle est fournie avec les catégories, doit correspondre à leur somme. Les dates répétées, les compteurs négatifs et les séries de longueurs différentes invalident la lecture. Vérifiez la réponse à la demande sur 366 jours si l’historique est indisponible. La variable initiale est `NEXT_REFRESH_TAUTULLI`.
 
 Le champ `lien` est public. Au premier démarrage, `NEXT_LINK_TAUTULLI` dans `.env` peut le fournir si `PORTAL_MODULES` inclut `tautulli`.
 

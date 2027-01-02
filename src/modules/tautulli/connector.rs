@@ -13,6 +13,9 @@ fn daily_counts(data: &Value) -> Result<Map<String, Value>> {
         .as_array()
         .ok_or("invalid Tautulli dates")?;
     let series = data["series"].as_array().ok_or("invalid Tautulli series")?;
+    if series.is_empty() {
+        return Err("Tautulli history unavailable");
+    }
     if dates.is_empty() || dates.len() > 366 {
         return Err("invalid Tautulli dates");
     }
@@ -95,6 +98,18 @@ mod tests {
                 json!({"tautulli":{"2026-12-30":5,"2026-12-31":0}})
             );
         }
+    }
+
+    #[test]
+    fn a_calendar_without_series_has_no_measured_day() {
+        let ctx = Context::mock(1, |_, _| {
+            Ok(json!({"response":{"result":"success","data":{
+                "categories":["2026-12-30","2026-12-31"],"series":[]
+            }}})
+            .to_string()
+            .into_bytes())
+        });
+        assert!(read(&ctx, "tautulli").is_err());
     }
 
     #[test]
