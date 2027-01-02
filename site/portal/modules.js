@@ -1,4 +1,4 @@
-import {detailView,initialise,grilleModifiee} from './reglages.js';
+import {detailView,initialise,grilleModifiee,grilleConfirmee} from './reglages.js';
 import {completer} from './natifs.js';
 import {reprendreDecors} from './grille.js';
 import {readPortal,loadStyle,retryAssets} from './cache.js';
@@ -136,15 +136,15 @@ function appearanceOnly(next) {
   } catch { /* Une ligne invalide reste un changement de catalogue. */ }
   return false;
 }
-let checking=false,changed=false,gridChanged=false;
+let checking=false,changed=false,gridTag=false;
 window.addEventListener('portal-appearance',({detail})=>{
   if(!detail || typeof detail!=='object')return;
   confirmed.push(detail);
   if(confirmed.length>8)confirmed.shift();
-  if(changed && !gridChanged && !retired.size && appearanceOnly(latest))changed=false;
+  if(changed && !retired.size && appearanceOnly(latest))changed=false;
 });
 function applyCatalog() {
-  if(changed && !document.hidden &&
+  if((changed || (gridTag && !grilleConfirmee(gridTag))) && !document.hidden &&
       !document.querySelector('dialog[open],dialog[data-placement],body[data-placement]')) location.reload();
 }
 async function checkModules(scheduled=false) {
@@ -154,11 +154,11 @@ async function checkModules(scheduled=false) {
     const next=await readCatalog();
     latest=next;
     const different=retired.size>0 || !appearanceOnly(next);
-    gridChanged=!different && await grilleModifiee();
-    changed=different || gridChanged;
+    gridTag=!different && await grilleModifiee();
+    changed=different;
     const active=new Set(next.split('\n').slice(1).map(line=>line.split(' ')[0]));
     retryAssets(active,scheduled);
-    if(changed) {
+    if(changed || gridTag) {
       // Arrêter immédiatement les collectes, différer seulement la nouvelle grille.
       for(const {id} of catalog) {
         if(active.has(id) || retired.has(id)) continue;

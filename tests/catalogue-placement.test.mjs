@@ -5,8 +5,8 @@ import {runInNewContext} from 'node:vm';
 
 const source=file=>readFileSync(new URL('../site/portal/'+file,import.meta.url),'utf8')
   .replace(/^import .*$/gm,'').replace(/^export /gm,'');
-const code='(async()=>{const {initialise,detailView,enregistrer,grilleModifiee}=(()=>{'+source('reglages.js')+
-  '\nreturn {initialise,detailView,enregistrer,grilleModifiee}})();'+
+const code='(async()=>{const {initialise,detailView,enregistrer,grilleModifiee,grilleConfirmee}=(()=>{'+source('reglages.js')+
+  '\nreturn {initialise,detailView,enregistrer,grilleModifiee,grilleConfirmee}})();'+
   source('modules.js')+'\n'+source('placement.js')+
   '\nreturn {deverrouiller,watchWidgets,checkModules,widgets,enregistrer}})()';
 
@@ -172,6 +172,22 @@ test('la permutation distante seule, y compris deux images, attend la fermeture 
     f.dialog.open=false;
     f.close();
     assert.equal(state.reloads,1);
+  }
+});
+
+test('le HEAD vu avant l’accusé local ne recharge que si sa grille reste différente',async()=>{
+  for(const matches of [true,false]){
+    const f=await fixture();
+    f.state.stamp='b'.repeat(64);
+    await f.check();
+    assert.equal(f.state.requests.at(-1)[1],'HEAD');
+    assert.equal(f.state.reloads,0);
+    if(!matches)f.state.stamp='c'.repeat(64);
+    await f.confirm();
+    f.dialog.open=false;
+    f.close();
+    assert.equal(f.state.reloads,matches?0:1);
+    assert.deepEqual(f.state.requests.map(([,method])=>method),['GET','HEAD','PATCH']);
   }
 });
 

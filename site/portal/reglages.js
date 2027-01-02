@@ -455,6 +455,9 @@ export function delai(duree,debut) {
 // undefined tant que l'ordre public n'a pas été chargé. Une démo statique
 // peut avoir une projection valide sans fournir le repère du service.
 let repere;
+export function grilleConfirmee(tag) {
+  return repere===tag;
+}
 function reperePublic(response) {
   const value=response.headers?.get('X-Portal-Grid');
   return /^[a-f0-9]{64}$/.test(value) ? value : null;
@@ -531,8 +534,10 @@ export async function grilleModifiee() {
     const response=await fetch('/api/positions',{method:'HEAD',credentials:'omit',cache:'no-store',
       redirect:'error',signal:attente.signal});
     const next=reperePublic(response);
-    return !attente.signal.aborted && response.status===200 && !!next && repere===courant &&
-      next!==courant && !document.querySelector('dialog[data-placement],body[data-placement]');
+    // Le PATCH local peut être confirmé après cette lecture, avant la fermeture.
+    if(!attente.signal.aborted && response.status===200 && next && repere===courant &&
+       next!==courant && !document.querySelector('dialog[data-placement],body[data-placement]'))return next;
+    return false;
   } catch {return false}
   finally {attente.fin()}
 }
