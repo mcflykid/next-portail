@@ -1375,6 +1375,78 @@ mod tests {
     }
 
     #[test]
+    fn private_monitoring_containers_survive_a_gap_only_under_the_same_identity() {
+        use crate::monitoring::{Recorder, containers::tests::sample};
+        let (root, state, cookie, _) = fixture();
+        let now = jiff::Timestamp::now().as_second();
+        let revision = {
+            let mut h = state.lock().unwrap();
+            let p = h.published.as_mut().unwrap();
+            p.catalog.active.insert("dockhand".into());
+            p.view.revision().to_owned()
+        };
+        let collect = |at| {
+            let mut ctx = crate::Context::mock(at, |_, _| panic!("relais inutile"));
+            ctx.inputs = Some(Arc::new(
+                [
+                    ("PORTAL_PROBE_DOCKER", Ok("1".to_owned())),
+                    ("PORTAL_PROBE_KEY", Ok("73ba".repeat(16))),
+                ]
+                .into(),
+            ));
+            let mut frame = sample(at);
+            if at == now {
+                for row in &mut frame.rows {
+                    let m = row.1.as_mut().unwrap();
+                    m.age = 15;
+                    m.network_age = m.network.map(|_| 0);
+                    m.io_age = Some(0);
+                }
+                // Le nom de la seconde ligne est identique après remplacement.
+                frame.rows[1].1.as_mut().unwrap().generation = "e".repeat(32);
+            }
+            assert!(frame.valid(at));
+            let mut recorder = Recorder::start(root.path());
+            recorder.containers(&ctx, Some(frame));
+            ctx
+        };
+        drop(collect(now - 180));
+        let ctx = collect(now);
+        let mut get = request("GET", "/api/monitoring/docker");
+        get.headers.push(("Cookie".into(), cookie));
+        let view: Value =
+            serde_json::from_slice(&serve(&state, &ctx.cache, &get, || {}).body).unwrap();
+        get.headers.push(("X-Portal-Revision".into(), revision));
+        get.headers.push((
+            "X-Portal-Cohort".into(),
+            view["cohort"].as_str().unwrap().into(),
+        ));
+        for name in ["cpu", "memory", "network", "disk"] {
+            get.path = format!("/api/monitoring/docker/{name}/1h/0");
+            let reply = serve(&state, &ctx.cache, &get, || {});
+            assert_eq!(reply.status, 200);
+            let result: Value = serde_json::from_slice(&reply.body).unwrap();
+            let dates = |i: usize| {
+                result["items"][i]["points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p[0].as_i64().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            match name {
+                "cpu" | "memory" => assert_eq!(dates(0), [now - 180, now], "{name}"),
+                _ => assert_eq!(dates(0), [now], "{name}"),
+            }
+            if name == "network" {
+                assert!(dates(1).is_empty());
+            } else {
+                assert_eq!(dates(1), [now], "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn private_monitoring_inventory_is_ephemeral_and_scoped_to_dockhand() {
         use crate::monitoring::Recorder;
         let (root, state, cookie, _) = fixture();

@@ -56,7 +56,9 @@ fn private(frame: &Frame, secret: &str, revision: [u8; 32]) -> (Value, Vec<Readi
             let start = |age: u32| frame.at - i64::from(age);
             (
                 opaque,
-                start(m.age),
+                // La génération et le nom font déjà partie de la clé. Une
+                // reprise de la Sonde coupe les taux, pas l'identité CPU/RAM.
+                (frame.at - crate::monitoring_history::RETENTION).max(0),
                 m.network_age.map(start),
                 m.io_age.map(start),
             )
