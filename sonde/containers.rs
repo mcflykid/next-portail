@@ -284,24 +284,40 @@ fn read() -> Option<Vec<u8>> {
 }
 
 pub(super) fn read_file(dir: &std::path::Path, uid: u32) -> Option<Vec<u8>> {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let folder = fs::symlink_metadata(dir).ok()?;
+    if !folder.is_dir() || !private(&folder, uid) {
+        return None;
+    }
+    let path = dir.join("stats.json");
+    let before = fs::symlink_metadata(&path).ok()?;
+    published(&path, uid, folder.dev(), before)
+}
+
+fn private(f: &std::fs::Metadata, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (f.uid() == 0 || f.uid() == uid) && f.mode() & 0o027 == 0
+}
+
+pub(super) fn published(
+    path: &std::path::Path,
+    uid: u32,
+    volume: u64,
+    before: std::fs::Metadata,
+) -> Option<Vec<u8>> {
     use std::{
         fs,
         io::Read,
         os::unix::fs::{MetadataExt, OpenOptionsExt},
     };
-    let private = |f: &fs::Metadata| (f.uid() == 0 || f.uid() == uid) && f.mode() & 0o027 == 0;
-    let folder = fs::symlink_metadata(dir).ok()?;
-    if !folder.is_dir() || !private(&folder) {
-        return None;
-    }
-    let path = dir.join("stats.json");
-    let meta = fs::symlink_metadata(&path).ok()?;
-    if !meta.is_file()
-        || meta.dev() != folder.dev()
-        || !private(&meta)
-        || meta.nlink() != 1
-        || !(1..=MAX_INPUT as u64).contains(&meta.len())
-    {
+    let valid = |f: &fs::Metadata| {
+        f.is_file()
+            && f.dev() == volume
+            && private(f, uid)
+            && f.nlink() == 1
+            && (1..=MAX_INPUT as u64).contains(&f.len())
+    };
+    if !valid(&before) {
         return None;
     }
     let f = fs::OpenOptions::new()
@@ -310,14 +326,18 @@ pub(super) fn read_file(dir: &std::path::Path, uid: u32) -> Option<Vec<u8>> {
         .open(path)
         .ok()?;
     let opened = f.metadata().ok()?;
-    if !opened.is_file()
-        || opened.dev() != meta.dev()
-        || opened.ino() != meta.ino()
-        || !private(&opened)
-    {
+    if !valid(&opened) {
         return None;
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    if opened.ino() != before.ino() {
+        // Renommage atomique pendant l'ouverture. Une seule confirmation
+        // du nouveau nom et de son inode, sans jamais rouvrir le fichier.
+        let current = fs::symlink_metadata(path).ok()?;
+        if !valid(&current) || current.ino() != opened.ino() {
+            return None;
+        }
+    }
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
     f.take(MAX_INPUT as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 == meta.len()).then_some(bytes)
+    (bytes.len() as u64 == opened.len()).then_some(bytes)
 }

@@ -352,7 +352,21 @@ fn containers_accept_only_the_dedicated_regular_file() {
         containers::read_file(&dir, uid).as_deref(),
         Some(b"{}".as_slice())
     );
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o664)).unwrap();
+    let publish = |mode| {
+        let before = fs::symlink_metadata(&path).unwrap();
+        let next = dir.join("nouveau");
+        fs::write(&next, b"{\"at\":204}").unwrap();
+        fs::set_permissions(&next, fs::Permissions::from_mode(mode)).unwrap();
+        fs::rename(&next, &path).unwrap();
+        containers::published(&path, uid, before.dev(), before)
+    };
+    assert_eq!(
+        publish(0o600).as_deref(),
+        Some(b"{\"at\":204}".as_slice()),
+        "nouveau fichier privé publié avant ouverture"
+    );
+    assert!(publish(0o664).is_none());
+
     assert!(containers::read_file(&dir, uid).is_none());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     fs::hard_link(&path, dir.join("second")).unwrap();
