@@ -512,8 +512,9 @@ fn coverage(frame: &Value, source: &str, id: &str) -> Coverage {
         ("system", "cpu" | "ram") => {
             let sys = &frame["system"];
             if let Some(now) = frame["timestamp"].as_i64()
-                && sys.get("_sampleAt").is_some()
-                && crate::monitoring::counters_until(&sys["_sampleAt"], now).is_none()
+                && ((!sys[id].is_number() && sys.get("_tempAt").is_some())
+                    || (sys.get("_sampleAt").is_some()
+                        && crate::monitoring::counters_until(&sys["_sampleAt"], now).is_none()))
             {
                 if id == "cpu"
                     && sys["temp"]
@@ -1470,6 +1471,20 @@ mod tests {
             ));
         }
         assert_eq!(active["system"]["until"], 115);
+        frame["system"] = json!({"temp":44,"temperatures":[[95,44]],"_tempAt":95});
+        assert!(matches!(
+            coverage(&frame, "system", "cpu"),
+            Coverage::Partial
+        ));
+        assert!(matches!(
+            coverage(&frame, "system", "ram"),
+            Coverage::Missing
+        ));
+        frame["timestamp"] = json!(185);
+        assert!(matches!(
+            coverage(&frame, "system", "cpu"),
+            Coverage::Missing
+        ));
     }
 
     #[test]

@@ -230,7 +230,12 @@ pub fn retain_fields(key: &str, ctx: &Context, fields: &mut Value) -> bool {
                 "_sampleAt" => ctx.owns("system", "cpu") || ctx.owns("system", "ram"),
                 _ => false,
             });
-            fields[key]["cpu"].is_number() || fields[key]["ram"].is_number()
+            map.get("cpu").is_some_and(Value::is_number)
+                || map.get("ram").is_some_and(Value::is_number)
+                || (ctx.monitoring()
+                    && ctx.sonde_configured()
+                    && map.get("temp").is_some_and(Value::is_number)
+                    && map.get("_tempAt").is_some_and(Value::is_i64))
         }
         "additions" => retain_plex_groups(fields, |s| {
             gallery_owner(s).is_some_and(|(source, id)| source == key && ctx.enabled(id))
@@ -845,6 +850,28 @@ fn finish_system(ctx: &Context, data: &mut Value, old: &Value, now: i64) {
     }
     history.drain(..history.len().saturating_sub(480));
     system["history"] = Value::Array(history);
+}
+
+#[test]
+fn monitoring_temperature_alone_survives_publication_for_its_owner() {
+    let mut ctx = Context::network();
+    ctx.appdata = Some(Default::default());
+    ctx.inputs = Some(std::sync::Arc::new(
+        [("PORTAL_SMART_COUNT", Ok("0".to_owned()))].into(),
+    ));
+    let mut publish = |id: &str, now, t| {
+        ctx.active = Some(std::sync::Arc::new([id.to_owned()].into()));
+        let mut frame = json!({"timestamp":now,"observed":{"system":100},"stale":{},"versions":{},
+            "system":{"temp":39,"_tempAt":t,"temperatures":[[100,39]]}});
+        finish_system(&ctx, &mut frame, &json!({}), now);
+        crate::public::project(&ctx, &frame)
+    };
+    let cpu = publish("cpu", 189, 100);
+    assert_eq!(cpu["system"]["temp"], 39);
+    assert!(cpu["system"]["cpu"].is_null() && cpu["system"]["ram"].is_null());
+    assert!(publish("cpu", 190, 100)["system"]["temp"].is_null());
+    assert!(publish("cpu", 101, 99)["system"]["temp"].is_null());
+    assert!(publish("ram", 101, 100)["system"].is_null());
 }
 
 #[test]
