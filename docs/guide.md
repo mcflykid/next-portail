@@ -87,11 +87,13 @@ Sur la tuile violette, vous voyez ensemble la charge CPU, l’utilisation de la 
 
 Connectez-vous dans **Réglages** pour les détails privés. Le bouton **Voir le détail** de la fenêtre Monitoring ouvre `/monitoring` sur le même portail dans un nouvel onglet. La grille reste dans l’onglet initial et le lien de retour conduit à l’accueil. Les lectures du monitoring ne prolongent pas la session. Si elle expire, reconnectez-vous dans Réglages.
 
-Sélectionnez une série et sa période entre une heure et 60 jours. **Agrandir** augmente la hauteur du graphique. Déplacez le curseur au clavier ou au toucher pour lire la date et la valeur exacte. **Valeurs du graphique** affiche les relevés par groupes de 40. Une interruption laisse un trou. Une moyenne horaire indique le minimum, le maximum et le nombre de mesures. Les minutes absentes d’une heure partielle ne sont pas reconstituées. **Actualiser** relit les mesures disponibles sans déclencher de collecte.
+Choisissez une période de **1 minute à 60 jours** en haut de page. Survolez un graphique ou touchez un point pour lire sa date et sa valeur. Au clavier, placez le focus sur le graphique et parcourez les relevés avec les flèches. Une interruption laisse un trou. Pour les données regroupées par heure, l’infobulle indique la moyenne et le nombre de relevés, ainsi que les extrêmes lorsqu’ils sont connus. Les minutes manquantes ne sont jamais reconstituées.
+
+Sur les cartes qui le proposent, **⋯** (« Voir plus ») ouvre un panneau latéral. Sur **Utilisation du CPU**, vous y trouverez les temps par état et les cœurs disponibles. Vous pouvez changer la période du panneau indépendamment de la page. Fermez-le avec la croix ou la touche Échap pour retrouver votre position. Si une mesure expire, **Actualiser** relit les données disponibles sans déclencher de collecte.
 
 En mode réseau géré, la tuile commune CPU et RAM et la tuile Stockage restent présentes même sans mesure. Ajoutez une entrée `- {id: raid, categorie: accueil}` dans `modules` pour [déclarer la grappe](modules/raid.md). Choisissez une catégorie existante. Sa détection matérielle seule ne crée aucune tuile. En cas de perte d’accès, gardez la déclaration pour suivre l’incident. Sans cette entrée, la grille et le bilan omettent le RAID.
 
-Le [profil facultatif Next Sonde](sonde.md) est prévu pour les capteurs et les disques explicitement autorisés. Son accès au matériel doit être qualifié avant activation. Avec ce profil, les disques se consultent en privé dans **RAID**, ou dans **Stockage** sans grappe déclarée. Sur un petit écran, faites défiler le tableau horizontalement pour lire les dernières colonnes.
+Le [profil facultatif Next Sonde](sonde.md) est prévu pour les capteurs et les disques explicitement autorisés. Son accès au matériel doit être qualifié avant activation. Le tableau privé **S.M.A.R.T.** présente les disques lorsque la grappe est déclarée ou que la Sonde fournit des disques. Sélectionnez une ligne pour voir son détail. L’état synchronisé du RAID ne garantit pas la santé des disques. Sur un petit écran, faites défiler le tableau horizontalement pour lire les dernières colonnes.
 
 ## Activer les modules
 

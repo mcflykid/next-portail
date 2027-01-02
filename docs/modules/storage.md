@@ -10,7 +10,7 @@ Identifiez le volume mesuré et l’espace disponible pour les données du porta
 
 La tuile bleue présente le nom, l’occupation et l’espace disponible. Elle alterne toutes les six secondes entre Système, Data et Home, selon les volumes configurés. Une alerte critique prend la priorité, puis une mesure indisponible. Le survol, le focus, une fenêtre ouverte et le mouvement réduit suspendent l’alternance.
 
-Cliquez ou appuyez sur la tuile pour ouvrir la fenêtre Stockage. Au clavier, utilisez Entrée ou Espace. Les autres volumes restent consultables pendant une alerte. Pour l’historique, ouvrez la tuile violette, choisissez [Voir le détail](../guide.md#monitoring-du-serveur), puis **Stockage**.
+Cliquez ou appuyez sur la tuile pour ouvrir la fenêtre Stockage. Au clavier, utilisez Entrée ou Espace. Les autres volumes restent consultables pendant une alerte. Pour l’historique, ouvrez la tuile violette et choisissez [Voir le détail](../guide.md#monitoring-du-serveur). Retrouvez les cartes de chaque volume configuré et ouvrez **⋯** sur sa carte d’E/S pour examiner son activité.
 
 L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 

@@ -10,7 +10,7 @@ Suivez l’utilisation de la mémoire de l’hôte et vérifiez la quantité enc
 
 La tuile violette affiche le pourcentage de mémoire utilisée en même temps que la charge CPU et la température. Un tiret indique une valeur indisponible.
 
-En mode géré, cliquez sur la tuile violette ou utilisez Entrée ou Espace. La fenêtre [Monitoring](../guide.md#monitoring-du-serveur) réunit les quatre tendances et les volumes. Choisissez **Voir le détail** puis **RAM** dans le nouvel onglet pour consulter la mémoire utilisée, disponible, le cache et le swap.
+En mode géré, cliquez sur la tuile violette ou utilisez Entrée ou Espace. La fenêtre [Monitoring](../guide.md#monitoring-du-serveur) réunit les quatre tendances et les volumes. Choisissez **Voir le détail**. Dans le nouvel onglet, la carte **Utilisation de la mémoire** distingue la mémoire utilisée du cache et des tampons. Pour consulter les entrées et sorties du swap, ouvrez **⋯** sur **Utilisation du swap**.
 
 L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 

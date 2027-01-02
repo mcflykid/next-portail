@@ -10,7 +10,7 @@ Repérez une hausse de charge et voyez si elle coïncide avec une montée de tem
 
 La tuile violette réunit charge CPU, RAM utilisée et température du processeur. Un tiret indique une valeur indisponible.
 
-En mode géré, cliquez sur cette tuile ou utilisez Entrée ou Espace pour ouvrir [Monitoring](../guide.md#monitoring-du-serveur). La fenêtre montre les tendances du CPU, de la RAM, du débit reçu et de la température CPU, puis les volumes configurés. **Voir le détail** ouvre la page privée dans un nouvel onglet. Choisissez la période et la série pour explorer la charge globale, les états du processeur ou les cœurs.
+En mode géré, cliquez sur cette tuile ou utilisez Entrée ou Espace pour ouvrir [Monitoring](../guide.md#monitoring-du-serveur). La fenêtre montre les tendances du CPU, de la RAM, du débit reçu et de la température CPU, puis les volumes configurés. **Voir le détail** ouvre la page privée dans un nouvel onglet. Choisissez une période puis utilisez **⋯** sur la carte **Utilisation du CPU** pour explorer les états du processeur et les cœurs disponibles.
 
 L’aperçu montre la [fenêtre de démonstration](../guide.md#fenêtres-et-gestes). Les tailles `S`, `M`, `L` ou `XL` de cette fenêtre sont sans effet sur la page du monitoring.
 
