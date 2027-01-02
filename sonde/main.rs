@@ -214,6 +214,14 @@ impl Readings {
     }
 }
 
+fn acquisition_flag(value: Result<String, env::VarError>) -> Option<bool> {
+    match value.as_deref() {
+        Ok("0") | Err(env::VarError::NotPresent) => Some(false),
+        Ok("1") => Some(true),
+        _ => None,
+    }
+}
+
 fn run() -> Option<()> {
     if !cfg!(target_os = "linux") || env::args_os().len() != 1 {
         return None;
@@ -221,6 +229,8 @@ fn run() -> Option<()> {
     let key = Key::parse(&env::var("PORTAL_PROBE_KEY").ok()?)?;
     let count = wire::count(&env::var("PORTAL_SMART_COUNT").ok()?)?;
     let list = disks::devices(&env::var("PORTAL_SMART_DEVICES").unwrap_or_default(), count)?;
+    let md = acquisition_flag(env::var("PORTAL_MD"))?;
+    let collect_containers = acquisition_flag(env::var("PORTAL_PROBE_DOCKER"))?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT)).ok()?;
     let cache = Arc::new(RwLock::new(Vec::new()));
     let slow = Arc::new(RwLock::new(Readings::default()));
@@ -285,7 +295,6 @@ fn run() -> Option<()> {
             .ok()?;
     }
     let sensors = Arc::clone(&slow);
-    let md = env::var("PORTAL_MD").as_deref() == Ok("1");
     thread::Builder::new()
         .name("host".into())
         .spawn(move || {
@@ -368,7 +377,11 @@ fn run() -> Option<()> {
             }
         })
         .ok()?;
-    let docker = containers::enable();
+    let docker = if collect_containers {
+        Some(containers::enable()?)
+    } else {
+        None
+    };
     let mut incoming = listener.incoming();
     while let Some(stream) = next_client(&mut incoming) {
         let _ = serve(stream, &key, &cache, docker.as_deref());

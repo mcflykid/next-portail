@@ -240,9 +240,6 @@ fn calculate(batch: &Input, prior: Option<&(Input, Frame)>) -> Option<Frame> {
 }
 
 pub fn enable() -> Option<std::sync::Arc<std::sync::RwLock<Vec<u8>>>> {
-    if std::env::var("PORTAL_PROBE_DOCKER").as_deref() != Ok("1") {
-        return None;
-    }
     let snapshot = std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
     let output = std::sync::Arc::clone(&snapshot);
     std::thread::Builder::new()

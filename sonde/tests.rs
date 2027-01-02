@@ -4,6 +4,21 @@ use serde_json::json;
 use wire::{Health, MAX_FRAME};
 
 #[test]
+fn acquisition_flags_reject_unknown_values_instead_of_disabling_a_source() {
+    use std::{env::VarError, ffi::OsString, os::unix::ffi::OsStringExt};
+    assert_eq!(acquisition_flag(Err(VarError::NotPresent)), Some(false));
+    assert_eq!(acquisition_flag(Ok("0".into())), Some(false));
+    assert_eq!(acquisition_flag(Ok("1".into())), Some(true));
+    for typo in ["", "2", "true", "1 ", " 0", "00"] {
+        assert_eq!(acquisition_flag(Ok(typo.into())), None);
+    }
+    assert_eq!(
+        acquisition_flag(Err(VarError::NotUnicode(OsString::from_vec(vec![255])))),
+        None
+    );
+}
+
+#[test]
 fn volume_markers_follow_the_same_root_as_the_mount_table() {
     use std::{fs, os::unix::fs::symlink};
     let root = env::temp_dir().join(format!("np-volumes-{}-{}", std::process::id(), now()));
