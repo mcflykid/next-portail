@@ -12,6 +12,12 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+fn build(revision: &str) -> Option<&str> {
+    (revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit())).then_some(revision)
+}
+
+// Conserver ici les libellés de chaque opération. Les appelants fournissent
+// un état ou un motif à traduire, jamais une ligne ou un message libre.
 fn entry(
     level: &'static str,
     component: &'static str,
@@ -19,19 +25,48 @@ fn entry(
     duration: Duration,
     result: &'static str,
     correlation: u64,
+    (code, message, hint): (&'static str, &'static str, &'static str),
 ) -> Value {
-    json!({
+    let mut event = json!({
         "time": jiff::Timestamp::now().to_string(),
+        "service": "portail", "version": env!("CARGO_PKG_VERSION"),
         "level": level, "component": component, "operation": operation,
         "duration_ms": u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
         "result": result, "correlation": correlation,
-    })
+        "code": code, "message": message, "hint": hint,
+    });
+    if let Some(sha) = option_env!("PORTAL_BUILD_SHA").and_then(build) {
+        event["build"] = json!(sha);
+    }
+    event
+}
+
+fn format_line(event: &Value) -> String {
+    // Préparer la ligne entière avant d'écrire sur le flux partagé du conteneur.
+    let mut line = event.to_string();
+    if line.len() >= 1024 {
+        // Ne pas tronquer un objet JSON ni réimprimer le contenu refusé.
+        line = entry(
+            "warn",
+            "journal",
+            "écriture",
+            Duration::ZERO,
+            "ligne trop longue",
+            next_id(),
+            (
+                "log.oversize",
+                "Le journal a écarté un événement trop long.",
+                "Vérifiez la taille des libellés dans le journal du Portail.",
+            ),
+        )
+        .to_string();
+    }
+    line.push('\n');
+    line
 }
 
 fn emit(event: Value) {
-    // Préparer la ligne entière avant d'écrire sur le flux partagé du conteneur.
-    let mut line = event.to_string();
-    line.push('\n');
+    let line = format_line(&event);
     // Une sortie fermée ne doit pas faire échouer une collecte ni relancer une panique.
     let _ = io::stderr().lock().write_all(line.as_bytes());
 }
@@ -42,8 +77,16 @@ fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value 
         known @ ("version"
         | "apparence"
         | "titre"
+        | "volumes"
         | "theme"
         | "fond"
+        | "animation_fond"
+        | "couleur_lueur"
+        | "theme_decor"
+        | "positions"
+        | "libres"
+        | "matiere_fond"
+        | "image_fond"
         | "accent"
         | "flou_px"
         | "espacement_px"
@@ -65,6 +108,7 @@ fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value 
         | "id"
         | "nom"
         | "categorie"
+        | "afficher"
         | "ordre"
         | "portrait"
         | "compact"
@@ -73,9 +117,11 @@ fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value 
         | "lien"
         | "url"
         | "bd"
+        | "bandes_dessinees"
         | "comics"
         | "livres"
         | "manga"
+        | "mangas"
         | "debut"
         | "fin"
         | "mesure"
@@ -97,6 +143,7 @@ fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value 
         | "module historique inconnu"
         | "ancienne durée invalide"
         | "lien historique absent"
+        | "identifiant indisponible"
         | "lecture impossible"
         | "écriture en cours"
         | "configuration non reproductible") => known,
@@ -110,6 +157,28 @@ fn configuration_event(duration: Duration, error: Option<&Diagnostic>) -> Value 
         duration,
         result,
         next_id(),
+        match result {
+            "appliquée" => (
+                "config.applied",
+                "Le Portail a chargé la configuration.",
+                "Vérifiez les réglages actifs dans le Portail.",
+            ),
+            "lecture impossible" => (
+                "config.unreadable",
+                "Le Portail ne peut pas lire la configuration.",
+                "Vérifiez la présence de config.yaml et ses droits de lecture.",
+            ),
+            "écriture en cours" => (
+                "config.changing",
+                "La configuration a changé pendant sa lecture.",
+                "Attendez la fin de l’écriture de config.yaml.",
+            ),
+            _ => (
+                "config.invalid",
+                "Le Portail a refusé la configuration.",
+                "Vérifiez le champ et la ligne indiqués avec la commande --check-config.",
+            ),
+        },
     );
     event["field"] = json!(field);
     event["line"] = json!(error.and_then(|e| e.line));
@@ -121,12 +190,21 @@ pub(crate) fn configuration(duration: Duration, error: Option<&Diagnostic>) {
 }
 
 fn catalog_event(duration: Duration, reason: &str) -> Value {
-    let result = match reason {
-        "manifest" => "Module ignoré, fichier module.json absent ou non conforme.",
-        "link" => "Module ignoré, vérifier le lien public.",
-        "refresh" => "Module ignoré, vérifier la fréquence de collecte.",
-        "unconfigured" => "Module ignoré, paramètres de connexion incomplets.",
-        _ => "Module ignoré, vérifier ses paramètres.",
+    let (code, result) = match reason {
+        "manifest" => (
+            "catalog.manifest",
+            "Module ignoré, fichier module.json absent ou non conforme.",
+        ),
+        "link" => ("catalog.link", "Module ignoré, vérifier le lien public."),
+        "refresh" => (
+            "catalog.refresh",
+            "Module ignoré, vérifier la fréquence de collecte.",
+        ),
+        "unconfigured" => (
+            "catalog.unconfigured",
+            "Module ignoré, paramètres de connexion incomplets.",
+        ),
+        _ => ("catalog.invalid", "Module ignoré, vérifier ses paramètres."),
     };
     entry(
         "warn",
@@ -135,6 +213,11 @@ fn catalog_event(duration: Duration, reason: &str) -> Value {
         duration,
         result,
         next_id(),
+        (
+            code,
+            "Le Portail a écarté un module du catalogue.",
+            "Comparez la déclaration du module avec sa fiche de configuration.",
+        ),
     )
 }
 
@@ -143,27 +226,73 @@ pub(crate) fn catalog(duration: Duration, reason: &str) {
 }
 
 fn fatal_event(error: &str, duration: Duration) -> Value {
-    let result = match error {
-        "usage" => {
-            "next-portal (--demo | --network) SITE SORTIE [--once]\nnext-portal --check-config FICHIER"
-        }
-        "TZ invalide" => "TZ invalide",
-        "configuration" => "configuration invalide ou inaccessible",
-        "collection" => "collecte incomplète",
-        "busy" | "lock" => "espace de travail verrouillé",
-        "native module" | "site" => "ressources du portail incomplètes",
-        "foreign database" | "incompatible database" | "schema" | "integrity" => {
-            "base de données non conforme"
-        }
-        "foreign mode" | "foreign output" | "unsafe target" => "sortie non conforme",
-        "storage" | "write" | "read" | "directory" | "private file" => "stockage inaccessible",
-        _ => "Erreur interne du collecteur.",
+    let (code, result, hint) = match error {
+        "usage" => (
+            "portal.usage",
+            "next-portal (--demo | --network) SITE SORTIE [--once]\nnext-portal --check-config FICHIER",
+            "Vérifiez les arguments de la commande.",
+        ),
+        "TZ invalide" => (
+            "portal.timezone",
+            "TZ invalide",
+            "Utilisez un fuseau horaire IANA valide.",
+        ),
+        "configuration" => (
+            "config.failed",
+            "configuration invalide ou inaccessible",
+            "Vérifiez les droits et validez config.yaml avec --check-config.",
+        ),
+        "settings" => (
+            "settings.unavailable",
+            "service privé indisponible",
+            "Vérifiez le socket privé, les droits du dossier temporaire et les ressources du conteneur.",
+        ),
+        "collection" => (
+            "collection.failed",
+            "collecte incomplète",
+            "Consultez les incidents de collecte précédents.",
+        ),
+        "busy" | "lock" => (
+            "storage.locked",
+            "espace de travail verrouillé",
+            "Vérifiez qu’un seul Portail utilise ce dossier de données.",
+        ),
+        "native module" | "site" => (
+            "portal.assets",
+            "ressources du portail incomplètes",
+            "Vérifiez l’image et les ressources du Portail.",
+        ),
+        "foreign database" | "incompatible database" | "schema" | "integrity" => (
+            "storage.database",
+            "base de données non conforme",
+            "Vérifiez la compatibilité de la base sur une copie de sauvegarde.",
+        ),
+        "foreign mode" | "foreign output" | "unsafe target" => (
+            "storage.target",
+            "sortie non conforme",
+            "Vérifiez le mode de démarrage et le dossier de sortie.",
+        ),
+        "storage" | "write" | "read" | "directory" | "private file" => (
+            "storage.unavailable",
+            "stockage inaccessible",
+            "Vérifiez les montages, les droits et l’espace disponible.",
+        ),
+        "panic" => (
+            "portal.panic",
+            "Erreur interne du collecteur.",
+            "Vérifiez si le collecteur poursuit ses relevés.",
+        ),
+        _ => (
+            "portal.internal",
+            "Erreur interne du collecteur.",
+            "Consultez les événements précédents de cette version.",
+        ),
     };
     // Une panique dans un lecteur peut être récupérée par l'ordonnanceur.
-    let operation = if error == "panic" {
-        "panique"
-    } else {
-        "arrêt"
+    let (operation, message) = match error {
+        "panic" => ("panique", "Une tâche du collecteur s’est interrompue."),
+        "settings" => ("arrêt", "Le service privé des Réglages est indisponible."),
+        _ => ("arrêt", "Le collecteur s’est arrêté."),
     };
     entry(
         "error",
@@ -172,6 +301,7 @@ fn fatal_event(error: &str, duration: Duration) -> Value {
         duration,
         result,
         next_id(),
+        (code, message, hint),
     )
 }
 
@@ -288,6 +418,28 @@ impl Collection {
             self.incident = None;
             ("info", "rétablie", None, previous.correlation)
         };
+        let detail = match result {
+            "partielle" => (
+                "collection.partial",
+                "Seule une partie des mesures est disponible.",
+                "Vérifiez les sources manquantes du module.",
+            ),
+            "périmée" => (
+                "collection.stale",
+                "La collecte a échoué et le dernier relevé a vieilli.",
+                "Contrôlez la source et la date du dernier relevé.",
+            ),
+            "rétablie" => (
+                "collection.restored",
+                "La collecte a repris.",
+                "La corrélation permet de retrouver le début de l’incident.",
+            ),
+            _ => (
+                "collection.unavailable",
+                "Aucun relevé exploitable n’est disponible.",
+                "Vérifiez la disponibilité et la configuration de la source.",
+            ),
+        };
         let mut event = entry(
             level,
             "collecteur",
@@ -295,6 +447,7 @@ impl Collection {
             duration,
             result,
             correlation,
+            detail,
         );
         event["source"] = json!(source);
         event["reason"] = json!(reason);
@@ -308,6 +461,60 @@ mod tests {
     use super::*;
 
     const ELAPSED: Duration = Duration::from_millis(32);
+
+    #[test]
+    fn oversized_line_is_replaced_without_printing_a_fragment() {
+        let line = format_line(&json!({"result": "é".repeat(512), "detail": "private-sentinel"}));
+        assert!(line.len() <= 1024 && line.ends_with('\n'));
+        assert!(!line.contains("private-sentinel"));
+        let event: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(event["code"], "log.oversize");
+    }
+
+    #[test]
+    fn build_requires_a_complete_hexadecimal_revision() {
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(build(revision), Some(revision));
+        for invalid in [
+            "",
+            "0123456",
+            "0123456789abcdef0123456789abcdef0123456z",
+            "0123456789abcdef0123456789abcdef01234567\n",
+        ] {
+            assert_eq!(build(invalid), None);
+        }
+    }
+
+    #[test]
+    fn settings_failure_and_known_yaml_fields_are_actionable() {
+        let failure = fatal_event("settings", ELAPSED);
+        assert_eq!(failure["code"], "settings.unavailable");
+        assert_eq!(failure["operation"], "arrêt");
+        assert!(failure["message"].as_str().unwrap().contains("Réglages"));
+        assert!(!failure["result"].as_str().unwrap().contains("interne"));
+        for field in [
+            "volumes",
+            "animation_fond",
+            "couleur_lueur",
+            "theme_decor",
+            "positions",
+            "libres",
+            "matiere_fond",
+            "image_fond",
+            "afficher",
+            "bandes_dessinees",
+            "mangas",
+        ] {
+            let error = Diagnostic {
+                field,
+                code: "YAML invalide",
+                line: Some(4),
+            };
+            let event = configuration_event(ELAPSED, Some(&error));
+            assert_eq!(event["field"], field);
+            assert_eq!(event["code"], "config.invalid");
+        }
+    }
 
     #[test]
     fn a_recovered_worker_panic_is_not_an_exit() {
@@ -419,9 +626,18 @@ mod tests {
                     .parse::<jiff::Timestamp>()
                     .is_ok()
             );
-            for key in ["level", "component", "operation", "result"] {
+            for key in [
+                "level",
+                "component",
+                "operation",
+                "result",
+                "code",
+                "message",
+                "hint",
+            ] {
                 assert!(event[key].is_string(), "{key}");
             }
+            assert!(event.to_string().len() < 1024);
             assert!(event["duration_ms"].is_u64());
             assert!(event["correlation"].as_u64().unwrap() > 0);
             assert!(!event.to_string().contains("private-sentinel"));

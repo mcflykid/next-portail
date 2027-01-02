@@ -26,7 +26,20 @@ fn events(out: Output) -> Vec<Value> {
     stream
         .lines()
         .map(|line| {
+            assert!(line.len() < 1024, "ligne de journal trop longue");
             let v: Value = serde_json::from_str(line).expect("un événement JSON par ligne");
+            assert_eq!(v["service"], "portail");
+            assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+            let expected = option_env!("PORTAL_BUILD_SHA")
+                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert_eq!(v.get("build").is_some(), expected.is_some());
+            assert_eq!(v["build"].as_str(), expected);
+            let code = v["code"].as_str().unwrap();
+            assert!((1..=48).contains(&code.len()));
+            assert!(
+                code.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_')
+            );
             assert!(
                 v["time"]
                     .as_str()
@@ -38,7 +51,7 @@ fn events(out: Output) -> Vec<Value> {
                 v["level"].as_str(),
                 Some("info" | "warn" | "error")
             ));
-            for field in ["component", "operation", "result"] {
+            for field in ["component", "operation", "result", "message", "hint"] {
                 assert!(v[field].as_str().is_some_and(|s| !s.is_empty()));
             }
             assert!(v["duration_ms"].is_u64());
@@ -58,10 +71,19 @@ fn config_and_invocation_errors_are_structured_and_redacted_at_the_binary_bounda
     let list = events(out);
     assert!(list.iter().any(|e| e["operation"] == "lecture"
         && e["component"] == "configuration"
+        && e["code"] == "config.invalid"
         && e["level"] == "warn"
         && e["field"] == "document"
         && e["line"].as_u64() == Some(2)));
     assert_eq!(list.last().unwrap()["operation"], "arrêt");
+    std::fs::write(&path, format!("version: 1\nvolumes: !!str {CANARY}\n...\n")).unwrap();
+    let out = binary().arg("--check-config").arg(&path).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        events(out)
+            .iter()
+            .any(|e| e["field"] == "volumes" && e["line"] == 2 && e["code"] == "config.invalid")
+    );
     std::fs::write(&path, format!("# {CANARY}\nversion: {CANARY}\n...\n")).unwrap();
     let out = binary().arg("--check-config").arg(&path).output().unwrap();
     assert!(!out.status.success());
@@ -99,6 +121,9 @@ fn incomplete_galleries_do_not_announce_a_recovery() {
         assert!(out.status.success());
         let list = events(out);
         assert_eq!(list.len(), 3);
+        assert_eq!(list[0]["code"], "collection.unavailable");
+        assert_eq!(list[1]["code"], "collection.partial");
+        assert_eq!(list[2]["code"], "collection.restored");
         for (event, expected) in list.iter().zip(["indisponible", "partielle", "rétablie"]) {
             assert_eq!(event["source"], "additions");
             assert_eq!(event["result"], expected);
