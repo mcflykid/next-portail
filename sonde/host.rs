@@ -185,6 +185,63 @@ fn bound_interface(root: &Path, mounts: &Mounts) -> Result<crate::wire::Interfac
     })
 }
 
+// Les deux résumés agrégés de l'hôte ne contiennent ni adresse ni port.
+// Les fichiers /proc/net du processus décriraient la sonde, pas l'hôte.
+fn tcp_summary(snmp: &str, sockstat: &str) -> Option<[u32; 2]> {
+    let mut rows = snmp.lines().filter_map(|line| line.strip_prefix("Tcp:"));
+    let labels = rows.next()?.split_ascii_whitespace();
+    let mut values = rows.next()?.split_ascii_whitespace();
+    let mut established = None;
+    for label in labels {
+        let v = values.next()?;
+        if label == "CurrEstab" && established.replace(v.parse().ok()?).is_some() {
+            return None;
+        }
+    }
+    if rows.next().is_some() || values.next().is_some() {
+        return None;
+    }
+    let mut lines = sockstat
+        .lines()
+        .filter_map(|line| line.strip_prefix("TCP:"));
+    let mut fields = lines.next()?.split_ascii_whitespace();
+    let mut waiting = None;
+    while let Some(label) = fields.next() {
+        let v = fields.next()?;
+        if label == "tw" && waiting.replace(v.parse().ok()?).is_some() {
+            return None;
+        }
+    }
+    if lines.next().is_some() {
+        return None;
+    }
+    Some([established?, waiting?])
+}
+
+fn host_tcp(root: &Path, mounts: &Mounts) -> Result<[u32; 2], Issue> {
+    let Some((local, "/", "proc")) = mounts.exact("/proc") else {
+        return Err(Issue::Unsupported);
+    };
+    let mut origin = None;
+    let mut file = |name: &str, limit| {
+        let dest = format!("/run/host-tcp/{name}");
+        let Some((dev, source, "proc")) = mounts.exact_mode(&dest, true) else {
+            return Err(Issue::Unsupported);
+        };
+        let path = root.join("run/host-tcp").join(name);
+        if !dev.starts_with("0:")
+            || dev == local
+            || origin.replace(dev).is_some_and(|id| id != dev)
+            || source != format!("/1/net/{name}")
+            || !fs::symlink_metadata(&path).map_err(issue)?.is_file()
+        {
+            return Err(Issue::Unknown);
+        }
+        read(&path, limit)
+    };
+    tcp_summary(&file("snmp", 16384)?, &file("sockstat", 2048)?).ok_or(Issue::Unknown)
+}
+
 pub fn collect(root: &Path, now: i64) -> Host {
     let mounts = Mounts::read(root);
     let allowed = |paths: &[&str]| mounts.as_ref().is_some_and(|m| m.proc_files(paths));
@@ -216,10 +273,22 @@ pub fn collect(root: &Path, now: i64) -> Host {
         }
         Err(e) => Err(issue(e)),
     };
+    let tcp = match fs::symlink_metadata(root.join("run/host-tcp")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(issue(e))),
+        Ok(meta) if meta.is_dir() => Some(
+            mounts
+                .as_ref()
+                .ok_or(Issue::Unknown)
+                .and_then(|table| host_tcp(root, table)),
+        ),
+        Ok(_) => Some(Err(Issue::Unsupported)),
+    };
     Host {
         at: now,
         uptime,
         network,
+        tcp,
         sensors: sensors(root),
         volumes: mounts
             .as_ref()

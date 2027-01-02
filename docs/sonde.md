@@ -88,6 +88,19 @@ Ne pas monter le répertoire réseau ni celui des périphériques. Vérifier les
 
 Comparer les cumuls au relevé de l’hôte juste avant et après le relevé de la sonde. Un seul point initial ne permet pas de calculer le débit. Vérifier la période suivante, les trous en cas de perte et la reprise après réinitialisation. Si l’interface est remplacée, revalider ses fichiers et les montages avant toute reprise. Aucun compteur de conteneur ne se déduit de ces valeurs.
 
+### Connexions TCP de l’hôte
+
+La carte TCP utilise deux compteurs agrégés du noyau, indépendamment de l’interface choisie. Les namespaces réseau du conteneur et de l’hôte sont distincts. La lecture de `/proc/net` dans le conteneur mesurerait le mauvais périmètre.
+
+Après validation de l’hôte Linux du moteur Docker et accord sur ces deux accès, monter **seulement ces fichiers** dans la Sonde, chacun en `bind` avec `read_only: true` et `bind.create_host_path: false`.
+
+| Source sur l’hôte | Cible dans la Sonde | Mesure |
+|---|---|---|
+| `/proc/1/net/snmp` | `/run/host-tcp/snmp` | `Tcp: CurrEstab` inclut les états ESTABLISHED et CLOSE_WAIT |
+| `/proc/1/net/sockstat` | `/run/host-tcp/sockstat` | `TCP: tw` inclut TIME_WAIT et certains FIN_WAIT2 orphelins |
+
+Vérifier que le processus 1 utilise bien l’espace réseau à surveiller. Avec une VM Docker, c’est celui de la VM. Les deux fichiers doivent venir du même montage proc de l’hôte, distinct de celui de la Sonde. En leur absence ou si la lecture est ambiguë, la courbe reste sans nouveau point. Une valeur zéro exige une lecture explicite. Les deux nombres rejoignent uniquement le Monitoring privé. Aucune adresse de connexion, table de sockets ou liste de processus n’est nécessaire.
+
 ### Volumes hôte optionnels
 
 Le bloc YAML facultatif `volumes: {root: Système, home: Home, data: Data}` sélectionne des rôles et des noms publics. Retirer les rôles absents. Utiliser des noms distincts de 1 à 12 caractères, lettres, chiffres, espaces et traits d’union. Aucun chemin ou secret. Après relecture, une source absente ou remplacée doit redevenir indisponible jusqu’à un vrai relevé. Un changement de nom conserve le rôle. Sans ce bloc, seules les capacités locales réellement identifiées sont utilisables.

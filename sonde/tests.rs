@@ -331,6 +331,62 @@ fn explicit_host_link_requires_four_read_only_files_from_one_physical_interface(
 }
 
 #[test]
+fn tcp_uses_only_two_readonly_host_summaries_or_nothing() {
+    use std::fs;
+    let root = env::temp_dir().join(format!("next-sonde-tcp-{}-{}", std::process::id(), now()));
+    fs::create_dir(&root).unwrap();
+    let seed = |name: &str, body: &str| {
+        let p = root.join(name);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    let snmp = "Ip: ignore\nTcp: MaxConn CurrEstab OutSegs\nTcp: -1 0 42\n";
+    let sock = "sockets: used 132\nTCP: inuse 3 orphan 0 tw 19 alloc 9 mem 130\n";
+    let table = "1 0 0:18 / /proc rw - proc proc rw\n\
+        2 1 0:24 /1/net/snmp /run/host-tcp/snmp ro,nodev - proc proc rw\n\
+        3 1 0:24 /1/net/sockstat /run/host-tcp/sockstat ro,nodev - proc proc rw\n";
+    let read = |s: &str| {
+        seed("proc/self/mountinfo", s);
+        json!(host::collect(&root, 1800))["tcp"].clone()
+    };
+    seed("proc/net/snmp", &snmp.replace("-1 0", "-1 777"));
+    seed("proc/net/sockstat", sock);
+    assert!(read("").is_null());
+    seed("run/host-tcp/snmp", snmp);
+    seed("run/host-tcp/sockstat", sock);
+    assert_eq!(read(table), json!({"Ok":[0,19]}));
+    for wrong in [
+        table.replacen("0:24", "0:25", 1),
+        table.replace("0:24", "0:18"),
+        table.replace("/1/net/snmp", "/self/net/snmp"),
+        table.replace("sockstat ro", "sockstat rw"),
+        table.replace("nodev - proc", "nodev - ext4"),
+        table.lines().take(2).collect::<Vec<_>>().join("\n"),
+        format!("{table}{table}"),
+    ] {
+        assert!(read(&wrong)["Ok"].is_null());
+    }
+    for raw in [
+        snmp.replace("CurrEstab", "Unused"),
+        snmp.replace("MaxConn", "CurrEstab"),
+        snmp.replace("-1 0", "-1 -1"),
+        snmp.replace("-1 0", "-1 4294967296"),
+        snmp.replace("-1 0 42", "1 2"),
+        format!("{snmp}{snmp}"),
+        format!("{snmp}{}", "x".repeat(17000)),
+    ] {
+        seed("run/host-tcp/snmp", &raw);
+        assert!(read(table)["Ok"].is_null());
+    }
+    seed("run/host-tcp/snmp", snmp);
+    for raw in ["TCP: inuse 1", "TCP: tw 4 tw 1", "TCP6: tw 0", "TCP: tw -2"] {
+        seed("run/host-tcp/sockstat", raw);
+        assert!(read(table)["Ok"].is_null());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn sensors_boot_link_and_failures_on_an_isolated_tree() {
     use std::fs;
     use wire::{Issue, Kind, Link};

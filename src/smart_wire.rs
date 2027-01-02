@@ -222,6 +222,9 @@ pub struct Host {
     pub at: i64,
     pub uptime: Result<u64, Issue>,
     pub network: Result<Interface, Issue>,
+    /// Compteurs TCP de l'hôte, CurrEstab puis tw. Aucune adresse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<Result<[u32; 2], Issue>>,
     pub sensors: Result<Vec<Channel>, Issue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volumes: Option<[Result<Space, Issue>; VOLUMES.len()]>,

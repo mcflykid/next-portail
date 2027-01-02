@@ -721,13 +721,20 @@ mod tests {
             assert!(!body.contains("smart") && !body.contains("disks"));
         }
         cache.put("monitoring.live.system",json!({"at":now-5,"expires":now+60,
-            "values":{"cpu.uptime":120,"network.rx":0},"host":{"state":"current","at":now-20,
+            "values":{"cpu.uptime":120,"network.rx":0,"network.tcp_established":0,"network.tcp_time_wait":15},"host":{"state":"current","at":now-20,
             "uptime":{"Ok":120},"link":{"Ok":"down"},"sensors":{"Err":"denied"},"private":"forbidden"}}),60,None);
         for section in ["cpu", "network", "ram"] {
             let (_, body) = get(&format!("/api/monitoring/{section}"), &auth);
             let v: Value = serde_json::from_str(&body).unwrap();
             assert!(!body.contains("forbidden"));
             assert_eq!(v["host"]["link"].is_object(), section == "network");
+            if section == "network" {
+                assert_eq!(v["values"]["tcp_established"], 0);
+                assert_eq!(v["values"]["tcp_time_wait"], 15);
+                assert_eq!(v["at"], now - 20);
+            } else {
+                assert!(v["values"]["tcp_established"].is_null());
+            }
             assert_eq!(v["host"]["uptime"].is_object(), section == "cpu");
             if section == "ram" {
                 assert!(v["host"].is_null());
@@ -736,7 +743,7 @@ mod tests {
         cache.put(
             "monitoring.live.system",
             json!({"at":now-5,"expires":now+60,
-            "values":{"cpu.uptime":1,"cpu.busy":0,"cpu.temperature":45,"network.tx":4},
+            "values":{"cpu.uptime":1,"cpu.busy":0,"cpu.temperature":45,"network.tx":4,"network.tcp_established":1},
             "host":{"state":"current","at":now-100}}),
             60,
             None,
@@ -745,12 +752,18 @@ mod tests {
         let snapshot: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(snapshot["values"], json!({"busy":0}));
         assert_eq!(snapshot["host"]["state"], "stale");
+        let (_, body) = get("/api/monitoring/network", &auth);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["values"],
+            json!({})
+        );
         for path in [
             "/api/monitoring/raid",
             "/api/monitoring/raid/progress/1h",
             "/api/monitoring/cpu/percent/1h",
             "/api/monitoring/cpu/core32/1h",
             "/api/monitoring/network/token/60d",
+            "/api/monitoring/network/tcp_connections/1h",
             "/api/monitoring/cpu/busy/61d",
             "/api/monitoring/cpu?debug",
             "/monitoring/../config.yaml",

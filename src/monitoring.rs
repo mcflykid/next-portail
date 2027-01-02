@@ -119,7 +119,7 @@ pub(crate) fn allowed(section: &str, name: &str) -> bool {
         | (
             "network",
             "rx" | "tx" | "rx_bytes" | "tx_bytes" | "rx_errors" | "tx_errors" | "rx_dropped"
-            | "tx_dropped",
+            | "tx_dropped" | "tcp_established" | "tcp_time_wait",
         ) => true,
         ("storage", n) => {
             io_metric(n)
@@ -731,7 +731,7 @@ mod tests {
         let ctx = Context::mock(210, |_, _| panic!("réseau interdit"));
         let mut recorder = Recorder::start(dir.path());
         for at in [150, 210] {
-            let mut v = json!({"_monitoring":{"cpu.busy":15,"cpu.uptime":35,"network.rx_bytes":23,"cpu.sensor8_3":-1.25,"cpu.sensor2_4":-145.,"host":{"at":130,"link":{"Ok":"up"}}}});
+            let mut v = json!({"_monitoring":{"cpu.busy":15,"cpu.uptime":35,"network.rx_bytes":23,"network.tcp_established":3,"network.tcp_time_wait":0,"cpu.sensor8_3":-1.25,"cpu.sensor2_4":-145.,"host":{"at":130,"link":{"Ok":"up"}}}});
             recorder.observe(&ctx, "system", &mut v, at, 5);
             assert!(v.get("_monitoring").is_none());
         }
@@ -739,7 +739,13 @@ mod tests {
         let db = History::reader(dir.path()).unwrap();
         assert_eq!(db.read("cpu.busy", 210, 100, 211).unwrap().len(), 2);
         assert!(db.read("cpu.sensor2_4", 210, 100, 211).unwrap().is_empty());
-        for metric in ["cpu.uptime", "network.rx_bytes", "cpu.sensor8_3"] {
+        for metric in [
+            "cpu.uptime",
+            "network.rx_bytes",
+            "cpu.sensor8_3",
+            "network.tcp_established",
+            "network.tcp_time_wait",
+        ] {
             let series = db.read(metric, 210, 100, 211).unwrap();
             assert_eq!(series.len(), 1);
             assert_eq!(series[0].at, 130);
@@ -766,7 +772,7 @@ mod tests {
             ),
             (
                 "network",
-                "rx tx rx_bytes tx_bytes rx_errors tx_errors rx_dropped tx_dropped",
+                "rx tx rx_bytes tx_bytes rx_errors tx_errors rx_dropped tx_dropped tcp_established tcp_time_wait",
             ),
             ("docker", "running total"),
             ("raid", "synced progress"),
@@ -805,7 +811,7 @@ mod tests {
             accepted += db.record(400, &samples).unwrap();
         }
         assert_eq!(accepted, keys.len());
-        assert_eq!(accepted, 163);
+        assert_eq!(accepted, 165);
         assert!(
             accepted + crate::smart_wire::CHANNEL_LIMIT <= crate::monitoring_history::MAX_SERIES
         );

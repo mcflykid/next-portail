@@ -134,8 +134,9 @@ function networkGraphs({host}){
   return [bandwidth,
     graph('network','Erreurs et rejets réseau','Paquets en erreur ou rejetés depuis le point précédent','',errors,
       {detail:errors.map(c=>channel(c.key,c.label,'Nombre par interface depuis le point précédent',''))}),
-    graph('network','Connexions TCP','Connexions TCP de l’hôte par état, hors conteneurs.','',[],
-      {id:'tcp',note:'Mesures TCP de l’hôte indisponibles.'})
+    graph('network','Connexions TCP','Sockets TCP de l’hôte par état. Les connexions à l’intérieur des conteneurs ne sont pas incluses.','',[
+      curve('tcp_established','Établies','hsl(217 91% 60%)'),curve('tcp_time_wait','Time wait','hsl(25 95% 53%)')],
+      {id:'tcp',line:true,note:'Mesures TCP de l’hôte indisponibles.'})
   ];
 }
 
@@ -439,7 +440,8 @@ function renderPlot(plot,spec,series,position,legend){
     minimum=Math.min(minimum,p[2]);
     maximum=Math.max(maximum,p[2]);
   }
-  const [min,max]=scale(minimum,maximum,spec.limit,unit);
+  const [min,upper]=scale(minimum,maximum,spec.limit,unit);
+  const max=spec.id==='tcp'?Math.ceil(upper/4)*4:upper;
   let previous;
   function paint(){
     const width=Math.max(160,Math.floor(plot.getBoundingClientRect().width));

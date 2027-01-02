@@ -135,7 +135,10 @@ test('La grille authentifiée suit la référence, les détails ne sont pas dupl
   assert.equal(models.find(c=>c.id==='rx').detail.length,4);
   assert.equal(models.find(c=>c.id==='rx_errors').detail.length,4);
   assert.equal(models.find(c=>c.id==='swap').detail.length,1);
-  assert.equal(models.find(c=>c.id==='tcp').lines.length,0);
+  const tcp=models.find(c=>c.id==='tcp');
+  assert.deepEqual(tcp.lines.map(c=>c.key),['tcp_established','tcp_time_wait']);
+  assert.ok(tcp.line&&!tcp.detail);
+  assert.match(tcp.note,/indisponibles/);
   const only=charts({cpu:{values:{}},ram:{values:{}},network:{values:{}},storage:{values:{},volumes:{home:'Home'}}});
   assert(!only.some(c=>c.id.startsWith('root')||c.id.startsWith('docker')||c.section==='raid'));
   assert(only.some(c=>c.id==='home_used'));
@@ -248,6 +251,9 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.match(card('busy').children[0].children[0].title,/démarrage/);
   const legend=figure=>figure.children.at(-1).children.map(n=>n.textContent);
   assert.deepEqual(legend(card('busy')),['Utilisation du CPU']);
+  assert.deepEqual(legend(card('tcp')),['Établies','Time wait']);
+  assert.equal(callsTo('network/tcp_established/1h'),1);
+  assert.equal(callsTo('network/tcp_time_wait/1h'),1);
   assert.deepEqual(legend(card('used')),['Utilisé','Cache / Tampons']);
   assert.equal(card('temperature').firstElementChild.children[1].firstElementChild.placeholder,'Filtrer…');
   const plot=elPlot(card('busy'));

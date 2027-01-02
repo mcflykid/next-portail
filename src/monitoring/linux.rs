@@ -435,6 +435,10 @@ fn probe_system(
     if let Ok(seconds) = h.uptime {
         data["cpu.uptime"] = json!(seconds);
     }
+    if let Some(Ok([established, waiting])) = h.tcp {
+        data["network.tcp_established"] = json!(established);
+        data["network.tcp_time_wait"] = json!(waiting);
+    }
     if let (Ok(nic), Some(id)) = (h.network, generation) {
         // La sonde échantillonne à son rythme, le Portail peut la lire moins souvent.
         let cadence = HOST_PERIOD.max(interval(ctx, "cpu", "ram", 5));
@@ -670,6 +674,34 @@ mod tests {
         let aged = read(180 + crate::smart_wire::HOST_AGE);
         assert!(aged["_monitoring"]["cpu.uptime"].is_null() && aged["system"]["temp"].is_null());
         assert_eq!(aged["_monitoring"]["host"]["state"], "stale");
+    }
+
+    #[test]
+    fn host_tcp_counts_survive_a_missing_interface_but_not_expiry() {
+        let mut ctx = Context::mock(120, |_, _| panic!("aucun accès réseau"));
+        ctx.inputs = Some(std::sync::Arc::new(
+            [
+                ("PORTAL_PROBE_KEY", Ok("41ef".repeat(16))),
+                ("PORTAL_SMART_COUNT", Ok("0".to_owned())),
+            ]
+            .into(),
+        ));
+        ctx.cache_put(
+            "monitoring.sonde",
+            json!({"version":1,"checked":20,"disks":[],
+            "host":{"at":120,"uptime":{"Ok":90},"network":{"Err":"missing"},
+            "tcp":{"Ok":[15,0]},"sensors":{"Err":"missing"}}}),
+            60,
+        );
+        let mut current = json!({});
+        probe_system(&ctx, 121, None, &mut current);
+        assert_eq!(current["network.tcp_established"], 15);
+        assert_eq!(current["network.tcp_time_wait"], 0);
+        assert!(current["network.rx"].is_null());
+        let mut expired = json!({});
+        probe_system(&ctx, 120 + crate::smart_wire::HOST_AGE, None, &mut expired);
+        assert!(expired["network.tcp_established"].is_null());
+        assert!(expired["network.tcp_time_wait"].is_null());
     }
 
     #[test]
