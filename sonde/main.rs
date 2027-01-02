@@ -120,6 +120,60 @@ impl SmartSample {
     }
 }
 
+#[derive(Default)]
+struct Readings {
+    host: Option<wire::Host>,
+    storage: Option<wire::storage::Storage>,
+    latest: Option<Arc<SmartSample>>,
+    before_md: Option<Arc<SmartSample>>,
+    round: u64,
+    proof: Option<(u64, i64, Snapshot)>,
+}
+impl Readings {
+    fn storage(&self, at: i64) -> Option<&wire::storage::Storage> {
+        self.storage.as_ref().filter(|s| {
+            s.at > 0 && s.at <= at && at - s.at < wire::storage::PERIOD * 3 && s.valid(at)
+        })
+    }
+    fn to_verify(&self, at: i64) -> (u64, Option<Arc<SmartSample>>) {
+        // Avec md, le relevé matériel doit précéder la lecture des membres.
+        let prior = if self.storage(at).is_some_and(|s| s.array.is_some()) {
+            &self.before_md
+        } else {
+            &self.latest
+        };
+        (self.round, prior.clone())
+    }
+    fn select(
+        &self,
+        at: i64,
+    ) -> (
+        Option<wire::Host>,
+        Option<wire::storage::Storage>,
+        Option<Snapshot>,
+    ) {
+        let storage = self.storage(at);
+        let smart = self
+            .proof
+            .as_ref()
+            .filter(|(round, start, data)| {
+                // Jamais de rattachement à une nouvelle lecture md avant le
+                // contrôle de diskseq. L'attente ne bloque pas le lot système.
+                (storage.is_none_or(|s| s.array.is_none()) || *round == self.round)
+                    && *start > 0
+                    && *start <= at
+                    && at - *start < wire::storage::PERIOD * 3
+                    && wire::fresh(data.checked, at)
+            })
+            .map(|(_, _, d)| d.clone());
+        (
+            self.host.as_ref().filter(|v| v.current(at)).cloned(),
+            storage.cloned(),
+            smart,
+        )
+    }
+}
+
 fn run() -> Option<()> {
     if !cfg!(target_os = "linux") || env::args_os().len() != 1 {
         return None;
@@ -129,9 +183,11 @@ fn run() -> Option<()> {
     let list = disks::devices(&env::var("PORTAL_SMART_DEVICES").unwrap_or_default(), count)?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, PORT)).ok()?;
     let cache = Arc::new(RwLock::new(Vec::new()));
-    let smart = Arc::new(RwLock::new(None));
-    let measures = Arc::clone(&smart);
+    let slow = Arc::new(RwLock::new(Readings::default()));
+    let (wake, changes) = std::sync::mpsc::sync_channel(1);
     if !list.is_empty() {
+        let measures = Arc::clone(&slow);
+        let ready = wake.clone();
         thread::Builder::new()
             .name("smart".into())
             .spawn(move || {
@@ -147,20 +203,47 @@ fn run() -> Option<()> {
                         host: None,
                     };
                     if let Ok(mut last) = measures.write() {
-                        *last =
-                            (data.valid(count, now()) && wire::fresh(checked, now())).then(|| {
+                        last.latest = (data.valid(count, now()) && wire::fresh(checked, now()))
+                            .then(|| {
                                 Arc::new(SmartSample {
                                     frame: data,
                                     sequences,
                                 })
                             });
                     }
+                    let _ = ready.try_send(());
                     thread::sleep(Duration::from_secs(PERIOD as u64));
                 }
             })
             .ok()?;
+        // Un seul vérificateur si SMART est déclaré. Le noyau peut bloquer
+        // une lecture sysfs : ne jamais garder de verrou pendant cette lecture.
+        let checks = Arc::clone(&slow);
+        thread::Builder::new()
+            .name("identity".into())
+            .spawn(move || {
+                let period = Duration::from_secs(wire::storage::PERIOD as u64);
+                loop {
+                    let at = now();
+                    let (round, source) = match checks.read() {
+                        Ok(v) => v.to_verify(at),
+                        Err(_) => return,
+                    };
+                    let proof = source
+                        .filter(|s| wire::fresh(s.frame.checked, at))
+                        .and_then(|s| s.current(std::path::Path::new("/"), at));
+                    if let Ok(mut state) = checks.write() {
+                        state.proof = proof.map(|sample| (round, at, sample));
+                    }
+                    if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+                        changes.recv_timeout(period)
+                    {
+                        return;
+                    }
+                }
+            })
+            .ok()?;
     }
-    let slow = Arc::new(RwLock::new(None));
     let sensors = Arc::clone(&slow);
     let md = env::var("PORTAL_MD").as_deref() == Ok("1");
     thread::Builder::new()
@@ -178,11 +261,16 @@ fn run() -> Option<()> {
                 {
                     host = Some(host::collect(root, at));
                 }
-                let observations = smart.read().ok().and_then(|v| v.clone());
+                let observations = sensors.read().ok().and_then(|v| v.latest.clone());
                 let storage = storage::collect(root, blocks.as_deref(), host.as_ref(), at);
-                let current = observations.and_then(|sample| sample.current(root, at));
                 if let Ok(mut frame) = sensors.write() {
-                    *frame = Some((host.clone(), storage, current));
+                    frame.host = host.clone();
+                    frame.storage = Some(storage);
+                    frame.round = frame.round.wrapping_add(1);
+                    frame.before_md = observations;
+                }
+                if count > 0 {
+                    let _ = wake.try_send(());
                 }
                 let wait = Duration::from_secs(wire::storage::PERIOD as u64)
                     .saturating_sub(start.elapsed());
@@ -203,19 +291,8 @@ fn run() -> Option<()> {
                 let begin = Instant::now();
                 let at = now();
                 let sample = system::collect(std::path::Path::new("/"), at, started);
-                let (host, storage, smart) = slow
-                    .read()
-                    .ok()
-                    .and_then(|v| v.clone())
-                    .map(|(h, s, d)| {
-                        let current = (0..wire::storage::PERIOD * 3).contains(&(at - s.at));
-                        (
-                            h.filter(|v| v.current(at)),
-                            (current && s.valid(at)).then_some(s),
-                            d.filter(|_| current),
-                        )
-                    })
-                    .unwrap_or_default();
+                let (host, storage, smart) =
+                    slow.read().ok().map(|v| v.select(at)).unwrap_or_default();
                 let mut data = smart.unwrap_or_else(|| Snapshot {
                     version: 2,
                     checked: at,

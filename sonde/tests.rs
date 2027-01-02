@@ -523,6 +523,71 @@ fn cached_smart_does_not_transfer_to_a_replacement_with_the_same_block() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 #[test]
+fn suspended_host_and_identity_check_have_separate_deadlines() {
+    let frame: Snapshot = serde_json::from_slice(include_bytes!("raid-01.json")).unwrap();
+    let mut readings = Readings {
+        proof: Some((1, 130, frame.clone())),
+        round: 1,
+        ..Default::default()
+    };
+    let failed = |r: &Readings, at| {
+        let disk = r.select(at).2.unwrap();
+        assert_eq!(disk.checked, 100);
+        assert_eq!(disk.disks[0].state, Health::Failed);
+    };
+    let storage = |at| {
+        serde_json::from_value::<wire::storage::Storage>(json!({"at":at,
+        "volumes":[null,null,null],"array":{"state":"healthy","members":[{"slot":1,"block":[8,0],"state":"sync"}],
+            "details":{"condition":"clean","action":"idle","members":1,"degraded":0}}})).unwrap()
+    };
+    readings.storage = Some(storage(100));
+    let recent = Arc::new(SmartSample {
+        frame: Snapshot {
+            checked: 125,
+            ..frame.clone()
+        },
+        sequences: vec![Some(3)],
+    });
+    readings.latest = Some(Arc::clone(&recent));
+    assert!(
+        readings.to_verify(144).1.is_none(),
+        "un remplacement postérieur à md n'est pas attribué"
+    );
+    readings.before_md = Some(Arc::new(SmartSample {
+        frame: frame.clone(),
+        sequences: vec![Some(2)],
+    }));
+    assert_eq!(readings.to_verify(144).1.unwrap().frame.checked, 100);
+    assert!(Arc::ptr_eq(&readings.to_verify(145).1.unwrap(), &recent));
+    assert!(readings.select(144).1.is_some());
+    assert!(readings.select(145).1.is_none());
+    failed(&readings, 145);
+    readings.storage = None;
+    failed(&readings, 145);
+    readings.storage = Some(storage(170));
+    let (.., array, smart) = readings.select(175);
+    assert!(
+        array.is_some() && smart.is_none(),
+        "un contrôle des blocs figé ne retarde pas md"
+    );
+    readings.round = 2;
+    readings.proof = Some((1, 169, frame.clone()));
+    assert!(
+        readings.select(171).2.is_none(),
+        "deux lectures md différentes"
+    );
+    readings.proof = Some((2, 171, frame.clone()));
+    failed(&readings, 171);
+    assert!(readings.select(170).2.is_none());
+    readings.proof = Some((2, 2199, frame));
+    failed(&readings, 2199);
+    assert!(
+        readings.select(2200).2.is_none(),
+        "revalider l'identité ne rajeunit pas smartctl"
+    );
+}
+
+#[test]
 fn host_only_profile_does_not_require_a_disk() {
     assert_eq!(wire::count("0"), Some(0));
     assert!(devices("", 0).is_some());
