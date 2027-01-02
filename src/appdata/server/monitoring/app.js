@@ -821,8 +821,8 @@ function install(){
       el('option',select,text).value=value;
     select.value='1h';
   }
-  let current,timer,update,drawer,selectors,notices;
-  const expiries=[],descriptions=new Map();
+  let current,timer,update,drawer,selectors,notices,recheck;
+  const expiries=new Map(),descriptions=new Map();
   const redraw=new Map(),pending=new Map(),anchors=new Map();
   const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries)if(isIntersecting){
@@ -868,10 +868,10 @@ function install(){
     notices?.close();
     notices=undefined;
     current?.stop();
-    current=selectors=null;
+    current=selectors=recheck=null;
     clearTimeout(timer);
-    for(const expiry of expiries)clearTimeout(expiry);
-    expiries.length=0;
+    for(const {timer} of expiries.values())clearTimeout(timer);
+    expiries.clear();
     descriptions.clear();
     redraw.clear();pending.clear();observer?.disconnect();anchors.clear();
     close(false);clearTable(false);clearTable(true);
@@ -991,7 +991,7 @@ function install(){
         const tasks=spec.lines.map(get);
         if(spec.memory)tasks.push(get({key:'buffers'}));
         const values=await Promise.all(tasks);
-        if(!valid())return;
+        if(!valid()||!recheck?.())return;
         if(spec.memory&&values[0]){
           if(values[1]&&values[2]){
             const result=memoryAreas(...values,spec.limit);
@@ -1024,18 +1024,29 @@ function install(){
       notices=new window.BroadcastChannel('next-portail:session');
       notices.onmessage=({data})=>{if(reader===current&&data==='logout')failed(401);};
     }catch{ /* Le contrôle côté serveur et l’expiration restent actifs. */ }
-    const started=performance.now();
+    // Une mise en veille peut suspendre les minuteurs et l’horloge monotone.
+    const wall=Date.now(),started=performance.now();
+    const age=()=>Math.max(0,Date.now()-wall,performance.now()-started);
     status.textContent='Lecture des mesures…';
     try{
       const cpu=await reader.view('cpu');
       if(reader!==current)return;
-      const left=Math.floor(cpu.reste_ms-(performance.now()-started));
-      if(!(left>0&&left<=300000))return failed(401);
-      timer=setTimeout(()=>{
+      const limit=cpu.reste_ms;
+      if(!Number.isSafeInteger(limit)||limit<=0||limit>300000)return failed(401);
+      const mask=()=>{
+        if(reader!==current)return;
         hide();
         status.textContent='Vue privée masquée. Actualisez pour vérifier votre session.';
         refresh.hidden=false;
-      },left);
+      };
+      recheck=()=>{
+        const elapsed=age();
+        if(elapsed>=limit){mask();return false;}
+        for(const [expire,entry] of expiries)if(elapsed>=entry.limit)expire();
+        return true;
+      };
+      if(!recheck())return;
+      timer=setTimeout(mask,limit-age());
       const views={cpu};
       const sections=['ram','storage','network'];
       if(cpu.raid_declare)sections.push('raid');
@@ -1043,7 +1054,7 @@ function install(){
       await Promise.all(sections.map(async key=>{
         views[key]=await reader.view(key);
       }));
-      if(reader!==current)return;
+      if(reader!==current||!recheck())return;
       const all=Object.values(views);
       if(all.some(v=>v.raid_declare!==cpu.raid_declare||v.docker!==cpu.docker))return failed(409);
       const available=all.some(v=>v.at);
@@ -1054,15 +1065,18 @@ function install(){
       const diskView=views.raid||views.storage;
       for(const [section,view] of Object.entries(views)){
         if(!Number.isFinite(view.expires)||!Number.isFinite(view.now))continue;
-        const left=(view.expires-view.now)*1000-(performance.now()-started);
-        expiries.push(setTimeout(()=>{
-          if(reader!==current)return;
+        const limit=(view.expires-view.now)*1000;
+        const expire=()=>{
+          if(reader!==current||!expiries.has(expire))return;
+          clearTimeout(expiries.get(expire).timer);
+          expiries.delete(expire);
           if(view===diskView)clearTable(false);
           if(section==='docker')clearTable(true);
           for(const [caption,source] of descriptions)if(source===section)caption.removeAttribute('title');
           status.textContent='Relevé périmé. Actualisez pour vérifier la disponibilité.';
           refresh.hidden=false;
-        },Math.max(0,left)));
+        };
+        expiries.set(expire,{limit,timer:setTimeout(expire,Math.max(0,limit-age()))});
       }
       monitor.hidden=period.hidden=false;
       selectors=filters(views.docker);
@@ -1073,7 +1087,7 @@ function install(){
         table(true,views.docker,showRow);
         anchors.set('docker',byId('containers'));
       }
-      position();
+      if(recheck())position();
     }catch(error){
       if(reader!==current||failed(error.status))return;
       hide();
@@ -1082,14 +1096,17 @@ function install(){
     }
   }
   period.onchange=refresh.onclick=()=>load();
-  for(const name of ['pointerdown','focusin','keydown'])document.addEventListener(name,e=>selectors?.dismiss(e));
+  for(const name of ['pointerdown','focusin','keydown'])document.addEventListener(name,e=>{
+    if(recheck?.())selectors?.dismiss(e);
+  });
+  window.addEventListener('focus',()=>recheck?.());
   window.addEventListener('resize',()=>{
     cancelAnimationFrame(update);
     update=requestAnimationFrame(()=>{for(const paint of redraw.values())paint();});
   });
   window.addEventListener('hashchange',()=>{if(!current)load();else if(!monitor.hidden){close();position();}});
   window.addEventListener('pagehide',hide);
-  window.addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden)load();});
+  window.addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden)load();else recheck?.();});
   document.addEventListener('visibilitychange',()=>document.hidden?hide():load());
   if(!document.hidden)load();
 }

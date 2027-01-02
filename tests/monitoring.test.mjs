@@ -550,7 +550,48 @@ test('La page privée suit la section, filtre en mémoire et efface les données
   assert.equal(dom.detail['aria-label'],undefined);
   assert.equal(rows.children.length,0);
   for(const key of Object.keys(deadlines))delete deadlines[key];
+  // Sur certaines reprises, les minuteurs et l'horloge monotone n'ont
+  // pas avancé avec l'horloge civile. Aucun pagehide n'est garanti.
+  const real=Date.now();
+  let wall=real;
+  t.mock.method(Date,'now',()=>wall);
+  Object.assign(deadlines,{docker:212,raid:218});
+  await dom.refresh.onclick();await tick();
+  rows.children[0].onclick();
+  const priorWake=calls.length;
+  wall-=86400000;
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(dom.detail.open,true);
+  wall=real+13000;
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(rows.children.length,0,'Le relevé Docker a expiré pendant la veille');
+  assert.equal(dom.detail.open,false);
+  assert.notEqual(dom.drives.children.length,0,'Les disques ont encore leur propre durée de validité');
+  assert.equal(dom.monitor.hidden,false);
+  wall+=6000;
+  document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(dom.drives.children.length,0);
+  wall+=42000;
+  document.dispatchEvent(new Event('keydown'));
+  assert.equal(dom.monitor.hidden,true);
+  assert.equal(dom.charts.children.length,0);
+  assert.equal(dom.refresh.hidden,false);
+  assert.match(dom.status.textContent,/Vue privée masquée/);
+  assert.equal(calls.length,priorWake,'La reprise ne réauthentifie personne');
+  for(const key of Object.keys(deadlines))delete deadlines[key];
   const direct=globalThis.fetch;
+  for(const section of ['cpu','docker']){
+    globalThis.fetch=async (url,options)=>{
+      const response=await direct(url,options);
+      if(url.endsWith('/'+section))wall+=61000;
+      return response;
+    };
+    await dom.refresh.onclick();await tick();
+    assert.equal(dom.monitor.hidden,true,'La réponse ne rajeunit pas une session échue');
+    assert.equal(dom.charts.children.length,0);
+    assert.equal(dom.refresh.hidden,false);
+  }
+  globalThis.fetch=direct;
   let aborts=0;
   const stalled=signal=>new Promise((resolve,reject)=>{
     signal.addEventListener('abort',()=>{aborts++;reject(new DOMException('Annulé','AbortError'));},{once:true});
