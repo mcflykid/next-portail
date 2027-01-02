@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 pub(crate) mod collection;
 mod readings;
 mod resources;
-pub(crate) use resources::tone;
+pub(crate) use resources::{tone, volume_title};
 #[cfg(test)]
 mod tests;
 
@@ -636,6 +636,7 @@ pub(crate) fn update(
                     "local_free" => "Volume du conteneur",
                     _ => "Volume du portail",
                 };
+                let title = volume_title(settings, code, title);
                 rows.push(
                     Reading::new(
                         id,

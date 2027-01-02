@@ -118,6 +118,55 @@ fn received(queue: &mpsc::Receiver<Envelope>) -> Envelope {
 }
 
 #[test]
+fn host_volume_notices_match_the_report_without_copying_custom_names() {
+    for (role, expected, host) in [
+        ("root", "Volume système de l’hôte", true),
+        ("home", "Volume Home de l’hôte", true),
+        ("data", "Volume Data de l’hôte", true),
+        ("root", "Stockage du conteneur", false),
+        ("home", "Stockage du portail", false),
+        ("data", "Stockage de l’hôte", false),
+    ] {
+        let mut s = settings();
+        s.modules.push(Module::new("storage"));
+        s.alertes.canaux = vec![Channel::Ntfy];
+        s.alertes.regroupement_s = 0;
+        s.alertes.avis_retablissement = true;
+        if host {
+            s.volumes.insert(role.to_owned(), "Alias privé".into());
+        }
+        let (mut worker, _) = simulation();
+        let mut report = Value::Null;
+        let mut delivery = Value::Null;
+        for (t, pct, expected_text) in [
+            (1000, 99, None),
+            (1030, 99, Some("incident critique confirmé")),
+            (1040, 99, None),
+            (1050, 30, None),
+            (1080, 30, Some("rétablissement confirmé")),
+            (1090, 30, None),
+        ] {
+            let frame = json!({"timestamp":t,"status":{"storage":{"state":"fresh","attempt":t,"lastSuccess":t}},
+                "observed":{"storage":t},"storage":{(role):{"total":100,"used":pct,"free":100-pct,"percent":pct}}});
+            report = report::build(&frame, &s, &report);
+            delivery = worker.prepare(t, &report, &json!([]), &delivery, &s, true);
+            if let Some(text) = expected_text {
+                if host {
+                    assert!(report["report"].to_string().contains(expected));
+                }
+                assert_eq!(worker.queued.len(), 1, "{role} à {t}");
+                assert_eq!(
+                    worker.queued[0].text,
+                    format!("Next Portail\n{expected} · {text}.")
+                );
+            } else {
+                assert!(worker.queued.is_empty(), "{role} à {t}");
+            }
+        }
+    }
+}
+
+#[test]
 fn quiet_hours_cross_midnight_and_cover_both_occurrences_of_a_repeated_hour() {
     let mut s = settings();
     s.alertes.canaux = vec![Channel::Ntfy];

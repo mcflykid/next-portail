@@ -1,6 +1,6 @@
 [package]
 name = "next-portal"
-version = "0.5.81"
+version = "0.5.82"
 edition = "2024"
 publish = false
 license = "Apache-2.0"

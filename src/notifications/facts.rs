@@ -141,6 +141,7 @@ pub(super) fn public(now: i64, result: &Value, settings: &Settings) -> Vec<Cause
                     || pending == Some(since),
             )
         };
+        let label = crate::report::volume_title(settings, key, label);
         causes.push(Cause {
             key: key.to_owned(),
             mark: Mark { kind, since },

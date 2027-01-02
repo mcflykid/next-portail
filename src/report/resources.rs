@@ -8,6 +8,17 @@ pub(super) fn decimal(n: f64) -> String {
     format!("{n:.1}").trim_end_matches(".0").replace('.', ",")
 }
 
+// Seuls les rôles publics sont connus des messages. Le nom choisi par
+// l’utilisateur ne fait jamais partie d’une notification sortante.
+pub(crate) fn volume_title(s: &Settings, code: &str, fallback: &'static str) -> &'static str {
+    match code {
+        "local_free" if s.volumes.contains_key("root") => "Volume système de l’hôte",
+        "portal_free" if s.volumes.contains_key("home") => "Volume Home de l’hôte",
+        "host_free" if s.volumes.contains_key("data") => "Volume Data de l’hôte",
+        _ => fallback,
+    }
+}
+
 pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Settings, at: i64) {
     match id {
         "cpu" | "ram" => system(rows, id, p, s, at),
@@ -29,18 +40,10 @@ pub(super) fn read(rows: &mut Vec<Reading>, id: &'static str, p: &Value, s: &Set
                 if key == "home" && shared {
                     continue;
                 }
-                let title = if s.volumes.is_empty() {
-                    title
-                } else {
-                    if !s.volumes.contains_key(key) {
-                        continue;
-                    }
-                    match key {
-                        "root" => "Volume système de l’hôte",
-                        "home" => "Volume Home de l’hôte",
-                        _ => "Volume Data de l’hôte",
-                    }
-                };
+                if !s.volumes.is_empty() && !s.volumes.contains_key(key) {
+                    continue;
+                }
+                let title = volume_title(s, code, title);
                 let v = &p["storage"][key];
                 if let (Some(pct), Some(free), Some(total), Some(used)) = (
                     number(&v["percent"], 100.),
